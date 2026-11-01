@@ -5,6 +5,14 @@ import pytest
 sys.path.insert(0,str(Path(__file__).resolve().parents[2]))
 from guard import research_properties as rp, teeth_prover as tp
 
+def main_result():
+    """Make a main crash fail the exit-code assertion instead of escaping it."""
+    try:
+        return tp.main([])
+    except Exception as exc:
+        return ("raised",type(exc).__name__)
+
+
 MARKER="\nPROBE_MARKER\n"
 def mutation(target="relevance_values_valid"):
     return tp.Mutation("marker",target,lambda text:text+MARKER)
@@ -33,7 +41,7 @@ def test_red_safe_error_proof(monkeypatch,mode,target):
 
 def test_red_critical_main(monkeypatch,capsys):
     inject(monkeypatch,"critical")
-    assert tp.main([])==2
+    assert main_result()==2
     # The separate baseline coverage pass still succeeded.
     assert "coverage complete" in capsys.readouterr().out
 
@@ -56,7 +64,7 @@ def test_red_coverage_only_main(monkeypatch,capsys):
         if calls==12: raise RuntimeError("coverage-only failure")
         return original(*args,**kwargs)
     monkeypatch.setattr(tp,"extract",late)
-    rc=tp.main([])
+    rc=main_result()
     out=capsys.readouterr().out
     assert calls==12
     assert rc==2
@@ -82,7 +90,7 @@ def test_green_four_argument_property():
 def test_green_apply_exception_summary(monkeypatch,capsys):
     def boom(text): raise RuntimeError("apply failure")
     monkeypatch.setattr(tp,"MUTATIONS",[tp.Mutation("boom","actions_in_vocab",boom)])
-    assert tp.main([])==2
+    assert main_result()==2
     assert "coverage INCOMPLETE (9 unprovable)" in capsys.readouterr().out
 
 
