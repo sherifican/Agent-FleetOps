@@ -71,3 +71,20 @@ def test_p2_ng2_cross_sweep_text():
     region = p2_region("module")
     assert 'Every SURVIVED mutation is additionally swept against every other guard in GUARDS, so the report can distinguish "vacuous here, caught elsewhere" from "no guard would have noticed".' in region
     assert "the other five guards" not in region
+
+
+@pytest.mark.parametrize("destination", ["spec", "skill"])
+def test_p3a_cursor_scope_note(destination):
+    rel, heading = (("specs/honesty-stop-gate.md", "## Install") if destination == "spec" else
+                    ("skills/honesty-stop-gate/SKILL.md", "### 5. Confirm the harness will actually run the hook"))
+    region = normalized(section(rel, heading))
+    expected = (
+        "In four completed headless `-p` runs of cursor-agent 2026.10.19 on 2026-10-31 that configured a stop hook (two "
+        "in Cursor's own hook format, two as a Claude-format `Stop` entry), no stop event fired, so a Stop hook, this one "
+        "included, would not have run in them; for that build in headless `-p` mode a wrapper must own the turn-end check. One "
+        "of those runs also configured Claude-format `SessionStart` and `PreToolUse` hooks in the project, and both fired, so "
+        "project Claude-format hook files were imported. A fifth run showed that user-level ones are imported too and that a "
+        "`PreToolUse` hook with matcher `Bash` fired for Cursor's `Shell` tool. These runs do not establish Stop behavior in "
+        "other Cursor builds or modes."
+    )
+    assert region.count(expected) == 1

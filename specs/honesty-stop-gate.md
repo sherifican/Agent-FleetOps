@@ -172,6 +172,15 @@ The middle row is the dangerous one, and it is why adaptation is not a copy-past
 
 The hook uses a Claude Code / agent **Stop hook** contract: register `guard/honesty_stop_gate.py`, adapt the config via the skill, and run `--check-config`. A supported harness passes a `transcript_path` and honors the hook's `{"decision": "block", "reason": …}` response. The hook exits silently (0) when it finds no blocking claim. Verify this harness behavior end-to-end; a local self-test alone does not exercise installation.
 
+In four completed headless `-p` runs of cursor-agent 2026.10.19 on 2026-10-31 that configured a stop
+hook (two in Cursor's own hook format, two as a Claude-format `Stop` entry), no stop event fired, so
+a Stop hook, this one included, would not have run in them; for that build in headless `-p` mode a
+wrapper must own the turn-end check. One of those runs also configured Claude-format `SessionStart`
+and `PreToolUse` hooks in the project, and both fired, so project Claude-format hook files were
+imported. A fifth run showed that user-level ones are imported too and that a `PreToolUse` hook with
+matcher `Bash` fired for Cursor's `Shell` tool. These runs do not establish Stop behavior in other
+Cursor builds or modes.
+
 Configuration loading preserves defaults for omitted keys. The three required regex lists (`claim_patterns`, `verification_commands`, `subjects`) and the file-scan lists (`write_path_keys`, `heredoc_sinks`, `arg_sinks`) require nonempty lists of nonblank strings. `completion_pattern` requires a nonblank string; `non_subjects` requires a list of strings and may be empty. The hook and validator check the same fully wrapped regex expressions. Invalid fields retain their own built-in defaults without discarding valid sibling overrides. `--check-config` nevertheless refuses those overrides with a field-specific diagnostic and exit 1; runtime fallback is not configuration acceptance.
 
 A selected configuration that is unreadable, undecodable, malformed JSON or a nonobject JSON value retains the defaults and is reported as a configuration problem. An explicitly selected missing/nonfile path is also refused; ordinary absence of the default config is permitted. These checks close the earlier null-element crash and make empty-list fallback visible to the validator. They cover the named boundaries, not every optional-field policy or arbitrary runtime failure.

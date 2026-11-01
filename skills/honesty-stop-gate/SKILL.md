@@ -63,6 +63,15 @@ A successful check establishes these bounded shape, regex and executable-presenc
 ### 5. Confirm the harness will actually run the hook
 The hook's contract is Claude-Code-shaped: the harness must (a) invoke `Stop` hooks, (b) pass the turn's `transcript_path` on stdin, and (c) honor a `{"decision":"block"}` response. If any of those is untrue, the hook silently no-ops and the install *reads as done while the gate never fires*. Confirm the user's harness supports all three, or ASK. For Claude Code: add one `Stop` hook entry pointing at `guard/honesty_stop_gate.py`. **Show the exact settings diff and back up the settings file before writing**, and add only that one entry — do not modify settings you were not asked to.
 
+In four completed headless `-p` runs of cursor-agent 2026.10.19 on 2026-10-31 that configured a stop
+hook (two in Cursor's own hook format, two as a Claude-format `Stop` entry), no stop event fired, so
+a Stop hook, this one included, would not have run in them; for that build in headless `-p` mode a
+wrapper must own the turn-end check. One of those runs also configured Claude-format `SessionStart`
+and `PreToolUse` hooks in the project, and both fired, so project Claude-format hook files were
+imported. A fifth run showed that user-level ones are imported too and that a `PreToolUse` hook with
+matcher `Bash` fired for Cursor's `Shell` tool. These runs do not establish Stop behavior in other
+Cursor builds or modes.
+
 ### 6. Prove it can fail END-TO-END, on this box, with the user's own config
 Two acceptance checks, both required:
 
