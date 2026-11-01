@@ -468,11 +468,11 @@ def strip_quoted(text):
 
 
 def subjects(t, subj_re):
-    out = {m.group(1).lower().split("-")[0] for m in subj_re.finditer(t)}
+    out = {m.group(1).lower() for m in subj_re.finditer(t)}
     # A log/artifact FILENAME names its subject too: `tail worker3_run.log` verifies the
     # worker, but \bworker\b cannot match inside "worker3_run" (underscore is a word char).
     for m in re.finditer(r"(?<![\w.-])([\w.-]{1,200})\.(?:log|json|txt|out)\b", t):
-        out.add(m.group(1).lower().split("_")[0].split("-")[0])
+        out.add(m.group(1).lower().split("_")[0])
     return out
 
 
@@ -485,7 +485,7 @@ def claim_subjects(text, subj_re, non_subjects):
             r"\b([A-Za-z][\w.-]*?)\.?\s+(?:job\s+|task\s+|service\s+)?"
             r"(?:is|are|has|have)\s+(?:still\s+)?(?:running|working|in progress|pending)\b",
             text, re.I):
-        candidate = m.group(1).lower().split("-")[0]
+        candidate = m.group(1).lower()
         if candidate not in non_subjects:
             out.add(candidate)
     return out
