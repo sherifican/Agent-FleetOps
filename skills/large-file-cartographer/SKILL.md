@@ -1,21 +1,16 @@
 ---
 name: large-file-cartographer
 description: >
-  Use when you need a faithful structural understanding of a very large file
-  (or long log) and want a cheap, reusable navigation index instead of
-  re-reading the whole thing each time. Reference case: a ~35K-line /
-  ~478K-token monolith (measured on the reference setup). When the active
-  model is a local coding model with a modest context, such a file does NOT
-  fit one window — this skill is then a genuine necessity, not just a cost /
-  precision / reuse optimization. Walks the file in fixed-size line windows
-  via scripts/read_window.py, accumulating findings to a DURABLE structure-map
-  file between reads so the model never has to hold the whole file at once.
-  Output is a committable navigation index (symbol -> line range -> one-line
-  purpose) that future audits read instead of re-chunking the monolith.
-  Invoke when the user says "map <big file>", "build a structure map of
-  <big file>", "read the whole <file> and summarize it", "I need the full
-  picture of <file>", or when an audit needs whole-file coverage of a file
-  that exceeds context.
+  Use when you need a faithful structural understanding of a very large file (or long log) and
+  want a cheap, reusable navigation index instead of re-reading the whole thing each time. When
+  the active model is a local coding model with a modest context, such a file does NOT fit one
+  window — this skill is then a genuine necessity, not just a cost / precision / reuse
+  optimization. Walks the file in line windows, accumulating findings to a DURABLE structure-map
+  file between reads so the model never has to hold the whole file at once. Output is a
+  committable navigation index (symbol -> line range -> one-line purpose) that future audits
+  read instead of re-chunking the monolith. Invoke when the user says "map <big file>", "build a
+  structure map of <big file>", "read the whole <file> and summarize it", "I need the full
+  picture of <file>", or when an audit needs whole-file coverage of a file that exceeds context.
 license: MIT
 metadata:
   version: 1.0.0

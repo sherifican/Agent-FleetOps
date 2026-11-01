@@ -21,6 +21,11 @@ def _frontmatter(path):
     return text.split("---")[1]
 
 
+def _assert_description_length(value, where):
+    assert isinstance(value, str), f"{where}: description must be a string (maximum 1024)"
+    assert 1 <= len(value) <= 1024, f"{where}: description length {len(value)} outside 1..1024 (maximum 1024)"
+
+
 def test_there_are_skills_to_check():
     # Positive control: an empty glob would make every test below vacuous.
     assert SKILLS, "no SKILL.md files found; the check would pass by examining nothing"
@@ -32,7 +37,7 @@ def test_frontmatter_parses(path):
     data = yaml.safe_load(_frontmatter(path))
     assert isinstance(data, dict), f"{path}: frontmatter is not a mapping"
     assert data.get("name"), f"{path}: frontmatter has no name"
-    assert data.get("description"), f"{path}: frontmatter has no description"
+    _assert_description_length(data.get("description"), path)
 
 
 def test_a_colon_in_an_unquoted_description_is_caught():
@@ -40,6 +45,31 @@ def test_a_colon_in_an_unquoted_description_is_caught():
     # Negative control: the exact shape that broke the two skills must fail.
     with pytest.raises(yaml.YAMLError):
         yaml.safe_load("name: x\ndescription: before the colon: after the colon\n")
+
+@pytest.mark.parametrize("length", [0, 1, 1024, 1025])
+def test_description_length_boundaries(length):
+    yaml = pytest.importorskip("yaml")
+    value = yaml.safe_load('description: "' + "x" * length + '"\n')["description"]
+    assert len(value) == length
+    if length in (1, 1024):
+        _assert_description_length(value, "quoted boundary")
+    else:
+        with pytest.raises(AssertionError, match=f"quoted boundary: description length {length}.*1024"):
+            _assert_description_length(value, "quoted boundary")
+
+
+@pytest.mark.parametrize("payload_length", [1023, 1024])
+def test_folded_description_length_counts_newline(payload_length):
+    yaml = pytest.importorskip("yaml")
+    value = yaml.safe_load("description: >\n  " + "é" * payload_length + "\n")["description"]
+    assert value.endswith("\n")
+    assert len(value) == payload_length + 1
+    if payload_length == 1023:
+        _assert_description_length(value, "folded boundary")
+    else:
+        with pytest.raises(AssertionError, match="folded boundary: description length 1025.*1024"):
+            _assert_description_length(value, "folded boundary")
+
 
 def test_description_is_quoted_without_yaml():
     """A text-level check that survives PyYAML being absent.
