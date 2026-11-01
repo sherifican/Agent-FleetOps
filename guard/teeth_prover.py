@@ -196,6 +196,9 @@ def _prove_one(text, mutation, baseline, base_exc, registry):
         if base_exc is not None:
             return Result(name, target, UNMEASURED, (),
                           "baseline extraction raised: %s" % base_exc)
+        errors = [(key, prop.error) for key, prop in baseline.items() if prop.error is not None]
+        if errors:
+            return Result(name, target, UNMEASURED, (), "baseline extraction errors: %s" % errors)
         if target not in baseline:
             return Result(name, target, UNMEASURED, (),
                           "target property %r absent from baseline extraction" % target)
@@ -218,6 +221,9 @@ def _prove_one(text, mutation, baseline, base_exc, registry):
             after = extract(mutant, id_registry=registry, kind="final")
         except Exception as exc:  # noqa: BLE001
             return Result(name, target, UNMEASURED, (), "mutant extraction raised: %s" % exc)
+        errors = [(key, prop.error) for key, prop in after.items() if prop.error is not None]
+        if errors:
+            return Result(name, target, UNMEASURED, (), "mutant extraction errors: %s" % errors)
         # Compare ok flags ONLY. Never value: reporting values move on any edit while staying ok.
         flipped = {k for k in baseline.keys() & after.keys()
                    if k not in REPORTING_ONLY and baseline[k].ok != after[k].ok}
@@ -260,6 +266,7 @@ def prove(text, mutations=None, *, id_registry=None):
 def coverage(text, mutations=None, *, id_registry=None):
     """Sorted tuple of baseline property names no mutation targets and not in REPORTING_ONLY.
 
+    Returns None when extraction raises or carries error metadata.
     A property nobody can make fire is indistinguishable from a property that does not work.
     """
     if mutations is None:
@@ -267,7 +274,9 @@ def coverage(text, mutations=None, *, id_registry=None):
     try:
         baseline = extract(text, id_registry=id_registry, kind="final")
     except Exception:  # noqa: BLE001
-        return ()
+        return None
+    if any(prop.error is not None for prop in baseline.values()):
+        return None
     targeted = {m.target for m in mutations}
     return tuple(sorted(k for k in baseline if k not in targeted and k not in REPORTING_ONLY))
 
@@ -314,6 +323,9 @@ def main(argv=None):
         print(line)
 
     gaps = coverage(text, id_registry=registry)
+    if gaps is None:
+        print("coverage UNMEASURED — property extraction failed")
+        return 2
     for gap in gaps:
         print("UNPROVABLE: %s" % gap)
 

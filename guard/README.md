@@ -867,3 +867,12 @@ wrong result (exit 1), and a check that could not run (exit 2, UNMEASURED). Trac
 executables, signal deaths, launch errors and exit 1 without a config verdict are unmeasured.
 I recognize stripped verdict lines, not echoed marker tokens; a status/marker contradiction
 with a config verdict remains measured wrong.
+
+Extraction exceptions carry provenance in trailing defaulted `Property.error: str | None = None`,
+while preserving non-raising extraction, diagnostic `detail` and four-argument construction.
+The teeth prover checks every baseline/mutant property's error metadata before semantic verdicts;
+any extraction error is UNMEASURED, including errors in non-target properties. `coverage()`
+returns a sorted tuple for measured paths (including the empty tuple), and `None` for raised
+or recorded extraction errors. The CLI checks that sentinel before iteration, prints
+`coverage UNMEASURED` and exits 2. Proof and coverage are independent: successful coverage
+may still be reported when proof failed; any unmeasured proof or coverage takes exit-2 precedence.

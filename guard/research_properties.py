@@ -8,7 +8,7 @@ the regression differ.
 Purity contract: no network, no clock, no randomness, no writes. The only I/O anywhere in this
 module is in `load_id_registry` and `extract_file`. Same input bytes -> same output, always.
 `extract` NEVER raises on malformed input: a property that cannot be evaluated comes back
-ok=False with the reason in `detail`.
+ok=False with the reason in `detail` and exception provenance in `error`.
 """
 
 import os
@@ -45,6 +45,7 @@ class Property:
     ok: bool         # True = the artifact satisfies this property
     value: object    # the measured value (bool, int, or tuple of str) - for reporting
     detail: str      # human-readable; "" when ok is True
+    error: str | None = None  # extraction failure, distinct from a measured violation
 
 
 # --- shared parsing helpers (pure) -------------------------------------------------------------------
@@ -141,7 +142,8 @@ def extract(text, *, id_registry=None, kind="leg"):
         try:
             return fn()
         except Exception as exc:  # noqa: BLE001 - the contract is "never raise"
-            return Property(name, False, None, "internal error: %s" % exc)
+            return Property(name, False, None, "internal error: %s" % exc,
+                            "%s: %s" % (type(exc).__name__, exc))
 
     def p_relevance_lines_present():
         pairs = _relevance_pairs(text)

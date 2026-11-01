@@ -40,7 +40,7 @@ are different claims and the output must not blur them.
         detail: str
 
     def prove(text: str, mutations=None, *, id_registry=None) -> list[Result]
-    def coverage(text: str, mutations=None, *, id_registry=None) -> tuple  # unprovable property names
+    def coverage(text: str, mutations=None, *, id_registry=None) -> tuple | None  # unprovable property names, or unmeasured
     def main(argv=None) -> int
 
 `mutations=None` means the module-level `MUTATIONS` list.
@@ -139,3 +139,12 @@ Gate: `../guard/tests/test_teeth_prover.py` — do NOT edit it.
     cd .. && python3 -m pytest guard/tests/test_teeth_prover.py -q
 
 Must be fully green. Do not finish on red.
+
+Extraction exceptions carry provenance in trailing defaulted `Property.error: str | None = None`,
+while preserving non-raising extraction, diagnostic `detail` and four-argument construction.
+The teeth prover checks every baseline/mutant property's error metadata before semantic verdicts;
+any extraction error is UNMEASURED, including errors in non-target properties. `coverage()`
+returns a sorted tuple for measured paths (including the empty tuple), and `None` for raised
+or recorded extraction errors. The CLI checks that sentinel before iteration, prints
+`coverage UNMEASURED` and exits 2. Proof and coverage are independent: successful coverage
+may still be reported when proof failed; any unmeasured proof or coverage takes exit-2 precedence.
