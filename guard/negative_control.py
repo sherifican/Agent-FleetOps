@@ -10,13 +10,14 @@ satisfiable by accident: a crash that merely PRINTS the config it just read carr
 and so does `echo <token>; exit 13`. Measured — both were accepted as "the runner can fail".
 A negative control that accepts any failure is not a control; it is a second way to pass.
 
-So the verdict requires all three, together:
+So the verdict requires all four, together:
   * the gate's DOCUMENTED exit code for a bad config (1) — not merely non-zero,
   * the marker line the gate prints when it rejects a config,
-  * the gate's own sentence about THIS token, which only its config validation can produce.
+  * the gate's own sentence about THIS token, which only its config validation can produce,
+  * no recognized clean verdict line.
 
 A crash, an import error, a missing interpreter, an environment problem: each is non-zero, none
-of them produces those three. That failure is UNMEASURED (2) — the control did not run — and is
+of them produces those four. That failure is UNMEASURED (2) — the control did not run — and is
 reported as such rather than being counted as proof of teeth.
 
 Exit codes: 0 the control behaved · 1 it did not (the runner has lost the ability to fail)
@@ -50,6 +51,8 @@ def classify(rc, out):
     if ("Traceback (most recent call last)" in out or rc is None or rc == 127
             or rc < 0 or rc >= 128 or (rc == 1 and not rejected and not clean)):
         return 2, "exit %s without a measurable config verdict" % rc
+    if rejected and clean:
+        return 1, "conflicting config verdict lines: rejection and OK"
     if rc != EXPECTED_RC:
         return 1, ("exit %s, but a rejected config exits %s here. A non-zero for some other "
                    "reason is not evidence the check fired." % (rc, EXPECTED_RC))

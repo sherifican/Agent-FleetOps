@@ -127,3 +127,48 @@ def test_red_ok_echo_is_not_verdict(monkeypatch,capsys,line):
     monkeypatch.setattr(nc,"run",lambda cfg:(1,line))
     assert nc.main([]) == 2
     assert "UNMEASURED" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("ok_line", ["check-config: OK", 'check-config: OK — detail'])
+@pytest.mark.parametrize("order", ["before", "after"])
+def test_red_conflicting_config_verdicts(monkeypatch, capsys, ok_line, order):
+    out = ok_line + "\n" + REAL if order == "before" else REAL + ok_line + "\n"
+    reason = "conflicting config verdict lines: rejection and OK"
+    assert nc.classify(1, out) == (1, reason)
+    assert nc.verdict(1, out)[0] is False
+    monkeypatch.setattr(nc, "run", lambda cfg: (1, out))
+    assert nc.main([]) == 1
+    printed = capsys.readouterr().out
+    assert reason in printed
+    assert "UNMEASURED" not in printed
+
+
+@pytest.mark.parametrize("echo", ["+ echo check-config: OK", "seen check-config: OK in the log"])
+def test_control_rejection_plus_ok_echo(monkeypatch, capsys, echo):
+    out = REAL + echo
+    assert nc.classify(1, out)[0] == 0
+    assert nc.verdict(1, out)[0] is True
+    monkeypatch.setattr(nc, "run", lambda cfg: (1, out))
+    assert nc.main([]) == 0
+    assert "UNMEASURED" not in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("rc,traceback", [(None, False), (-9, False), (127, False),
+    (128, False), (137, False), (255, False), (1, True)])
+def test_control_negative_status_precedence(monkeypatch, capsys, rc, traceback):
+    out = REAL + "check-config: OK\n" + (TB if traceback else "")
+    assert nc.classify(rc, out)[0] == 2
+    assert nc.verdict(rc, out)[0] is False
+    monkeypatch.setattr(nc, "run", lambda cfg: (rc, out))
+    assert nc.main([]) == 2
+    assert "UNMEASURED" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("rc,out,want", [(126, REAL, 1),
+    (126, REAL + "check-config: OK\n", 1), (1, REAL, 0)])
+def test_control_measured_126(monkeypatch, capsys, rc, out, want):
+    assert nc.classify(rc, out)[0] == want
+    assert nc.verdict(rc, out)[0] is (want == 0)
+    monkeypatch.setattr(nc, "run", lambda cfg: (rc, out))
+    assert nc.main([]) == want
+    assert "UNMEASURED" not in capsys.readouterr().out
