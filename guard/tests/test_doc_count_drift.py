@@ -146,6 +146,26 @@ def _fixture_tree(tmp_path, with_banner=True):
     return root, measured, claimed[0]
 
 
+def _v2_fixture(tmp_path):
+    """Independent synthetic readings; no collector or live banner supplies expectations."""
+    root = tmp_path / "v2-tree"
+    (root / "docs").mkdir(parents=True)
+    banner = ("<svg>\n" + "\n" * 54 +
+              "<text>7527</text>\n<text>tests</text>\n"
+              "<text>6345 guard + 1182 TUI · no live fleet</text>\n"
+              "<text>7</text>\n<text>measurements</text>\n</svg>\n")
+    (root / "docs" / "banner.svg").write_text(banner, encoding="utf-8")
+    readings = {"guard unit suite": 6345, "fleet-tui suite": 1182, COMBINED: 7527}
+    measured, prose = {}, []
+    for name, _instrument, _claimer, plant in mod.CHECKS:
+        reading = readings.get(name, 7)
+        measured[name] = (reading, None)
+        if name != COMBINED:
+            prose.append(plant(reading))
+    (root / "DOC.md").write_text("\n".join(prose) + "\n", encoding="utf-8")
+    return root, measured
+
+
 def _check(root, measured, release):
     """check() with the release keyword; a missing keyword is reported as the RED, not a crash."""
     try:
@@ -1239,3 +1259,149 @@ def test_import_depth_tracks_statement_nesting():
     assert _deepest_statement_depth([shallow, deep]) == 24
     assert _IMPORT_DEPTH_PROBE_N >= _deepest_statement_depth(
         path.read_bytes() for path in _tui_inventory_sources())
+
+
+# V2: the banner's TUI component is independent of the guard and combined counts.
+# REDs discriminate base source; CONTROLs below already pass on that source.
+
+
+def _v2_report_section(lines, name):
+    """Select one check's header and its indented inventory, never other checks' sites."""
+    starts = [i for i, line in enumerate(lines) if f"  {name}:" in line]
+    assert len(starts) == 1, (name, lines)
+    start = starts[0]
+    end = start + 1
+    while end < len(lines) and lines[end].startswith("                  "):
+        end += 1
+    return [line.strip() for line in lines[start:end]]
+
+
+@pytest.mark.parametrize("release", [False, True])
+def test_v2_tui_only_drift(tmp_path, release):
+    """RED: changing only TUI must report exactly its SVG source line."""
+    root, measured = _v2_fixture(tmp_path)
+    for mode in (False, True):
+        rc, lines = mod.check(root, measured=measured, release=mode)
+        assert rc == 0, ("pristine fixture", mode, lines)
+    banner = root / "docs" / "banner.svg"
+    original = banner.read_text(encoding="utf-8")
+    assert original.count("1182 TUI") == 1
+    banner.write_text(original.replace("1182 TUI", "9999 TUI"), encoding="utf-8")
+
+    rc, lines = mod.check(root, measured=measured, release=release)
+    assert rc == 1, ("TUI-only drift was not detected", lines)
+    erroneous_svg = [line.strip() for line in lines
+                     if re.fullmatch(r"docs/banner\.svg:\d+ says \d+", line.strip())]
+    assert erroneous_svg == ["docs/banner.svg:58 says 9999"], lines
+    assert [line for line in lines
+            if re.fullmatch(r"DOC\.md:\d+ says \d+", line.strip())] == [], lines
+
+    pairs = mod._svg_numbered(banner.read_text(encoding="utf-8"))
+    assert [(i, n) for i, pair in pairs
+            for n in mod._claims_tui_suite(pair, "docs/banner.svg")] == [(58, 9999)]
+    prose_sites = [(i, n) for i, line in enumerate(
+        (root / "DOC.md").read_text(encoding="utf-8").splitlines(), 1)
+        for n in mod._claims_tui_suite(line, "DOC.md")]
+    assert [n for _i, n in prose_sites] == [1182]
+    tui_section = _v2_report_section(lines, "fleet-tui suite")
+    for i, n in prose_sites:
+        site = f"DOC.md:{i} says {n}"
+        assert site not in tui_section
+        if release:
+            assert tui_section.count(site + " — verified") == 1
+    for name, reading in (("guard unit suite", 6345), (COMBINED, 7527)):
+        section = _v2_report_section(lines, name)
+        assert section[0].startswith(f"ok          {name}: measured {reading} ·"), section
+    assert measured["fleet-tui suite"] == (1182, None)
+
+
+def test_v2_real_banner_tui_pair_cardinality():
+    """RED: overlapping pairs must attribute the real note once, to source line 58."""
+    text = BANNER.read_text(encoding="utf-8")
+    notes = []
+    for node in mod.TEXT_NODE.finditer(text):
+        note = re.fullmatch(r"\s*\d+\s+guard\s*\+\s*(\d+)\s+TUI\b.*",
+                            node.group(1), re.I)
+        if note:
+            notes.append((text.count("\n", 0, node.start(1)) + 1, int(note.group(1))))
+    assert len(notes) == 1, notes
+    source_line, reading = notes[0]
+    assert source_line == 58, notes
+    pairs = mod._svg_numbered(text)
+    sites = [(i, n) for i, pair in pairs
+             for n in mod._claims_tui_suite(pair, "docs/banner.svg")]
+    assert sites == [(58, reading)], sites
+    pair57 = [pair for i, pair in pairs if i == 57]
+    pair58 = [pair for i, pair in pairs if i == 58]
+    assert len(pair57) == len(pair58) == 1
+    assert mod._claims_tui_suite(pair57[0], "docs/banner.svg") == []
+    assert mod._claims_tui_suite(pair58[0], "docs/banner.svg") == [reading]
+
+
+@pytest.mark.parametrize("release", [False, True])
+@pytest.mark.parametrize("old,new,expected,drift_site", [
+    (None, None, 0, None),
+    ("6345 guard", "9999 guard", 1, "docs/banner.svg:58 says 9999"),
+    ("<text>7527</text>", "<text>9999</text>", 1, "docs/banner.svg:56 says 9999"),
+], ids=["correct", "guard-only", "combined-only"])
+def test_v2_component_controls(tmp_path, release, old, new, expected, drift_site):
+    """CONTROL: correct, guard-only and total-only fixtures already behave this way."""
+    root, measured = _v2_fixture(tmp_path)
+    if old is not None:
+        banner = root / "docs" / "banner.svg"
+        text = banner.read_text(encoding="utf-8")
+        assert text.count(old) == 1
+        banner.write_text(text.replace(old, new), encoding="utf-8")
+    rc, lines = mod.check(root, measured=measured, release=release)
+    assert rc == expected, lines
+    errors = [line.strip() for line in lines
+              if re.fullmatch(r"docs/banner\.svg:\d+ says \d+", line.strip())]
+    assert errors == ([] if drift_site is None else [drift_site]), lines
+    assert _v2_report_section(lines, "fleet-tui suite")[0].startswith(
+        "ok          fleet-tui suite: measured 1182 ·"), lines
+
+
+def test_v2_tui_prose_and_history_controls():
+    """CONTROL: preserve prose/adoption positives and their historical exclusions."""
+    for line in ("behind a 1182-test hermetic suite", "1182 test hermetic suite"):
+        assert mod._claims_tui_suite(line, "DOC.md") == [1182]
+    for path in ("adopt/10_tui.md", "adopt/90_verify_all.md"):
+        for line in (
+            "**VERIFY — expected output:** TUI pytest reports `1182 passed`.",
+            "**VERIFY — expected output:** TUI pytest exercises the same 1182 cases.",
+        ):
+            assert mod._claims_tui_suite(line, path) == [1182]
+            assert mod._claims_tui_suite(line, "docs/history/old_notes.md") == []
+            assert mod._claims_tui_suite(line, "adopt/30_guards.md") == []
+            assert mod._claims_tui_suite(
+                line.removeprefix("**VERIFY — expected output:** "), path) == []
+        assert mod._claims_tui_suite("A historical run reported `1182 passed`.", path) == []
+    assert mod._claims_tui_suite(
+        "6345 guard + 1182 TUI · no live fleet", "DOC.md") == []
+
+
+@pytest.mark.parametrize("release,expected", [(False, 0), (True, 2)])
+def test_v2_missing_tui_instrument(tmp_path, release, expected):
+    """CONTROL (A5): existing skip status only; SVG attribution is the separate RED."""
+    root, measured = _v2_fixture(tmp_path)
+    measured["fleet-tui suite"] = (None, mod.SKIP_DEPS)
+    rc, lines = mod.check(root, measured=measured, release=release)
+    assert rc == expected, lines
+
+
+def test_v2_missing_tui_instrument_lists_svg_site(tmp_path):
+    """RED (A5): unavailable TUI measurement must name both affected claim sites."""
+    root, measured = _v2_fixture(tmp_path)
+    measured["fleet-tui suite"] = (None, mod.SKIP_DEPS)
+    rc, lines = mod.check(root, measured=measured, release=True)
+    assert rc == 2, lines
+    section = _v2_report_section(lines, "fleet-tui suite")
+    assert section[0].startswith("UNMEASURED  fleet-tui suite:"), section
+    svg_sites = [line for line in section if line.startswith("docs/banner.svg:")]
+    assert svg_sites == ["docs/banner.svg:58 says 1182 — affected"], section
+    prose_sites = [(i, n) for i, line in enumerate(
+        (root / "DOC.md").read_text(encoding="utf-8").splitlines(), 1)
+        for n in mod._claims_tui_suite(line, "DOC.md")]
+    assert [n for _i, n in prose_sites] == [1182]
+    assert [line for line in section if line.startswith("DOC.md:")] == [
+        f"DOC.md:{i} says {n} — affected" for i, n in prose_sites]

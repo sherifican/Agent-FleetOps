@@ -291,6 +291,10 @@ def _claims_tui_suite(line, rel):
                    re.finditer(r"reports `(\d+) passed`", line, re.I))
         out.extend(int(m.group(1)) for m in
                    re.finditer(r"the same (\d+) cases", line, re.I))
+    if rel.endswith(".svg"):
+        m = re.match(r"^\s*\d+\s+guard\s*\+\s*(\d+)\s+TUI\b", line, re.I)
+        if m:
+            out.append(int(m.group(1)))
     return out
 
 
