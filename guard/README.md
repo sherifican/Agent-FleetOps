@@ -665,6 +665,8 @@ measurement corpus it **aborts before mutating anything** — a harness that can
 clean baseline refuses to certify mutations against it. That refusal is the integrity rule, not a
 missing feature. A synthetic public corpus is planned.
 
+Baseline, restored and final clean controls require exit 0, their own all-pass marker and no `Traceback (most recent call last)` substring. A failed baseline aborts before mutations; a failed restored or final control is an integrity error (exit 2). The mutant classifier already rejects the substring as ERROR before calling the clean predicate. This harness rule does not change the runner's separate rc-1 traceback rule.
+
 ## What is NOT checked, and why a guard for it was declined
 
 The four animations in `README.md` each sit beside their Mermaid source, kept in collapsed

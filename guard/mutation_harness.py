@@ -557,7 +557,8 @@ def run_guard(sandbox, guard_key, timeout=180):
 
 def guard_green(guard_key, rc, out):
     _rel, marker = GUARDS[guard_key]
-    return rc == 0 and marker in out
+    return (rc == 0 and marker in out
+            and "Traceback (most recent call last)" not in out)
 
 
 def classify(guard_key, rc, out):
