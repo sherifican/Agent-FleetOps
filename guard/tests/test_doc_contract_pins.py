@@ -146,3 +146,22 @@ def test_p3b_r6_three_sites(destination):
     assert expected in region
     assert "until a shared rule exists that separates a real rejection from any other exit 1." in region
     assert "D1-protocol" not in region
+
+
+def test_p4_banner_scope_note(monkeypatch):
+    import xml.etree.ElementTree as ET
+    banner = read("docs/banner.svg")
+    root = ET.fromstring(banner)
+    texts = ["".join(node.itertext()) for node in root.iter() if node.tag.rsplit("}", 1)[-1] == "text"]
+    note = "mutation proofs are scoped"
+    assert "each ships a way to go red" not in banner
+    assert texts.count(note) == 1
+    assert len(note) == 26
+    index = texts.index(note)
+    assert texts[index - 2:index + 1] == ["27", "guards", note]
+    counter = _module("guard/doc_count_drift.py", monkeypatch)
+    notes = [(banner.count("\n", 0, match.start(1)) + 1, match.group(1))
+             for match in counter.TEXT_NODE.finditer(banner) if match.group(1) == note]
+    assert notes == [(52, note)]
+    assert [(line, count) for line, pair in counter._svg_numbered(banner)
+            for count in counter._claims_guards(pair, "docs/banner.svg")] == [(50, 27)]
