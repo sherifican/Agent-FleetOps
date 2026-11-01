@@ -1141,6 +1141,24 @@ def current_turn(path):
     return out
 
 
+def _error_result_credit(content):
+    """Only the harness's exact exit-1 shape without a refusal can earn error credit."""
+    if isinstance(content, str):
+        text = content
+    elif isinstance(content, list) and content and all(
+            isinstance(block, dict) and block.get("type") == "text"
+            and isinstance(block.get("text"), str) for block in content):
+        text = "\n".join(block["text"] for block in content)
+    else:
+        return False
+    lines = text.splitlines()
+    refusal = re.search(
+        r"permission\s+denied|unknown[ -]tool|tool\s+(?:not\s+found|unknown)|"
+        r"(?:sandbox|hook)[^\n]*(?:block|deni|refus)|"
+        r"(?:block|deni|refus)[^\n]*(?:sandbox|hook)", text, re.I)
+    return bool(lines and lines[0] == "Exit code 1" and not refusal)
+
+
 def scan_turn(turn, claim_re, completion_re, measurement_re, subj_re, non_subjects, cfg=None):
     """Return the list of unbacked claims (empty = clean). Each is
     (claim, missing_subjects, context, where) — `where` names the file a claim was written to,
@@ -1206,6 +1224,8 @@ def scan_turn(turn, claim_re, completion_re, measurement_re, subj_re, non_subjec
                 if index is None:
                     continue
                 _, measured = pending.pop(index)
+                if c.get("is_error") is True and not _error_result_credit(c.get("content")):
+                    continue
                 verified |= measured
     return bad
 

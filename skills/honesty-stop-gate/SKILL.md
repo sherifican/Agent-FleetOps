@@ -6,7 +6,7 @@ license: MIT
 
 # Honesty Stop Gate — adaptation skill
 
-You are wiring `guard/honesty_stop_gate.py` into the user's agent so it blocks the agent from ending a turn on a live-state claim it never measured. Adapt the shipped configuration and verify its behavior on the adopting harness. The danger is **building a stair to nowhere**: a check that reads as coverage and verifies nothing, because it points at a command the user's system does not have, or one that cannot fail. Read [`specs/honesty-stop-gate.md`](../../specs/honesty-stop-gate.md) first — including *"What it enforces, precisely"* (the gate confirms a probe RAN and named the subject; it does not read the probe's output). Do not reimplement the mechanism.
+You are wiring `guard/honesty_stop_gate.py` into the user's agent so it blocks the agent from ending a turn on a live-state claim it never measured. Adapt the shipped configuration and verify its behavior on the adopting harness. The danger is **building a stair to nowhere**: a check that reads as coverage and verifies nothing, because it points at a command the user's system does not have, or one that cannot fail. Read [`specs/honesty-stop-gate.md`](../../specs/honesty-stop-gate.md) first — including *"What it enforces, precisely"* (the gate checks a recorded probe naming the subject and restricts flagged error-result credit; it does not adjudicate claim truth). Do not reimplement the mechanism.
 
 ## The contract you operate under
 
@@ -94,3 +94,9 @@ as the last assistant text under the same configuration and ordered evidence. It
 probe credit and emits at most one block decision even when duplicated in the transcript.
 Absent or wrong-type values retain transcript-only behavior. Missing path/file and re-entry
 stay silent; unreadable or malformed transcripts still block with CANNOT CHECK.
+
+For a result flagged `is_error: true`, I credit only an exact first text line `Exit code 1`
+with no permission-denial, unknown-tool, sandbox or hook refusal phrase. String and text-block
+bodies are supported; unavailable text gets no error credit. This keeps `pgrep` no-match
+absence credit. Missing/false flags retain legacy handling; other statuses (including
+`systemctl status` exit 3) fail closed until a typed outcome adapter is available.

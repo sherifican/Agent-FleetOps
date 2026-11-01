@@ -61,3 +61,42 @@ def test_green_subject_controls(cmd,text,cfg,blocked):
 
 def test_green_no_probe():
     assert scan([claim("deploy-blue is running.")])
+
+
+REFUSED = ["permission denied", "Exit code 1\npermission denied", "Exit code 127\ncommand not found",
+           "Exit code 2", [{"type":"text","text":"Exit code 1\npermission denied"}],
+           "Exit code 1\nUnknown tool", "Exit code 1\nSandbox blocked", "Exit code 1\nHook denied"]
+NEAR = ["Exit code 0","Exit code 3","Exit code 126","Exit code 10","Exit code 1 extra","\nExit code 1"]
+
+@pytest.mark.parametrize("body",REFUSED+NEAR+[None,{},[],[{"type":"image"}]])
+def test_red_error_result(body):
+    assert scan([call("pgrep -af deploy"),result(body,True),claim("deploy has not started")])
+
+
+def test_red_error_report_body():
+    write={"type":"assistant","message":{"content":[{"type":"tool_use","id":"w","name":"Write",
+           "input":{"file_path":"report.md","content":"deploy is running."}}]}}
+    assert scan([call("pgrep -af deploy"),result("permission denied",True),write])
+
+
+def test_red_rejected_result_consumed():
+    assert scan([call("pgrep -af deploy"),result("permission denied",True),result(),claim("deploy is running.")])
+
+
+@pytest.mark.parametrize("body,flag", [("Exit code 1",True),([{"type":"text","text":"Exit code 1"}],True),
+    ("ok",None),("ok",False),("permission denied",None),("permission denied",False)])
+def test_green_result_credit(body,flag):
+    assert not scan([call("pgrep -af deploy"),result(body,flag),claim("deploy has not started")])
+
+
+def test_green_unmatched_result():
+    assert scan([call("pgrep -af deploy"),result(ident="different"),claim("deploy is running.")])
+
+
+def test_green_consumed_id_cannot_credit_another_probe():
+    turn=[call("pgrep -af build","a"),result(ident="a"),call("pgrep -af deploy","b"),result(ident="a"),claim("deploy is running.")]
+    assert scan(turn)
+
+
+def test_green_late_result_does_not_back_prose():
+    assert scan([call("pgrep -af deploy"),claim("deploy is running."),result()])
