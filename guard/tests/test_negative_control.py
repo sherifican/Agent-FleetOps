@@ -120,3 +120,10 @@ def test_red_marker_echo_is_not_verdict(line):
 @pytest.mark.parametrize("line", ['  check-config: PROBLEMS  ', '\tcheck-config: PROBLEMS'])
 def test_green_stripped_rejection(line):
     assert nc.verdict(1,line+"\nverification command '%s' does not resolve" % nc.VERIFIER_NAME)[0]
+
+
+@pytest.mark.parametrize("line", ["+ echo check-config: OK", "seen check-config: OK in the log"])
+def test_red_ok_echo_is_not_verdict(monkeypatch,capsys,line):
+    monkeypatch.setattr(nc,"run",lambda cfg:(1,line))
+    assert nc.main([]) == 2
+    assert "UNMEASURED" in capsys.readouterr().out
