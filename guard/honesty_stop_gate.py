@@ -1126,6 +1126,8 @@ def current_turn(path):
                     d = json.loads(raw)
                 except Exception as e:
                     raise ValueError("malformed transcript JSON") from e
+                if not isinstance(d, dict) or ("message" in d and not isinstance(d["message"], dict)):
+                    raise ValueError("malformed transcript JSON")
                 if d.get("type") == "user":
                     c = (d.get("message") or {}).get("content", [])
                     human = True if isinstance(c, str) else \
@@ -1541,6 +1543,8 @@ def main():
     try:
         inp = json.load(sys.stdin)
     except Exception:
+        return 0
+    if not isinstance(inp, dict):
         return 0
     if inp.get("stop_hook_active"):
         return 0
