@@ -650,7 +650,11 @@ Restoring the hook and restoring the policy are two different actions.
 
 `mutation_harness.py` sandboxes the code under test, applies surgical mutations, and asserts the
 paired guard goes red (`KILLED` / `SURVIVED` / `ABSTAINED` — a guard that declined to assert
-anything did not catch the bug). Its baseline check pins measured corpus sizes; without the private
+anything did not catch the bug). KILLED requires exit 1, no traceback substring, and no own
+all-pass marker. Any traceback is ERROR before status/marker classification; other nonzero
+statuses are ERROR except prefilter exit 2 (ABSTAINED). Exit 0 with its marker is SURVIVED,
+and without it ANOMALY. Silent exit 1 and exception-to-FAIL laundering remain limitations
+until D1-protocol. Its baseline check pins measured corpus sizes; without the private
 measurement corpus it **aborts before mutating anything** — a harness that cannot reproduce the
 clean baseline refuses to certify mutations against it. That refusal is the integrity rule, not a
 missing feature. A synthetic public corpus is planned.

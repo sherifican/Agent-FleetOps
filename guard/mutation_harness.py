@@ -27,7 +27,7 @@ Integrity rules baked in:
     can distinguish "vacuous here, caught elsewhere" from "no guard would have noticed".
 
 Run:  python3 guard/mutation_harness.py [-v] [--only ID [ID ...]]
-Exit: 0 all killed · 1 at least one SURVIVED (or ABSTAINED/ANOMALY) · 2 harness integrity
+Exit: 0 all killed · 1 at least one SURVIVED (or ABSTAINED/ANOMALY/ERROR) · 2 harness integrity
       failure · 3 working tree modified (should be impossible)
 """
 import argparse
@@ -562,13 +562,16 @@ def guard_green(guard_key, rc, out):
 
 def classify(guard_key, rc, out):
     """Verdict for a MUTANT run of guard_key."""
+    if "Traceback (most recent call last)" in out:
+        return "ERROR", "guard printed a traceback"
     if rc == -1:
         return "ERROR", "guard timed out"
     if guard_key == "prefilter" and rc == 2:
         return "ABSTAINED", "guard returned UNMEASURED (exit 2) — it asserted nothing"
+    if rc == 1 and GUARDS[guard_key][1] not in out:
+        return "KILLED", "assert"
     if rc != 0:
-        mode = "crash" if "Traceback (most recent call last)" in out else "assert"
-        return "KILLED", mode
+        return "ERROR", "guard exit %s is not a clean rejection" % rc
     if guard_green(guard_key, rc, out):
         note = ""
         if guard_key == "cascade" and "corpus unavailable" in out:
