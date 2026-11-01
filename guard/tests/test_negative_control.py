@@ -64,3 +64,59 @@ def test_the_fixture_parses_to_the_plain_token():
     with open(nc.FIXTURE, encoding="utf-8") as fh:
         cfg = json.load(fh)
     assert cfg["verification_commands"] == [nc.VERIFIER_NAME], cfg["verification_commands"]
+
+
+import pytest
+
+TB = "Traceback (most recent call last):\nRuntimeError: planted"
+
+@pytest.mark.parametrize("rc,out", [(127,"not found"),(-9,"signal"),(137,"signal"),
+    (1,TB),(1,"unexplained"),(1,REAL+TB)],
+    ids=["not-found","signal","shell-signal","traceback","no-marker","real-plus-traceback"])
+def test_red_unmeasured_main(monkeypatch,capsys,rc,out):
+    monkeypatch.setattr(nc,"run",lambda cfg:(rc,out))
+    result=nc.main([])
+    printed=capsys.readouterr().out
+    assert result == 2
+    assert "UNMEASURED" in printed
+    assert nc.verdict(rc,out)[0] is False
+
+
+def test_red_real_crashing_child(monkeypatch,tmp_path,capsys):
+    script=tmp_path/"crash.py"
+    script.write_text("raise RuntimeError('sanctioned crashing child')\n")
+    orig_run=nc.run
+    monkeypatch.setattr(nc,"run",lambda cfg:orig_run(cfg,gate=str(script)))
+    result=nc.main([])
+    printed=capsys.readouterr().out
+    assert "Traceback (most recent call last)" in printed
+    assert result == 2
+    assert "UNMEASURED" in printed
+
+
+@pytest.mark.parametrize("rc,out", [(1,"check-config: PROBLEMS\nother reason"),
+    (0,"check-config: OK"),(0,REAL),(1,"check-config: OK"),
+    (1,"check-config: OK — 9 verification command(s) resolve, 8 subject pattern(s), no empty required list, no refused narrowing")])
+def test_green_measured_wrong_main(monkeypatch,capsys,rc,out):
+    monkeypatch.setattr(nc,"run",lambda cfg:(rc,out))
+    assert nc.main([]) == 1
+    assert nc.verdict(rc,out)[0] is False
+    assert "UNMEASURED" not in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("rc,out,want", [(1,REAL,0),(None,"OSError",2)])
+def test_green_main_outcomes(monkeypatch,capsys,rc,out,want):
+    monkeypatch.setattr(nc,"run",lambda cfg:(rc,out))
+    assert nc.main([]) == want
+    assert ("UNMEASURED" in capsys.readouterr().out) == (want==2)
+
+
+@pytest.mark.parametrize("line", ['echo check-config: PROBLEMS', '"check-config: PROBLEMS"'])
+def test_red_marker_echo_is_not_verdict(line):
+    out=line+"\nverification command '%s' does not resolve" % nc.VERIFIER_NAME
+    assert nc.verdict(1,out)[0] is False
+
+
+@pytest.mark.parametrize("line", ['  check-config: PROBLEMS  ', '\tcheck-config: PROBLEMS'])
+def test_green_stripped_rejection(line):
+    assert nc.verdict(1,line+"\nverification command '%s' does not resolve" % nc.VERIFIER_NAME)[0]

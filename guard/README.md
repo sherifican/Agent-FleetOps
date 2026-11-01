@@ -861,3 +861,9 @@ document or a different namespace is UNMEASURED.
 Gradient percentages use one number token immediately followed by `%`: `50 %`,
 `50%%` and `%` are UNMEASURED. Like plain numbers, percentages admit outer XML
 whitespace (`50% ` is accepted); whitespace inside the token is refused.
+
+I use `negative_control.py` to distinguish an accepted named rejection (exit 0), a measured
+wrong result (exit 1), and a check that could not run (exit 2, UNMEASURED). Tracebacks, missing
+executables, signal deaths, launch errors and exit 1 without a config verdict are unmeasured.
+I recognize stripped verdict lines, not echoed marker tokens; a status/marker contradiction
+with a config verdict remains measured wrong.

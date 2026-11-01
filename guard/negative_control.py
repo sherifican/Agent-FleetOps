@@ -41,18 +41,31 @@ MARKER = "check-config: PROBLEMS"    # printed only by the config validation's r
 REASON = re.compile(r"verification command '%s' does not resolve" % re.escape(VERIFIER_NAME))
 
 
-def verdict(rc, out):
-    """(accepted, reason) for one run of the gate against the broken fixture."""
+def classify(rc, out):
+    """(state, reason): accepted 0, measured wrong 1, unmeasured 2."""
+    lines = [line.strip() for line in out.splitlines()]
+    rejected = any(line == MARKER for line in lines)
+    clean = any(line == "check-config: OK" or line.startswith("check-config: OK — ")
+                for line in lines)
+    if ("Traceback (most recent call last)" in out or rc is None or rc == 127
+            or rc < 0 or rc >= 128 or (rc == 1 and not rejected and not clean)):
+        return 2, "exit %s without a measurable config verdict" % rc
     if rc != EXPECTED_RC:
-        return False, ("exit %s, but a rejected config exits %s here. A non-zero for some other "
-                       "reason is not evidence the check fired." % (rc, EXPECTED_RC))
-    if MARKER not in out:
-        return False, "exit %s without the %r line — that verdict came from somewhere else." % (
+        return 1, ("exit %s, but a rejected config exits %s here. A non-zero for some other "
+                   "reason is not evidence the check fired." % (rc, EXPECTED_RC))
+    if not rejected:
+        return 1, "exit %s without the %r line — that verdict came from somewhere else." % (
             rc, MARKER)
     if not REASON.search(out):
-        return False, ("the config was rejected, but not for the fixture's own planted reason. "
-                       "Echoing the token is not detecting it.")
-    return True, "rejected with exit %s, the marker line, and its own named reason" % rc
+        return 1, ("the config was rejected, but not for the fixture's own planted reason. "
+                   "Echoing the token is not detecting it.")
+    return 0, "rejected with exit %s, the marker line, and its own named reason" % rc
+
+
+def verdict(rc, out):
+    """(accepted, reason) for one run of the gate against the broken fixture."""
+    state, reason = classify(rc, out)
+    return state == 0, reason
 
 
 def run(config, gate=GATE):
@@ -71,11 +84,13 @@ def main(argv=None):
     args = ap.parse_args(argv)
 
     rc, out = run(args.config)
-    if rc is None:
-        print("2 UNMEASURED — the control could not be run: %s" % out)
+    state, why = classify(rc, out)
+    if state == 2:
+        print("2 UNMEASURED — the control could not be run: %s" % why)
+        for line in out.splitlines():
+            print("   | %s" % line)
         return 2
-    accepted, why = verdict(rc, out)
-    if accepted:
+    if state == 0:
         print("   broken fixture detected for its own named reason (%s) — the runner can fail" % why)
         return 0
     print("   ⛔ the broken fixture was NOT detected for its OWN reason: %s" % why)
