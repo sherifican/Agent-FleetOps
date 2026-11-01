@@ -100,3 +100,12 @@ def test_green_consumed_id_cannot_credit_another_probe():
 
 def test_green_late_result_does_not_back_prose():
     assert scan([call("pgrep -af deploy"),claim("deploy is running."),result()])
+
+
+@pytest.mark.parametrize("subject,blocked", [
+    ("deploy-blue",False),
+    ("deploy-green",True),
+], ids=["matching-filename-subject","sibling-filename-subject"])
+def test_hyphenated_filename_probe(subject,blocked):
+    turn=[call("tail -n 5 deploy-blue_run.log"),result(),claim(subject+" is running.")]
+    assert bool(scan(turn,TAIL))==blocked
