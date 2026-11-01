@@ -1561,6 +1561,9 @@ def main():
         print(json.dumps({"decision": "block", "reason": f"CANNOT CHECK — {e}"}))
         return 0
 
+    final_text = inp.get("last_assistant_message")
+    if isinstance(final_text, str):
+        turn.append({"type": "assistant", "message": {"content": final_text}})
     bad = scan_turn(turn, claim_re, completion_re, measurement_re, subj_re, non_subjects, cfg=cfg)
     if not bad:
         return 0

@@ -207,3 +207,10 @@ accepted. A category or name containing “blank” or “null” alone is insuf
 U+2400 SYMBOL FOR NULL, U+2422 BLANK SYMBOL and U+2205 EMPTY SET draw symbols.
 See [Unicode musical notation](https://www.unicode.org/versions/Unicode16.0.0/core-spec/chapter-21/)
 and [NamesList](https://www.unicode.org/Public/16.0.0/ucd/NamesList.txt).
+
+The Stop payload may supply `last_assistant_message` before the final prose appears in the
+transcript. After successfully reading the transcript, I scan this field only if it is a string,
+as the last assistant text under the same configuration and ordered evidence. It grants no
+probe credit and emits at most one block decision even when duplicated in the transcript.
+Absent or wrong-type values retain transcript-only behavior. Missing path/file and re-entry
+stay silent; unreadable or malformed transcripts still block with CANNOT CHECK.

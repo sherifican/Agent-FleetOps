@@ -106,3 +106,48 @@ def test_green_turn_controls(monkeypatch,tmp_path,records,blocked):
     result=hook(monkeypatch,json.dumps({"transcript_path":path}))
     if blocked: assert decision(result)["decision"]=="block"
     else: assert result==SILENT
+
+
+@pytest.mark.parametrize("records", [[],[{"type":"assistant","message":{"content":"stale ordinary prose"}}]])
+def test_red_final_unbacked(monkeypatch,tmp_path,records):
+    path=transcript(tmp_path,records)
+    result=hook(monkeypatch,json.dumps({"transcript_path":path,"last_assistant_message":"deploy is running."}))
+    assert decision(result)["decision"]=="block"
+
+
+def test_green_final_duplicate(monkeypatch,tmp_path):
+    path=transcript(tmp_path,[CLAIM])
+    assert decision(hook(monkeypatch,json.dumps({"transcript_path":path,"last_assistant_message":"deploy is running."})))["decision"]=="block"
+
+
+@pytest.mark.parametrize("value", [1,{},[],None,False])
+@pytest.mark.parametrize("records", [[],[CLAIM]])
+def test_green_final_wrong_type(monkeypatch,tmp_path,value,records):
+    path=transcript(tmp_path,records)
+    absent=hook(monkeypatch,json.dumps({"transcript_path":path}))
+    assert hook(monkeypatch,json.dumps({"transcript_path":path,"last_assistant_message":value}))==absent
+
+
+@pytest.mark.parametrize("records,final,blocked", [
+    ([], '"deploy is running."',False), (probe(),"deploy is running.",False),
+    ([write_claim("report.md")],"",True),([write_claim("report.md")]+probe(),"deploy is running.",True),
+    ([CLAIM,{"type":"user","message":{"content":"new turn"}}],"ordinary prose",False),
+])
+def test_green_final_ordering(monkeypatch,tmp_path,records,final,blocked):
+    path=transcript(tmp_path,records)
+    result=hook(monkeypatch,json.dumps({"transcript_path":path,"last_assistant_message":final}))
+    if blocked: assert decision(result)["decision"]=="block"
+    else: assert result==SILENT
+
+
+@pytest.mark.parametrize("case", ["missing-path","missing-file","reentry","unreadable","malformed-transcript"])
+def test_green_final_prerequisites(monkeypatch,tmp_path,case):
+    payload={"last_assistant_message":"deploy is running."}
+    if case=="missing-file": payload["transcript_path"]=str(tmp_path/"absent")
+    if case=="reentry": payload.update(stop_hook_active=True,transcript_path=str(tmp_path))
+    if case=="unreadable": payload["transcript_path"]=str(tmp_path)
+    if case=="malformed-transcript": payload["transcript_path"]=transcript(tmp_path,[[]])
+    result=hook(monkeypatch,json.dumps(payload))
+    if case in ("unreadable","malformed-transcript"):
+        assert decision(result)["reason"].startswith("CANNOT CHECK — ")
+    else: assert result==SILENT

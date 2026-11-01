@@ -87,3 +87,10 @@ Tell the user, in plain terms: the subjects you configured, the verification com
 
 ## Acceptance
 Done means: config written from verified facts (not guesses, not scraped from private history), `--check-config` green with every verification command's binary confirmed present, no private file or transcript read to produce it, the harness confirmed to fire Stop hooks with `transcript_path` and honor `decision:block`, the settings diff shown and backed up, `--self-test` green, and the gate observed to block a real unbacked claim and pass a real backed one **end-to-end** on the user's own machine. Anything you could not determine is surfaced as a question, not filled in silently. If the agent launches nothing in the background, the honest deliverable is saying so — not a degenerate config.
+
+The Stop payload may supply `last_assistant_message` before the final prose appears in the
+transcript. After successfully reading the transcript, I scan this field only if it is a string,
+as the last assistant text under the same configuration and ordered evidence. It grants no
+probe credit and emits at most one block decision even when duplicated in the transcript.
+Absent or wrong-type values retain transcript-only behavior. Missing path/file and re-entry
+stay silent; unreadable or malformed transcripts still block with CANNOT CHECK.
