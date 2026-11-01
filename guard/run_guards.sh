@@ -16,7 +16,7 @@
 # verdict. It is rolled as UNMEASURED (never as a violation), named with its step and raw value.
 # Guard-script exit 1 with the traceback string is also UNMEASURED; pytest keeps raw status.
 # An rc-1 exit without the traceback string, including SystemExit(1) and some usage errors, still
-# rolls as a violation until D1-protocol.
+# rolls as a violation until a shared rule exists that separates a real rejection from any other exit 1.
 # Measured on an earlier internal build (2026-09-23): an injected 127 was counted as a violation and its
 # raw value never appeared in the output, so a missing interpreter read as "one real finding".
 #

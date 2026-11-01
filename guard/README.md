@@ -30,7 +30,7 @@ After capture creation succeeds, I print one `capture: step=<Bash-%q-word> path=
 
 For a wrapped guard step at exit 1, any `Traceback (most recent call last)` substring in the capture makes the result UNMEASURED before accounting, even when the text came from evidence echoed by the guard. The substring does not prove the guard itself crashed. In particular, a live canary can return a DEAD violation while echoing a leg's stderr traceback; the wrapper then reports UNMEASURED. Capture or inspection failures also produce UNMEASURED. At exit 0, the substring alone does not change the runner's successful status; a review of what guards print at exit 0 remains deferred.
 
-Both pytest branches keep raw status: pytest exit 1 is a test violation even when its output has a traceback. An rc-1 exit without the traceback string, including SystemExit(1) and some usage errors, still rolls as a violation until D1-protocol.
+Both pytest branches keep raw status: pytest exit 1 is a test violation even when its output has a traceback. An rc-1 exit without the traceback string, including SystemExit(1) and some usage errors, still rolls as a violation until a shared rule exists that separates a real rejection from any other exit 1.
 
 The zero-status summary says `clean — executed steps returned success; optional steps skipped=N`, where N is the skipped-optional-step count. It does not certify mutation coverage or live liveness. The real default canary dry run still exits 2 (UNMEASURED). In the stubbed runner tests, the runner prints that banner when the python3 shim makes every child exit 0.
 
@@ -666,7 +666,7 @@ anything did not catch the bug). KILLED requires exit 1, no traceback substring,
 all-pass marker. Any traceback is ERROR before status/marker classification; other nonzero
 statuses are ERROR except prefilter exit 2 (ABSTAINED). Exit 0 with its marker is SURVIVED,
 and without it ANOMALY. Silent exit 1 and exception-to-FAIL laundering remain limitations
-until D1-protocol. Its baseline check pins measured corpus sizes; without the private
+until a shared rule exists that separates a real rejection from any other exit 1. Its baseline check pins measured corpus sizes; without the private
 measurement corpus it **aborts before mutating anything** — a harness that cannot reproduce the
 clean baseline refuses to certify mutations against it. That refusal is the integrity rule, not a
 missing feature. A synthetic public corpus is planned.

@@ -88,3 +88,61 @@ def test_p3a_cursor_scope_note(destination):
         "other Cursor builds or modes."
     )
     assert region.count(expected) == 1
+
+
+def test_p3b_c5_limit_text():
+    region = section("specs/honesty-stop-gate.md", "## What it does")
+    # A6: never whitespace-normalize the fence; layout distinguishes this example.
+    assert '```sh\nfor s in deploy build\ndo\n  pgrep -f "$s"\ndone\n```' in region
+    prose = normalized(re.sub(r"```.*?```", "", region, flags=re.S))
+    assert 'The detector does not credit `pgrep` in a one-line `for …; do pgrep …; done` body, even when its subject is literal (`for s in deploy; do pgrep -f deploy; done`), because the stage begins with `do`; even when a newline puts `pgrep -f "$s"` at stage start, it does not expand `$s` in the following multi-line form:' in prose
+    assert "Write separate direct probes such as `pgrep -f deploy; pgrep -f build`, with their matching tool result recorded before the claim, to credit both named subjects." in prose
+
+
+def _module(rel, monkeypatch):
+    import importlib.util
+    path = (REPO / rel).resolve()
+    monkeypatch.syspath_prepend(str(path.parent))
+    spec = importlib.util.spec_from_file_location("contract_" + path.stem, path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    assert Path(module.__file__).resolve().is_relative_to(REPO)
+    return module
+
+
+# Controls: lexical credit already has these boundaries on the base tree.
+@pytest.mark.parametrize("command,expected", [
+    ("for s in deploy; do pgrep -f deploy; done", None),
+    ('for s in deploy build\ndo\n  pgrep -f "$s"\ndone', set()),
+    ("pgrep -f deploy; pgrep -f build", {"deploy", "build"}),
+], ids=["one-line-literal", "multiline-variable", "direct-probes"])
+def test_p3b_c5_measurement_examples(monkeypatch, command, expected):
+    gate = _module("guard/honesty_stop_gate.py", monkeypatch)
+    measurement, subj = gate.compile_config(dict(gate.DEFAULT_CONFIG))[2:4]
+    assert gate.measurement_subjects({"command": command}, measurement, subj) == expected
+
+
+def test_p3b_c5_multiline_literal_control(monkeypatch):
+    gate = _module("guard/honesty_stop_gate.py", monkeypatch)
+    measurement, subj = gate.compile_config(dict(gate.DEFAULT_CONFIG))[2:4]
+    assert gate.measurement_subjects({"command": "for s in deploy\ndo\n  pgrep -f deploy\ndone"}, measurement, subj) == {"deploy"}
+
+
+@pytest.mark.parametrize("destination", ["readme-output", "readme-private", "runner"])
+def test_p3b_r6_three_sites(destination):
+    expected = "An rc-1 exit without the traceback string, including SystemExit(1) and some usage errors, still rolls as a violation until a shared rule exists that separates a real rejection from any other exit 1."
+    if destination == "runner":
+        body = read("guard/run_guards.sh")
+        assert body.count("# EXIT CODES") == body.count("# Usage:") == 1
+        region = body.split("# EXIT CODES", 1)[1].split("# Usage:", 1)[0]
+        region = re.sub(r"^# ?", "", region, flags=re.M)
+    else:
+        heading = ("## Guard output and retained captures" if destination == "readme-output" else
+                   "## What fail-closes without private data — deliberately")
+        region = section("guard/README.md", heading)
+        if destination == "readme-private":
+            expected = "Silent exit 1 and exception-to-FAIL laundering remain limitations until a shared rule exists that separates a real rejection from any other exit 1."
+    region = normalized(region)
+    assert expected in region
+    assert "until a shared rule exists that separates a real rejection from any other exit 1." in region
+    assert "D1-protocol" not in region
