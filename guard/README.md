@@ -671,7 +671,17 @@ measurement corpus it **aborts before mutating anything** — a harness that can
 clean baseline refuses to certify mutations against it. That refusal is the integrity rule, not a
 missing feature. A synthetic public corpus is planned.
 
-Baseline, restored and final clean controls require exit 0, their own all-pass marker and no `Traceback (most recent call last)` substring. A failed baseline aborts before mutations; a failed restored or final control is an integrity error (exit 2). The mutant classifier already rejects the substring as ERROR before calling the clean predicate. This harness rule does not change the runner's separate rc-1 traceback rule.
+At the start of a full run, `git status --porcelain` is observed. The comparison with a second
+observation at the end happens only when execution reaches it and both observations succeeded; it
+compares porcelain output, not file bytes. `--verify-anchors`, unknown `--only` IDs, an unavailable
+initial observation, a failed baseline, and an uncaught exception raised before the comparison end
+the run without it; an unavailable final observation is not compared. After a successful initial
+observation, a failed baseline aborts with exit 2 before mutations and takes no final Git status
+observation. The full mutation-harness run requires a Git worktree; `--verify-anchors` does not. An
+unavailable initial or final Git status observation exits 2; an unavailable final observation still
+prints the scoreboard and any accumulated integrity errors.
+
+Baseline, restored and final clean controls require exit 0, their own all-pass marker and no `Traceback (most recent call last)` substring. A failed baseline aborts before mutations; a failed restored or final control is an integrity error (exit 2 unless the successful Git status observations differ). When both Git status observations succeed but their porcelain outputs differ, exit 3 is returned before the scoreboard and before any accumulated integrity errors are printed, including target-match, restored-control, and final-sweep errors. The mutant classifier already rejects the substring as ERROR before calling the clean predicate. This harness rule does not change the runner's separate rc-1 traceback rule.
 
 ## What is NOT checked, and why a guard for it was declined
 

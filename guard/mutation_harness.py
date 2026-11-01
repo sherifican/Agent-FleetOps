@@ -13,8 +13,16 @@ SURVIVED = the guard stayed green while the property it claims to protect was br
 
 Integrity rules baked in:
   * The working tree is NEVER modified: guards run from a temp-dir copy whose two hardcoded
-    .. sys.path inserts are retargeted to the sandbox. `git status
-    --porcelain` is captured at start and asserted byte-identical at exit.
+    .. sys.path inserts are retargeted to the sandbox.
+    At the start of a full run, `git status --porcelain` is observed. The comparison with a second
+    observation at the end happens only when execution reaches it and both observations succeeded;
+    it compares porcelain output, not file bytes. `--verify-anchors`, unknown `--only` IDs, an
+    unavailable initial observation, a failed baseline, and an uncaught exception raised before the
+    comparison end the run without it; an unavailable final observation is not compared. After a
+    successful initial observation, a failed baseline aborts with exit 2 before mutations and takes
+    no final Git status observation. The full mutation-harness run requires a Git worktree;
+    `--verify-anchors` does not. An unavailable initial or final Git status observation exits 2; an
+    unavailable final observation still prints the scoreboard and any accumulated integrity errors.
   * A SURVIVED verdict requires exit 0 AND the guard's own all-pass marker in stdout; exit 0
     without the marker is an ANOMALY (harness/environment bug), never a survivor.
   * test_perceptual_prefilter exits 2 for "UNMEASURED (no corpus)" — that counts as ABSTAINED,
@@ -23,12 +31,15 @@ Integrity rules baked in:
     "skip  corpus unavailable" — a mutant that crashes there is being SWALLOWED, so that string
     in a mutant run is flagged on the result line.
   * A mutation whose target string does not match exactly once is a hard ERROR, never a verdict.
-  * Every SURVIVED mutation is additionally swept against the other five guards, so the report
+  * Every SURVIVED mutation is additionally swept against every other guard in GUARDS, so the report
     can distinguish "vacuous here, caught elsewhere" from "no guard would have noticed".
 
 Run:  python3 guard/mutation_harness.py [-v] [--only ID [ID ...]]
 Exit: 0 all killed · 1 at least one SURVIVED (or ABSTAINED/ANOMALY/ERROR) · 2 harness integrity
-      failure · 3 working tree modified (should be impossible)
+      failure or unavailable Git observation · 3 observed working-tree status changed
+
+When both Git status observations succeed but their porcelain outputs differ, exit 3 is returned
+before the scoreboard and before any accumulated integrity errors are printed, including target-match, restored-control, and final-sweep errors.
 """
 import argparse
 import os
@@ -597,7 +608,18 @@ def main():
     if args.only and set(args.only) - ids:
         print(f"unknown mutation IDs: {sorted(set(args.only) - ids)}"); return 2
 
-    tree_before = sh(["git", "status", "--porcelain"], cwd=REPO).stdout
+    try:
+        observation = sh(["git", "status", "--porcelain"], cwd=REPO)
+    except OSError as exc:
+        print(f"UNMEASURED: initial Git status observation unavailable ({type(exc).__name__}: {exc})")
+        return 2
+    if observation.returncode:
+        print(f"UNMEASURED: initial Git status observation unavailable (exit {observation.returncode})")
+        err = (observation.stderr or "").rstrip()
+        if err:
+            print(err)
+        return 2
+    tree_before = observation.stdout
 
     sandbox = tempfile.mkdtemp(prefix="mutation_harness_")
     results, integrity_errors = [], []
@@ -684,8 +706,22 @@ def main():
         shutil.rmtree(sandbox, ignore_errors=True)
 
     # ── the working tree must be untouched ──────────────────────────────────────────────────
-    tree_after = sh(["git", "status", "--porcelain"], cwd=REPO).stdout
-    if tree_after != tree_before:
+    final_unavailable = False
+    try:
+        observation = sh(["git", "status", "--porcelain"], cwd=REPO)
+    except OSError as exc:
+        final_unavailable = True
+        print(f"UNMEASURED: final Git status observation unavailable ({type(exc).__name__}: {exc})")
+    else:
+        if observation.returncode:
+            final_unavailable = True
+            print(f"UNMEASURED: final Git status observation unavailable (exit {observation.returncode})")
+            err = (observation.stderr or "").rstrip()
+            if err:
+                print(err)
+        else:
+            tree_after = observation.stdout
+    if not final_unavailable and tree_after != tree_before:
         print("\n✗✗ WORKING TREE CHANGED during the run — this must never happen:")
         print(tree_after)
         return 3
@@ -710,7 +746,9 @@ def main():
         for e in integrity_errors:
             print("  ✗ " + e)
         return 2
-    print(f"\nworking tree clean: yes (git status unchanged)")
+    if final_unavailable:
+        return 2
+    print("\nworking tree status unchanged (both git status calls succeeded)")
     return 1 if survived or other else 0
 
 

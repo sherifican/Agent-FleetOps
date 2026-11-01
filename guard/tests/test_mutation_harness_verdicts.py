@@ -41,6 +41,8 @@ def tiny_main(monkeypatch, tmp_path, capsys):
     sandbox = tmp_path / "sandbox"
     sandbox.mkdir()
     calls, statuses, cleanups = [], [], []
+    mkdtemp_calls, guard_returns = [], []
+    queue = []
     monkeypatch.setattr(m, "REPO", str(source))
     monkeypatch.setattr(m, "FILES", ["guard/tiny.py"])
     monkeypatch.setattr(m, "GUARDS", {"tiny": ("guard/tiny.py", "TINY OK")})
@@ -51,10 +53,16 @@ def tiny_main(monkeypatch, tmp_path, capsys):
     def status(args, cwd):
         assert args == ["git", "status", "--porcelain"]
         assert cwd == str(source)
-        statuses.append((args, cwd, ""))
-        return CompletedProcess(args, 0, stdout="", stderr="")
+        assert queue, "unexpected Git observation"
+        result = queue.pop(0)
+        if isinstance(result, OSError):
+            statuses.append((args, cwd, result))
+            raise result
+        statuses.append((args, cwd, result.stdout))
+        return result
 
     def mkdtemp(*, prefix):
+        mkdtemp_calls.append(prefix)
         assert prefix == "mutation_harness_"
         assert not list(sandbox.iterdir())
         return str(sandbox)
@@ -68,7 +76,13 @@ def tiny_main(monkeypatch, tmp_path, capsys):
     monkeypatch.setattr(m.tempfile, "mkdtemp", mkdtemp)
     monkeypatch.setattr(m.shutil, "rmtree", cleanup)
 
-    def execute(inject=None):
+    def execute(inject=None, *, status_results=None, expect_initial_unavailable=False,
+                mutant_result=(1, "FAIL")):
+        assert Path(m.__file__).resolve().is_relative_to(Path(__file__).resolve().parents[2])
+        queue.extend(status_results if status_results is not None else [
+            CompletedProcess(["git", "status", "--porcelain"], 0, stdout="", stderr=""),
+            CompletedProcess(["git", "status", "--porcelain"], 0, stdout="", stderr=""),
+        ])
         def guard(path, key):
             assert path == str(sandbox)
             assert key == "tiny"
@@ -77,17 +91,33 @@ def tiny_main(monkeypatch, tmp_path, capsys):
             content = (sandbox / "guard/tiny.py").read_text()
             assert content == ("value = 2\n" if number == 2 else "value = 1\n")
             calls.append((number, key, content))
-            if number == 2:
-                return 1, "FAIL"
-            return 0, "TINY OK" + ("\n" + TB if number == inject else "")
+            result = (mutant_result if number == 2 else
+                      (0, "TINY OK" + ("\n" + TB if number == inject else "")))
+            guard_returns.append((number, *result))
+            return result
 
         monkeypatch.setattr(m, "run_guard", guard)
         rc = m.main()
         printed = capsys.readouterr().out
-        assert len(cleanups) == 1
-        assert (sandbox / "guard/tiny.py").read_text() == "value = 1\n"
+        if expect_initial_unavailable:
+            assert mkdtemp_calls == []
+            assert cleanups == []
+            assert calls == []
+            assert len(statuses) == 1
+            assert not (sandbox / "guard/tiny.py").exists()
+        else:
+            assert len(mkdtemp_calls) == 1
+            assert len(cleanups) == 1
+            assert (sandbox / "guard/tiny.py").read_text() == "value = 1\n"
+            assert [n for n, _, _ in calls] == ([1] if inject == 1 else [1, 2, 3, 4])
         return rc, printed, calls, statuses
 
+    execute.mkdtemp_calls = mkdtemp_calls
+    execute.cleanups = cleanups
+    execute.guard_returns = guard_returns
+    execute.statuses = statuses
+    execute.remaining_status = queue
+    execute.source = source
     return execute
 
 
@@ -132,3 +162,138 @@ def test_control_clean_marker_and_main(tiny_main):
                      (3, "tiny", "value = 1\n"), (4, "tiny", "value = 1\n")]
     assert len(statuses) == 2 and statuses[0] == statuses[1]
     assert "INTEGRITY ERRORS:" not in out
+
+
+def _observation(rc=0, stdout="", stderr=""):
+    from subprocess import CompletedProcess
+    return CompletedProcess(["git", "status", "--porcelain"], rc, stdout=stdout, stderr=stderr)
+
+
+def _no_status_certificate(out):
+    assert "working tree clean:" not in out
+    assert "working tree status unchanged" not in out
+
+
+# RED: each observation is independent of the implementation under test.
+@pytest.mark.parametrize("stdout", ["", " M x\n"], ids=["empty", "dirty"])
+def test_na1_initial_nonzero_stops_before_sandbox(tiny_main, stdout):
+    rc, out, calls, statuses = tiny_main(status_results=[
+        _observation(128, stdout, "fatal: planted initial\n"), _observation()],
+        expect_initial_unavailable=True)
+    assert rc == 2
+    assert "UNMEASURED: initial Git status observation unavailable (exit 128)" in out
+    assert "fatal: planted initial" in out
+    assert "SCOREBOARD" not in out
+    assert calls == [] and len(statuses) == 1
+    assert tiny_main.mkdtemp_calls == [] and tiny_main.cleanups == []
+    assert len(tiny_main.remaining_status) == 1
+    _no_status_certificate(out)
+
+
+@pytest.mark.parametrize("stdout", ["", " M x\n"], ids=["empty", "dirty"])
+def test_na1_final_nonzero_identical_stdout(tiny_main, stdout):
+    rc, out, calls, statuses = tiny_main(status_results=[
+        _observation(stdout=stdout), _observation(128, stdout, "fatal: planted final\n")])
+    assert rc == 2
+    assert len(statuses) == 2 and [n for n, _, _ in calls] == [1, 2, 3, 4]
+    assert "UNMEASURED: final Git status observation unavailable (exit 128)" in out
+    assert "fatal: planted final" in out
+    assert "SCOREBOARD" in out and "INTEGRITY ERRORS:" not in out
+    _no_status_certificate(out)
+
+
+@pytest.mark.parametrize("before,after", [("", " M x\n"), (" M x\n", "")],
+                         ids=["clean-dirty", "dirty-clean"])
+def test_na1_final_nonzero_differing_stdout(tiny_main, before, after):
+    rc, out, calls, statuses = tiny_main(status_results=[
+        _observation(stdout=before), _observation(128, after)])
+    assert rc == 2
+    assert len(statuses) == 2 and [n for n, _, _ in calls] == [1, 2, 3, 4]
+    assert "UNMEASURED: final Git status observation unavailable (exit 128)" in out
+    assert "SCOREBOARD" in out and "WORKING TREE CHANGED" not in out
+    _no_status_certificate(out)
+
+
+@pytest.mark.parametrize("phase", ["initial", "final"])
+@pytest.mark.parametrize("exc_type", [FileNotFoundError, OSError],
+                         ids=["FileNotFoundError", "OSError"])
+def test_na1_launch_error_unavailable(tiny_main, phase, exc_type):
+    error = exc_type("planted launch")
+    queue = [error] if phase == "initial" else [_observation(), error]
+    rc, out, calls, statuses = tiny_main(status_results=queue,
+                                       expect_initial_unavailable=phase == "initial")
+    assert rc == 2
+    assert f"UNMEASURED: {phase} Git status observation unavailable ({exc_type.__name__}: planted launch)" in out
+    assert len(statuses) == (1 if phase == "initial" else 2)
+    assert statuses[-1][2] is error
+    assert ("SCOREBOARD" in out) == (phase == "final")
+    assert [n for n, _, _ in calls] == ([] if phase == "initial" else [1, 2, 3, 4])
+    _no_status_certificate(out)
+
+
+def test_na1_final_unavailable_preserves_integrity_report(tiny_main):
+    rc, out, calls, statuses = tiny_main(4, status_results=[_observation(), _observation(128)])
+    assert tiny_main.guard_returns[-1] == (4, 0, "TINY OK\n" + TB)
+    assert rc == 2
+    assert len(statuses) == 2
+    assert "UNMEASURED: final Git status observation unavailable (exit 128)" in out
+    assert "SCOREBOARD" in out and "INTEGRITY ERRORS:" in out
+    assert "final sweep: tiny not green on pristine sandbox" in out
+    _no_status_certificate(out)
+
+
+@pytest.mark.parametrize("stdout", ["", " M x\n"], ids=["empty", "dirty"])
+def test_na1_equal_status_message(tiny_main, stdout):
+    rc, out, _, statuses = tiny_main(status_results=[
+        _observation(stdout=stdout), _observation(stdout=stdout)])
+    assert rc == 0 and len(statuses) == 2
+    assert "working tree status unchanged (both git status calls succeeded)" in out
+    assert "working tree clean:" not in out
+
+
+# Controls: these behaviors are already green on the original source.
+@pytest.mark.parametrize("mutant_result,want", [((1, "FAIL"), 0), ((0, "TINY OK"), 1)],
+                         ids=["killed", "survived"])
+def test_na1_equal_success_preserves_verdict(tiny_main, mutant_result, want):
+    rc, out, _, statuses = tiny_main(mutant_result=mutant_result)
+    assert rc == want
+    assert len(statuses) == 2 and statuses[0] == statuses[1]
+    assert "SCOREBOARD" in out
+
+
+@pytest.mark.parametrize("inject", [None, 4], ids=["clean-controls", "final-control-fault"])
+def test_na1_changed_status_preserves_precedence(tiny_main, inject):
+    rc, out, _, statuses = tiny_main(inject, status_results=[
+        _observation(), _observation(stdout=" M x\n")])
+    assert rc == 3 and len(statuses) == 2
+    assert "WORKING TREE CHANGED" in out
+    assert "SCOREBOARD" not in out and "INTEGRITY ERRORS:" not in out
+    if inject == 4:
+        assert tiny_main.guard_returns[-1] == (4, 0, "TINY OK\n" + TB)
+    _no_status_certificate(out)
+
+
+@pytest.mark.parametrize("mode", ["verify-stub", "verify-real", "unknown-only"])
+def test_na1_early_option_paths_do_not_observe_status(tiny_main, monkeypatch, capsys, mode):
+    def forbidden(*args, **kwargs):
+        pytest.fail("early option reached status or sandbox creation")
+    monkeypatch.setattr(m, "sh", forbidden)
+    monkeypatch.setattr(m.tempfile, "mkdtemp", forbidden)
+    verified = []
+    if mode == "verify-stub":
+        def verify():
+            verified.append(True)
+            return 7
+        monkeypatch.setattr(m, "verify_anchors", verify)
+    argv = ["--only", "UNKNOWN"] if mode == "unknown-only" else ["--verify-anchors"]
+    monkeypatch.setattr(sys, "argv", ["mutation_harness.py", *argv])
+    assert not (tiny_main.source / ".git").exists()
+    assert m.main() == {"verify-stub": 7, "verify-real": 0, "unknown-only": 2}[mode]
+    out = capsys.readouterr().out
+    if mode == "verify-stub":
+        assert verified == [True]
+    elif mode == "verify-real":
+        assert "all anchors bind exactly once" in out
+    else:
+        assert "unknown mutation IDs" in out
+    assert tiny_main.statuses == tiny_main.mkdtemp_calls == tiny_main.cleanups == []
