@@ -14,6 +14,9 @@
 # guard ran can hide any number of violations beneath it.
 # ANY OTHER child status — a crash, a usage error, 127 (command not found), a signal — is NOT a
 # verdict. It is rolled as UNMEASURED (never as a violation), named with its step and raw value.
+# Guard-script exit 1 with the traceback string is also UNMEASURED; pytest keeps raw status.
+# An rc-1 exit without the traceback string, including SystemExit(1) and some usage errors, still
+# rolls as a violation until D1-protocol.
 # Measured on an earlier internal build (2026-09-23): an injected 127 was counted as a violation and its
 # raw value never appeared in the output, so a missing interpreter read as "one real finding".
 #
@@ -67,32 +70,65 @@ roll() { local rc=$1 step=$2
 # which is the same zero-information failure as always reporting clean.
 skip() { n_skipped=$((n_skipped + 1)); printf '   NOT CONFIGURED (skipped, not UNMEASURED): %s\n' "$1"; }
 
+
+# Stream guard output while retaining a capture under TMPDIR for verdict inspection.
+# Retain captures, including failed ones, for the caller's scratch/receipt lifecycle.
+run_guard_step() {
+  local step=$1 capture rc tee_rc scan_rc
+  local -a statuses
+  shift
+  if ! capture=$(mktemp "${TMPDIR:-/tmp}/guard-step.XXXXXXXX"); then
+    printf '   UNMEASURED — %s capture creation failed; child not run\n' "$step"
+    roll 2 "$step"
+    return
+  fi
+  "$@" 2>&1 | stdbuf -oL tee "$capture"
+  statuses=("${PIPESTATUS[@]}")
+  rc=${statuses[0]}; tee_rc=${statuses[1]}
+  if [ "$tee_rc" != 0 ]; then
+    printf '   UNMEASURED — %s capture failed (tee %s, child %s)\n' "$step" "$tee_rc" "$rc"
+    roll 2 "$step"
+    return
+  fi
+  grep -Fq 'Traceback (most recent call last)' "$capture"
+  scan_rc=$?
+  if [ "$scan_rc" -gt 1 ]; then
+    printf '   UNMEASURED — %s capture inspection failed (%s, child %s)\n' "$step" "$scan_rc" "$rc"
+    roll 2 "$step"
+  elif [ "$rc" = 1 ] && [ "$scan_rc" = 0 ]; then
+    printf '   UNMEASURED — %s exited %s; traceback is not a verdict\n' "$step" "$rc"
+    roll 2 "$step"
+  else
+    roll "$rc" "$step"
+  fi
+}
+
 note "1. TEETH-PROVER — can each of the 10 judging checks in research_properties actually fail?"
 echo "   (nothing below this line means anything until this passes)"
-python3 guard/teeth_prover.py; roll $? guard/teeth_prover.py
+run_guard_step guard/teeth_prover.py python3 guard/teeth_prover.py
 # --verify-anchors proves every mutation needle still binds exactly once in its target file —
 # a stale needle silently stops proving the guard has teeth. It does NOT prove the mutants die;
 # that is the full harness below, which needs the measurement corpus.
-python3 guard/mutation_harness.py --verify-anchors; roll $? guard/mutation_harness.py
+run_guard_step guard/mutation_harness.py python3 guard/mutation_harness.py --verify-anchors
 if [ -n "${RUN_MUTATION_HARNESS:-}" ]; then
-  python3 guard/mutation_harness.py; roll $? guard/mutation_harness.py
+  run_guard_step guard/mutation_harness.py python3 guard/mutation_harness.py
 else
   skip "the full mutation harness needs the measurement corpus this clone does not carry (set RUN_MUTATION_HARNESS=1 on a maintainer box); --verify-anchors above ran without it"
 fi
 
 note "2. CONTRACT AGREEMENT — do all surfaces state the same contract?"
-python3 guard/contract_agreement.py; roll $? guard/contract_agreement.py
+run_guard_step guard/contract_agreement.py python3 guard/contract_agreement.py
 echo "   A count written into prose is a surface too, and it does not recompute itself."
 if [ "$RELEASE" = 1 ]; then
   echo "   RELEASE MODE: every count instrument must answer; a skipped one is UNMEASURED."
-  python3 guard/doc_count_drift.py --release; roll $? guard/doc_count_drift.py
+  run_guard_step guard/doc_count_drift.py python3 guard/doc_count_drift.py --release
 else
-  python3 guard/doc_count_drift.py; roll $? guard/doc_count_drift.py
+  run_guard_step guard/doc_count_drift.py python3 guard/doc_count_drift.py
 fi
 echo "   So is a rendered image: the banner PNG must still match the SVG it came from."
-python3 guard/banner_render.py; roll $? guard/banner_render.py
+run_guard_step guard/banner_render.py python3 guard/banner_render.py
 echo "   And the published voice is a surface: this repo is written by one person."
-python3 guard/voice_check.py; roll $? guard/voice_check.py
+run_guard_step guard/voice_check.py python3 guard/voice_check.py
 
 note "3. GUARD UNIT GATES — do the guards themselves still behave?"
 # Four live runner calls come from the outer suite; it and the workflow already run
@@ -105,28 +141,28 @@ else
 fi
 
 note "4. GUARD SELF-TESTS — every proof-carrying tool must prove itself"
-python3 guard/honesty_stop_gate.py --self-test; roll $? guard/honesty_stop_gate.py
-python3 guard/envelope_tap.py --selftest; roll $? guard/envelope_tap.py
-python3 guard/scrub_arm.py --selftest; roll $? guard/scrub_arm.py
-python3 guard/population_arm.py --selftest; roll $? guard/population_arm.py
-python3 guard/one_writer_gate.py --selftest; roll $? guard/one_writer_gate.py
-python3 guard/reconcile_gate.py --selftest; roll $? guard/reconcile_gate.py
-python3 guard/brief_scan.py --selftest; roll $? guard/brief_scan.py
-python3 guard/curation_gate.py --selftest; roll $? guard/curation_gate.py
-python3 guard/org_lint.py --selftest; roll $? guard/org_lint.py
-python3 guard/reader_record.py --selftest; roll $? guard/reader_record.py
-python3 guard/doc_count_drift.py --selftest; roll $? guard/doc_count_drift.py
-python3 guard/banner_render.py --selftest; roll $? guard/banner_render.py
-python3 guard/voice_check.py --selftest; roll $? guard/voice_check.py
+run_guard_step guard/honesty_stop_gate.py python3 guard/honesty_stop_gate.py --self-test
+run_guard_step guard/envelope_tap.py python3 guard/envelope_tap.py --selftest
+run_guard_step guard/scrub_arm.py python3 guard/scrub_arm.py --selftest
+run_guard_step guard/population_arm.py python3 guard/population_arm.py --selftest
+run_guard_step guard/one_writer_gate.py python3 guard/one_writer_gate.py --selftest
+run_guard_step guard/reconcile_gate.py python3 guard/reconcile_gate.py --selftest
+run_guard_step guard/brief_scan.py python3 guard/brief_scan.py --selftest
+run_guard_step guard/curation_gate.py python3 guard/curation_gate.py --selftest
+run_guard_step guard/org_lint.py python3 guard/org_lint.py --selftest
+run_guard_step guard/reader_record.py python3 guard/reader_record.py --selftest
+run_guard_step guard/doc_count_drift.py python3 guard/doc_count_drift.py --selftest
+run_guard_step guard/banner_render.py python3 guard/banner_render.py --selftest
+run_guard_step guard/voice_check.py python3 guard/voice_check.py --selftest
 # The PID binder's self-test needs a live child process and /proc. Where there is no /proc
 # it returns 2 = UNMEASURED on its own, which is correct: the mechanism was not exercised.
-python3 guard/verify_running_build_pid.py --selftest; roll $? guard/verify_running_build_pid.py
+run_guard_step guard/verify_running_build_pid.py python3 guard/verify_running_build_pid.py --selftest
 # The roster arm is a TEMPLATE, so its proof is its gate rather than a --selftest flag: the
 # gate runs the template unedited against fake rosters. Wiring the gate here keeps the
 # "every proof-carrying tool proves itself" step honest for it too.
-python3 guard/tests/test_roster_check.py; roll $? guard/tests/test_roster_check.py
+run_guard_step guard/tests/test_roster_check.py python3 guard/tests/test_roster_check.py
 if [ -f detect_poison.py ]; then
-  python3 guard/fetch_gate.py --selftest; roll $? guard/fetch_gate.py
+  run_guard_step guard/fetch_gate.py python3 guard/fetch_gate.py --selftest
 else
   skip "the fetch-gate selftest needs the adopter-supplied detector (detect_poison.py at the repo root)"
 fi
@@ -138,7 +174,7 @@ if [ -n "${PASSBACK_OUTBOX:-}" ]; then
   export PASSBACK_OUTBOX
   PASSBACK_TEETH_FILE="$PASSBACK_OUTBOX/replies/${PASSBACK_TEETH_TARGET:-REPLY_example.md}"
   if [ -f "$PASSBACK_TEETH_FILE" ]; then
-    python3 guard/tests/teeth_passback_send_check.py; roll $? guard/tests/teeth_passback_send_check.py
+    run_guard_step guard/tests/teeth_passback_send_check.py python3 guard/tests/teeth_passback_send_check.py
   else
     echo "   PASSBACK_OUTBOX is set but no teeth target sits at \$PASSBACK_OUTBOX/replies (set"
     echo "   PASSBACK_TEETH_TARGET to a reply this box has already sent). This check WAS"
@@ -152,7 +188,7 @@ fi
 # adopter's, and a check aimed at a guessed path reads "nothing misfiled" — a clean-looking result
 # for a check that was never aimed at anything.
 if [ -n "${COMMS_ROOT:-}" ]; then
-  python3 guard/comms_filing.py --root "$COMMS_ROOT"; roll $? guard/comms_filing.py
+  run_guard_step guard/comms_filing.py python3 guard/comms_filing.py --root "$COMMS_ROOT"
 else
   skip "the comms-filing check needs COMMS_ROOT (a comms directory on this box)"
 fi
@@ -164,12 +200,12 @@ echo "   green above is a light wired to nothing."
 # impostors. It used to be two lines here: non-zero exit AND the token appearing anywhere in the
 # output — which `echo <token>; exit 13` satisfies, as does any crash that prints the config it
 # just read. Both were measured being accepted as proof the runner can fail.
-python3 guard/negative_control.py; roll $? guard/negative_control.py
+run_guard_step guard/negative_control.py python3 guard/negative_control.py
 
 note "6. PUBLIC-BYTE SCRUB — no private material in public-bound bytes"
 echo "   Two pattern classes: private material and quoted speech. A rule name generalizes;"
 echo "   a quoted person does not — removal is the only fix, so the arm catches it pre-publish."
-python3 guard/scrub_arm.py --profile "${SCRUB_PROFILE:-adopter}"; roll $? guard/scrub_arm.py
+run_guard_step guard/scrub_arm.py python3 guard/scrub_arm.py --profile "${SCRUB_PROFILE:-adopter}"
 if [ "${SCRUB_PROFILE:-adopter}" = "adopter" ]; then
   echo "   NOTE: adopter profile = the shipped generic baseline only. A maintainer with a private"
   echo "   overlay (kept OUTSIDE the repo) runs SCRUB_PROFILE=maintainer SCRUB_OVERLAY=<path>;"
@@ -178,9 +214,9 @@ fi
 
 note "7. LEG LIVENESS"
 if [ "$WITH_CANARY" = 1 ]; then
-  python3 guard/leg_canary.py; roll $? guard/leg_canary.py
+  run_guard_step guard/leg_canary.py python3 guard/leg_canary.py
 else
-  python3 guard/leg_canary.py --dry-run; roll $? guard/leg_canary.py
+  run_guard_step guard/leg_canary.py python3 guard/leg_canary.py --dry-run
   echo "   NOTE: dry-run proves the WIRING only — no leg was probed, so this returns 2 = UNMEASURED"
   echo "   and 2 DOMINATES a violation. That is deliberate: until 2026-08-03 the dry run wrote"
   echo "   fabricated ALIVE state and reported a PASS, so the staleness check could never fire."
@@ -198,7 +234,7 @@ echo "   points named in the README; directories. Everything else at the root is
 # WHAT IT LINTS: THIS repository's root, not an adopter's project. Point it at your own
 # tree with ORG_LINT_ROOT=/path/to/your/repo (or --root); the exception classes travel, the
 # subject does not. A green here says this repo's root is clean and says nothing about yours.
-python3 guard/org_lint.py --root "${ORG_LINT_ROOT:-.}"; roll $? guard/org_lint.py
+run_guard_step guard/org_lint.py python3 guard/org_lint.py --root "${ORG_LINT_ROOT:-.}"
 
 note "RESULT"
 # One machine-readable line, so the step accounting can be asserted instead of eyeballed.

@@ -18,6 +18,12 @@ killed, that cleanup does not run. pytest-timeout's `thread` method ends pytest 
 inside the test and lets cleanup run. A child that leaves the group with setsid or
 setpgid is out of its reach, so if it still holds the pipes the helper stops reading
 them about ten seconds after the deadline.
+Guard-script output streams through line-buffered tee with captures retained under TMPDIR for
+the caller's scratch lifecycle. Exit 1 carrying `Traceback (most recent call last)` is
+UNMEASURED before accounting; capture/inspection failures also fail closed. Both pytest
+branches keep raw status: pytest exit 1 is a test violation even when output has a traceback.
+An rc-1 exit without the traceback string, including SystemExit(1) and some usage errors,
+still rolls as a violation until D1-protocol.
 These deadlines are per call. If every call hung, they would add up to more than an hour,
 past the workflow step's 45-minute deadline; GitHub would then cancel the step instead of
 each test failing by name with TIMEOUT, and the step would still end red.

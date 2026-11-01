@@ -198,7 +198,14 @@ SHIM = """#!/usr/bin/env bash
 # python3 shim for guard/tests/test_run_guards_runner.py. Logs, stubs, injects.
 printf '%s\\n' "$*" >> "$RUNNER_SHIM_LOG"
 if [ -n "${RUNNER_ABNORMAL_STEP:-}" ] && [ "${1:-}" = "$RUNNER_ABNORMAL_STEP" ]; then
+  case "${RUNNER_OUTPUT_MODE:-}" in
+    traceback) printf '%s\\n' 'Traceback (most recent call last)' >&2 ;;
+    plain) printf '%s\\n' 'FAIL' >&2 ;;
+  esac
   exit "$RUNNER_ABNORMAL_RC"
+fi
+if [ "${1:-}" = "-m" ] && [ "${2:-}" = "pytest" ] && [ -n "${RUNNER_PYTEST_CRASH_TEST:-}" ]; then
+  PYTEST_ADDOPTS= PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 exec "__REAL_PY__" -B -m pytest "$RUNNER_PYTEST_CRASH_TEST" -q -p no:cacheprovider --color=no --confcutdir="$(dirname "$RUNNER_PYTEST_CRASH_TEST")"
 fi
 if [ -n "${COUNT_MEASUREMENT_SEAM:-}" ] && [ "${1:-}" = "guard/doc_count_drift.py" ] && [ "${2:-}" != "--selftest" ]; then
   shift
@@ -231,6 +238,17 @@ def _stubbed_runner(tmp_path, args=(), abnormal=None, count_seam=False, extra_en
             env.pop(key, None)
         else:
             env[key] = value
+    if env.get("RUNNER_PYTEST_CRASH_TEST"):
+        env["PYTEST_ADDOPTS"] = ""
+        env["PYTEST_DISABLE_PLUGIN_AUTOLOAD"] = "1"
+        unavailable = "UNMEASURED: child pytest unavailable: "
+        probe_code = ("import sys\ntry:\n    import pytest\nexcept ImportError as exc:\n"
+                      "    print(%r + type(exc).__name__ + ': ' + str(exc))\n    sys.exit(77)\n" % unavailable)
+        probe = subprocess.run([sys.executable, "-B", "-c", probe_code], cwd=REPO,
+                               env=env, capture_output=True, text=True, timeout=20)
+        if probe.returncode == 77 and probe.stdout.startswith(unavailable):
+            pytest.skip(probe.stdout.strip())
+        assert probe.returncode == 0, (probe.returncode, probe.stdout, probe.stderr)
     proc = _bounded_runner(args, env, 120)
     invocations = log.read_text().splitlines() if log.exists() else []
     return proc, proc.stdout + proc.stderr, invocations
@@ -435,3 +453,122 @@ def test_control_ordinary_mode_count_step_skips_the_unavailable_suite(tmp_path):
     s = _summary(out)
     assert s["violations"] == "0" and s["unmeasured"] == "0", (s, out)
     assert proc.returncode == 0, out
+
+
+# v0.1.7: whole-entry RED uses only pre-existing runner seams.
+def test_red_guard_traceback_is_unmeasured(tmp_path):
+    control,cout,_=_stubbed_runner(tmp_path)
+    assert control.returncode==0,cout
+    cs=_summary(cout)
+    proc,out,inv=_stubbed_runner(tmp_path,abnormal=(ABNORMAL_STEP,1),extra_env={"RUNNER_OUTPUT_MODE":"traceback"})
+    assert ABNORMAL_STEP in inv
+    s=_summary(out)
+    assert proc.returncode==2,out
+    assert s["violations"]=="0" and s["unmeasured"]=="1",out
+    assert int(s["ok"])==int(cs["ok"])-1 and s["skipped"]==cs["skipped"]
+    assert _diagnostic_present(out,ABNORMAL_STEP,1),out
+    assert sum("UNMEASURED" in ln and ABNORMAL_STEP in ln and "exited 1" in ln for ln in out.splitlines())==1
+
+
+def test_green_guard_plain_rejection(tmp_path):
+    control,cout,_=_stubbed_runner(tmp_path)
+    assert control.returncode==0,cout
+    proc,out,_=_stubbed_runner(tmp_path,abnormal=(ABNORMAL_STEP,1),extra_env={"RUNNER_OUTPUT_MODE":"plain"})
+    cs,s=_summary(cout),_summary(out)
+    assert proc.returncode==1,out
+    assert s["violations"]=="1" and s["unmeasured"]=="0",out
+    assert int(s["ok"])==int(cs["ok"])-1 and s["skipped"]==cs["skipped"]
+    assert "FAIL" in out
+
+
+@pytest.mark.parametrize("nested", ["1",None])
+def test_green_pytest_crashed_child_is_violation(tmp_path,nested):
+    control,cout,_=_stubbed_runner(tmp_path,extra_env={NESTED:nested})
+    assert control.returncode==0,cout
+    fixture=tmp_path/"test_crashing_child.py"
+    fixture.write_text("import subprocess,sys\ndef test_child():\n"
+                       "    p=subprocess.run([sys.executable,'-I','-B','-c',\"raise RuntimeError('child failure')\"],capture_output=True,text=True)\n"
+                       "    sys.stderr.write(p.stderr)\n    assert p.returncode == 0\n")
+    proc,out,inv=_stubbed_runner(tmp_path,extra_env={NESTED:nested,"RUNNER_PYTEST_CRASH_TEST":str(fixture)})
+    assert any(line.startswith("-m pytest ") for line in inv),inv
+    assert "1 failed" in out and "Traceback (most recent call last)" in out,out
+    cs,s=_summary(cout),_summary(out)
+    assert proc.returncode==1,out
+    assert s["violations"]=="1" and s["unmeasured"]=="0",out
+    assert int(s["ok"])==int(cs["ok"])-1 and s["skipped"]==cs["skipped"]
+
+
+import shlex
+import selectors
+from pathlib import Path
+
+COUNTERS = "printf '\\nWRAP worst=%s ok=%s violations=%s unmeasured=%s\\n' \"$worst\" \"$n_ok\" \"$n_violation\" \"$n_unmeasured\"\n"
+
+def wrap_script(argv,prefix=""):
+    return "set -uo pipefail\n"+_prologue()+"\n"+prefix+"\nrun_guard_step probe "+shlex.join(argv)+"\n"+COUNTERS
+
+
+def wrapper_counts(out):
+    m=re.search(r"WRAP worst=(\d+) ok=(\d+) violations=(\d+) unmeasured=(\d+)",out)
+    assert m,out
+    return dict(zip(("worst","ok","violations","unmeasured"),map(int,m.groups())))
+
+
+def test_wrapper_real_crash():
+    p=subprocess.run(["bash","-c",wrap_script([sys.executable,"-I","-B","-c","raise RuntimeError('real crash')"])],capture_output=True,text=True,timeout=20)
+    out=p.stdout+p.stderr
+    assert p.returncode==0,out
+    assert wrapper_counts(out)==dict(worst=2,ok=0,violations=0,unmeasured=1)
+    assert _diagnostic_present(out,"probe",1)
+
+
+def test_wrapper_streams_before_child_release():
+    code="import sys; print('STREAM_TOKEN',flush=True); assert sys.stdin.readline().strip()=='release'; print('tail',end='',flush=True); sys.stderr.write('stderr-tail')"
+    p=subprocess.Popen(["bash","-c",wrap_script([sys.executable,"-I","-B","-c",code])],stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.STDOUT)
+    observed=b""
+    try:
+        with selectors.DefaultSelector() as sel:
+            sel.register(p.stdout,selectors.EVENT_READ)
+            while b"STREAM_TOKEN\n" not in observed:
+                assert sel.select(timeout=10),"stream token withheld until child exit"
+                chunk=os.read(p.stdout.fileno(),4096)
+                assert chunk,"child exited before handshake"
+                observed+=chunk
+        p.stdin.write(b"release\n");p.stdin.flush()
+        rest,_=p.communicate(timeout=10)
+        out=(observed+rest).decode()
+        assert p.returncode==0,out
+        assert "tail" in out and "stderr-tail" in out
+        assert wrapper_counts(out)==dict(worst=0,ok=1,violations=0,unmeasured=0)
+    finally:
+        if p.poll() is None: p.kill()
+        p.wait(timeout=10)
+
+
+@pytest.mark.parametrize("failure",["mktemp","tee","grep"])
+def test_wrapper_capture_failure_is_unmeasured(failure):
+    # Inject process status, never a real storage error.
+    prefix={"mktemp":"mktemp() { return 1; }", "tee":"stdbuf() { cat >/dev/null; return 1; }", "grep":"grep() { return 2; }"}[failure]
+    p=subprocess.run(["bash","-c",wrap_script([sys.executable,"-I","-B","-c","print('ok')"],prefix)],capture_output=True,text=True,timeout=20)
+    out=p.stdout+p.stderr
+    assert wrapper_counts(out)==dict(worst=2,ok=0,violations=0,unmeasured=1)
+    assert "UNMEASURED" in out and "probe" in out
+
+
+def test_wrapper_preserves_argv_boundaries():
+    code="import sys; assert sys.argv[1:]==['two words','literal;$value']; print('args ok')"
+    p=subprocess.run(["bash","-c",wrap_script([sys.executable,"-I","-B","-c",code,"two words","literal;$value"])],capture_output=True,text=True,timeout=20)
+    assert "args ok" in p.stdout
+    assert wrapper_counts(p.stdout)==dict(worst=0,ok=1,violations=0,unmeasured=0)
+
+
+
+def test_wrapper_diagnostic_precedes_roll():
+    prefix = 'eval "$(declare -f roll | sed \'1s/^roll /saved_roll /\')"\nroll() { printf "ROLL_EVENT %s\\n" "$1"; saved_roll "$@"; }'
+    p=subprocess.run(["bash","-c",wrap_script([sys.executable,"-I","-B","-c","raise RuntimeError('ordering')"],prefix)],capture_output=True,text=True,timeout=20)
+    out=p.stdout+p.stderr
+    assert wrapper_counts(out)==dict(worst=2,ok=0,violations=0,unmeasured=1)
+    assert out.count("ROLL_EVENT 2")==1,out
+    diagnostic=next(line for line in out.splitlines() if "UNMEASURED" in line and "probe" in line)
+    assert _diagnostic_present(diagnostic,"probe",1)
+    assert out.index(diagnostic)<out.index("ROLL_EVENT 2"),out
