@@ -29,9 +29,9 @@ OPTIONAL = ("PASSBACK_OUTBOX", "PASSBACK_TEETH_TARGET", "SCRUB_OVERLAY", "SCRUB_
             "COMMS_ROOT", "RUN_MUTATION_HARNESS")
 
 
-def _bounded_runner(args, env, timeout):
+def _bounded_runner(args, env, timeout, runner="guard/run_guards.sh"):
     """Bound the bash call and stop its process group on a timeout."""
-    command = ["bash", "guard/run_guards.sh", *args]
+    command = ["bash", os.fspath(runner), *args]
     proc = subprocess.Popen(command, cwd=REPO, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                             stderr=subprocess.PIPE, text=True, start_new_session=True)
     pgid = proc.pid  # start_new_session makes this child the process-group leader.
@@ -197,6 +197,9 @@ ABNORMAL_STEP = "guard/contract_agreement.py"
 SHIM = """#!/usr/bin/env bash
 # python3 shim for guard/tests/test_run_guards_runner.py. Logs, stubs, injects.
 printf '%s\\n' "$*" >> "$RUNNER_SHIM_LOG"
+if [ -n "${RUNNER_ENV_LOG:-}" ]; then
+  printf '%s|%s\\n' "$*" "${PYTHONUNBUFFERED-unset}" >> "$RUNNER_ENV_LOG"
+fi
 if [ -n "${RUNNER_ABNORMAL_STEP:-}" ] && [ "${1:-}" = "$RUNNER_ABNORMAL_STEP" ]; then
   case "${RUNNER_OUTPUT_MODE:-}" in
     traceback) printf '%s\\n' 'Traceback (most recent call last)' >&2 ;;
@@ -215,7 +218,7 @@ exit 0
 """
 
 
-def _stubbed_runner(tmp_path, args=(), abnormal=None, count_seam=False, extra_env=None):
+def _stubbed_runner(tmp_path, args=(), abnormal=None, count_seam=False, extra_env=None, runner=RUNNER):
     """Run the real runner with every python3 child stubbed. Returns (proc, out, invocations)."""
     shim_dir = tmp_path / "shim"
     shim_dir.mkdir(exist_ok=True)
@@ -225,7 +228,10 @@ def _stubbed_runner(tmp_path, args=(), abnormal=None, count_seam=False, extra_en
     log = tmp_path / "invocations.log"
     if log.exists():
         log.unlink()
-    env = {k: v for k, v in os.environ.items() if k not in OPTIONAL}
+    cleared = (*OPTIONAL, "RUNNER_ABNORMAL_STEP", "RUNNER_ABNORMAL_RC",
+               "RUNNER_OUTPUT_MODE", "RUNNER_PYTEST_CRASH_TEST", "COUNT_MEASUREMENT_SEAM",
+               "ORG_LINT_ROOT", "PYTHONUNBUFFERED", "RUNNER_ENV_LOG")
+    env = {k: v for k, v in os.environ.items() if k not in cleared}
     env[NESTED] = "1"
     env["PATH"] = str(shim_dir) + os.pathsep + env.get("PATH", "")
     env["RUNNER_SHIM_LOG"] = str(log)
@@ -249,7 +255,7 @@ def _stubbed_runner(tmp_path, args=(), abnormal=None, count_seam=False, extra_en
         if probe.returncode == 77 and probe.stdout.startswith(unavailable):
             pytest.skip(probe.stdout.strip())
         assert probe.returncode == 0, (probe.returncode, probe.stdout, probe.stderr)
-    proc = _bounded_runner(args, env, 120)
+    proc = _bounded_runner(args, env, 120, runner=runner)
     invocations = log.read_text().splitlines() if log.exists() else []
     return proc, proc.stdout + proc.stderr, invocations
 
@@ -279,7 +285,7 @@ def _roll(calls, runner=RUNNER):
 
 
 def _diagnostic_present(text, step, rc):
-    return any("UNMEASURED" in ln and step in ln and re.search(r"(?<!\d)%d(?!\d)" % rc, ln)
+    return any(ln.startswith("   UNMEASURED — ") and step in ln and re.search(r"(?<!\d)%d(?!\d)" % rc, ln)
                for ln in text.splitlines())
 
 
@@ -467,7 +473,7 @@ def test_red_guard_traceback_is_unmeasured(tmp_path):
     assert s["violations"]=="0" and s["unmeasured"]=="1",out
     assert int(s["ok"])==int(cs["ok"])-1 and s["skipped"]==cs["skipped"]
     assert _diagnostic_present(out,ABNORMAL_STEP,1),out
-    assert sum("UNMEASURED" in ln and ABNORMAL_STEP in ln and "exited 1" in ln for ln in out.splitlines())==1
+    assert sum(ln.startswith("   UNMEASURED — ") and ABNORMAL_STEP in ln and "exited 1" in ln for ln in out.splitlines())==1
 
 
 def test_green_guard_plain_rejection(tmp_path):
@@ -478,7 +484,7 @@ def test_green_guard_plain_rejection(tmp_path):
     assert proc.returncode==1,out
     assert s["violations"]=="1" and s["unmeasured"]=="0",out
     assert int(s["ok"])==int(cs["ok"])-1 and s["skipped"]==cs["skipped"]
-    assert "FAIL" in out
+    assert any(line == "FAIL" for line in out.splitlines())
 
 
 @pytest.mark.parametrize("nested", ["1",None])
@@ -504,8 +510,8 @@ from pathlib import Path
 
 COUNTERS = "printf '\\nWRAP worst=%s ok=%s violations=%s unmeasured=%s\\n' \"$worst\" \"$n_ok\" \"$n_violation\" \"$n_unmeasured\"\n"
 
-def wrap_script(argv,prefix=""):
-    return "set -uo pipefail\n"+_prologue()+"\n"+prefix+"\nrun_guard_step probe "+shlex.join(argv)+"\n"+COUNTERS
+def wrap_script(argv,prefix="",runner=RUNNER):
+    return "set -uo pipefail\n"+_prologue(runner)+"\n"+prefix+"\nrun_guard_step probe "+shlex.join(argv)+"\n"+COUNTERS
 
 
 def wrapper_counts(out):
@@ -522,37 +528,66 @@ def test_wrapper_real_crash():
     assert _diagnostic_present(out,"probe",1)
 
 
+def _python_environment():
+    env = {k: v for k, v in os.environ.items() if not k.startswith("PYTHON")}
+    env["PYTHONNOUSERSITE"] = "1"
+    env["TMPDIR"] = os.environ["TMPDIR"]
+    assert "PYTHONUNBUFFERED" not in env
+    return env
+
+
 def test_wrapper_streams_before_child_release():
-    code="import sys; print('STREAM_TOKEN',flush=True); assert sys.stdin.readline().strip()=='release'; print('tail',end='',flush=True); sys.stderr.write('stderr-tail')"
-    p=subprocess.Popen(["bash","-c",wrap_script([sys.executable,"-I","-B","-c",code])],stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.STDOUT)
-    observed=b""
+    import time
+
+    code = ("import os,sys; print('STREAM_TOKEN'); "
+            "print('CHILD_ENV='+str(os.environ.get('PYTHONUNBUFFERED'))); "
+            "assert sys.stdin.readline().strip()=='release'; "
+            "print('tail',end=''); sys.stderr.write('stderr-tail')")
+    p = subprocess.Popen(["bash", "-c", wrap_script([sys.executable, "-B", "-S", "-c", code])],
+                         env=_python_environment(), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                         stderr=subprocess.STDOUT, start_new_session=True)
+    observed = b""
+    deadline = time.monotonic() + 10
     try:
         with selectors.DefaultSelector() as sel:
-            sel.register(p.stdout,selectors.EVENT_READ)
+            sel.register(p.stdout, selectors.EVENT_READ)
             while b"STREAM_TOKEN\n" not in observed:
-                assert sel.select(timeout=10),"stream token withheld until child exit"
-                chunk=os.read(p.stdout.fileno(),4096)
-                assert chunk,"child exited before handshake"
-                observed+=chunk
-        p.stdin.write(b"release\n");p.stdin.flush()
-        rest,_=p.communicate(timeout=10)
-        out=(observed+rest).decode()
-        assert p.returncode==0,out
+                remaining = deadline - time.monotonic()
+                assert remaining > 0 and sel.select(timeout=remaining), "stream token withheld until child exit"
+                chunk = os.read(p.stdout.fileno(), 4096)
+                assert chunk, "child exited before handshake"
+                observed += chunk
+        p.stdin.write(b"release\n")
+        p.stdin.flush()
+        rest, _ = p.communicate(timeout=10)
+        out = (observed + rest).decode()
+        assert p.returncode == 0, out
+        assert "CHILD_ENV=1" in out
         assert "tail" in out and "stderr-tail" in out
-        assert wrapper_counts(out)==dict(worst=0,ok=1,violations=0,unmeasured=0)
+        assert wrapper_counts(out) == dict(worst=0, ok=1, violations=0, unmeasured=0)
     finally:
-        if p.poll() is None: p.kill()
+        if p.stdin is not None and not p.stdin.closed:
+            p.stdin.close()
+        try:
+            os.killpg(p.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
         p.wait(timeout=10)
+        p.stdout.close()
 
 
 @pytest.mark.parametrize("failure",["mktemp","tee","grep"])
 def test_wrapper_capture_failure_is_unmeasured(failure):
     # Inject process status, never a real storage error.
-    prefix={"mktemp":"mktemp() { return 1; }", "tee":"stdbuf() { cat >/dev/null; return 1; }", "grep":"grep() { return 2; }"}[failure]
+    prefix={"mktemp":"mktemp() { return 1; }", "tee":"tee() { cat >/dev/null; return 1; }", "grep":"grep() { return 2; }"}[failure]
     p=subprocess.run(["bash","-c",wrap_script([sys.executable,"-I","-B","-c","print('ok')"],prefix)],capture_output=True,text=True,timeout=20)
     out=p.stdout+p.stderr
     assert wrapper_counts(out)==dict(worst=2,ok=0,violations=0,unmeasured=1)
-    assert "UNMEASURED" in out and "probe" in out
+    diagnostics = [line for line in out.splitlines()
+                   if line.startswith("   UNMEASURED — probe ")]
+    assert len(diagnostics) == 1, out
+    if failure == "tee":
+        assert diagnostics == ["   UNMEASURED — probe capture failed (tee 1, child 0)"]
 
 
 def test_wrapper_preserves_argv_boundaries():
@@ -569,6 +604,230 @@ def test_wrapper_diagnostic_precedes_roll():
     out=p.stdout+p.stderr
     assert wrapper_counts(out)==dict(worst=2,ok=0,violations=0,unmeasured=1)
     assert out.count("ROLL_EVENT 2")==1,out
-    diagnostic=next(line for line in out.splitlines() if "UNMEASURED" in line and "probe" in line)
+    diagnostic=next(line for line in out.splitlines() if line.startswith("   UNMEASURED — ") and "probe" in line)
     assert _diagnostic_present(diagnostic,"probe",1)
     assert out.index(diagnostic)<out.index("ROLL_EVENT 2"),out
+
+
+@pytest.fixture(autouse=True)
+def _capture_tmpdir(monkeypatch, tmp_path):
+    directory = tmp_path / "t"
+    directory.mkdir()
+    monkeypatch.setenv("TMPDIR", str(directory))
+
+
+@pytest.mark.parametrize("failure", ["ok", "tee", "grep"])
+def test_red_capture_record_retained(tmp_path, failure):
+    directory = tmp_path / "dir with spaces"
+    directory.mkdir()
+    env = dict(os.environ, TMPDIR=str(directory))
+    prefix = {"ok": "", "tee": "tee() { cat >/dev/null; return 1; }",
+              "grep": "grep() { return 2; }"}[failure]
+    code = "import sys; print('known stdout'); sys.stderr.write('known stderr\\n')"
+    p = subprocess.run(["bash", "-c", wrap_script([sys.executable, "-I", "-B", "-c", code], prefix)],
+                       env=env, capture_output=True, text=True, timeout=20)
+    out = p.stdout + p.stderr
+    assert p.returncode == 0, out
+    records = [line for line in out.splitlines() if line.startswith("capture:")]
+    assert len(records) == 1, out
+    fields = shlex.split(records[0])  # printable ASCII fixture: not a general Bash %q decoder
+    assert len(fields) == 3 and fields[0] == "capture:", fields
+    assert fields[1] == "step=probe" and fields[2].startswith("path="), fields
+    capture = Path(fields[2][len("path="):])
+    assert capture.parent == directory
+    assert capture.name.startswith("guard-step.")
+    assert capture.is_file()
+    if failure != "tee":
+        assert b"known stdout\n" in capture.read_bytes()
+        assert b"known stderr\n" in capture.read_bytes()
+        assert out.index(records[0]) < out.index("known stdout")
+        assert out.index(records[0]) < out.index("known stderr")
+    if failure == "ok":
+        assert wrapper_counts(out) == dict(worst=0, ok=1, violations=0, unmeasured=0)
+    else:
+        diagnostics = [line for line in out.splitlines() if line.startswith("   UNMEASURED — probe ")]
+        expected = ("   UNMEASURED — probe capture failed (tee 1, child 0)" if failure == "tee"
+                    else "   UNMEASURED — probe capture inspection failed (2, child 0)")
+        assert diagnostics == [expected]
+        assert out.index(records[0]) < out.index(diagnostics[0])
+        assert wrapper_counts(out) == dict(worst=2, ok=0, violations=0, unmeasured=1)
+
+
+def test_control_capture_creation_failure(tmp_path):
+    sentinel = tmp_path / "child-ran"
+    code = "from pathlib import Path; Path(%r).write_text('ran')" % str(sentinel)
+    p = subprocess.run(["bash", "-c", wrap_script([sys.executable, "-I", "-B", "-c", code],
+                       "mktemp() { return 1; }")], capture_output=True, text=True, timeout=20)
+    out = p.stdout + p.stderr
+    assert p.returncode == 0
+    assert not any(line.startswith("capture:") for line in out.splitlines())
+    assert not sentinel.exists()
+    assert wrapper_counts(out) == dict(worst=2, ok=0, violations=0, unmeasured=1)
+    assert [line for line in out.splitlines() if line.startswith("   UNMEASURED — ")] == [
+        "   UNMEASURED — probe capture creation failed; child not run"]
+
+
+BENIGN_INVOCATIONS = """-m pytest guard/tests/test_runner_nested_seam.py -q
+guard/banner_render.py
+guard/banner_render.py --selftest
+guard/brief_scan.py --selftest
+guard/contract_agreement.py
+guard/curation_gate.py --selftest
+guard/doc_count_drift.py
+guard/doc_count_drift.py --selftest
+guard/envelope_tap.py --selftest
+guard/honesty_stop_gate.py --self-test
+guard/leg_canary.py --dry-run
+guard/mutation_harness.py --verify-anchors
+guard/negative_control.py
+guard/one_writer_gate.py --selftest
+guard/org_lint.py --root .
+guard/org_lint.py --selftest
+guard/population_arm.py --selftest
+guard/reader_record.py --selftest
+guard/reconcile_gate.py --selftest
+guard/scrub_arm.py --profile adopter
+guard/scrub_arm.py --selftest
+guard/teeth_prover.py
+guard/tests/test_roster_check.py
+guard/verify_running_build_pid.py --selftest
+guard/voice_check.py
+guard/voice_check.py --selftest""".splitlines()
+
+
+def _assert_benign_accounting(out, invocations):
+    from collections import Counter
+
+    assert "steps: ok=26 violations=0 unmeasured=0 skipped=4" in out.splitlines(), out
+    assert _summary(out) == dict(ok="26", violations="0", unmeasured="0", skipped="4")
+    assert Counter(invocations) == Counter(BENIGN_INVOCATIONS), invocations
+
+
+def test_control_absolute_stubbed_accounting(tmp_path):
+    assert not (Path(REPO) / "detect_poison.py").exists()
+    proc, out, invocations = _stubbed_runner(tmp_path)
+    assert proc.returncode == 0, out
+    assert invocations
+    _assert_benign_accounting(out, invocations)
+
+
+@pytest.fixture(scope="module")
+def pristine_runner_copy(tmp_path_factory):
+    tree = tmp_path_factory.mktemp("pristine-runner") / "tree"
+    target = tree / "guard/run_guards.sh"
+    target.parent.mkdir(parents=True)
+    target.write_text(Path(RUNNER).read_text())
+    assert not (tree / "detect_poison.py").exists()
+    return target
+
+
+@pytest.mark.parametrize("case", ["duplicate", "duplicate_and_omit"])
+def test_accounting_gate_rejects_mutant_runner(tmp_path, pristine_runner_copy, case):
+    from collections import Counter
+
+    control = tmp_path / "control"
+    control.mkdir()
+    proc, out, inv = _stubbed_runner(control, runner=pristine_runner_copy)
+    assert proc.args[1] == str(pristine_runner_copy)
+    assert proc.returncode == 0, out
+    _assert_benign_accounting(out, inv)
+    target = tmp_path / case / "tree/guard/run_guards.sh"
+    target.parent.mkdir(parents=True)
+    text = pristine_runner_copy.read_text()
+    duplicate = "run_guard_step guard/teeth_prover.py python3 guard/teeth_prover.py\n"
+    omit = "run_guard_step guard/reader_record.py python3 guard/reader_record.py --selftest\n"
+    assert text.count(duplicate) == 1
+    text = text.replace(duplicate, duplicate + duplicate)
+    if case == "duplicate_and_omit":
+        assert text.count(omit) == 1
+        text = text.replace(omit, "")
+    target.write_text(text)
+    run_dir = tmp_path / "mutant-run"
+    run_dir.mkdir()
+    proc, out, inv = _stubbed_runner(run_dir, runner=target)
+    assert proc.args[1] == str(target)
+    assert proc.returncode == 0, out
+    assert _summary(out) == dict(ok="27" if case == "duplicate" else "26",
+                                 violations="0", unmeasured="0", skipped="4")
+    counts = Counter(inv)
+    assert counts["guard/teeth_prover.py"] == 2
+    assert counts["guard/reader_record.py --selftest"] == (1 if case == "duplicate" else 0)
+    with pytest.raises(AssertionError):
+        _assert_benign_accounting(out, inv)
+
+
+def test_red_c8_four_skip_banner(tmp_path):
+    proc, out, invocations = _stubbed_runner(tmp_path)
+    assert proc.returncode == 0, out
+    assert invocations
+    assert out.splitlines()[-1] == "clean — executed steps returned success; optional steps skipped=4"
+    _assert_benign_accounting(out, invocations)
+
+
+def test_control_c8_zero_skip_summary():
+    text = Path(RUNNER).read_text()
+    assert text.count('note "RESULT"') == 1
+    tail = text[text.index('note "RESULT"'):]
+    assert tail.count('case "$worst"') == 1
+    assert 'exit "$worst"' in tail
+    script = (_prologue() + "\nworst=0; n_ok=1; n_violation=0; n_unmeasured=0; n_skipped=0\n" + tail)
+    p = subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=20)
+    assert p.returncode == 0, p.stderr
+    assert "steps: ok=1 violations=0 unmeasured=0 skipped=0" in p.stdout.splitlines()
+    assert p.stdout.splitlines()[-1] == "clean — executed steps returned success; optional steps skipped=0"
+
+
+def test_control_dry_run_canary_unmeasured(tmp_path):
+    p = subprocess.run([sys.executable, "-I", "-B", str(Path(REPO) / "guard/leg_canary.py"),
+                        "--dry-run", "--state", str(tmp_path / "state.json")],
+                       capture_output=True, text=True, timeout=20)
+    assert p.returncode == 2, p.stdout + p.stderr
+    assert "DRY RUN: wiring proved; NO leg was probed -> UNMEASURED" in p.stdout.splitlines()
+
+
+@pytest.mark.parametrize("path", ["guard/teeth_prover.py", "guard/specs/SPEC_teeth_prover.md",
+                                  "skills/verify-running-build/SKILL.md"])
+def test_c8_teeth_claims_are_scoped(path):
+    import ast
+
+    text = (Path(REPO) / path).read_text()
+    if path.endswith(".py"):
+        region = ast.get_docstring(ast.parse(text))
+    elif path.startswith("guard/specs/"):
+        region = text.split("## Why this exists\n", 1)[1].split("## Public interface\n", 1)[0]
+    else:
+        region = text.split("## Related\n", 1)[1]
+    normalized = " ".join(re.sub(r"[`*>]", "", region).split())
+    if path.startswith("skills/"):
+        assert ("guard/teeth_prover.py — fixture mutations demonstrate reachability of the judging checks "
+                "in research_properties; guard/mutation_harness.py separately mutates code in a sandbox.") in normalized
+        assert "the general rule that every guard ships with a mutation making it go red" not in normalized
+    else:
+        assert ("Each judging check in research_properties has a fixture mutation that can make it go red. "
+                "This proves reachability on that fixture, not correctness or mutation coverage for every repository guard.") in normalized
+        assert "Every guard ships with a mutation that makes it go red" not in normalized
+    if path.endswith(".py"):
+        assert "Every guard in research_properties" in normalized
+
+
+@pytest.mark.parametrize("nested", ["1", None])
+def test_control_wrapper_environment_scope(tmp_path, nested):
+    code = "import os; print('GRANDCHILD_ENV='+str(os.environ.get('PYTHONUNBUFFERED')))"
+    shell = shlex.join([sys.executable, "-B", "-S", "-c", code])
+    script = wrap_script(["bash", "-c", shell]) + "printf 'PARENT_ENV=%s\\n' \"${PYTHONUNBUFFERED-unset}\"\n"
+    p = subprocess.run(["bash", "-c", script], env=_python_environment(),
+                       capture_output=True, text=True, timeout=20)
+    assert p.returncode == 0, p.stderr
+    assert "GRANDCHILD_ENV=1" in p.stdout.splitlines()
+    assert "PARENT_ENV=unset" in p.stdout.splitlines()
+    run_dir = tmp_path / "scope-run"
+    run_dir.mkdir()
+    env_log = tmp_path / "child-env.log"
+    proc, out, inv = _stubbed_runner(run_dir, extra_env={NESTED: nested, "RUNNER_ENV_LOG": str(env_log)})
+    assert proc.returncode == 0, out
+    observed = [line.rsplit("|", 1) for line in env_log.read_text().splitlines()]
+    assert [args for args, _ in observed] == inv
+    pytest_env = [value for args, value in observed if args.startswith("-m pytest ")]
+    wrapped_env = [value for args, value in observed if not args.startswith("-m pytest ")]
+    assert pytest_env == ["unset"]
+    assert wrapped_env and set(wrapped_env) == {"1"}

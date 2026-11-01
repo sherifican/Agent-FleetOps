@@ -18,15 +18,21 @@ killed, that cleanup does not run. pytest-timeout's `thread` method ends pytest 
 inside the test and lets cleanup run. A child that leaves the group with setsid or
 setpgid is out of its reach, so if it still holds the pipes the helper stops reading
 them about ten seconds after the deadline.
-Guard-script output streams through line-buffered tee with captures retained under TMPDIR for
-the caller's scratch lifecycle. Exit 1 carrying `Traceback (most recent call last)` is
-UNMEASURED before accounting; capture/inspection failures also fail closed. Both pytest
-branches keep raw status: pytest exit 1 is a test violation even when output has a traceback.
-An rc-1 exit without the traceback string, including SystemExit(1) and some usage errors,
-still rolls as a violation until D1-protocol.
 These deadlines are per call. If every call hung, they would add up to more than an hour,
 past the workflow step's 45-minute deadline; GitHub would then cancel the step instead of
 each test failing by name with TIMEOUT, and the step would still end red.
+
+## Guard output and retained captures
+
+I run wrapped guard commands with `PYTHONUNBUFFERED=1` and merge their stderr into stdout through plain `tee`. Ordinary Python producers and their Python children inherit the setting; Python started with `-I` or `-E` ignores it. This does not promise unbuffered output from non-Python programs. The assignment is scoped to the wrapped command, not exported to the runner shell or added to either direct pytest branch.
+
+After capture creation succeeds, I print one `capture: step=<Bash-%q-word> path=<Bash-%q-word>` record before the child runs. Each field uses Bash shell quoting, including escaped spaces. Captures stay under the caller's `TMPDIR` (or `/tmp` when unset), including partial captures after tee or inspection failure. The runner does not delete or rotate them; the caller owns their retention lifecycle, which is at most one capture file per wrapped step per run. Capture-creation failure emits no locator and does not run the child. This locator describes the runner capture; it does not change the count collector's separate receipt lifecycle.
+
+For a wrapped guard step at exit 1, any `Traceback (most recent call last)` substring in the capture makes the result UNMEASURED before accounting, even when the text came from evidence echoed by the guard. The substring does not prove the guard itself crashed. In particular, a live canary can return a DEAD violation while echoing a leg's stderr traceback; the wrapper then reports UNMEASURED. Capture or inspection failures also produce UNMEASURED. At exit 0, the substring alone does not change the runner's successful status; a review of what guards print at exit 0 remains deferred.
+
+Both pytest branches keep raw status: pytest exit 1 is a test violation even when its output has a traceback. An rc-1 exit without the traceback string, including SystemExit(1) and some usage errors, still rolls as a violation until D1-protocol.
+
+The zero-status summary says `clean — executed steps returned success; optional steps skipped=N`, where N is the skipped-optional-step count. It does not certify mutation coverage or live liveness. The real default canary dry run still exits 2 (UNMEASURED). In the stubbed runner tests, the runner prints that banner when the python3 shim makes every child exit 0.
 
 ## The discipline, in one paragraph
 
@@ -35,7 +41,7 @@ first** and plants real defects to confirm each of the 10 judging checks in `res
 `VACUOUS` verdicts). Exit codes everywhere: `0` clean · `1` violation · `2` UNMEASURED — and
 **2 dominates 1**, because a check that did not run can hide any number of violations beneath it.
 Until 2026-08-03 the leg-liveness dry-run wrote fabricated ALIVE state and reported a PASS; the
-staleness check could never fire. That defect is why the dry run now returns `2` and says so.
+staleness check could never fire. That defect is why the dry run now returns `2` and says so. The [negative-control verdict contract](#negative-control-verdict-contract) and the [extraction exception contract](#extraction-exception-contract) are at the end of this file.
 
 ## What runs from a fresh clone (no private data needed)
 
@@ -870,7 +876,11 @@ Gradient percentages use one number token immediately followed by `%`: `50 %`,
 `50%%` and `%` are UNMEASURED. Like plain numbers, percentages admit outer XML
 whitespace (`50% ` is accepted); whitespace inside the token is refused.
 
+## Negative-control verdict contract
+
 I use `negative_control.py` to distinguish an accepted named rejection (exit 0), a measured wrong result (exit 1), and a check that could not run (exit 2, UNMEASURED). I recognize stripped config-verdict lines, not echoed marker tokens. Traceback text, launch errors (`None`), negative child statuses, exit 127 and exits 128 or greater are UNMEASURED regardless of verdict text; exit 1 without a recognized config verdict is also UNMEASURED. Otherwise, a child status other than 1, including 126, is measured wrong. At child exit 1, acceptance requires the rejection line, the fixture's own named reason and no recognized OK line; simultaneous rejection and OK lines are measured wrong. Exit 127 and positive exits 128 or greater remain conservatively unmeasured even for a directly spawned child that printed a verdict.
+
+## Extraction exception contract
 
 Extraction exceptions carry provenance in trailing defaulted `Property.error: str | None = None`,
 while preserving non-raising extraction, diagnostic `detail` and four-argument construction.

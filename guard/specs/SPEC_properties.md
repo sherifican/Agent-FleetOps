@@ -12,6 +12,8 @@ This module is the foundation. A teeth-prover, a stage-closure checker and a reg
 consume its output. It must be PURE: no network, no clock, no randomness, no writes. Same input bytes
 must always give the same output.
 
+See the [extraction exception contract](#extraction-exception-contract).
+
 ## Public interface (exact — other modules compile against this)
 
     from dataclasses import dataclass
@@ -138,6 +140,8 @@ Run it with:
     cd .. && python3 -m pytest guard/tests/test_properties.py -q
 
 It must be fully green. Do not finish on red.
+
+## Extraction exception contract
 
 Extraction exceptions carry provenance in trailing defaulted `Property.error: str | None = None`,
 while preserving non-raising extraction, diagnostic `detail` and four-argument construction.

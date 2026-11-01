@@ -149,7 +149,7 @@ available without reconstruction.
 
 ## Related
 
-- `guard/teeth_prover.py` — the general rule that every guard ships with a mutation making it go red.
+- `guard/teeth_prover.py` — fixture mutations demonstrate reachability of the judging checks in `research_properties`; `guard/mutation_harness.py` separately mutates code in a sandbox.
 - `guard/verify_running_build_pid.py` (+ its gate `guard/tests/test_verify_running_build_pid.py`) —
   the Linux PID path-and-ordering check, with an explicit CANNOT-PROVE state.
 - `skills/guard-target-correctness` — the companion failure: a guard that *can* fail but watches the wrong

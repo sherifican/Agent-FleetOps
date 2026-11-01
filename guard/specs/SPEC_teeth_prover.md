@@ -12,13 +12,16 @@ nothing**, while the harness cheerfully reported "28/28 guards have teeth."
 
 The rule this module enforces:
 
-> **Every guard ships with a mutation that makes it go red. If you cannot write a mutation that makes
-> your check fail, you have not written a check.**
+> Each judging check in `research_properties` has a fixture mutation that can make it go red.
+> This proves reachability on that fixture, not correctness or mutation coverage for every
+> repository guard.
 
 For the doctrine, see [rigor spectrum §1, invariant suite and mutation needles](../../specs/rigor-spectrum.md#1-invariant-suite--mutation-needles).
 
 Note what it does NOT do: it never proves a guard is *correct*. It proves a guard is *reachable*. Those
 are different claims and the output must not blur them.
+
+See the [extraction exception contract](#extraction-exception-contract).
 
 ## Public interface
 
@@ -139,6 +142,8 @@ Gate: `../guard/tests/test_teeth_prover.py` — do NOT edit it.
     cd .. && python3 -m pytest guard/tests/test_teeth_prover.py -q
 
 Must be fully green. Do not finish on red.
+
+## Extraction exception contract
 
 Extraction exceptions carry provenance in trailing defaulted `Property.error: str | None = None`,
 while preserving non-raising extraction, diagnostic `detail` and four-argument construction.

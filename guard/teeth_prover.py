@@ -4,8 +4,9 @@ Every guard in research_properties was written after its incident, and nothing t
 them still works. A good check whose input shape moved is indistinguishable from a check at all —
 it just never fires. The rule this module enforces:
 
-    Every guard ships with a mutation that makes it go red. If you cannot write a mutation that
-    makes your check fail, you have not written a check.
+    Each judging check in research_properties has a fixture mutation that can make it go red.
+    This proves reachability on that fixture, not correctness or mutation coverage for every
+    repository guard.
 
 This module proves guards are REACHABLE, not that they are CORRECT. It mutates a known-clean
 fixture (mutating an already-broken artifact proves nothing — a red light there says nothing about

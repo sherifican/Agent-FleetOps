@@ -82,7 +82,8 @@ run_guard_step() {
     roll 2 "$step"
     return
   fi
-  "$@" 2>&1 | stdbuf -oL tee "$capture"
+  printf 'capture: step=%q path=%q\n' "$step" "$capture"
+  PYTHONUNBUFFERED=1 "$@" 2>&1 | tee "$capture"
   statuses=("${PIPESTATUS[@]}")
   rc=${statuses[0]}; tee_rc=${statuses[1]}
   if [ "$tee_rc" != 0 ]; then
@@ -241,7 +242,7 @@ note "RESULT"
 printf 'steps: ok=%d violations=%d unmeasured=%d skipped=%d\n' \
   "$n_ok" "$n_violation" "$n_unmeasured" "$n_skipped"
 case "$worst" in
-  0) echo "clean — every guard proved, every surface agrees" ;;
+  0) printf 'clean — executed steps returned success; optional steps skipped=%d\n' "$n_skipped" ;;
   1) echo "VIOLATIONS found (see above)" ;;
   2) echo "UNMEASURED — something did not get checked. Treat as worse than a violation." ;;
 esac
