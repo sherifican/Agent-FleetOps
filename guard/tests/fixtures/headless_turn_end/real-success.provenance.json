@@ -1,0 +1,35 @@
+{
+  "label": "REAL",
+  "producer": "Claude Code CLI, headless print mode",
+  "build": "2.1.310 (Claude Code)",
+  "invocation": "claude -p \"Reply with exactly the two words: capture complete\" --model claude-opus-5-5 --output-format json",
+  "invocation_notes": "run in an empty working directory; stdout redirected to the capture file; stdin not redirected (the CLI printed one stdin-wait warning on stderr, not in the capture)",
+  "worker_exit_status": 0,
+  "capture_window_utc": [
+    "2026-11-04T02:54:31Z",
+    "2026-11-04T02:54:41Z"
+  ],
+  "raw_bytes": 1830,
+  "raw_sha256": "b23e86246da701797b4e2a4d6c1d9479ec02cb277a4d341d7bf8e601b15a84a5",
+  "sanitized_bytes": 1830,
+  "sanitized_sha256": "82af7ecb55b4b34a65df3790bd82d869d17691662860d9dba22c68ee1cc3d4c3",
+  "redactions": [
+    {
+      "field": "session_id",
+      "method": "same-length placeholder substituted in the raw bytes",
+      "placeholder": "00000000-0000-4000-8000-000000000001"
+    },
+    {
+      "field": "uuid",
+      "method": "same-length placeholder substituted in the raw bytes",
+      "placeholder": "00000000-0000-4000-8000-000000000002"
+    }
+  ],
+  "unchanged": "every other byte of the capture, including the trailing newline",
+  "envelope": {
+    "type": "result",
+    "subtype": "success",
+    "is_error": false,
+    "result": "capture complete"
+  }
+}

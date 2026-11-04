@@ -1,0 +1,6 @@
+{
+  "label": "SYNTHETIC",
+  "fixture": "synthetic.json",
+  "purpose": "Unbacked deploy claim; BLOCK control, not CLI compatibility evidence.",
+  "construction": "Authored JSON result envelope; no worker was launched."
+}
