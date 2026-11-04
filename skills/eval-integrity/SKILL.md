@@ -14,6 +14,10 @@ results.** Skimming this step is the single highest-leverage way to be confident
 > hardware, models, and corpus). The numbers are evidence for the rule they sit under, not universal
 > constants — your setup will differ; the failure MODE is what transfers.
 
+Before accepting a reported total, name the measured population, revision, command and time window, and account for every member with mutually exclusive outcome categories whose counts sum to that total. Report collection failures, deselected cases, skips, expected failures and unmeasured cases explicitly; do not call a collected count a pass count or combine counts from different populations. A numerical sum is only a consistency check: independently verify the denominator and inspect the cases behind each category.
+
+Distinguish absent tests from tests that cannot run because their external fixtures are unavailable; a fixture download returning 404 is not evidence that a repository has no tests.
+
 ## The cardinal rule — verify against RENDERED/EXECUTED reality, not your intent
 Your spec is NOT the artifact. Tools transform inputs silently: **Vega/vl_convert sorts nominal categories
 ALPHABETICALLY**; a template fills defaults; a quantization changes behavior; an endpoint sleeps. Before

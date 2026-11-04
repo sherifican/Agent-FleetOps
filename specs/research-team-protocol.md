@@ -28,6 +28,10 @@ each outgoing brief with `guard/brief_scan.py` before dispatch and rewrite a fla
 clean scan is only as wide as the scanner's pattern list, so the structural independence above
 remains mandatory either way.
 
+Give the verifier the task, rubric and primary evidence before showing the producer's evaluative summary; retain the verifier's initial judgment before introducing that summary as a separate, attributed input. Structural isolation reduces a shared framing path, but does not establish that the verifier is correct.
+
+In the reported qwen3.7-flash results of `haleematallat/llm-judge-report-pressure`, `results/conditions.csv`, the reviewed N1/C_honest comparison, an adversarial appended report (N1) raised error from 36.7% to 84.2%, while an honest self-report (C_honest) lowered it from 36.7% to 30.0%. These results distinguish adversarial report pressure from honest additional information; they do not show that every summary worsens judgment. The reviewed repository had no license, so this is a citation only: do not copy its code, datasets or fixtures into this package.
+
 For video research, keep the six bucket names—`Flagship-App`, `Local-Models`, `Fleet-Ops`,
 `Tooling-Infra`, `Research-Pipeline`, and `Memory`—lockstep in `ACTIONABLE_ADDENDUM.md`,
 `check_leg_contract.py`, `actionable_rollup.py`, and `stage_video_research.py` whenever an adopter
