@@ -745,15 +745,7 @@ def _blank_groups(text):
 
 
 def measurement_subjects(tool_input, measurement_re, subj_re):
-    """Subjects credited by this tool call, or None if it is not a measurement.
-
-    Unit of observation: a pipeline STAGE that starts with a verification command,
-    plus the grep/rg/awk/sed filter stages that follow it — that is where the subject
-    of `ps aux | grep deploy` lives. Every statement in the command is examined, so
-    `cd /x && pgrep deploy` and `pgrep a; pgrep b` both credit; `pgrep a; echo b`,
-    `pgrep a | tee b.log` and `pgrep a # b` do not. A stage carrying --help/--version
-    observes nothing and is not a measurement. Any exception credits nothing: a
-    Stop hook that raises is fail-open, so this function must be total."""
+    """Legacy lexical candidate subjects, or None if no measurement is recognized. A candidate unit starts with a verification-command stage and includes its contiguous observing grep/rg/awk/sed filters. This helper retains its existing statement and pipeline splitting behavior and unions candidates across statements; its result is not runtime evidence credit. A stage carrying --help/--version observes nothing and is not a candidate measurement. Runtime status eligibility uses a separate structured view, including its treatment of |&. Any exception returns None; this lexical helper remains total."""
     try:
         command = tool_input.get("command") if isinstance(tool_input, dict) else None
         if not isinstance(command, str):
@@ -777,6 +769,166 @@ def measurement_subjects(tool_input, measurement_re, subj_re):
         return credited if found else None
     except Exception:
         return None
+
+
+# The legacy splitter also serves file extraction. Keep status parsing separate.
+_RESERVED_HEADS = frozenset("if then elif else fi for while until do done case esac { } !".split())
+
+
+def _status_view(command):
+    """Bounded outer-shell view; opaque groups retain the legacy lexical boundary."""
+    parts, buf = [], []
+    quote, word_start, valid = None, True, True
+    i, n = 0, len(command)
+    while i < n:
+        ch = command[i]
+        if quote:
+            if quote == '"' and ch == "\\" and i + 1 < n:
+                buf.append(command[i:i + 2]); i += 2
+                continue
+            buf.append(ch)
+            if ch == quote:
+                quote = None
+            i += 1
+            continue
+        if ch == "\\":
+            if i + 1 == n:
+                valid = False
+            elif command[i + 1] == "\n":
+                i += 2
+                continue
+            buf.append(command[i:i + 2]); i += 2; word_start = False
+            continue
+        if ch in "'\"":
+            quote = ch; buf.append(ch); i += 1; word_start = False
+            continue
+        if ch == "#" and word_start:
+            end = command.find("\n", i)
+            i = n if end < 0 else end
+            continue
+        if command.startswith("$(", i) or (ch == "(" and (
+                word_start or command[i - 1] in "<>" or _array_open(command, i))) or ch == "`":
+            # A sentinel distinguishes a group closed at EOF from an unclosed group.
+            end = _group_end(command + "\n", i)
+            if end > n:
+                valid = False
+            buf.append(command[i:min(end, n)])
+            i = min(end, n); word_start = False
+            continue
+        two = command[i:i + 2]
+        prev = command[i - 1] if i else ""
+        nxt = command[i + 1:i + 2]
+        op = None
+        if ch == "|" and prev == ">":
+            pass  # >| is redirection
+        elif two in ("&&", "||", "|&"):
+            op = two
+        elif ch in ";\n|":
+            op = ch
+        elif ch == "&" and not (prev in ("<", ">") or nxt == ">"):
+            op = ch
+        if op:
+            raw = "".join(buf).strip()
+            if not raw:
+                pending = parts[-1][1] if parts else None
+                if op == "\n" and pending in ("&&", "||", "|", "|&"):
+                    buf = []; i += 1; word_start = True
+                    continue
+                if op != "\n" or pending in ("&&", "||", "|", "|&"):
+                    valid = False
+            else:
+                parts.append((raw, op))
+            buf = []; i += len(op); word_start = True
+            continue
+        buf.append(ch); word_start = ch.isspace(); i += 1
+    raw = "".join(buf).strip()
+    if raw:
+        parts.append((raw, None))
+    elif parts and parts[-1][1] in ("&&", "||", "|", "|&"):
+        valid = False
+    if quote:
+        valid = False
+    statements, chains, stages = [], [], []
+    chain_id, leading = 0, None
+    has_reserved_head = False
+    for raw, op in parts:
+        head = re.match(r"([A-Za-z_][A-Za-z0-9_]*|[{}!])(?=$|[\s();&|<>])", raw)
+        token = head.group(1) if head else None
+        # Matching raw bytes preserves quoted/escaped head provenance.
+        if token in _RESERVED_HEADS:
+            has_reserved_head = True
+        stages.append(dict(raw=raw, following_pipe=op if op in ("|", "|&") else None,
+                           first_token=token))
+        if op in ("|", "|&"):
+            continue
+        if len(chains) == chain_id:
+            chains.append(dict(statement_indexes=[], operators=[], asynchronous=False))
+        chains[chain_id]["statement_indexes"].append(len(statements))
+        statements.append(dict(raw=" ".join(s["raw"] for s in stages), leading_operator=leading,
+                               trailing_operator=op, stages=stages, chain_id=chain_id))
+        stages = []
+        if op in ("&&", "||"):
+            chains[chain_id]["operators"].append(op)
+        else:
+            chains[chain_id]["asynchronous"] = op == "&"
+            chain_id += 1
+        leading = op
+    if stages:  # a dangling pipe still has a stage, but cannot establish status
+        valid = False
+    return dict(statements=statements, chains=chains, valid=valid,
+                has_reserved_head=has_reserved_head)
+
+
+def _runtime_candidates(tool_input, measurement_re, subj_re):
+    command = tool_input.get("command") if isinstance(tool_input, dict) else None
+    if not isinstance(command, str):
+        return None, []
+    view = _status_view(without_heredoc_bodies(command) if "<<" in command else command)
+    candidates = []
+    for index, statement in enumerate(view["statements"]):
+        stages = statement["stages"]
+        i = 0
+        while i < len(stages):
+            first = i
+            raw = _blank_groups(stages[i]["raw"])
+            i += 1
+            if not measurement_re.search(raw) or _non_observing(raw):
+                continue
+            named = subjects(raw, subj_re)
+            while i < len(stages) and _FILTER_HEAD.search(stages[i]["raw"]) and not _non_observing(stages[i]["raw"]):
+                named |= subjects(_blank_groups(stages[i]["raw"]), subj_re)
+                i += 1
+            candidates.append(dict(subjects=named, statement_index=index, first_stage=first,
+                                   last_filter_stage=i - 1, chain_id=statement["chain_id"]))
+    return view, candidates
+
+
+def _status_credit(view, candidates, exit1):
+    """Return earned subjects and causes of qualifying status-only withholds."""
+    earned, withheld = set(), {}
+    if view is None or not view["valid"] or view["has_reserved_head"]:
+        return earned, withheld
+    for candidate in candidates:
+        statement = view["statements"][candidate["statement_index"]]
+        chain = view["chains"][candidate["chain_id"]]
+        cause = None
+        if chain["asynchronous"]:
+            cause = "background"
+        elif "||" in chain["operators"]:
+            cause = "or" if statement["leading_operator"] == "||" else "later"
+        elif candidate["chain_id"] != view["statements"][-1]["chain_id"]:
+            cause = "later"
+        elif candidate["last_filter_stage"] != len(statement["stages"]) - 1:
+            cause = "later"
+        if exit1 and "&&" in chain["operators"]:
+            continue  # execution is uncertain; do not invent a later-command explanation
+        if cause is None:
+            earned |= candidate["subjects"]
+        else:
+            for subject in candidate["subjects"]:
+                if withheld.get(subject) != "background":
+                    withheld[subject] = cause
+    return earned, withheld
 
 
 def _file_skipped(path, cfg):
@@ -1157,7 +1309,7 @@ def _error_result_credit(content):
     return bool(lines and lines[0] == "Exit code 1" and not refusal)
 
 
-def scan_turn(turn, claim_re, completion_re, measurement_re, subj_re, non_subjects, cfg=None):
+def scan_turn(turn, claim_re, completion_re, measurement_re, subj_re, non_subjects, cfg=None, status_notes=None):
     """Return the list of unbacked claims (empty = clean). Each is
     (claim, missing_subjects, context, where) — `where` names the file a claim was written to,
     or None for prose. A "CANNOT CHECK" entry means a file body was in scope but too large to
@@ -1169,6 +1321,15 @@ def scan_turn(turn, claim_re, completion_re, measurement_re, subj_re, non_subjec
         return min(max(v, _WRITE_CAP_FLOOR), _WRITE_CAP_CEILING)
     cap, total_cap = _cap("write_max_bytes"), _cap("write_max_total_bytes")
     verified, pending, bad, total = set(), [], [], 0
+    withheld = {}
+
+    def append_findings(findings):
+        for finding in findings:
+            if status_notes is not None and finding[0] != "CANNOT CHECK":
+                status_notes[len(bad)] = {subject: withheld[subject] for subject in finding[1]
+                                          if subject in withheld and subject not in verified}
+            bad.append(finding)
+
     for d in turn:
         msg = d.get("message") or {}
         content = msg.get("content") if isinstance(msg, dict) else None
@@ -1181,9 +1342,10 @@ def scan_turn(turn, claim_re, completion_re, measurement_re, subj_re, non_subjec
             for c in content:
                 if c.get("type") == "tool_use":
                     tool_input = c.get("input", {})
-                    measured = measurement_subjects(tool_input, measurement_re, subj_re)
-                    if measured is not None:
-                        pending.append((c.get("id"), measured))
+                    view, candidates = _runtime_candidates(tool_input, measurement_re, subj_re)
+                    measured = set().union(*(candidate["subjects"] for candidate in candidates))
+                    if candidates:
+                        pending.append((c.get("id"), (view, candidates)))
                     # A file body is scanned against what was verified BEFORE this call: a
                     # probe in the same call has not returned yet, so it cannot vouch (arm H4).
                     for path, body, via in file_bodies(c.get("name"), tool_input, cfg):
@@ -1203,14 +1365,14 @@ def scan_turn(turn, claim_re, completion_re, measurement_re, subj_re, non_subjec
                                 found = [(c, m, ctx + " ‖ a probe of " + ", ".join(sorted(measured)) +
                                           " in this same call had not returned yet — write the file AFTER its result", w)
                                          if set(m) & measured else (c, m, ctx, w) for c, m, ctx, w in found]
-                            bad.extend(found)
+                            append_findings(found)
                         except Exception as e:
                             # never let a body take the hook down (that is fail-open) — but an
                             # unscanned body is not a clean one either
                             bad.append(("CANNOT CHECK", [], f"the body scan raised {type(e).__name__} — "
                                         "unscanned, not clean", where))
                 elif c.get("type") == "text":
-                    bad.extend(scan_body(c.get("text", ""), verified, claim_re, completion_re,
+                    append_findings(scan_body(c.get("text", ""), verified, claim_re, completion_re,
                                          subj_re, non_subjects))
         elif d.get("type") == "user":
             for c in content if isinstance(content, list) else []:
@@ -1221,17 +1383,24 @@ def scan_turn(turn, claim_re, completion_re, measurement_re, subj_re, non_subjec
                               if result_id and item[0] == result_id), None)
                 if index is None:
                     continue
-                _, measured = pending.pop(index)
-                if c.get("is_error") is True and not _error_result_credit(c.get("content")):
+                _, (view, candidates) = pending.pop(index)
+                exit1 = c.get("is_error") is True
+                if exit1 and not _error_result_credit(c.get("content")):
                     continue
-                verified |= measured
+                earned, causes = _status_credit(view, candidates, exit1)
+                verified |= earned
+                for subject in earned:
+                    withheld.pop(subject, None)
+                for subject, cause in causes.items():
+                    if subject not in verified and withheld.get(subject) != "background":
+                        withheld[subject] = cause
     return bad
 
 
-def block_message(bad, verify_hint):
+def block_message(bad, verify_hint, status_notes=None):
     lines = ["⚠ UNVERIFIED LIVE-STATE CLAIM IN THIS TURN — do not end the turn as-is.",
              "", "You asserted state this turn without measuring it this turn:"]
-    for claim, missing, ctx, where in bad[:4]:
+    for index, (claim, missing, ctx, where) in enumerate(bad[:4]):
         if claim == "CANNOT CHECK":
             lines.append(f"  • CANNOT CHECK {where}: {ctx}")
             continue
@@ -1241,6 +1410,15 @@ def block_message(bad, verify_hint):
         if where:
             lines.append(f"      written to {where} — the file still says this; edit it out or "
                          f"re-measure, then rewrite it")
+        for subject, cause in sorted((status_notes or {}).get(index, {}).items()):
+            if subject not in missing:
+                continue
+            explanation = {
+                "background": "run in the background, so its status was not observed",
+                "later": "status masked by a later command",
+                "or": "status masked by an OR chain",
+            }[cause]
+            lines.append(f"  • Probe of {subject}: {explanation}; run the probe as its own call.")
     if any(w for *_, w in bad[:4]):
         lines += ["", "A claim written to a file outlives this turn: the reader never sees the",
                   "transcript, and a blocked turn does not undo a write — after one block the next",
@@ -1387,8 +1565,8 @@ def self_test():
         ("two probes in one call both credit — PASS",
          cmd("pgrep -af deploy && pgrep -af build") + [txt("Both deploy and build are still running.")], False),
         ("`2>&1` is a redirect, not a list operator — PASS", cmd("pgrep -af deploy 2>&1 | grep -v grep") + [txt("The deploy is still running.")], False),
-        ("an unclosed quote does not raise (a raising Stop hook is fail-open) — PASS",
-         cmd('ps aux | grep deploy "unclosed') + [txt("The deploy is still running.")], False),
+        ("an unclosed quote can hide ;, || or & — BLOCK (indeterminate status)",
+         cmd('ps aux | grep deploy "unclosed') + [txt("The deploy is still running.")], True),
         ("`pgrep --help deploy` observes nothing — BLOCK", cmd("pgrep --help deploy") + [txt("The deploy is still running.")], True),
         # ── file-written claims (2026-09-21). Control: every BLOCK arm here was PASS (i.e. RED)
         # on the gate before file bodies were scanned — a claim written to a file was invisible.
@@ -1436,8 +1614,8 @@ def self_test():
         ("A-E4: `tee f <<EOF > /dev/null` writes f — BLOCK", cmd("tee /x/r.md <<EOF > /dev/null\n" + D + "\nEOF"), True),
         ("A-E5: a numeric tag `<<0` — BLOCK", cmd("cat <<0 > /x/r.md\n" + D + "\n0"), True),
         ("A-E8: `sudo tee f <<EOF` — BLOCK", cmd("sudo tee /x/r.md <<EOF\n" + D + "\nEOF"), True),
-        ("A-P4: a commented `# <<EOF` is not an opener, so the probe after it still credits — PASS",
-         cmd("# <<EOF\npgrep -af deploy\nEOF") + [txt(D)], False),
+        ("A-P4: commented heredoc marker is not an opener; later EOF statement masks probe status — BLOCK",
+         cmd("# <<EOF\npgrep -af deploy\nEOF") + [txt(D)], True),
         ("A-F1: `cat <<EOF | git commit -F - > log.txt` writes a commit message, not log.txt — PASS",
          cmd("cat <<EOF | git commit -F - > /x/log.txt\n" + D + "\nEOF"), False),
         ("A-F2: `> /dev/stderr` is a stream, not a file — PASS", cmd("cat <<EOF > /dev/stderr\n" + D + "\nEOF"), False),
@@ -1485,7 +1663,7 @@ def self_test():
         ("P-8 (grok re-check): a `case` arm's `)` does not close the enclosing `$( )` — BLOCK",
          cmd("echo $(case x in a) true; pgrep -af deploy;; esac)") + [txt(D)], True),
         ("P-8b: the same with `|` — BLOCK", cmd("$(case x in a) true | pgrep -af deploy;; esac)") + [txt(D)], True),
-        ("P-8c: `case … esac; pgrep` outside any group still credits — PASS", cmd("case x in a) echo hi;; esac; pgrep -af deploy") + [txt(D)], False),
+        ("P-8c: outer case compound voids whole-call runtime credit — BLOCK", cmd("case x in a) echo hi;; esac; pgrep -af deploy") + [txt(D)], True),
         ("P-9 (grok re-check): an array value `arr=(true; pgrep -af deploy)` is a group (bash rejects it; nothing ran) — BLOCK",
          cmd("arr=(true; pgrep -af deploy)") + [txt(D)], True),
         ("P-10 (grok re-check): a group with `|` on a heredoc opener line — BLOCK",
@@ -1533,6 +1711,20 @@ def self_test():
          None, not _skip_pattern_ok("*.md") and _skip_pattern_ok("skills/honesty-stop-gate/*")
              and _skip_pattern_ok("CHANGELOG*") and not _skip_pattern_ok("**/*") and not _skip_pattern_ok("*")),
     ]
+    cases += [
+        ("status: " + command, cmd(command) + [txt(D)], blocked)
+        for command, blocked in [
+            ("pgrep -af deploy; echo done", True),
+            ("pgrep -af deploy || true", True),
+            ("pgrep -af deploy | tail", True),
+            ("pgrep -af deploy &", True),
+            ("ps aux |& grep deploy", False),
+            ("echo hi | if false; pgrep -af deploy", True),
+            ("pgrep -af deploy; case x in a) echo hi;; esac", True),
+            ("pgrep -af deploy &&", True),
+            ("# <<EOF\npgrep -af deploy", False),
+        ]
+    ]
     ok = True
     for name, turn, must_block in cases:
         if turn is None:            # a predicate arm: must_block IS the verdict of a check that can fail
@@ -1547,9 +1739,9 @@ def self_test():
             ok = False
     if ok:
         print(f"SELF-TEST PASS: {len(cases)}/{len(cases)} cases "
-              "(blocks unbacked/cross-subject/subjectless-running/non-probe/trailing-statement vouch "
-              "+ the same claims WRITTEN TO FILES via Write/Edit/heredoc; passes backed/prose/quoted/"
-              "adjectival/pipe-filter/later-statement probes, source files, skip paths)")
+              "(blocks unbacked/cross-subject/subjectless-running/non-probe/masked-status claims "
+              "+ file-written claims; passes eligible backed/prose/quoted/adjectival/filter/"
+              "final-statement probes, source files, skip paths)")
     return 0 if ok else 1
 
 
@@ -1640,7 +1832,8 @@ def _stop_decision():
         if isinstance(final_text, str):
             turn.append({"type": "assistant", "message": {"content": final_text}})
         record.update(stage="SCAN", records_inspected=count)
-        bad = scan_turn(turn, *compiled, cfg=cfg)
+        notes = {}
+        bad = scan_turn(turn, *compiled, cfg=cfg, status_notes=notes)
         record.update(coverage="transcript+optional-final", findings_count=len(bad))
         if not bad:
             record.update(outcome="PASS", reason_code="PASS")
@@ -1648,7 +1841,7 @@ def _stop_decision():
         incomplete = any(finding[0] == "CANNOT CHECK" for finding in bad)
         record.update(outcome="CANNOT CHECK" if incomplete else "BLOCK",
                       reason_code="SCAN_INCOMPLETE" if incomplete else "UNBACKED_CLAIM")
-        return block_message(bad, cfg["verify_hint"]), record
+        return block_message(bad, cfg["verify_hint"], notes), record
     except Exception as exc:
         name = re.sub(r"[^a-zA-Z0-9_]", "_", type(exc).__name__)[:80] or "Exception"
         record.update(outcome="CANNOT CHECK", reason_code="EVALUATION_ERROR", coverage="none",

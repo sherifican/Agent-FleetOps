@@ -95,8 +95,8 @@ def test_p3b_c5_limit_text():
     # A6: never whitespace-normalize the fence; layout distinguishes this example.
     assert '```sh\nfor s in deploy build\ndo\n  pgrep -f "$s"\ndone\n```' in region
     prose = normalized(re.sub(r"```.*?```", "", region, flags=re.S))
-    assert 'The detector does not credit `pgrep` in a one-line `for …; do pgrep …; done` body, even when its subject is literal (`for s in deploy; do pgrep -f deploy; done`), because the stage begins with `do`; even when a newline puts `pgrep -f "$s"` at stage start, it does not expand `$s` in the following multi-line form:' in prose
-    assert "Write separate direct probes such as `pgrep -f deploy; pgrep -f build`, with their matching tool result recorded before the claim, to credit both named subjects." in prose
+    assert 'Compound commands receive no runtime credit, including a one-line `for …; do pgrep …; done` body and a multiline loop with a literal probe at stage start. Lexical candidate extraction remains separate: a literal multiline probe can name `deploy`, but the status filter withholds its credit; the extractor does not expand `$s` in the following multi-line form:' in prose
+    assert 'To credit both named subjects, use two tool calls, or one `&&` chain: run `pgrep -f deploy` and `pgrep -f build` separately with each matching result recorded before the claim, or run `pgrep -f deploy && pgrep -f build` with a matching nominal-success result before the claim.' in prose
 
 
 def _module(rel, monkeypatch):
@@ -110,7 +110,7 @@ def _module(rel, monkeypatch):
     return module
 
 
-# Controls: lexical credit already has these boundaries on the base tree.
+# Controls: lexical candidate extraction, not runtime evidence credit.
 @pytest.mark.parametrize("command,expected", [
     ("for s in deploy; do pgrep -f deploy; done", None),
     ('for s in deploy build\ndo\n  pgrep -f "$s"\ndone', set()),
