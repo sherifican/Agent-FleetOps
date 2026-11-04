@@ -4,8 +4,7 @@
 
 > An agent that says "the job is running" right after launching it has not lied. It has reported an **intention as an observation** — and from the inside those feel identical. This gate is the one guard in the ladder that watches the agent's own words instead of the product's files.
 
-The rest of the guard ladder ([rigor spectrum](rigor-spectrum.md)) proves that *artifacts* can fail visibly. This gate applies the same law to *claims*: a live-state assertion ships only if a probe naming its subject was recorded earlier in the same turn, or it does not ship. That is the rule when the gate inspects a turn at all — it returns silently without inspecting anything on a malformed or empty payload, on re-entry, and when the transcript path is missing or the file is absent. Those paths are the reason the reachability log below exists. Non-object payloads are malformed
-and also return silently. Once a transcript is inspected, each JSONL record and each explicitly
+The rest of the guard ladder ([rigor spectrum](rigor-spectrum.md)) proves that *artifacts* can fail visibly. This gate applies the same law to *claims*: a live-state assertion ships only if a probe naming its subject was recorded earlier in the same turn, or it does not ship. A malformed or empty Stop payload, a non-object payload, or an unavailable transcript emits one `decision: "block"` response with an entry-point reason beginning `CANNOT CHECK — ` and process status 0. A truthy `stop_hook_active` in a valid object intentionally skips inspection, with empty stdout and status 0. The shipped best-effort stage log distinguishes this re-entry skip from a scan with no findings and from an input that could not be checked. Once a transcript is inspected, each JSONL record and each explicitly
 present `message` must be an object; null or other non-object shapes block with
 `CANNOT CHECK — malformed transcript JSON` before a human-turn reset. A missing `message`
 retains empty-record behavior. This is bounded shape validation, not a full transcript schema.
@@ -53,22 +52,28 @@ Write separate direct probes such as `pgrep -f deploy; pgrep -f build`, with the
 
 ```mermaid
 flowchart TD
-    A["Agent tries to end its turn"] --> B{"stop_hook_active?<br/>(already blocked once)"}
-    B -->|yes| P["allow — never trap the turn in a loop"]
-    B -->|no| C["Read THIS turn only<br/>(since last human message)"]
-    C --> D["Strip quoted text<br/>(a quotation is not an assertion)"]
-    D --> E["Find live-state claims<br/>in the agent's prose and<br/>in the files it writes"]
-    C --> F["Find verification commands<br/>the turn actually ran<br/>+ the subjects they name"]
-    E --> G{"For each claim:<br/>its subject verified<br/>by a same-turn command?"}
-    F --> G
-    G -->|"completion claim,<br/>no background subject"| H["allow — in-turn prose,<br/>output already in transcript"]
-    G -->|yes| P
-    G -->|"no — unbacked<br/>running/state claim"| K["BLOCK<br/>name the claim; offer:<br/>run the check · delete · label unchecked"]
+    A["Stop invocation"] --> I{"Readable valid JSON object?"}
+    I -->|no| X["CANNOT CHECK block<br/>decision: block; status 0<br/>no scan"]
+    I -->|yes| B{"Truthy stop_hook_active?"}
+    B -->|yes| R["Allow re-entry<br/>empty stdout; status 0"]
+    B -->|no| T{"Transcript path valid,<br/>readable and well-shaped?"}
+    T -->|no| X
+    T -->|yes| C["Load and compile configuration"]
+    C -->|exception| X
+    C --> S["Scan current-turn prose and file bodies<br/>plus optional string final message<br/>using earlier eligible evidence"]
+    S -->|exception or incomplete scan| Y["CANNOT CHECK block<br/>status 0"]
+    S -->|unbacked claim| K["Finding block<br/>status 0; name claim and remedies"]
+    S -->|no findings| P["Allow clean scan<br/>empty stdout; status 0"]
+    X --> L["Attempt one terminal stage record<br/>best effort; no decision change"]
+    R --> L
+    Y --> L
+    K --> L
+    P --> L
 ```
 
 ## The two failure modes it holds apart
 
-A gate that fires **every** turn carries exactly as much information as one that **never** fires — both are ignorable. This gate is built to fire *only* on the unbacked claim, and the hard engineering was all in not over-firing:
+A gate that fires **every** turn carries exactly as much information as one that **never** fires — both are ignorable. This gate blocks unbacked claims and inputs it cannot check; after a successful read, the claim detector's boundaries avoid over-firing:
 
 - **A quotation is not an assertion.** Writing *about* the gate — quoting its own alert text, discussing a test case — must not trip it. Backtick-fenced blocks, single-line inline code, blockquote lines, and double-quoted spans that do not cross a newline are stripped before scanning. Single quotes and `~~~` fences are **not** stripped, so prose quoting a claim inside single quotes still trips it.
 - **In-turn work is not background state.** "The edits are finished" is ordinary prose about work whose output is already in the transcript; "it is still running" is a claim about state nothing in the turn observed. A completion claim that names no background subject is allowed; a running-type claim with nothing measured is not.
@@ -91,14 +96,7 @@ These are all real, from operating this gate and the ladder around it.
 **A hook that ran every turn, exited clean every turn, and inspected nothing.** Everyone tests that a
 guard *works*; almost nobody tests that its *subject arrives*. A sibling operator instrumented their
 equivalent Stop hook and found the payload field naming the transcript absent on 4 of 4 real turns — a
-hook that ran, exited 0, and had never once read a word. Every early `return 0` in a hook is
-byte-identical, from the outside, to "checked and found nothing wrong". So the hook logs the *stage* it
-reached on every invocation, append-only, beside itself. **That logging is not in the file this
-repository ships.** `guard/honesty_stop_gate.py` opens exactly two things — its config and the
-transcript — and writes nothing; the stage log is a seven-line helper and six call sites that the
-operating copy adds, and the counts below come from that copy. Add them first, before trusting
-anything else in this section: without them every number in this paragraph is unfalsifiable on your
-box, and a hook that never ran looks exactly like a hook that found nothing. Over 2026-08-27 to 2026-09-19 that log holds
+hook that ran, exited 0, and had never once read a word. A successful scan with no findings and an intentional re-entry skip both return status 0 with byte-identical empty stdout; a CANNOT CHECK or finding block also returns status 0, but carries a `decision: "block"` body. The stage log separates PASS from re-entry. The shipped hook attempts one append-only terminal stage record for each Stop invocation; `--self-test` and `--check-config` do not write stage records. The destination is resolved on each invocation: an unset `HONESTY_GATE_STAGE_LOG` selects `honesty_stop_gate.stage.jsonl` beside the module, an empty value disables logging, an absolute value selects that path, and a relative value fails logging without a fallback. Records contain a schema version, UTC timestamp, process id, mode, stage, outcome, reason code, coverage, nullable integer `records_inspected` and `findings_count`, exit status, and an optional exception class; they contain no claim text, paths or session identifiers. Configuration exceptions have stage `CONFIG`; stage `SCAN` means the scanner was entered. `exception_class` is null except for `EVALUATION_ERROR`, where it contains only a sanitized class name truncated to 80 characters. `records_inspected` counts retained current-turn transcript records submitted to the scanner, excluding the optional final-message field; null means unmeasured and zero means measured zero. The writer opens with append/create, nonblocking and no-follow flags, verifies a regular file with `fstat`, and attempts one write of at most 2 KiB; it never retries, truncates or waits for a lock. Logging failures are silent on stdout and stderr and never change the hook decision; regular-file I/O still has no universal latency guarantee. A line that is not one whole JSON object with the stage schema is not a stage, and a missing record is not evidence of PASS. The following dated counts describe the private operating copy, not a measurement of this shipped implementation. Over 2026-08-27 to 2026-09-19 that log holds
 2120 invocations when I read it at 2026-09-19 02:58: 1762 that actually read a transcript, 341 correct
 skips on re-entry, **13 that ran and inspected nothing**, and 4 that received no parsable payload — of
 which 3 I produced myself on 2026-09-18, testing the gate while writing this section — the log's
@@ -181,7 +179,7 @@ The middle row is the dangerous one, and it is why adaptation is not a copy-past
 
 ## Install
 
-The hook uses a Claude Code / agent **Stop hook** contract: register `guard/honesty_stop_gate.py`, adapt the config via the skill, and run `--check-config`. A supported harness passes a `transcript_path` and honors the hook's `{"decision": "block", "reason": …}` response. The hook exits silently (0) when it finds no blocking claim. Verify this harness behavior end-to-end; a local self-test alone does not exercise installation.
+The hook uses a Claude Code / agent **Stop hook** contract: register `guard/honesty_stop_gate.py`, adapt the config via the skill, and run `--check-config`. A supported harness supplies an object containing `transcript_path`, honors `{"decision": "block", "reason": …}`, and sets `stop_hook_active` on re-entry. A successful scan with no findings and an intentional re-entry skip both have empty stdout and status 0; a finding or inability to check emits a block response and also returns status 0. Verify this harness behavior end-to-end; a local self-test alone does not exercise installation.
 
 In four completed headless `-p` runs of cursor-agent 2026.10.19 on 2026-10-31 that configured a stop
 hook (two in Cursor's own hook format, two as a Claude-format `Stop` entry), no stop event fired, so
@@ -232,5 +230,4 @@ The Stop payload may supply `last_assistant_message` before the final prose appe
 transcript. After successfully reading the transcript, I scan this field only if it is a string,
 as the last assistant text under the same configuration and ordered evidence. It grants no
 probe credit and emits at most one block decision even when duplicated in the transcript.
-Absent or wrong-type values retain transcript-only behavior. Missing path/file and re-entry
-stay silent; unreadable or malformed transcripts still block with CANNOT CHECK.
+Absent or wrong-type final-message values retain transcript-only behavior after a successful transcript read. A missing, invalid, unreadable or malformed transcript blocks with CANNOT CHECK, even when final-message text is supplied; that text is not scanned independently. Re-entry alone intentionally skips inspection with empty stdout and status 0.

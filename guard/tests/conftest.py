@@ -13,6 +13,7 @@ SINK INVENTORY (named list — NOT a tree walk)
   docs/banner.stamp                     the render stamp binding the PNG to the SVG
   leg_canary_state.json                 the canary's CWD-relative default state file
   guard/tests/leg_canary_state.json     the same default, if a test ever ran from this directory
+  guard/honesty_stop_gate.stage.jsonl  the Stop-hook stage log
   <real home directory>                 covered by the fixture's own assertions
 
 AXIS NOT SWEPT
@@ -42,6 +43,7 @@ _REAL_USER_SITE = site.getusersitepackages()
 # ---------------------------------------------------------------------------
 
 SINK_INVENTORY: list[tuple[str, str]] = [
+    ("guard/honesty_stop_gate.stage.jsonl", "the Stop-hook stage log"),
     ("_reports/scan_report.txt", "the staging scan report"),
     ("docs/banner.png", "the rendered banner"),
     ("docs/banner.stamp", "the render stamp binding the PNG to the SVG"),
@@ -116,6 +118,9 @@ def _env_isolation(request, monkeypatch, tmp_path):
     # Point every runtime form of "the home directory" at the temp dir.
     monkeypatch.setenv("HOME", str(home_dir))
     monkeypatch.setenv("USERPROFILE", str(home_dir))
+    stage_dir = tmp_path / "stage-log"
+    stage_dir.mkdir()
+    monkeypatch.setenv("HONESTY_GATE_STAGE_LOG", str(stage_dir / "stage.jsonl"))
     if os.path.isdir(_REAL_USER_SITE):
         existing = os.environ.get("PYTHONPATH", "")
         monkeypatch.setenv(

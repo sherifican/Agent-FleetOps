@@ -165,3 +165,25 @@ def test_p4_banner_scope_note(monkeypatch):
     assert notes == [(52, note)]
     assert [(line, count) for line, pair in counter._svg_numbered(banner)
             for count in counter._claims_guards(pair, "docs/banner.svg")] == [(50, 27)]
+
+
+def test_v0110_stop_stdout_contract():
+    region = section('specs/honesty-stop-gate.md', '## Things that looked like they were working')
+    region = normalized(region)
+    assert region.count('A successful scan with no findings and an intentional re-entry skip both return status 0 with byte-identical empty stdout; a CANNOT CHECK or finding block also returns status 0, but carries a `decision: "block"` body. The stage log separates PASS from re-entry.') == 1
+
+
+def test_v0110_stop_flowchart_contract():
+    region = section('specs/honesty-stop-gate.md', '## What it does')
+    assert region.count('```mermaid\nflowchart TD\n    A["Stop invocation"] --> I{"Readable valid JSON object?"}\n    I -->|no| X["CANNOT CHECK block<br/>decision: block; status 0<br/>no scan"]\n    I -->|yes| B{"Truthy stop_hook_active?"}\n    B -->|yes| R["Allow re-entry<br/>empty stdout; status 0"]\n    B -->|no| T{"Transcript path valid,<br/>readable and well-shaped?"}\n    T -->|no| X\n    T -->|yes| C["Load and compile configuration"]\n    C -->|exception| X\n    C --> S["Scan current-turn prose and file bodies<br/>plus optional string final message<br/>using earlier eligible evidence"]\n    S -->|exception or incomplete scan| Y["CANNOT CHECK block<br/>status 0"]\n    S -->|unbacked claim| K["Finding block<br/>status 0; name claim and remedies"]\n    S -->|no findings| P["Allow clean scan<br/>empty stdout; status 0"]\n    X --> L["Attempt one terminal stage record<br/>best effort; no decision change"]\n    R --> L\n    Y --> L\n    K --> L\n    P --> L\n```') == 1
+
+
+def test_v0110_harness_acceptance_contract():
+    region = section('skills/honesty-stop-gate/SKILL.md', '## Acceptance')
+    region = normalized(region)
+    assert region.count("Acceptance requires: config written from verified facts (not guesses, not scraped from private history), `--check-config` green with every verification command's binary confirmed present, no private file or transcript read to produce it, the harness confirmed to fire Stop hooks with a JSON object containing `transcript_path`, honor `decision:block`, and set `stop_hook_active` on the continuation, the settings diff shown and backed up, `--self-test` green, and the gate observed to block a real unbacked claim, pass a real backed one, and skip the re-entry continuation **end-to-end** on the user's own machine. Anything you could not determine is surfaced as a question, not filled in silently. If the agent launches nothing in the background, the honest deliverable is saying so — not a degenerate config.") == 1
+
+
+def test_v0110_manual_probe_contract():
+    region = section('skills/honesty-stop-gate/SKILL.md', "### 6. Prove it can fail END-TO-END, on this box, with the user's own config")
+    assert region.count('echo \'{"transcript_path":"/tmp/ht.jsonl"}\' | HONESTY_GATE_STAGE_LOG="" HONESTY_GATE_CONFIG=guard/honesty_gate.config.json python3 guard/honesty_stop_gate.py') == 1

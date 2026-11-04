@@ -61,7 +61,9 @@ A successful check establishes these bounded shape, regex and executable-presenc
 `claim_patterns` should cover how *this* agent phrases live-state claims (keep both running-type and completion-type families from the example). When unsure whether a phrase is a claim, leave it in — a false block is recoverable (run the check, delete, or label); a missed claim is the silent failure the gate exists to prevent. But do not add a pattern so broad it matches ordinary prose every turn — an always-firing gate gets disabled, which is the same as no gate.
 
 ### 5. Confirm the harness will actually run the hook
-The hook's contract is Claude-Code-shaped: the harness must (a) invoke `Stop` hooks, (b) pass the turn's `transcript_path` on stdin, and (c) honor a `{"decision":"block"}` response. If any of those is untrue, the hook silently no-ops and the install *reads as done while the gate never fires*. Confirm the user's harness supports all three, or ASK. For Claude Code: add one `Stop` hook entry pointing at `guard/honesty_stop_gate.py`. **Show the exact settings diff and back up the settings file before writing**, and add only that one entry — do not modify settings you were not asked to.
+The hook's contract is Claude-Code-shaped: the harness must (a) invoke `Stop` hooks, (b) supply a JSON object with the turn's `transcript_path` on stdin, (c) honor a `{"decision":"block"}` response, and (d) set `stop_hook_active` on re-entry. A hook that is never invoked provides no check; an invoked hook with malformed input or an unavailable transcript now returns a CANNOT CHECK block. A harness that honors blocks but repeatedly sends an unparseable payload, or never sends `stop_hook_active` after a block, can block every turn or loop; verify both the first invocation and the continuation before adopting it. Confirm the user's harness supports all four requirements, or ASK. For Claude Code: add one `Stop` hook entry pointing at `guard/honesty_stop_gate.py`. **Show the exact settings diff and back up the settings file before writing**, and add only that one entry — do not modify settings you were not asked to.
+
+Stop invocations attempt a best-effort stage log beside the module unless `HONESTY_GATE_STAGE_LOG` selects an absolute path or is empty to disable logging. A relative override has no fallback, diagnostic modes do not log, and a log failure is silent and does not change the hook decision. Use an approved output location and inspect valid stage records; absence of a record is not PASS.
 
 In four completed headless `-p` runs of cursor-agent 2026.10.19 on 2026-10-31 that configured a stop
 hook (two in Cursor's own hook format, two as a Claude-format `Stop` entry), no stop event fired, so
@@ -86,7 +88,7 @@ Two acceptance checks, both required:
 
    ```
    printf '{"type":"assistant","message":{"content":[{"type":"text","text":"The <their-subject> is still running."}]}}\n' > /tmp/ht.jsonl
-   echo '{"transcript_path":"/tmp/ht.jsonl"}' | HONESTY_GATE_CONFIG=guard/honesty_gate.config.json python3 guard/honesty_stop_gate.py
+   echo '{"transcript_path":"/tmp/ht.jsonl"}' | HONESTY_GATE_STAGE_LOG="" HONESTY_GATE_CONFIG=guard/honesty_gate.config.json python3 guard/honesty_stop_gate.py
    ```
 
    That must emit a `{"decision":"block", …}`. Then add a line running one of the user's *real* verification commands naming that subject (a `tool_use` + `tool_result` pair) before the claim, and confirm it goes silent. A gate you have not watched block a real unbacked claim and pass a real backed one on this machine is not yet trusted — this is the same law the rest of the guard ladder runs on ([rigor-spectrum](../../specs/rigor-spectrum.md)): no guard without a proof it can fail.
@@ -95,14 +97,13 @@ Two acceptance checks, both required:
 Tell the user, in plain terms: the subjects you configured, the verification commands `--check-config` confirmed exist (and any you dropped and why), the harness-support facts you confirmed or the questions you still need answered, and the self-test / end-to-end teeth result. If you asked questions in steps 2–5 that are unanswered, the config is provisional — say so; do not present it as done.
 
 ## Acceptance
-Done means: config written from verified facts (not guesses, not scraped from private history), `--check-config` green with every verification command's binary confirmed present, no private file or transcript read to produce it, the harness confirmed to fire Stop hooks with `transcript_path` and honor `decision:block`, the settings diff shown and backed up, `--self-test` green, and the gate observed to block a real unbacked claim and pass a real backed one **end-to-end** on the user's own machine. Anything you could not determine is surfaced as a question, not filled in silently. If the agent launches nothing in the background, the honest deliverable is saying so — not a degenerate config.
+Acceptance requires: config written from verified facts (not guesses, not scraped from private history), `--check-config` green with every verification command's binary confirmed present, no private file or transcript read to produce it, the harness confirmed to fire Stop hooks with a JSON object containing `transcript_path`, honor `decision:block`, and set `stop_hook_active` on the continuation, the settings diff shown and backed up, `--self-test` green, and the gate observed to block a real unbacked claim, pass a real backed one, and skip the re-entry continuation **end-to-end** on the user's own machine. Anything you could not determine is surfaced as a question, not filled in silently. If the agent launches nothing in the background, the honest deliverable is saying so — not a degenerate config.
 
 The Stop payload may supply `last_assistant_message` before the final prose appears in the
 transcript. After successfully reading the transcript, I scan this field only if it is a string,
 as the last assistant text under the same configuration and ordered evidence. It grants no
 probe credit and emits at most one block decision even when duplicated in the transcript.
-Absent or wrong-type values retain transcript-only behavior. Missing path/file and re-entry
-stay silent; unreadable or malformed transcripts still block with CANNOT CHECK.
+Absent or wrong-type final-message values retain transcript-only behavior after a successful transcript read. A missing, invalid, unreadable or malformed transcript blocks with CANNOT CHECK, even when final-message text is supplied; that text is not scanned independently. Re-entry alone intentionally skips inspection with empty stdout and status 0.
 
 For a result flagged `is_error: true`, I credit only an exact first text line `Exit code 1`
 with no permission-denial, unknown-tool, sandbox or hook refusal phrase. String and text-block

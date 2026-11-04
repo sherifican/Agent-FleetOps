@@ -17,3 +17,5 @@ adopt-scratch/
 # Local Python packaging output.
 *.egg-info/
 /tui/build/
+
+/guard/honesty_stop_gate.stage.jsonl

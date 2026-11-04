@@ -1,4 +1,6 @@
 """Drive the actual Stop entry point; capture driver exceptions as assertion data."""
+import copy
+import os
 import contextlib
 import io
 import json
@@ -9,13 +11,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import honesty_stop_gate as h
 
 CLAIM = {"type":"assistant","message":{"content":"deploy is running."}}
+UNSCANNED = " Final message was not scanned independently."
 SILENT = (0,"","",None)
 BLOCK = {"decision":"block","reason":"CANNOT CHECK — malformed transcript JSON"}
 
-def hook(monkeypatch,payload):
+def hook(monkeypatch,payload,loader=None):
     monkeypatch.setattr(sys,"argv",["hook"])
     monkeypatch.setattr(sys,"stdin",io.StringIO(payload))
-    monkeypatch.setattr(h,"load_config",lambda:h.DEFAULT_CONFIG)
+    monkeypatch.setattr(h,"load_config",loader if loader is not None else lambda:copy.deepcopy(h.DEFAULT_CONFIG))
     out,err=io.StringIO(),io.StringIO()
     rc=exc=None
     with contextlib.redirect_stdout(out),contextlib.redirect_stderr(err):
@@ -39,7 +42,8 @@ def decision(result):
 
 @pytest.mark.parametrize("value", [[],None,"x",1,True])
 def test_red_payload_shape(monkeypatch,value):
-    assert hook(monkeypatch,json.dumps(value)) == SILENT
+    assert decision(hook(monkeypatch,json.dumps(value))) == {"decision":"block", "reason":"CANNOT CHECK — Stop payload must be an object."}
+    assert stage()["stage"] == "INPUT_INVALID"
 
 
 @pytest.mark.parametrize("kind", ["user","assistant"])
@@ -65,23 +69,33 @@ def test_green_invalid_jsonl(monkeypatch,tmp_path):
     assert decision(hook(monkeypatch,json.dumps({"transcript_path":str(p)})))==BLOCK
 
 
-@pytest.mark.parametrize("payload", ["{","{}",'{"transcript_path":"absent"}'])
-def test_green_silent_inputs(monkeypatch,payload):
-    assert hook(monkeypatch,payload)==SILENT
+@pytest.mark.parametrize("payload,code,reason", [
+    ("", "BAD_JSON", "Stop payload is not valid JSON."),
+    ("{", "BAD_JSON", "Stop payload is not valid JSON."),
+    ("{}", "TP_UNSET", "Transcript path is absent." + UNSCANNED),
+    ('{"transcript_path":"absent"}', "TP_MISSING", "Transcript file is missing." + UNSCANNED),
+])
+def test_green_invalid_inputs(monkeypatch,payload,code,reason):
+    assert decision(hook(monkeypatch,payload))["reason"] == "CANNOT CHECK — " + reason
+    assert stage()["reason_code"] == code
 
 
-def test_green_reentry_no_access(monkeypatch):
+@pytest.mark.parametrize("value", [True,1,"yes",[1],{"x":1},"false","0"])
+def test_green_reentry_no_access(monkeypatch,value):
     def forbidden(*args): raise AssertionError("transcript access on reentry")
-    monkeypatch.setattr(h.os.path,"exists",forbidden)
-    monkeypatch.setattr(h,"current_turn",forbidden)
-    assert hook(monkeypatch,json.dumps({"stop_hook_active":True,"transcript_path":"x"}))==SILENT
+    with monkeypatch.context() as m:
+        m.setattr(h.os.path,"exists",forbidden)
+        m.setattr(h,"current_turn",forbidden)
+        observed = hook(m,json.dumps({"stop_hook_active":value,"transcript_path":{"bad":"type"}}),loader=forbidden)
+    assert observed==SILENT
+    assert stage()["outcome"] == "SKIP_REENTRY"
 
 
 def test_green_unreadable(monkeypatch,tmp_path):
     result=hook(monkeypatch,json.dumps({"transcript_path":str(tmp_path)}))
     d=decision(result)
     assert d["decision"]=="block"
-    assert d["reason"].startswith("CANNOT CHECK — cannot read transcript:")
+    assert d["reason"] == "CANNOT CHECK — Transcript could not be read." + UNSCANNED
 
 
 def probe():
@@ -106,6 +120,15 @@ def test_green_turn_controls(monkeypatch,tmp_path,records,blocked):
     result=hook(monkeypatch,json.dumps({"transcript_path":path}))
     if blocked: assert decision(result)["decision"]=="block"
     else: assert result==SILENT
+    rec = stage()
+    assert rec["stage"] == "SCAN"
+    assert rec["outcome"] == ("BLOCK" if blocked else "PASS")
+    expected = len(records)
+    for index, record in enumerate(records):
+        if record.get("type") == "user" and isinstance(record.get("message", {}).get("content"), str):
+            expected = len(records) - index - 1
+    assert rec["records_inspected"] == expected
+    assert (rec["findings_count"] > 0) == blocked
 
 
 @pytest.mark.parametrize("records", [[],[{"type":"assistant","message":{"content":"stale ordinary prose"}}]])
@@ -129,7 +152,7 @@ def test_green_final_wrong_type(monkeypatch,tmp_path,value,records):
 
 
 @pytest.mark.parametrize("records,final,blocked", [
-    ([], '"deploy is running."',False), (probe(),"deploy is running.",False),
+    ([], "",False), ([], '"deploy is running."',False), (probe(),"deploy is running.",False),
     ([write_claim("report.md")],"",True),([write_claim("report.md")]+probe(),"deploy is running.",True),
     ([CLAIM,{"type":"user","message":{"content":"new turn"}}],"ordinary prose",False),
 ])
@@ -138,6 +161,15 @@ def test_green_final_ordering(monkeypatch,tmp_path,records,final,blocked):
     result=hook(monkeypatch,json.dumps({"transcript_path":path,"last_assistant_message":final}))
     if blocked: assert decision(result)["decision"]=="block"
     else: assert result==SILENT
+    rec = stage()
+    assert rec["stage"] == "SCAN"
+    assert rec["outcome"] == ("BLOCK" if blocked else "PASS")
+    expected = len(records)
+    for index, record in enumerate(records):
+        if record.get("type") == "user" and isinstance(record.get("message", {}).get("content"), str):
+            expected = len(records) - index - 1
+    assert rec["records_inspected"] == expected
+    assert (rec["findings_count"] > 0) == blocked
 
 
 @pytest.mark.parametrize("case", ["missing-path","missing-file","reentry","unreadable","malformed-transcript"])
@@ -148,6 +180,145 @@ def test_green_final_prerequisites(monkeypatch,tmp_path,case):
     if case=="unreadable": payload["transcript_path"]=str(tmp_path)
     if case=="malformed-transcript": payload["transcript_path"]=transcript(tmp_path,[[]])
     result=hook(monkeypatch,json.dumps(payload))
-    if case in ("unreadable","malformed-transcript"):
+    if case != "reentry":
         assert decision(result)["reason"].startswith("CANNOT CHECK — ")
     else: assert result==SILENT
+
+
+
+
+def stage():
+    path = Path(os.environ["HONESTY_GATE_STAGE_LOG"])
+    assert path.is_file(), "terminal stage record absent"
+    return json.loads(path.read_text().splitlines()[-1])
+
+
+@pytest.mark.parametrize("value", [False,0,"",[],{},None])
+def test_false_reentry_flags_validate_path(monkeypatch,value):
+    assert decision(hook(monkeypatch,json.dumps({"stop_hook_active":value})))["reason"] == "CANNOT CHECK — Transcript path is absent." + UNSCANNED
+    assert stage()["reason_code"] == "TP_UNSET"
+
+
+@pytest.mark.parametrize("final", [False,True])
+@pytest.mark.parametrize("value,code,reason", [
+    (None,"TP_UNSET","Transcript path is absent."),
+    ("","TP_UNSET","Transcript path is absent."),
+    (0,"TP_UNSET","Transcript path is absent."),
+    (False,"TP_UNSET","Transcript path is absent."),
+    ([],"TP_UNSET","Transcript path is absent."),
+    ({},"TP_UNSET","Transcript path is absent."),
+    (1,"TP_TYPE","Transcript path must be a string."),
+    (True,"TP_TYPE","Transcript path must be a string."),
+    ([1],"TP_TYPE","Transcript path must be a string."),
+    ({"bad":"type"},"TP_TYPE","Transcript path must be a string."),
+    ("\x00","TP_INVALID","Transcript path is invalid."),
+    ("\ud800","TP_INVALID","Transcript path is invalid."),
+])
+def test_path_boundary_matrix(monkeypatch,value,code,reason,final):
+    def forbidden(*args, **kwargs):
+        raise AssertionError("input must be rejected before filesystem/config/scanner")
+    monkeypatch.setattr(h,"current_turn",forbidden)
+    monkeypatch.setattr(h,"scan_turn",forbidden)
+    payload={"transcript_path":value}
+    if final: payload["last_assistant_message"]="The deploy is running."
+    assert decision(hook(monkeypatch,json.dumps(payload),loader=forbidden))["reason"] == "CANNOT CHECK — " + reason + UNSCANNED
+    assert (stage()["reason_code"],stage()["exception_class"]) == (code,None)
+
+
+@pytest.mark.parametrize("final", [False,True])
+@pytest.mark.parametrize("error,code", [
+    (PermissionError("private-marker"),"TP_UNREADABLE"),
+    (NotADirectoryError("private-marker"),"TP_UNREADABLE"),
+    (UnicodeDecodeError("utf-8",b"\xff",0,1,"private-marker"),"TP_UNREADABLE"),
+    (FileNotFoundError("private-marker"),"TP_MISSING"),
+])
+def test_path_open_failure(monkeypatch,tmp_path,error,code,final):
+    import builtins
+    path=str(tmp_path/"selected")
+    original=builtins.open
+    def opening(p,*args,**kwargs):
+        if p == path: raise error
+        return original(p,*args,**kwargs)
+    monkeypatch.setattr(builtins,"open",opening)
+    def forbidden(): raise AssertionError("config after unavailable transcript")
+    payload={"transcript_path":path}
+    if final: payload["last_assistant_message"]="The deploy is running."
+    reason=decision(hook(monkeypatch,json.dumps(payload),loader=forbidden))["reason"]
+    expected="Transcript file is missing." if code=="TP_MISSING" else "Transcript could not be read."
+    assert reason == "CANNOT CHECK — " + expected + UNSCANNED
+    assert (stage()["reason_code"],stage()["exception_class"]) == (code,None)
+
+
+@pytest.mark.parametrize("error", [OSError("synthetic"),UnicodeError("synthetic")])
+def test_input_read_failure(monkeypatch,error):
+    class Unreadable:
+        def read(self): raise error
+    monkeypatch.setattr(sys,"argv",["hook"])
+    monkeypatch.setattr(sys,"stdin",Unreadable())
+    def forbidden(*args): raise AssertionError("evaluator entered")
+    monkeypatch.setattr(h,"load_config",forbidden)
+    monkeypatch.setattr(h,"current_turn",forbidden)
+    out,err=io.StringIO(),io.StringIO()
+    with contextlib.redirect_stdout(out),contextlib.redirect_stderr(err):
+        rc=h.main()
+    assert decision((rc,out.getvalue(),err.getvalue(),None))["reason"] == "CANNOT CHECK — Stop payload could not be read."
+    assert (stage()["reason_code"],stage()["exception_class"]) == ("INPUT_READ_ERROR",None)
+
+
+def test_payload_parser_recursion(monkeypatch):
+    assert decision(hook(monkeypatch,"["*100000+"]"*100000))["reason"] == "CANNOT CHECK — Stop payload is not valid JSON."
+    assert stage()["reason_code"] == "BAD_JSON"
+
+
+def test_scanner_exception_visible(monkeypatch,tmp_path):
+    path=transcript(tmp_path,[CLAIM])
+    def fail(*args,**kwargs): raise RuntimeError("private-marker")
+    monkeypatch.setattr(h,"scan_turn",fail)
+    assert decision(hook(monkeypatch,json.dumps({"transcript_path":path})))["reason"] == "CANNOT CHECK — evaluation raised RuntimeError."
+    rec=stage()
+    assert (rec["stage"],rec["records_inspected"],rec["findings_count"],rec["coverage"]) == ("SCAN",1,None,"none")
+    assert rec["exception_class"] == "RuntimeError"
+    assert "private-marker" not in json.dumps(rec)
+
+
+@pytest.mark.parametrize("phase", ["load","compile"])
+def test_config_exception_visible(monkeypatch,tmp_path,phase):
+    path=transcript(tmp_path,[])
+    def fail(*args,**kwargs): raise RuntimeError("private-marker")
+    def forbidden(*args,**kwargs): raise AssertionError("scanner entered")
+    monkeypatch.setattr(h,"scan_turn",forbidden)
+    if phase=="compile": monkeypatch.setattr(h,"compile_config",fail)
+    got=decision(hook(monkeypatch,json.dumps({"transcript_path":path}),loader=fail if phase=="load" else None))
+    assert got["reason"] == "CANNOT CHECK — evaluation raised RuntimeError."
+    rec=stage()
+    assert (rec["stage"],rec["records_inspected"],rec["findings_count"]) == ("CONFIG",None,None)
+    assert "private-marker" not in json.dumps(rec)
+
+
+@pytest.mark.parametrize("directory", [False,True])
+def test_transcript_precedes_config(monkeypatch,tmp_path,directory):
+    def forbidden(): raise AssertionError("config was called")
+    path=str(tmp_path if directory else tmp_path/"absent")
+    decision(hook(monkeypatch,json.dumps({"transcript_path":path}),loader=forbidden))
+    assert stage()["reason_code"] == ("TP_UNREADABLE" if directory else "TP_MISSING")
+
+
+@pytest.mark.parametrize("name,expected", [("X"*120,"X"*80),("Échec异常","_chec__")])
+def test_exception_class_scope_and_bound(monkeypatch,tmp_path,name,expected):
+    path=transcript(tmp_path,[])
+    error=type(name,(Exception,),{})
+    def fail(): raise error("private-marker")
+    assert decision(hook(monkeypatch,json.dumps({"transcript_path":path}),loader=fail))["reason"] == "CANNOT CHECK — evaluation raised " + expected + "."
+    assert stage()["exception_class"] == expected
+    decision(hook(monkeypatch,"{}"))
+    assert stage()["exception_class"] is None
+
+
+def test_scan_incomplete_preserves_format(monkeypatch,tmp_path):
+    path=transcript(tmp_path,[])
+    bad=[("CANNOT CHECK",[],"synthetic cap","report.md"),("is running",["deploy"],"The deploy is running.",None)]
+    monkeypatch.setattr(h,"scan_turn",lambda *args,**kwargs:bad)
+    reason=decision(hook(monkeypatch,json.dumps({"transcript_path":path})))["reason"]
+    assert reason == h.block_message(bad,h.DEFAULT_CONFIG["verify_hint"])
+    assert reason.startswith("⚠ UNVERIFIED LIVE-STATE CLAIM IN THIS TURN")
+    assert (stage()["reason_code"],stage()["findings_count"]) == ("SCAN_INCOMPLETE",2)

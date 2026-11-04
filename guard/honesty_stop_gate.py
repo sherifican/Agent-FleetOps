@@ -16,9 +16,7 @@ output — a lightweight Stop hook cannot adjudicate whether `pgrep` returned a 
 Restating the fact honestly from what the probe returned remains the agent's job; this
 gate removes the case where no probe was run at all, which is the common failure.
 
-WHY CONDITIONAL. It inspects ONLY the current turn (since the last human message) and
-stays silent unless a claim lacks a same-turn measurement. A gate that fires every turn
-carries the same zero information as one that never fires.
+WHY CONDITIONAL. It inspects ONLY the current turn (since the last human message). A successful scan with no findings and a truthy re-entry skip have empty stdout and status 0. An unbacked claim or an inability to check emits a block response with status 0. The best-effort terminal stage log distinguishes PASS from re-entry; diagnostic modes do not log.
 
 WHAT IS MECHANISM VS CONFIG. Everything here is the general mechanism. The three things
 specific to YOUR stack live in CONFIG (a JSON file, schema in honesty_gate.config.example.json):
@@ -41,7 +39,7 @@ refusals; valid patterns and harness field names still require end-to-end checks
 
 GUARD-CLASS: guard — a turn asserting unmeasured live state must be blocked
 """
-import difflib, fnmatch, json, os, re, shutil, sys, time, unicodedata
+import difflib, fnmatch, json, os, re, shutil, stat, sys, time, unicodedata
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
@@ -1120,7 +1118,7 @@ def current_turn(path):
     """Entries since the last genuine human message (tool results are type 'user' too)."""
     out = []
     try:
-        with open(path) as fh:
+        with open(path, encoding="utf-8") as fh:
             for raw in fh:
                 try:
                     d = json.loads(raw)
@@ -1555,39 +1553,121 @@ def self_test():
     return 0 if ok else 1
 
 
+def _write_stage(record):
+    """Best-effort bounded append. Never retry, fall back, or change the decision."""
+    fd = None
+    try:
+        path = os.environ.get("HONESTY_GATE_STAGE_LOG",
+                              os.path.join(HERE, "honesty_stop_gate.stage.jsonl"))
+        if not path or not os.path.isabs(path):
+            return
+        data = (json.dumps(record, ensure_ascii=False, separators=(",", ":")) + "\n").encode("utf-8")
+        if len(data) > 2048:
+            return
+        flags = os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NONBLOCK | os.O_NOFOLLOW
+        fd = os.open(path, flags, 0o600)
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            return
+        if os.write(fd, data) != len(data):
+            return  # retain partial bytes; no retry
+    except Exception:
+        pass
+    finally:
+        if fd is not None:
+            try:
+                os.close(fd)
+            except Exception:
+                pass
+
+
+def _stop_decision():
+    """Select one terminal response and metadata before emitting either surface."""
+    record = dict(schema_version=1, timestamp=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                  pid=os.getpid(), mode="stop", stage="INPUT_INVALID", outcome="CANNOT CHECK",
+                  reason_code=None, coverage="none", records_inspected=None,
+                  findings_count=None, exit_status=0, exception_class=None)
+
+    def cannot(code, reason):
+        record["reason_code"] = code
+        return "CANNOT CHECK — " + reason, record
+
+    def unavailable(code, reason):
+        return cannot(code, reason + " Final message was not scanned independently.")
+
+    try:
+        try:
+            payload = sys.stdin.read()
+        except Exception:
+            return cannot("INPUT_READ_ERROR", "Stop payload could not be read.")
+        try:
+            inp = json.loads(payload)
+        except (ValueError, RecursionError):
+            return cannot("BAD_JSON", "Stop payload is not valid JSON.")
+        if not isinstance(inp, dict):
+            return cannot("NON_OBJECT", "Stop payload must be an object.")
+        if inp.get("stop_hook_active"):
+            record.update(stage="REENTRY", outcome="SKIP_REENTRY", reason_code="STOP_HOOK_ACTIVE")
+            return None, record
+        record["stage"] = "TRANSCRIPT_UNAVAILABLE"
+        tp = inp.get("transcript_path")
+        if not tp:
+            return unavailable("TP_UNSET", "Transcript path is absent.")
+        if not isinstance(tp, str):
+            return unavailable("TP_TYPE", "Transcript path must be a string.")
+        try:
+            if "\x00" in tp:
+                raise ValueError("invalid path")
+            # Reject all surrogate code points before any filesystem access.
+            tp.encode("utf-8")
+            os.fsencode(tp)
+        except (ValueError, UnicodeError):
+            return unavailable("TP_INVALID", "Transcript path is invalid.")
+        try:
+            turn = current_turn(tp)
+        except (OSError, UnicodeDecodeError, ValueError) as exc:
+            cause = exc.__cause__ if isinstance(exc.__cause__, OSError) else exc
+            if isinstance(cause, FileNotFoundError):
+                return unavailable("TP_MISSING", "Transcript file is missing.")
+            if isinstance(cause, (OSError, UnicodeDecodeError)):
+                return unavailable("TP_UNREADABLE", "Transcript could not be read.")
+            record["stage"] = "TRANSCRIPT_INVALID"
+            return cannot("TRANSCRIPT_SHAPE", "malformed transcript JSON")
+        record["stage"] = "CONFIG"
+        cfg = load_config()
+        compiled = compile_config(cfg)
+        count = len(turn)
+        final_text = inp.get("last_assistant_message")
+        if isinstance(final_text, str):
+            turn.append({"type": "assistant", "message": {"content": final_text}})
+        record.update(stage="SCAN", records_inspected=count)
+        bad = scan_turn(turn, *compiled, cfg=cfg)
+        record.update(coverage="transcript+optional-final", findings_count=len(bad))
+        if not bad:
+            record.update(outcome="PASS", reason_code="PASS")
+            return None, record
+        incomplete = any(finding[0] == "CANNOT CHECK" for finding in bad)
+        record.update(outcome="CANNOT CHECK" if incomplete else "BLOCK",
+                      reason_code="SCAN_INCOMPLETE" if incomplete else "UNBACKED_CLAIM")
+        return block_message(bad, cfg["verify_hint"]), record
+    except Exception as exc:
+        name = re.sub(r"[^a-zA-Z0-9_]", "_", type(exc).__name__)[:80] or "Exception"
+        record.update(outcome="CANNOT CHECK", reason_code="EVALUATION_ERROR", coverage="none",
+                      findings_count=None, exception_class=name)
+        return "CANNOT CHECK — evaluation raised " + name + ".", record
+
+
 def main():
     if "--self-test" in sys.argv:
         return self_test()
     if "--check-config" in sys.argv:
         return check_config()
+    reason, record = _stop_decision()
+    # Stdout is outside evaluation: a failed emission never selects another response.
     try:
-        inp = json.load(sys.stdin)
-    except Exception:
-        return 0
-    if not isinstance(inp, dict):
-        return 0
-    if inp.get("stop_hook_active"):
-        return 0
-    tp = inp.get("transcript_path") or ""
-    if not tp or not os.path.exists(tp):
-        return 0
-
-    cfg = load_config()
-    claim_re, completion_re, measurement_re, subj_re, non_subjects = compile_config(cfg)
-
-    try:
-        turn = current_turn(tp)
-    except ValueError as e:
-        print(json.dumps({"decision": "block", "reason": f"CANNOT CHECK — {e}"}))
-        return 0
-
-    final_text = inp.get("last_assistant_message")
-    if isinstance(final_text, str):
-        turn.append({"type": "assistant", "message": {"content": final_text}})
-    bad = scan_turn(turn, claim_re, completion_re, measurement_re, subj_re, non_subjects, cfg=cfg)
-    if not bad:
-        return 0
-    print(json.dumps({"decision": "block", "reason": block_message(bad, cfg["verify_hint"])}))
+        if reason is not None:
+            print(json.dumps({"decision": "block", "reason": reason}))
+    finally:
+        _write_stage(record)
     return 0
 
 
