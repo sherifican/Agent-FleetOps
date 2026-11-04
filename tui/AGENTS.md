@@ -183,6 +183,8 @@ roots across TUI Python sources against runtime/dev/requirements declarations.
 Handled try bodies are optional by syntax; handlers, else and finally remain
 required. Keep declarations aligned when adding third-party imports.
 
+This requirements file supplies the shared CI test dependencies; YAML frontmatter validation requires PyYAML, and YAML-dependent tests fail when CI is present but PyYAML is absent.
+
 ## Packaging verification
 
 The root install recipe is `pip install -e 'tui[dev]'` in an isolated environment.
