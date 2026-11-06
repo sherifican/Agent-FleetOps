@@ -134,10 +134,10 @@ def test_reserved_head_anywhere_voids_call(command):
     assert "deploy" in missing(scan(T(command)))
 
 
-# --- RN-7: |& keeps nominal credit while the legacy extractor stays unchanged ---
+# --- RN-7: |& keeps nominal credit and repairs lexical pipeline extraction ---
 
-def test_pipeamp_filter_credit_without_touching_legacy():
-    assert legacy("ps aux |& grep deploy") == set(), "legacy split_shell must not learn |&"
+def test_pipeamp_filter_credit_and_lexical_extraction():
+    assert legacy("ps aux |& grep deploy") == {"deploy"}
     assert scan(T("ps aux |& grep deploy")) == []
 
 
@@ -173,3 +173,28 @@ def test_masked_message(monkeypatch, tmp_path, command, note):
     assert lines[i + 1].startswith("      …"), lines[i:i + 3]
     assert lines[i + 2] == note, lines[i:i + 3]
     assert sum(line == note for line in lines) == 1
+
+
+# --- OR explanations and background precedence through the direct scanner ---
+
+OR_NOTE = "  • Probe of deploy: status masked by an OR chain; run the probe as its own call."
+
+
+@pytest.mark.parametrize("command,note", [
+    pytest.param("true || cd work && pgrep -af deploy", OR_NOTE, id="red-before-probe"),
+    pytest.param("pgrep -af deploy || true", OR_NOTE, id="red-after-probe"),
+    pytest.param("pgrep -af deploy | tail || true", OR_NOTE, id="red-pipeline"),
+    pytest.param("true || pgrep -af deploy", OR_NOTE, id="control-or-rhs"),
+    pytest.param("pgrep -af deploy | tail", LATER, id="control-later"),
+    pytest.param("pgrep -af deploy &", BACKGROUND, id="control-background"),
+    pytest.param("pgrep -af deploy || true &", BACKGROUND, id="control-background-or"),
+    pytest.param("true || (cd work && pgrep -af deploy)", None, id="control-group"),
+])
+def test_or_cause_and_background_precedence(command, note):
+    cfg = copy.deepcopy(h.DEFAULT_CONFIG)
+    notes = {}
+    bad = h.scan_turn(T(command), *h.compile_config(cfg), cfg=cfg, status_notes=notes)
+    assert "deploy" in missing(bad)
+    lines = h.block_message(bad, cfg, status_notes=notes).splitlines()
+    probe_lines = [line for line in lines if line.startswith("  • Probe of ")]
+    assert probe_lines == ([] if note is None else [note])

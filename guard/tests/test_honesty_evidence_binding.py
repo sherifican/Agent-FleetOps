@@ -152,7 +152,7 @@ def legacy(command):
 
 MATRIX = [
     ("pgrep -af deploy; echo done",False,LATER),
-    ("pgrep -af deploy || true",False,LATER),
+    ("pgrep -af deploy || true",False,OR_NOTE),
     ("pgrep -af deploy | tail",False,LATER),
     ("pgrep -af deploy | tee report.txt",False,LATER),
     ("pgrep -af deploy | echo done",False,LATER),
@@ -207,7 +207,7 @@ def test_masked_status_matrix(monkeypatch,tmp_path,command,credited,note,sink):
         recovered=turn[:-1]+[call("pgrep -af deploy","q"),result(ident="q"),turn[-1]]
         assert scan(recovered)==[]
     assert scan(turn[:-1])==[]
-    if command=="ps aux |& grep deploy": assert legacy(command)==set()
+    if command=="ps aux |& grep deploy": assert legacy(command)=={"deploy"}
 
 
 @pytest.mark.parametrize("command,missing", [
@@ -239,7 +239,7 @@ def test_operator_continuations(monkeypatch,tmp_path,operator,suffix,credited,ga
     ("pgrep -af deploy |& tail",False,LATER),
     ("false && pgrep -af deploy",False,None),
     ("pgrep -af deploy && echo done",False,None),
-    ("pgrep -af deploy || true",False,LATER),
+    ("pgrep -af deploy || true",False,OR_NOTE),
     ("pgrep -af deploy | tail",False,LATER),
     ("pgrep -af deploy &",False,BACKGROUND),
 ])

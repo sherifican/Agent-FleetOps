@@ -682,6 +682,10 @@ def split_shell(cmd, statements=True):
             continue
         two = cmd[i:i + 2]
         if statements:
+            if (two == "|&" and not (buf and buf[-1] == ">")
+                    and cmd[i + 2:i + 3] != "&"):
+                buf.append(two); i += 2; word_start = True
+                continue
             if two in ("&&", "||"):
                 parts.append("".join(buf)); buf = []; i += 2; word_start = True
                 continue
@@ -767,7 +771,7 @@ def _blank_groups(text):
 
 
 def measurement_subjects(tool_input, measurement_re, subj_re):
-    """Legacy lexical candidate subjects, or None if no measurement is recognized. A candidate unit starts with a verification-command stage and includes its contiguous observing grep/rg/awk/sed filters. This helper retains its existing statement and pipeline splitting behavior and unions candidates across statements; its result is not runtime evidence credit. A stage carrying --help/--version observes nothing and is not a candidate measurement. Runtime status eligibility uses a separate structured view, including its treatment of |&. Any exception returns None; this lexical helper remains total."""
+    """Legacy lexical candidate subjects, or None if no measurement is recognized. A candidate unit starts with a verification-command stage and includes its contiguous observing grep/rg/awk/sed filters. This helper uses statement and pipeline splitting, including unquoted, unescaped |&, and unions candidates across statements; its result is not runtime evidence credit. A stage carrying --help/--version observes nothing and is not a candidate measurement. Runtime status eligibility uses a separate structured view. Any exception returns None; this lexical helper remains total."""
     try:
         command = tool_input.get("command") if isinstance(tool_input, dict) else None
         if not isinstance(command, str):
@@ -937,7 +941,7 @@ def _status_credit(view, candidates, exit1):
         if chain["asynchronous"]:
             cause = "background"
         elif "||" in chain["operators"]:
-            cause = "or" if statement["leading_operator"] == "||" else "later"
+            cause = "or"
         elif candidate["chain_id"] != view["statements"][-1]["chain_id"]:
             cause = "later"
         elif candidate["last_filter_stage"] != len(statement["stages"]) - 1:
