@@ -18,30 +18,52 @@ B_ABSENT = "honesty-stop-gate: UNMEASURED background_tasks coverage; field absen
 LEGACY_SCAN_STDERR = I_UNMEASURED + B_ABSENT
 
 FIELDS = {"schema_version","timestamp","pid","mode","stage","outcome","reason_code",
-          "coverage","records_inspected","findings_count","exit_status","exception_class"}
-STAGES = {"INPUT_INVALID","REENTRY","TRANSCRIPT_UNAVAILABLE","TRANSCRIPT_INVALID","CONFIG","SCAN"}
+          "coverage","records_inspected","findings_count","exit_status","exception_class",
+          "prompt_binding","session_binding","claim_attribution","identity_excluded_count",
+          "identity_missing_count","identity_invalid_count","background_coverage",
+          "background_invalid_count","background_contradictions","config_source",
+          "config_refusal_count","reentry_flag","protocol_delivery","delivery_error"}
+STAGES = {"INPUT_INVALID","REENTRY","TRANSCRIPT_UNAVAILABLE","TRANSCRIPT_INVALID","CONFIG","IDENTITY","SCAN"}
 CODES = {"INPUT_READ_ERROR","BAD_JSON","NON_OBJECT","STOP_HOOK_ACTIVE","TP_UNSET","TP_TYPE",
          "TP_INVALID","TP_MISSING","TP_UNREADABLE","TRANSCRIPT_SHAPE","EVALUATION_ERROR",
-         "SCAN_INCOMPLETE","UNBACKED_CLAIM","PASS"}
+         "SCAN_INCOMPLETE","UNBACKED_CLAIM","PASS","CONFIG_REFUSED","IDENTITY_INPUT_INVALID",
+         "PROMPT_NOT_OBSERVED","BACKGROUND_CONTRADICTION"}
+ENUMS = {
+    "prompt_binding": {"not-checked","bound","UNMEASURED"},
+    "session_binding": {"not-checked","bound","UNMEASURED"},
+    "claim_attribution": {"not-checked","conservative-envelope","legacy-last-human","final-only","none"},
+    "background_coverage": {"not-checked","reported","partial","invalid","UNMEASURED"},
+    "config_source": {"not-loaded","explicit","default"},
+    "reentry_flag": {"not-checked","absent","true","false","invalid"},
+    "protocol_delivery": {"not-required","write-flush-ok","failed"},
+}
 
 
 def read_stage(line):
     rec=json.loads(line)
     assert type(rec) is dict and set(rec)==FIELDS
-    assert type(rec["schema_version"]) is int and rec["schema_version"]==1
+    assert type(rec["schema_version"]) is int and rec["schema_version"]==2
     assert type(rec["pid"]) is int and rec["pid"]==os.getpid()
     assert re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z",rec["timestamp"])
     assert rec["mode"]=="stop" and rec["stage"] in STAGES
     assert rec["outcome"] in {"PASS","BLOCK","CANNOT CHECK","SKIP_REENTRY"}
     assert rec["reason_code"] in CODES
-    assert rec["coverage"] in {"none","transcript+optional-final"}
-    for key in ("records_inspected","findings_count"):
-        assert rec[key] is None or (type(rec[key]) is int and rec[key]>=0)
+    assert rec["coverage"] in {"none","final-only","transcript+optional-final"}
+    for key in ("records_inspected","findings_count","identity_excluded_count",
+                "identity_missing_count","identity_invalid_count","background_invalid_count",
+                "background_contradictions","config_refusal_count"):
+        assert rec[key] is None or (type(rec[key]) is int and 0<=rec[key]<=2147483647)
     assert type(rec["exit_status"]) is int and rec["exit_status"]==0
     if rec["reason_code"]=="EVALUATION_ERROR":
         assert re.fullmatch(r"[A-Za-z0-9_]{1,80}",rec["exception_class"])
     else:
         assert rec["exception_class"] is None
+    for key, values in ENUMS.items():
+        assert rec[key] in values
+    if rec["protocol_delivery"]=="failed":
+        assert re.fullmatch(r"[A-Za-z0-9_]{1,80}",rec["delivery_error"])
+    else:
+        assert rec["delivery_error"] is None
     return rec
 
 
@@ -93,6 +115,7 @@ def test_stage_appends_once(monkeypatch):
     lines=sink().read_text().splitlines()
     assert len(lines)==2
     assert all(read_stage(line)["reason_code"]=="TP_UNSET" for line in lines)
+    assert all(read_stage(line)["protocol_delivery"]=="write-flush-ok" for line in lines)
 
 
 def test_stage_open_sequence(monkeypatch):
@@ -111,6 +134,7 @@ def test_stage_open_sequence(monkeypatch):
     assert events[0][3]==0o600
     assert all(e[1]==987 for e in events[1:])
     assert read_stage(events[2][2])["reason_code"]=="TP_UNSET"
+    assert read_stage(events[2][2])["protocol_delivery"]=="write-flush-ok"
 
 
 @pytest.mark.parametrize("mode", [stat.S_IFIFO,stat.S_IFDIR,stat.S_IFSOCK,"ELOOP"])
@@ -135,6 +159,7 @@ def test_stage_failures_observational(monkeypatch,tmp_path,payload_kind,fault):
     path=transcript(tmp_path,[CLAIM] if payload_kind=="block" else [])
     payload="{}" if payload_kind=="input" else json.dumps({"transcript_path":path})
     baseline=hook(monkeypatch,payload)
+    assert baseline[2]==("" if payload_kind=="input" else LEGACY_SCAN_STDERR)
     destination=tmp_path/"fault.jsonl"
     monkeypatch.setenv("HONESTY_GATE_STAGE_LOG",str(destination))
     calls=[]; original_write=os.write; original_close=os.close
@@ -168,6 +193,7 @@ def test_stage_failures_observational(monkeypatch,tmp_path,payload_kind,fault):
 def test_logger_failure_does_not_change_decision(monkeypatch,tmp_path):
     payload=json.dumps({"transcript_path":transcript(tmp_path,[CLAIM])})
     baseline=hook(monkeypatch,payload)
+    assert baseline[2]==LEGACY_SCAN_STDERR
     def fail(*args): raise OSError("synthetic write failure")
     monkeypatch.setattr(h.os,"write",fail)
     assert hook(monkeypatch,payload)==baseline
@@ -192,7 +218,9 @@ def test_stage_invalid_line_not_record(monkeypatch):
     hook(monkeypatch,"{}")
     valid=sink().read_text()
     assert read_stage(valid)["reason_code"]=="TP_UNSET"
-    for invalid in ("{}\n",'{"schema_version":1',valid.rstrip()+valid):
+    old_schema=json.loads(valid)
+    old_schema["schema_version"]=1
+    for invalid in ("{}\n",json.dumps(old_schema)+'\n','{"schema_version":2',valid.rstrip()+valid):
         with pytest.raises((AssertionError,ValueError)): read_stage(invalid)
 
 

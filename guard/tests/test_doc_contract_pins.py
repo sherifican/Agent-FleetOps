@@ -162,7 +162,7 @@ def test_p4_banner_scope_note(monkeypatch):
 def test_v0110_stop_stdout_contract():
     region = section('specs/honesty-stop-gate.md', '## Things that looked like they were working')
     region = normalized(region)
-    assert region.count('A successful scan with no findings and an intentional re-entry skip both return status 0 with byte-identical empty stdout; a CANNOT CHECK or finding block also returns status 0, but carries a `decision: "block"` body. The stage log separates PASS from re-entry.') == 1
+    assert region.count('A successful scan with no findings and an intentional re-entry skip both return status 0 with empty stdout; a CANNOT CHECK or finding block selects one protocol emission attempt and also returns status 0, including delivery failure. The stage log separates PASS from re-entry and records local protocol delivery without claiming harness receipt.') == 1
 
 
 def test_v0110_stop_flowchart_contract():

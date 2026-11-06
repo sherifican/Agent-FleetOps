@@ -39,7 +39,7 @@ refusals; valid patterns and harness field names still require end-to-end checks
 
 GUARD-CLASS: guard — a turn asserting unmeasured live state must be blocked
 """
-import difflib, fnmatch, json, os, re, shutil, stat, sys, time, unicodedata
+import difflib, errno, fnmatch, io, json, os, re, shutil, stat, sys, time, unicodedata
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
@@ -2226,16 +2226,84 @@ def _stop_decision():
         return "CANNOT CHECK — evaluation raised " + name + ".", record
 
 
+
+def _delivery_stderr_distinct(fd):
+    """An fd failure may warn only when fd 2 is a known separate destination."""
+    if fd == 2:
+        return False
+    try:
+        err_stat = os.fstat(2)
+    except Exception:
+        return False
+    if fd is None:
+        return True  # unavailable stdout; fd 2 was independently checked
+    try:
+        out_stat = os.fstat(fd)
+    except OSError as exc:
+        # A closed fd 1 has no destination to alias; other unknown pairs stay silent.
+        return fd == 1 and exc.errno == errno.EBADF
+    except Exception:
+        return False
+    return (out_stat.st_dev, out_stat.st_ino) != (err_stat.st_dev, err_stat.st_ino)
+
+
+def _deliver_protocol(reason, record):
+    """Attempt the selected response once, then record local delivery, never receipt."""
+    if reason is None:
+        return
+    record.update(protocol_delivery="failed", delivery_error=None)
+    distinct = False
+    raw = False
+    try:
+        stream = sys.stdout
+        if stream is None:
+            raw = True
+            distinct = _delivery_stderr_distinct(None)
+            record["delivery_error"] = "StdoutUnavailable"
+        else:
+            try:
+                fd = stream.fileno()
+            except (AttributeError, io.UnsupportedOperation):
+                fd = None
+            raw = fd is not None
+            distinct = (_delivery_stderr_distinct(fd) if raw
+                        else sys.stderr is not stream)
+            line = json.dumps({"decision": "block", "reason": reason}) + "\n"
+            if raw:
+                data = line.encode("utf-8")
+                written = os.write(fd, data)
+                if written != len(data):
+                    record["delivery_error"] = "ShortWrite"
+                else:
+                    record["protocol_delivery"] = "write-flush-ok"
+            else:
+                written = stream.write(line)
+                if written != len(line):
+                    record["delivery_error"] = "ShortWrite"
+                else:
+                    stream.flush()
+                    record["protocol_delivery"] = "write-flush-ok"
+    except Exception as exc:
+        record["delivery_error"] = re.sub(r"[^A-Za-z0-9_]", "_", type(exc).__name__)[:80] or "Exception"
+    if record["protocol_delivery"] == "failed" and distinct:
+        try:
+            diagnostic = "honesty-stop-gate: protocol delivery failed; see stage record.\n"
+            if raw:
+                os.write(2, diagnostic.encode("utf-8"))
+            else:
+                sys.stderr.write(diagnostic)
+        except Exception:
+            pass
+
 def main():
     if "--self-test" in sys.argv:
         return self_test()
     if "--check-config" in sys.argv:
         return check_config()
     reason, record = _stop_decision()
-    # Stdout is outside evaluation: a failed emission never selects another response.
+    # Delivery is outside evaluation and precedes the sole terminal-stage attempt.
     try:
-        if reason is not None:
-            print(json.dumps({"decision": "block", "reason": reason}))
+        _deliver_protocol(reason, record)
     finally:
         _write_stage(record)
     return 0
