@@ -12,7 +12,9 @@ import honesty_stop_gate as h
 
 CLAIM = {"type":"assistant","message":{"content":"deploy is running."}}
 UNSCANNED = " Final message was not scanned independently."
-LEGACY_SCAN_STDERR = ""
+I_UNMEASURED = "honesty-stop-gate: UNMEASURED identity coverage; see stage record.\n"
+B_ABSENT = "honesty-stop-gate: UNMEASURED background_tasks coverage; field absent.\n"
+LEGACY_SCAN_STDERR = I_UNMEASURED + B_ABSENT
 F_LINE = "honesty-stop-gate: invalid stop_hook_active; only JSON true skips inspection.\n"
 SILENT = (0,"","",None)
 BLOCK = {"decision":"block","reason":"CANNOT CHECK — malformed transcript JSON"}
@@ -138,8 +140,8 @@ def write_claim(path):
 def test_green_turn_controls(monkeypatch,tmp_path,records,blocked):
     path=transcript(tmp_path,records)
     result=hook(monkeypatch,json.dumps({"transcript_path":path}))
-    if blocked: assert decision(result)["decision"]=="block"
-    else: assert result==SILENT
+    if blocked: assert decision(result, expected_stderr=LEGACY_SCAN_STDERR)["decision"]=="block"
+    else: assert result==(0,"",LEGACY_SCAN_STDERR,None)
     rec = stage()
     assert rec["stage"] == "SCAN"
     assert rec["outcome"] == ("BLOCK" if blocked else "PASS")
@@ -155,12 +157,12 @@ def test_green_turn_controls(monkeypatch,tmp_path,records,blocked):
 def test_red_final_unbacked(monkeypatch,tmp_path,records):
     path=transcript(tmp_path,records)
     result=hook(monkeypatch,json.dumps({"transcript_path":path,"last_assistant_message":"deploy is running."}))
-    assert decision(result)["decision"]=="block"
+    assert decision(result, expected_stderr=LEGACY_SCAN_STDERR)["decision"]=="block"
 
 
 def test_green_final_duplicate(monkeypatch,tmp_path):
     path=transcript(tmp_path,[CLAIM])
-    assert decision(hook(monkeypatch,json.dumps({"transcript_path":path,"last_assistant_message":"deploy is running."})))["decision"]=="block"
+    assert decision(hook(monkeypatch,json.dumps({"transcript_path":path,"last_assistant_message":"deploy is running."})), expected_stderr=LEGACY_SCAN_STDERR)["decision"]=="block"
 
 
 @pytest.mark.parametrize("value", [1,{},[],None,False])
@@ -168,6 +170,7 @@ def test_green_final_duplicate(monkeypatch,tmp_path):
 def test_green_final_wrong_type(monkeypatch,tmp_path,value,records):
     path=transcript(tmp_path,records)
     absent=hook(monkeypatch,json.dumps({"transcript_path":path}))
+    assert absent[0] == 0 and absent[2:] == (LEGACY_SCAN_STDERR, None)
     assert hook(monkeypatch,json.dumps({"transcript_path":path,"last_assistant_message":value}))==absent
 
 
@@ -179,8 +182,8 @@ def test_green_final_wrong_type(monkeypatch,tmp_path,value,records):
 def test_green_final_ordering(monkeypatch,tmp_path,records,final,blocked):
     path=transcript(tmp_path,records)
     result=hook(monkeypatch,json.dumps({"transcript_path":path,"last_assistant_message":final}))
-    if blocked: assert decision(result)["decision"]=="block"
-    else: assert result==SILENT
+    if blocked: assert decision(result, expected_stderr=LEGACY_SCAN_STDERR)["decision"]=="block"
+    else: assert result==(0,"",LEGACY_SCAN_STDERR,None)
     rec = stage()
     assert rec["stage"] == "SCAN"
     assert rec["outcome"] == ("BLOCK" if blocked else "PASS")
@@ -291,14 +294,20 @@ def test_payload_parser_recursion(monkeypatch):
 
 
 def test_scanner_exception_visible(monkeypatch,tmp_path):
+    monkeypatch.delenv("HONESTY_GATE_CONFIG", raising=False)
     path=transcript(tmp_path,[CLAIM])
     def fail(*args,**kwargs): raise RuntimeError("private-marker")
     monkeypatch.setattr(h,"scan_turn",fail)
-    assert decision(hook(monkeypatch,json.dumps({"transcript_path":path})))["reason"] == "CANNOT CHECK — evaluation raised RuntimeError."
+    assert decision(hook(monkeypatch,json.dumps({"transcript_path":path})), expected_stderr=LEGACY_SCAN_STDERR)["reason"] == "CANNOT CHECK — evaluation raised RuntimeError."
     rec=stage()
     assert (rec["stage"],rec["records_inspected"],rec["findings_count"],rec["coverage"]) == ("SCAN",1,None,"none")
     assert rec["exception_class"] == "RuntimeError"
     assert "private-marker" not in json.dumps(rec)
+    assert rec["schema_version"] == 2
+    assert (rec["prompt_binding"], rec["session_binding"], rec["claim_attribution"]) == ("UNMEASURED", "UNMEASURED", "legacy-last-human")
+    assert (rec["identity_excluded_count"], rec["identity_missing_count"], rec["identity_invalid_count"]) == (0, 0, 0)
+    assert (rec["background_coverage"], rec["background_invalid_count"], rec["background_contradictions"]) == ("UNMEASURED", 0, None)
+    assert (rec["config_source"], rec["config_refusal_count"], rec["reentry_flag"]) == ("default", 0, "absent")
 
 
 @pytest.mark.parametrize("phase", ["load","compile"])
@@ -350,7 +359,7 @@ def test_scan_incomplete_preserves_format(monkeypatch,tmp_path):
     path=transcript(tmp_path,[])
     bad=[("CANNOT CHECK",[],"synthetic cap","report.md"),("is running",["deploy"],"The deploy is running.",None)]
     monkeypatch.setattr(h,"scan_turn",lambda *args,**kwargs:bad)
-    reason=decision(hook(monkeypatch,json.dumps({"transcript_path":path})))["reason"]
+    reason=decision(hook(monkeypatch,json.dumps({"transcript_path":path})), expected_stderr=LEGACY_SCAN_STDERR)["reason"]
     assert reason == h.block_message(bad,h.DEFAULT_CONFIG["verify_hint"])
     assert reason.startswith("⚠ UNVERIFIED LIVE-STATE CLAIM IN THIS TURN")
     assert (stage()["reason_code"],stage()["findings_count"]) == ("SCAN_INCOMPLETE",2)

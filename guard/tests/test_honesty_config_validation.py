@@ -18,7 +18,9 @@ import unicodedata
 import pytest
 
 
-LEGACY_SCAN_STDERR = ""
+I_UNMEASURED = "honesty-stop-gate: UNMEASURED identity coverage; see stage record.\n"
+B_ABSENT = "honesty-stop-gate: UNMEASURED background_tasks coverage; field absent.\n"
+LEGACY_SCAN_STDERR = I_UNMEASURED + B_ABSENT
 _STDERR_DEFAULT = object()
 
 
@@ -376,10 +378,10 @@ def test_valid_narrowed_vocabulary_and_probe_are_not_reset(cli):
                   "verification_commands": ["probecheck"], "non_subjects": []})
     cli.accepted()
     record = prose("The celery is available.")
-    cli.blocked([record], claim="is available")
-    cli.quiet(probe("probecheck celery") + [record])
-    cli.blocked(probe("pgrep -af celery") + [record], claim="is available")
-    cli.blocked(probe("probecheck celery", completed=False) + [record], claim="is available")
+    cli.blocked([record], claim="is available", expected_stderr=LEGACY_SCAN_STDERR)
+    cli.quiet(probe("probecheck celery") + [record], expected_stderr=LEGACY_SCAN_STDERR)
+    cli.blocked(probe("pgrep -af celery") + [record], claim="is available", expected_stderr=LEGACY_SCAN_STDERR)
+    cli.blocked(probe("probecheck celery", completed=False) + [record], claim="is available", expected_stderr=LEGACY_SCAN_STDERR)
 
 
 @pytest.mark.parametrize("field,channel,kwargs", [
@@ -399,7 +401,7 @@ def test_valid_file_scan_names_survive_an_unrelated_refusal(cli, field, channel,
 def test_syntactically_valid_never_match_remains_a_semantic_limit(cli):
     cli.settings({"claim_patterns": ["(?!)"], "verification_commands": ["jobs"]})
     cli.accepted()
-    cli.quiet([prose("The deploy is still running.")])
+    cli.quiet([prose("The deploy is still running.")], expected_stderr=LEGACY_SCAN_STDERR)
 
 
 def test_unresolved_probe_keeps_the_standing_negative_control_contract(cli):
@@ -436,17 +438,17 @@ def test_empty_non_subjects_and_malformed_fallback_are_observably_different(cli)
 def test_blank_non_subject_string_is_valid_and_does_not_crash(cli):
     cli.settings({"verification_commands": ["jobs"], "non_subjects": [""]})
     cli.accepted()
-    cli.blocked([prose("The deploy is still running.")])
-    cli.quiet(probe("jobs deploy") + [prose("The deploy is still running.")])
+    cli.blocked([prose("The deploy is still running.")], expected_stderr=LEGACY_SCAN_STDERR)
+    cli.quiet(probe("jobs deploy") + [prose("The deploy is still running.")], expected_stderr=LEGACY_SCAN_STDERR)
 
 
 def test_well_typed_wrong_path_key_remains_an_adopter_semantic_limit(cli):
     cli.settings({"verification_commands": ["jobs"], "write_path_keys": ["different_field"]})
     cli.accepted()
     # A syntactically valid key cannot establish the adopting harness's schema.
-    cli.quiet([written("The deploy is still running.")])
-    cli.blocked([written("The deploy is still running.", path_key="different_field")])
-    cli.blocked([prose("The deploy is still running.")])
+    cli.quiet([written("The deploy is still running.")], expected_stderr=LEGACY_SCAN_STDERR)
+    cli.blocked([written("The deploy is still running.", path_key="different_field")], expected_stderr=LEGACY_SCAN_STDERR)
+    cli.blocked([prose("The deploy is still running.")], expected_stderr=LEGACY_SCAN_STDERR)
 
 
 @pytest.mark.parametrize("field,value", [
@@ -541,8 +543,8 @@ def test_all_documented_optional_keys_and_comment_conventions_remain_valid(cli):
     settings["//additional explanation"] = "An ignored JSON comment"
     cli.settings(settings)
     cli.accepted()
-    cli.blocked([prose("The deploy is still running.")])
-    cli.quiet(probe("jobs deploy") + [prose("The deploy is still running.")])
+    cli.blocked([prose("The deploy is still running.")], expected_stderr=LEGACY_SCAN_STDERR)
+    cli.quiet(probe("jobs deploy") + [prose("The deploy is still running.")], expected_stderr=LEGACY_SCAN_STDERR)
 
 
 @pytest.mark.parametrize("value", INVISIBLE_TEXT)
@@ -561,10 +563,11 @@ def test_visible_verify_hint_preserves_zero_width_character(cli):
     cli.settings({"verification_commands": ["jobs"], "verify_hint": hint})
     cli.accepted()
     records = [prose("The deploy is still running.")]
-    cli.blocked(records)
+    cli.blocked(records, expected_stderr=LEGACY_SCAN_STDERR)
     result = cli.run(records=records)
+    assert result.returncode == 0 and result.stderr == LEGACY_SCAN_STDERR
     assert hint in json.loads(result.stdout)["reason"]
-    cli.quiet(probe("jobs deploy") + records)
+    cli.quiet(probe("jobs deploy") + records, expected_stderr=LEGACY_SCAN_STDERR)
 
 
 def test_unicode_assignment_delta_has_stable_verdicts():
@@ -594,9 +597,10 @@ def test_new_or_unassigned_text_keeps_operator_config(cli, text):
     cli.settings({'verification_commands': ['jobs'], 'subjects': ['celery', text], 'verify_hint': text})
     cli.accepted()
     result = cli.run(records=[prose('The celery is still running.')])
+    assert result.returncode == 0 and result.stderr == LEGACY_SCAN_STDERR
     assert text in json.loads(result.stdout)['reason']
-    cli.blocked([prose('The celery is still running.')])
-    cli.quiet(probe('jobs celery') + [prose('The celery is still running.')])
+    cli.blocked([prose('The celery is still running.')], expected_stderr=LEGACY_SCAN_STDERR)
+    cli.quiet(probe('jobs celery') + [prose('The celery is still running.')], expected_stderr=LEGACY_SCAN_STDERR)
 
 
 @pytest.mark.parametrize('point', [0x13441, 0x13442])

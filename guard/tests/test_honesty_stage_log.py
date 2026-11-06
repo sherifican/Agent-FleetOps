@@ -13,6 +13,10 @@ import pytest
 import honesty_stop_gate as h
 from test_honesty_hook_protocol import hook, transcript, CLAIM, SILENT
 
+I_UNMEASURED = "honesty-stop-gate: UNMEASURED identity coverage; see stage record.\n"
+B_ABSENT = "honesty-stop-gate: UNMEASURED background_tasks coverage; field absent.\n"
+LEGACY_SCAN_STDERR = I_UNMEASURED + B_ABSENT
+
 FIELDS = {"schema_version","timestamp","pid","mode","stage","outcome","reason_code",
           "coverage","records_inspected","findings_count","exit_status","exception_class"}
 STAGES = {"INPUT_INVALID","REENTRY","TRANSCRIPT_UNAVAILABLE","TRANSCRIPT_INVALID","CONFIG","SCAN"}
@@ -47,7 +51,7 @@ def sink(): return Path(os.environ["HONESTY_GATE_STAGE_LOG"])
 def test_stage_schema_and_privacy(monkeypatch,tmp_path):
     path=transcript(tmp_path,[{"type":"assistant","message":{"content":"ordinary prose"}}])
     payload=dict(transcript_path=path,session_id="private-marker",extra="private-marker")
-    assert hook(monkeypatch,json.dumps(payload))==SILENT
+    assert hook(monkeypatch,json.dumps(payload))==(0,"",LEGACY_SCAN_STDERR,None)
     raw=sink().read_text()
     assert len(raw.splitlines())==1
     rec=read_stage(raw)

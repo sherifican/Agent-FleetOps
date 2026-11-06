@@ -7,6 +7,10 @@ import pytest
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 import honesty_stop_gate as h
 
+I_UNMEASURED = "honesty-stop-gate: UNMEASURED identity coverage; see stage record.\n"
+B_ABSENT = "honesty-stop-gate: UNMEASURED background_tasks coverage; field absent.\n"
+LEGACY_SCAN_STDERR = I_UNMEASURED + B_ABSENT
+
 TAIL = dict(h.DEFAULT_CONFIG,verification_commands=h.DEFAULT_CONFIG['verification_commands']+[r'tail\b'])
 
 def call(cmd, ident="p"):
@@ -136,7 +140,7 @@ def reason(monkeypatch,tmp_path,turn):
     path=tmp_path/"status-transcript.jsonl"
     path.write_text("\n".join(map(json.dumps,turn)),encoding="utf-8")
     rc,out,err,exc=hook(monkeypatch,json.dumps({"transcript_path":str(path)}))
-    assert (rc,err,exc)==(0,"",None)
+    assert (rc,err,exc)==(0,LEGACY_SCAN_STDERR,None)
     return json.loads(out)["reason"] if out else ""
 
 

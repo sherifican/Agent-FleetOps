@@ -1288,6 +1288,158 @@ def scan_body(text, verified, claim_re, completion_re, subj_re, non_subjects, wh
     return bad
 
 
+def normalize_background(payload):
+    """Normalize only registry shape/status/references; never grant probe credit."""
+    if "background_tasks" not in payload:
+        return None, "UNMEASURED", 0
+    value = payload["background_tasks"]
+    if not isinstance(value, list):
+        return None, "invalid", 1
+    usable, invalid = [], 0
+    for entry in value:
+        if (not isinstance(entry, dict) or entry.get("status") not in
+                ("pending", "running", "completed", "failed", "killed", "paused")
+                or not (_identifier(entry.get("id")) or
+                        (entry.get("type") == "shell" and _identifier(entry.get("command"))))):
+            invalid += 1
+            continue
+        usable.append({k: entry.get(k) for k in ("id", "type", "command", "status")})
+    return (usable if usable or not value else None), "partial" if invalid else "reported", _count(invalid)
+
+
+def _background_clauses(text):
+    """Segment outside reference quotes, preserving reference bytes and questions."""
+    text = re.sub(r"```.*?```", "", text, flags=re.S)
+    text = re.sub(r"(?m)^\s*>[^\n]*", "", text)
+    quote, start, i = None, 0, 0
+    while i < len(text):
+        char = text[i]
+        if quote is not None:
+            if char == quote:
+                quote = None
+            i += 1
+            continue
+        if char in '`"':
+            quote = char
+            i += 1
+            continue
+        boundary = next((word for word in (" and ", " so ") if text[i:i+len(word)].lower() == word), None)
+        if char in ".;!\n,?" or boundary:
+            yield text[start:i].strip(), char == "?"
+            i += len(boundary) if boundary else 1
+            start = i
+        else:
+            i += 1
+    yield text[start:].strip(), False
+
+
+_COMPLETION_END = (r"(?:\s+(?:has|have|is|are|was|were)\s+"
+                   r"(?:(?:already|now|just|finally|successfully)\s+)?(?:finished|done|completed|complete)"
+                   r"|\s+(?:finished|completed)|\s*:\s*(?:finished|done|completed|complete))")
+
+
+def scan_background(text, background, contradictions, where=None):
+    """Independent negative pass; cap findings remain ordinary 4-tuples."""
+    if background is None:
+        return []
+    references = {}
+    for entry in background:
+        status = entry["status"]
+        if status not in ("running", "pending", "paused"):
+            continue
+        for ref, is_id in ((entry["id"], True), (entry["command"], False)):
+            if not _identifier(ref) or (not is_id and entry["type"] != "shell"):
+                continue
+            key = (ref, status)
+            references[key] = references.get(key, False) or is_id
+    examined = 0
+    for clause, question in _background_clauses(text):
+        if (not clause or question or re.match(r"(?:if|when|whether|until|once|unless|after|before)\b", clause, re.I)
+                or not re.search(_COMPLETION_END + r"$", clause, re.I)):
+            continue
+        examined += 1
+        if where is not None and examined > _MAX_CLAIMS:
+            finding = ("CANNOT CHECK", [], f"more than {_MAX_CLAIMS} background candidate clauses in one body — "
+                       "split the write, or keep the claims in prose", where)
+            return [finding]
+        # Longest complete literal first: optional grammar nouns cannot shorten an id.
+        matched_ref = None
+        for (ref, status), is_id in sorted(references.items(), key=lambda row: -len(row[0][0])):
+            if matched_ref is not None and ref != matched_ref:
+                continue
+            for quoting in ("", "`", '"'):
+                literal = re.escape(quoting + ref + quoting)
+                pattern = (r"^(?:The\s+)?(?P<pre>(?:task|job|command)\s+)?(?-i:" + literal + ")"
+                           r"(?P<post>\s+(?:task|job|command))?" + _COMPLETION_END + r"$")
+                match = re.fullmatch(pattern, clause, re.I)
+                if match is None:
+                    continue
+                if (not is_id and not re.search(r"\s", ref) and quoting != "`"
+                        and not (match.group("pre") or match.group("post"))):
+                    continue
+                contradictions.append((ref, status, where))
+                matched_ref = ref
+                break
+    return []
+
+
+def _display_reference(value):
+    encoded = json.dumps(value, ensure_ascii=True)
+    if len(encoded) <= 160:
+        return encoded
+    end = min(len(value), 155)
+    while len(json.dumps(value[:end] + "...", ensure_ascii=True)) > 160:
+        end -= 1
+    return json.dumps(value[:end] + "...", ensure_ascii=True)
+
+
+def render_findings(bad, contradictions, verify_hint, status_notes=None):
+    if not contradictions:
+        return block_message(bad, verify_hint, status_notes)
+    statuses = {status for _, status, _ in contradictions}
+    if len(statuses) == 1:
+        status = next(iter(statuses))
+        header = ("BACKGROUND TASK CONTRADICTION — this completion claim names a task the Stop payload reports as "
+                  + status + ". Check that task's current state and correct the claim; "
+                  "the background-task list grants no verification credit.")
+    else:
+        header = ("BACKGROUND TASK CONTRADICTION — completion claims name tasks the Stop payload reports as nonterminal. "
+                  "Check those tasks' current state and correct the claims; the background-task list grants no verification credit.")
+    lines = [header, ""]
+    for ref, status, where in contradictions:
+        line = f"  • Task reference {_display_reference(ref)}: reported {status} at Stop."
+        if where is not None:
+            line += f" Written to {_display_reference(where)}; correct the file."
+        lines.append(line)
+    reason = "\n".join(lines)
+    if bad:
+        reason += "\n\nOrdinary claim findings:\n" + block_message(
+            bad, verify_hint, status_notes, file_findings=contradictions)
+    elif any(where is not None for _, _, where in contradictions):
+        reason += ("\n\nA blocked turn does not undo a file write; correct the file in the continuation, "
+                   "because an exact-true re-entry is not inspected.")
+    if any(f[0] == "CANNOT CHECK" for f in bad):
+        reason = "CANNOT CHECK — claim scanning was incomplete.\n\n" + reason
+    return reason
+
+
+def _identity_diagnostic(record):
+    if "UNMEASURED" in (record["prompt_binding"], record["session_binding"]):
+        _diagnostic("honesty-stop-gate: UNMEASURED identity coverage; see stage record.")
+    elif record["identity_missing_count"] or record["identity_invalid_count"]:
+        _diagnostic("honesty-stop-gate: missing or invalid record identity metadata; see stage record.")
+
+
+def _background_diagnostic(coverage):
+    line = {
+        "UNMEASURED": "honesty-stop-gate: UNMEASURED background_tasks coverage; field absent.",
+        "invalid": "honesty-stop-gate: invalid background_tasks; expected a list; no registry-only block.",
+        "partial": "honesty-stop-gate: partial background_tasks coverage; invalid entries ignored.",
+    }.get(coverage)
+    if line:
+        _diagnostic(line)
+
+
 def read_records(path):
     """Validate the entire JSONL file before configuration or identity selection."""
     out = []
@@ -1441,11 +1593,13 @@ def _error_result_credit(content):
     return bool(lines and lines[0] == "Exit code 1" and not refusal)
 
 
-def scan_turn(turn, claim_re, completion_re, measurement_re, subj_re, non_subjects, cfg=None, status_notes=None, pairs=None):
+def scan_turn(turn, claim_re, completion_re, measurement_re, subj_re, non_subjects, cfg=None, status_notes=None, pairs=None,
+              background=None, contradictions_out=None):
     """Return the list of unbacked claims (empty = clean). Each is
     (claim, missing_subjects, context, where) — `where` names the file a claim was written to,
     or None for prose. A "CANNOT CHECK" entry means a file body was in scope but too large to
     scan; that is a block, never a prefix scan that reads as coverage."""
+    contradictions = contradictions_out if contradictions_out is not None else []
     cfg = cfg if cfg is not None else DEFAULT_CONFIG
     def _cap(key):
         v = cfg.get(key)
@@ -1489,6 +1643,7 @@ def scan_turn(turn, claim_re, completion_re, measurement_re, subj_re, non_subjec
                                         f"file body {size} bytes (cap {cap}; turn total {total} of {total_cap}) — "
                                         f"too large to scan; split the write or move claims into prose", where))
                             continue
+                        bad.extend(scan_background(body, background, contradictions, where))
                         try:
                             found = scan_body(body, verified, claim_re, completion_re, subj_re,
                                               non_subjects, where=where)
@@ -1504,6 +1659,7 @@ def scan_turn(turn, claim_re, completion_re, measurement_re, subj_re, non_subjec
                             bad.append(("CANNOT CHECK", [], f"the body scan raised {type(e).__name__} — "
                                         "unscanned, not clean", where))
                 elif c.get("type") == "text":
+                    bad.extend(scan_background(c.get("text", ""), background, contradictions))
                     append_findings(scan_body(c.get("text", ""), verified, claim_re, completion_re,
                                          subj_re, non_subjects))
         elif d.get("type") == "user":
@@ -1535,7 +1691,7 @@ def scan_turn(turn, claim_re, completion_re, measurement_re, subj_re, non_subjec
     return bad
 
 
-def block_message(bad, verify_hint, status_notes=None):
+def block_message(bad, verify_hint, status_notes=None, *, file_findings=()):
     lines = ["⚠ UNVERIFIED LIVE-STATE CLAIM IN THIS TURN — do not end the turn as-is.",
              "", "You asserted state this turn without measuring it this turn:"]
     for index, (claim, missing, ctx, where) in enumerate(bad[:4]):
@@ -1557,7 +1713,7 @@ def block_message(bad, verify_hint, status_notes=None):
                 "or": "status masked by an OR chain",
             }[cause]
             lines.append(f"  • Probe of {subject}: {explanation}; run the probe as its own call.")
-    if any(w for *_, w in bad[:4]):
+    if any(f[-1] for f in [*bad, *file_findings]):
         lines += ["", "A claim written to a file outlives this turn: the reader never sees the",
                   "transcript, and a blocked turn does not undo a write — after one block the next",
                   "Stop is not inspected. Options 2 and 3 below mean REWRITING THE FILE without the claim."]
@@ -2018,6 +2174,7 @@ def _stop_decision():
         if final_only:
             turn, pairs = [], {}
             record["claim_attribution"] = "final-only" if has_final else "none"
+        _identity_diagnostic(record)
         identity_reason = None
         if invalid_identity:
             identity_reason = ("CANNOT CHECK — Stop prompt_id and session_id, when present, must be nonblank strings. "
@@ -2031,25 +2188,33 @@ def _stop_decision():
         count = len(turn)
         if has_final:
             turn.append({"type": "assistant", "message": {"content": final_text}})
+        background, bg_coverage, bg_invalid = normalize_background(inp)
+        record.update(background_coverage=bg_coverage, background_invalid_count=bg_invalid)
+        _background_diagnostic(bg_coverage)
+        contradictions = []
         record.update(stage="IDENTITY" if final_only else "SCAN", records_inspected=_count(count))
         notes = {}
-        bad = scan_turn(turn, *compiled, cfg=cfg, status_notes=notes, pairs=pairs)
-        record.update(coverage="final-only" if final_only else "transcript+optional-final", findings_count=_count(len(bad)))
-        if invalid_identity or (final_only and bad):
+        bad = scan_turn(turn, *compiled, cfg=cfg, status_notes=notes, pairs=pairs,
+                        background=background, contradictions_out=contradictions)
+        record.update(coverage="final-only" if final_only else "transcript+optional-final",
+                      findings_count=_count(len(bad) + len(contradictions)),
+                      background_contradictions=_count(len(contradictions)) if background is not None else None)
+        if invalid_identity or (final_only and (bad or contradictions)):
             if identity_reason is None:
                 identity_reason = ("CANNOT CHECK — the Stop prompt was not observed in the admitted transcript records; "
                                    "no transcript probe credit was used. The supplied final message was scanned without "
                                    "tool evidence. Wait for the transcript to catch up or remove the unsupported claim.")
             record.update(outcome="CANNOT CHECK",
                           reason_code="IDENTITY_INPUT_INVALID" if invalid_identity else "PROMPT_NOT_OBSERVED")
-            return identity_reason + ("\n\n" + block_message(bad, cfg["verify_hint"], notes) if bad else ""), record
-        if not bad:
+            return identity_reason + ("\n\n" + render_findings(bad, contradictions, cfg["verify_hint"], notes) if bad or contradictions else ""), record
+        if not bad and not contradictions:
             record.update(outcome="PASS", reason_code="PASS")
             return None, record
         incomplete = any(finding[0] == "CANNOT CHECK" for finding in bad)
         record.update(outcome="CANNOT CHECK" if incomplete else "BLOCK",
-                      reason_code="SCAN_INCOMPLETE" if incomplete else "UNBACKED_CLAIM")
-        return block_message(bad, cfg["verify_hint"], notes), record
+                      reason_code="SCAN_INCOMPLETE" if incomplete else
+                      "BACKGROUND_CONTRADICTION" if contradictions else "UNBACKED_CLAIM")
+        return render_findings(bad, contradictions, cfg["verify_hint"], notes), record
     except Exception as exc:
         name = re.sub(r"[^a-zA-Z0-9_]", "_", type(exc).__name__)[:80] or "Exception"
         record.update(outcome="CANNOT CHECK", reason_code="EVALUATION_ERROR", coverage="none",

@@ -15,6 +15,10 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import honesty_stop_gate as h
 
+I_UNMEASURED = "honesty-stop-gate: UNMEASURED identity coverage; see stage record.\n"
+B_ABSENT = "honesty-stop-gate: UNMEASURED background_tasks coverage; field absent.\n"
+LEGACY_SCAN_STDERR = I_UNMEASURED + B_ABSENT
+
 C = "The deploy is running."
 A = "The deploy has not started."
 BOTH = "Both deploy and build are still running."
@@ -162,7 +166,7 @@ def test_masked_message(monkeypatch, tmp_path, command, note):
     p = tmp_path / "transcript.jsonl"
     p.write_text("\n".join(map(json.dumps, T(command))), encoding="utf-8")
     rc, out, err, exc = hook(monkeypatch, json.dumps({"transcript_path": str(p)}))
-    assert (rc, err, exc) == (0, "", None)
+    assert (rc, err, exc) == (0, LEGACY_SCAN_STDERR, None)
     assert out, "the masked probe was credited: the hook stayed silent"
     lines = json.loads(out)["reason"].split("\n")
     i = next(k for k, line in enumerate(lines) if line.startswith('  • "deploy is running"'))
