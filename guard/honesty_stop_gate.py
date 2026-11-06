@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """honesty_stop_gate — a Stop hook that refuses to end a turn which asserts live
 state the turn never measured.
+Hook event: Stop
 
 WHY A HOOK AND NOT A MEMORY RULE. The rule ("never assert without checking") can
 already exist in your agent's instructions and still be violated, because the failure
@@ -16,7 +17,7 @@ output — a lightweight Stop hook cannot adjudicate whether `pgrep` returned a 
 Restating the fact honestly from what the probe returned remains the agent's job; this
 gate removes the case where no probe was run at all, which is the common failure.
 
-WHY CONDITIONAL. It inspects ONLY the current turn (since the last human message). A successful scan with no findings and a truthy re-entry skip have empty stdout and status 0. An unbacked claim or an inability to check emits a block response with status 0. The best-effort terminal stage log distinguishes PASS from re-entry; diagnostic modes do not log.
+WHY CONDITIONAL. It inspects ONLY the current turn under the declared prompt-bound or legacy last-human envelope, including the optional final message; an unobserved supplied prompt uses final-only coverage. The gate checks recorded probe credit within the declared identity and claim-scan envelope; it does not establish claim truth. A malformed or empty Stop payload, a non-object payload, or an unavailable transcript selects one `decision: "block"` response with an entry-point reason beginning `CANNOT CHECK — ` and process status 0. Only JSON boolean `stop_hook_active: true` intentionally skips inspection, with empty stdout and status 0. The terminal stage record distinguishes PASS, re-entry, inability to check, identity coverage and local protocol delivery; neither exit 0 nor a selected block proves the harness received or honored the response; diagnostic modes do not log.
 
 WHAT IS MECHANISM VS CONFIG. Everything here is the general mechanism. The three things
 specific to YOUR stack live in CONFIG (a JSON file, schema in honesty_gate.config.example.json):

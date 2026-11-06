@@ -1,7 +1,6 @@
 """v0.1.10 orchestrator gate for D3: a probe earns credit only when its status was observed.
 
-Written by the orchestrator from plan v2 section 4, section 7.5 and the re-audit rulings
-RN-2 and RN-7 (planaudit/ADJ_reaudit.md), independently of the implementation. Expected
+Written independently of the implementation to enforce status eligibility for simple command chains, reserved shell heads and stderr pipelines. Expected
 f7451f9 result: every test marked RED returns Scan=[] (the masked probe is credited) or a
 silent hook; every control passes.
 """

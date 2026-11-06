@@ -4,7 +4,7 @@
 
 > An agent that says "the job is running" right after launching it has not lied. It has reported an **intention as an observation** — and from the inside those feel identical. This gate is the one guard in the ladder that watches the agent's own words instead of the product's files.
 
-The rest of the guard ladder ([rigor spectrum](rigor-spectrum.md)) proves that *artifacts* can fail visibly. This gate applies the same law to *claims*: a live-state assertion ships only if a probe naming its subject was recorded earlier in the same turn, or it does not ship. A malformed or empty Stop payload, a non-object payload, or an unavailable transcript emits one `decision: "block"` response with an entry-point reason beginning `CANNOT CHECK — ` and process status 0. A truthy `stop_hook_active` in a valid object intentionally skips inspection, with empty stdout and status 0. The shipped best-effort stage log distinguishes this re-entry skip from a scan with no findings and from an input that could not be checked. Once a transcript is inspected, each JSONL record and each explicitly
+The gate checks recorded probe credit within the declared identity and claim-scan envelope; it does not establish claim truth. A malformed or empty Stop payload, a non-object payload, or an unavailable transcript selects one `decision: "block"` response with an entry-point reason beginning `CANNOT CHECK — ` and process status 0. Only JSON boolean `stop_hook_active: true` intentionally skips inspection, with empty stdout and status 0. The terminal stage record distinguishes PASS, re-entry, inability to check, identity coverage and local protocol delivery; neither exit 0 nor a selected block proves the harness received or honored the response. Once a transcript is inspected, each JSONL record and each explicitly
 present `message` must be an object; null or other non-object shapes block with
 `CANNOT CHECK — malformed transcript JSON` before a human-turn reset. A missing `message`
 retains empty-record behavior. This is bounded shape validation, not a full transcript schema.
@@ -79,27 +79,30 @@ Clauses may contain a task/job/command noun before or after the reference and on
 ```mermaid
 flowchart TD
     A["Stop invocation"] --> I{"Readable valid JSON object?"}
-    I -->|no| X["CANNOT CHECK block<br/>decision: block; status 0<br/>no scan"]
-    I -->|yes| B{"Truthy stop_hook_active?"}
-    B -->|yes| R["Allow re-entry<br/>empty stdout; status 0"]
-    B -->|no| T{"Transcript path valid,<br/>readable and well-shaped?"}
+    I -->|no| X["CANNOT CHECK; no scan"]
+    I -->|yes| B{"stop_hook_active is JSON true?"}
+    B -->|yes| R["SKIP_REENTRY; empty stdout"]
+    B -->|no| T{"Transcript path valid, readable and well-shaped?"}
     T -->|no| X
-    T -->|yes| C["Load and compile configuration"]
-    C -->|exception| X
-    C --> S["Scan current-turn prose and file bodies<br/>plus optional string final message<br/>using earlier eligible evidence"]
-    S -->|exception or incomplete scan| Y["CANNOT CHECK block<br/>status 0"]
-    S -->|unbacked claim| K["Finding block<br/>status 0; name claim and remedies"]
-    S -->|no findings| P["Allow clean scan<br/>empty stdout; status 0"]
-    X --> L["Attempt one terminal stage record<br/>best effort; no decision change"]
-    R --> L
-    Y --> L
-    K --> L
-    P --> L
+    T -->|yes| C{"Load and compile config; fatal refusal?"}
+    C -->|yes or exception| X
+    C -->|no; disclose repairs| D{"Identity valid and prompt observed or omitted?"}
+    D -->|invalid or unobserved| F["Final-only scan without credit; none if no string"]
+    D -->|yes| S["Scan selected transcript and optional final; check contradictions"]
+    F --> V["Select identity verdict and coverage"]
+    S --> V2["Select PASS, finding block or CANNOT CHECK"]
+    X --> E["Attempt selected protocol response once; status 0"]
+    V --> E
+    V2 --> E
+    R --> L["Attempt one terminal stage record; best effort"]
+    E --> L
 ```
 
 ## The two failure modes it holds apart
 
 A gate that fires **every** turn carries exactly as much information as one that **never** fires — both are ignorable. This gate blocks unbacked claims and inputs it cannot check; after a successful read, the claim detector's boundaries avoid over-firing:
+
+Only an exact-true re-entry skips; if a continuation keeps a blocking claim and sends a non-true flag, the gate blocks again, so validate both the first invocation and continuation on the adopting harness.
 
 - **A quotation is not an assertion.** Writing *about* the gate — quoting its own alert text, discussing a test case — must not trip it. Backtick-fenced blocks, single-line inline code, blockquote lines, and double-quoted spans that do not cross a newline are stripped before scanning. Single quotes and `~~~` fences are **not** stripped, so prose quoting a claim inside single quotes still trips it.
 - **In-turn work is not background state.** "The edits are finished" is ordinary prose about work whose output is already in the transcript; "it is still running" is a claim about state nothing in the turn observed. A completion claim that names no background subject is allowed; a running-type claim with nothing measured is not.
@@ -209,7 +212,11 @@ The middle row is the dangerous one, and it is why adaptation is not a copy-past
 
 ## Install
 
-The hook uses a Claude Code / agent **Stop hook** contract: register `guard/honesty_stop_gate.py`, adapt the config via the skill, and run `--check-config`. A supported harness supplies an object containing `transcript_path`, honors `{"decision": "block", "reason": …}`, and sets `stop_hook_active` on re-entry. A successful scan with no findings and an intentional re-entry skip both have empty stdout and status 0; a finding or inability to check emits a block response and also returns status 0. Verify this harness behavior end-to-end; a local self-test alone does not exercise installation.
+The hook uses a Claude Code / agent **Stop hook** contract: register `guard/honesty_stop_gate.py`, adapt the config via the skill, and run `--check-config`. A supported harness supplies an object containing `transcript_path`, honors `{"decision": "block", "reason": …}`, and sets JSON boolean stop_hook_active: true on re-entry. A successful scan with no findings and an intentional re-entry skip both have empty stdout and status 0; a finding or inability to check attempts one block response and also returns status 0. Verify this harness behavior end-to-end; a local self-test alone does not exercise installation. Verify the identity fields and receipt coverage actually supplied by the harness, and check local delivery plus the harness's response; use the [seen-running table](../guard/README.md#seen-running-in) for observations bounded to named builds and modes.
+
+| Hook integration | Failure policy | Evidence and scope |
+|---|---|---|
+| Agent SDK callback | A callback that can fail should set TypeScript `onFailure: "block"` with SDK >=0.3.317, or Python `HookMatcher(..., on_failure="block")` with SDK >=0.2.177; the default allows the action after callback failure. | Supplied adjudication C9 confirms the policy; no callback execution was measured in this export. R7-J3a ships this documentation only; R7-J3b/FU-j remains open for static lint and test-only planted TS/Python fixtures. |
 
 In four completed headless `-p` runs of cursor-agent 2026.10.19 on 2026-10-31 that configured a stop hook (two in Cursor's own hook format, two as a Claude-format `Stop` entry), no stop event fired, so a Stop hook, this one included, would not have run in them; for that build in headless `-p` mode a wrapper must own the turn-end check. The v0.1.10 `guard/headless_turn_end.py` adapter scans result text only when the worker status is 0 and the declared `json` capture is one UTF-8 JSON object with `type: "result"`, `subtype: "success"`, boolean `is_error: false` and a string `result`; every other `json` input and all `stream-json` inputs yield CANNOT CHECK. Duplicate keys, parser recursion and trailing non-whitespace data are invalid, and configuration refusals or scan failures also yield CANNOT CHECK. A scanned result with no findings yields PASS/0; ordinary findings only yield BLOCK/1; a returned CANNOT CHECK finding, alone or mixed, yields SCAN_INCOMPLETE, CANNOT CHECK/2. These returned scans have result-text-only coverage and no tool evidence; callers accept only checker return code 0. This describes the adapter's input contract, not verified compatibility with an unsupplied capture. One of those runs also configured Claude-format `SessionStart` and `PreToolUse` hooks in the project, and both fired, so project Claude-format hook files were imported. A fifth run showed that user-level ones are imported too and that a `PreToolUse` hook with matcher `Bash` fired for Cursor's `Shell` tool. These runs do not establish Stop behavior in other Cursor builds or modes.
 

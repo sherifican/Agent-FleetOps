@@ -1,7 +1,6 @@
 """v0.1.10 orchestrator acceptance gate for D2: the JSON-only post-exit text adapter, driven as a CLI.
 
-Written by the orchestrator from plan v2 section 3 and section 7.8, RN-3 and RN-14 (planaudit/ADJ_reaudit.md),
-independently of the implementation. Every test runs `guard/headless_turn_end.py` in a child process and reads
+Written independently of the implementation to enforce terminal-result validation, configuration refusal and result-text-only coverage in the public headless-result contract. Every test runs `guard/headless_turn_end.py` in a child process and reads
 only rc, stdout and stderr; no private symbol is named. Plan 7.8 files none of these as an f7451f9 RED result
 (the script does not exist there); they are new-feature acceptance cases. On f7451f9 each fails on its receipt
 or usage assertion, because a missing script prints no receipt (plan 7.8: "A missing-script rc2 is never a valid
