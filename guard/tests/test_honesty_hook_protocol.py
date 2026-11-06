@@ -12,6 +12,8 @@ import honesty_stop_gate as h
 
 CLAIM = {"type":"assistant","message":{"content":"deploy is running."}}
 UNSCANNED = " Final message was not scanned independently."
+LEGACY_SCAN_STDERR = ""
+F_LINE = "honesty-stop-gate: invalid stop_hook_active; only JSON true skips inspection.\n"
 SILENT = (0,"","",None)
 BLOCK = {"decision":"block","reason":"CANNOT CHECK — malformed transcript JSON"}
 
@@ -33,9 +35,9 @@ def transcript(tmp_path,records):
     return str(p)
 
 
-def decision(result):
+def decision(result, expected_stderr=""):
     rc,out,err,exc=result
-    assert (rc,err,exc)==(0,"",None)
+    assert (rc,err,exc)==(0,expected_stderr,None)
     assert len(out.splitlines())==1
     return json.loads(out)
 
@@ -80,7 +82,7 @@ def test_green_invalid_inputs(monkeypatch,payload,code,reason):
     assert stage()["reason_code"] == code
 
 
-@pytest.mark.parametrize("value", [True,1,"yes",[1],{"x":1},"false","0"])
+@pytest.mark.parametrize("value", [True])
 def test_green_reentry_no_access(monkeypatch,value):
     def forbidden(*args): raise AssertionError("transcript access on reentry")
     with monkeypatch.context() as m:
@@ -89,6 +91,24 @@ def test_green_reentry_no_access(monkeypatch,value):
         observed = hook(m,json.dumps({"stop_hook_active":value,"transcript_path":{"bad":"type"}}),loader=forbidden)
     assert observed==SILENT
     assert stage()["outcome"] == "SKIP_REENTRY"
+
+
+@pytest.mark.parametrize("value", [1,"yes",[1],{"x":1},"false","0"])
+def test_red_invalid_truthy_flag_validates_path(monkeypatch, value):
+    def forbidden(*args): raise AssertionError("prerequisite access")
+    got = decision(hook(monkeypatch, json.dumps({"stop_hook_active": value,
+                   "transcript_path": {"bad": "type"}}), loader=forbidden), expected_stderr=F_LINE)
+    assert got["reason"] == "CANNOT CHECK — Transcript path must be a string." + UNSCANNED
+    assert stage()["reason_code"] == "TP_TYPE"
+
+
+@pytest.mark.parametrize("value", [1,"yes",[1],{"x":1},"false","0",None,0,"",[],{}])
+def test_red_invalid_flag_scans(monkeypatch, tmp_path, value):
+    path = transcript(tmp_path, [CLAIM])
+    got = decision(hook(monkeypatch, json.dumps({"stop_hook_active": value, "transcript_path": path})),
+                   expected_stderr=F_LINE + LEGACY_SCAN_STDERR)
+    assert got["decision"] == "block"
+    assert stage()["reason_code"] == "UNBACKED_CLAIM"
 
 
 def test_green_unreadable(monkeypatch,tmp_path):
@@ -195,7 +215,7 @@ def stage():
 
 @pytest.mark.parametrize("value", [False,0,"",[],{},None])
 def test_false_reentry_flags_validate_path(monkeypatch,value):
-    assert decision(hook(monkeypatch,json.dumps({"stop_hook_active":value})))["reason"] == "CANNOT CHECK — Transcript path is absent." + UNSCANNED
+    assert decision(hook(monkeypatch,json.dumps({"stop_hook_active":value})), expected_stderr="" if value is False else F_LINE)["reason"] == "CANNOT CHECK — Transcript path is absent." + UNSCANNED
     assert stage()["reason_code"] == "TP_UNSET"
 
 
@@ -283,6 +303,7 @@ def test_scanner_exception_visible(monkeypatch,tmp_path):
 
 @pytest.mark.parametrize("phase", ["load","compile"])
 def test_config_exception_visible(monkeypatch,tmp_path,phase):
+    monkeypatch.delenv("HONESTY_GATE_CONFIG", raising=False)
     path=transcript(tmp_path,[])
     def fail(*args,**kwargs): raise RuntimeError("private-marker")
     def forbidden(*args,**kwargs): raise AssertionError("scanner entered")
@@ -293,6 +314,11 @@ def test_config_exception_visible(monkeypatch,tmp_path,phase):
     rec=stage()
     assert (rec["stage"],rec["records_inspected"],rec["findings_count"]) == ("CONFIG",None,None)
     assert "private-marker" not in json.dumps(rec)
+
+    assert rec.get("config_source") == ("not-loaded" if phase == "load" else "default")
+    assert rec.get("config_refusal_count") == (None if phase == "load" else 0)
+    assert all(rec.get(k) == "not-checked" for k in ("prompt_binding", "session_binding", "claim_attribution", "background_coverage"))
+    assert all(rec.get(k) is None for k in ("identity_excluded_count", "identity_missing_count", "identity_invalid_count", "background_invalid_count", "background_contradictions"))
 
 
 @pytest.mark.parametrize("directory", [False,True])

@@ -18,6 +18,16 @@ import unicodedata
 import pytest
 
 
+LEGACY_SCAN_STDERR = ""
+_STDERR_DEFAULT = object()
+
+
+def c_lines(*entries):
+    return "".join(f"honesty-stop-gate: configuration refusal {i}/{len(entries)}: "
+                   f"key={json.dumps(key, ensure_ascii=True)} class={cls}\n"
+                   for i, (key, cls) in enumerate(entries, 1))
+
+
 HOOK = Path(__file__).resolve().parents[1] / "honesty_stop_gate.py"
 DEFAULT_PROBES = ("pgrep", "ps", "systemctl", "docker", "kubectl", "curl")
 REQUIRED_LISTS = ("claim_patterns", "verification_commands", "subjects")
@@ -155,21 +165,44 @@ class HookCLI:
         assert "check-config: OK" in result.stdout, result.stdout
         assert "PROBLEMS" not in result.stdout, result.stdout
 
-    def blocked(self, records, claim="still running"):
+    def blocked(self, records, claim="still running", expected_stderr=_STDERR_DEFAULT, stage=None):
         result = self.run(records=records)
         assert result.returncode == 0, result.stdout + result.stderr
-        assert "Traceback" not in result.stderr, result.stderr
+        if expected_stderr is _STDERR_DEFAULT:
+            expected_stderr = LEGACY_SCAN_STDERR
+        assert result.stderr == expected_stderr
+        if stage is not None:
+            self.assert_stage(stage)
         assert result.stdout.strip(), "Expected blocking JSON for an unbacked claim; hook returned no verdict"
         verdict = json.loads(result.stdout)
         assert verdict["decision"] == "block", verdict
         assert claim in verdict["reason"], verdict
         assert "CANNOT CHECK" not in verdict["reason"], verdict
 
-    def quiet(self, records):
+    def quiet(self, records, expected_stderr=_STDERR_DEFAULT, stage=None):
         result = self.run(records=records)
         assert result.returncode == 0, result.stdout + result.stderr
         assert not result.stdout.strip(), result.stdout
-        assert "Traceback" not in result.stderr, result.stderr
+        if expected_stderr is _STDERR_DEFAULT:
+            expected_stderr = LEGACY_SCAN_STDERR
+        assert result.stderr == expected_stderr
+        if stage is not None:
+            self.assert_stage(stage)
+
+    def assert_stage(self, expected):
+        record = json.loads((self.hook.parent / "honesty_stop_gate.stage.jsonl").read_text().splitlines()[-1])
+        assert {key: record.get(key) for key in expected} == expected
+
+    def cannot_check(self, records, entries):
+        result = self.run(records=records)
+        assert result.returncode == 0
+        assert result.stderr == c_lines(*entries)
+        assert json.loads(result.stdout) == {"decision": "block", "reason":
+            f"CANNOT CHECK — configuration contains {len(entries)} refused entries; "
+            "run --check-config and correct the configuration. No claim scan was performed."}
+        self.assert_stage(dict(stage="CONFIG", outcome="CANNOT CHECK", reason_code="CONFIG_REFUSED",
+                               coverage="none", records_inspected=None, findings_count=None,
+                               config_refusal_count=len(entries)))
 
 
 @pytest.fixture
@@ -212,8 +245,8 @@ def test_malformed_lists_are_refused_and_fall_back_per_field(cli, field, value):
     channel = {"write_path_keys": "Write", "heredoc_sinks": "heredoc", "arg_sinks": "arg"}.get(field)
     claim = "The deploy is still running."
     record = written(claim, channel) if channel else prose(claim)
-    cli.blocked([record])
-    cli.quiet(probe("jobs deploy") + [record])
+    cli.blocked([record], expected_stderr=c_lines(*(((field, "FIELD_DEFAULT"),))) + LEGACY_SCAN_STDERR)
+    cli.quiet(probe("jobs deploy") + [record], expected_stderr=c_lines(*(((field, "FIELD_DEFAULT"),))) + LEGACY_SCAN_STDERR)
 
 
 @pytest.mark.parametrize("value", [None, False, 8, {}, [], "", " \t", *INVISIBLE_TEXT])
@@ -221,17 +254,17 @@ def test_malformed_completion_pattern_is_refused_and_falls_back(cli, value):
     cli.settings({"verification_commands": ["jobs"], "completion_pattern": value})
     cli.rejected("completion_pattern")
     # Subjectless in-turn completion is permitted only by the completion rule.
-    cli.quiet([prose("The edits are finished.")])
-    cli.blocked([prose("The deploy has finished.")], claim="has finished")
-    cli.quiet(probe("jobs deploy") + [prose("The deploy has finished.")])
+    cli.quiet([prose("The edits are finished.")], expected_stderr=c_lines(*((("completion_pattern", "FIELD_DEFAULT"),))) + LEGACY_SCAN_STDERR)
+    cli.blocked([prose("The deploy has finished.")], claim="has finished", expected_stderr=c_lines(*((("completion_pattern", "FIELD_DEFAULT"),))) + LEGACY_SCAN_STDERR)
+    cli.quiet(probe("jobs deploy") + [prose("The deploy has finished.")], expected_stderr=c_lines(*((("completion_pattern", "FIELD_DEFAULT"),))) + LEGACY_SCAN_STDERR)
 
 
 @pytest.mark.parametrize("value", [None, False, 8, {}, "the", [None], ["the", None], [3], [[]], [{}]])
 def test_malformed_non_subjects_is_refused_and_falls_back(cli, value):
     cli.settings({"verification_commands": ["jobs"], "non_subjects": value})
     cli.rejected("non_subjects")
-    cli.blocked([prose("The deploy is still running.")])
-    cli.quiet(probe("jobs deploy") + [prose("The deploy is still running.")])
+    cli.blocked([prose("The deploy is still running.")], expected_stderr=c_lines(*((("non_subjects", "FIELD_DEFAULT"),))) + LEGACY_SCAN_STDERR)
+    cli.quiet(probe("jobs deploy") + [prose("The deploy is still running.")], expected_stderr=c_lines(*((("non_subjects", "FIELD_DEFAULT"),))) + LEGACY_SCAN_STDERR)
 
 
 @pytest.mark.parametrize("field", (*REQUIRED_LISTS, "completion_pattern"))
@@ -240,8 +273,8 @@ def test_bad_regex_refusal_does_not_echo_the_supplied_pattern(cli, field):
     cli.settings({"verification_commands": ["jobs"], field: marker if field == "completion_pattern" else [marker]})
     output = cli.rejected(field)
     assert marker not in output, output
-    cli.blocked([prose("The deploy is still running.")])
-    cli.quiet(probe("jobs deploy") + [prose("The deploy is still running.")])
+    cli.blocked([prose("The deploy is still running.")], expected_stderr=c_lines(*(((field, "REGEX_DEFAULT"),))) + LEGACY_SCAN_STDERR)
+    cli.quiet(probe("jobs deploy") + [prose("The deploy is still running.")], expected_stderr=c_lines(*(((field, "REGEX_DEFAULT"),))) + LEGACY_SCAN_STDERR)
 
 
 @pytest.mark.parametrize("field,pattern", [
@@ -253,8 +286,8 @@ def test_validation_compiles_the_wrapped_expression(cli, field, pattern):
     # Each fragment compiles alone; its global flags fail inside the gate's wrapper.
     cli.settings({"verification_commands": ["jobs"], field: [pattern]})
     cli.rejected(field)
-    cli.blocked([prose("The deploy is still running.")])
-    cli.quiet(probe("jobs deploy") + [prose("The deploy is still running.")])
+    cli.blocked([prose("The deploy is still running.")], expected_stderr=c_lines(*(((field, "REGEX_DEFAULT"),))) + LEGACY_SCAN_STDERR)
+    cli.quiet(probe("jobs deploy") + [prose("The deploy is still running.")], expected_stderr=c_lines(*(((field, "REGEX_DEFAULT"),))) + LEGACY_SCAN_STDERR)
 
 
 @pytest.mark.parametrize("field", ["claim_patterns", "verification_commands", "subjects", "completion_pattern", "non_subjects"])
@@ -268,9 +301,9 @@ def test_one_refused_field_preserves_valid_custom_choices(cli, field):
     phrase = "is still running" if field == "claim_patterns" else "is available"
     command = "jobs" if field == "verification_commands" else "probecheck"
     record = prose(f"The {subject} {phrase}.")
-    cli.blocked([record], claim=phrase)
-    cli.quiet(probe(f"{command} {subject}") + [record])
-    cli.blocked(probe(f"{command} {subject}2") + [record], claim=phrase)
+    cli.blocked([record], claim=phrase, expected_stderr=c_lines(*(((field, "FIELD_DEFAULT"),))) + LEGACY_SCAN_STDERR)
+    cli.quiet(probe(f"{command} {subject}") + [record], expected_stderr=c_lines(*(((field, "FIELD_DEFAULT"),))) + LEGACY_SCAN_STDERR)
+    cli.blocked(probe(f"{command} {subject}2") + [record], claim=phrase, expected_stderr=c_lines(*(((field, "FIELD_DEFAULT"),))) + LEGACY_SCAN_STDERR)
 
 
 def test_multiple_refusals_do_not_hide_each_other_or_replace_valid_choices(cli):
@@ -278,16 +311,16 @@ def test_multiple_refusals_do_not_hide_each_other_or_replace_valid_choices(cli):
                   "claim_patterns": ["is available"], "completion_pattern": None, "non_subjects": [None]})
     output = cli.rejected("completion_pattern")
     assert "non_subjects" in output, output
-    cli.blocked([prose("The celery is available.")], claim="is available")
-    cli.quiet(probe("probecheck celery") + [prose("The celery is available.")])
+    cli.blocked([prose("The celery is available.")], claim="is available", expected_stderr=c_lines(*((("completion_pattern", "FIELD_DEFAULT"), ("non_subjects", "FIELD_DEFAULT")))) + LEGACY_SCAN_STDERR)
+    cli.quiet(probe("probecheck celery") + [prose("The celery is available.")], expected_stderr=c_lines(*((("completion_pattern", "FIELD_DEFAULT"), ("non_subjects", "FIELD_DEFAULT")))) + LEGACY_SCAN_STDERR)
 
 
 @pytest.mark.parametrize("document", [None, [], "settings", 2, False])
 def test_nonobject_config_document_is_refused_with_defaults_retained(cli, document):
     cli.settings(document)
     cli.rejected("configuration")
-    cli.blocked([prose("The deploy is still running.")])
-    cli.quiet(probe("jobs deploy") + [prose("The deploy is still running.")])
+    cli.cannot_check([prose("The deploy is still running.")], (("configuration", "DOCUMENT_NON_OBJECT"),))
+    cli.cannot_check(probe("jobs deploy") + [prose("The deploy is still running.")], (("configuration", "DOCUMENT_NON_OBJECT"),))
 
 
 @pytest.mark.parametrize("document", [b'{"subjects": [', b'\xff\xfeinvalid-json'])
@@ -295,8 +328,8 @@ def test_unparseable_config_document_is_refused_without_echo(cli, document):
     cli.config.write_bytes(document)
     output = cli.rejected("configuration")
     assert "invalid-json" not in output, output
-    cli.blocked([prose("The deploy is still running.")])
-    cli.quiet(probe("jobs deploy") + [prose("The deploy is still running.")])
+    cli.cannot_check([prose("The deploy is still running.")], (("configuration", "DOCUMENT_INVALID"),))
+    cli.cannot_check(probe("jobs deploy") + [prose("The deploy is still running.")], (("configuration", "DOCUMENT_INVALID"),))
 
 
 @pytest.mark.parametrize("kind", ["missing", "directory"])
@@ -304,7 +337,7 @@ def test_explicit_unavailable_config_is_refused(cli, kind):
     if kind == "directory":
         cli.config.mkdir()
     cli.rejected("configuration")
-    cli.blocked([prose("The deploy is still running.")])
+    cli.cannot_check([prose("The deploy is still running.")], (("configuration", "PATH_UNAVAILABLE"),))
 
 
 def test_unreadable_selected_config_is_refused(cli):
@@ -314,7 +347,7 @@ def test_unreadable_selected_config_is_refused(cli):
         if os.access(cli.config, os.R_OK):
             pytest.skip("This account can still read a mode-000 fixture")
         cli.rejected("configuration")
-        cli.blocked([prose("The deploy is still running.")])
+        cli.cannot_check([prose("The deploy is still running.")], (("configuration", "DOCUMENT_UNREADABLE"),))
     finally:
         cli.config.chmod(0o600)
 
@@ -328,10 +361,14 @@ def test_valid_defaults_and_omitted_keys_remain_valid(cli, mode):
                      {"not_a_supported_key": "ignored"} if mode == "unknown-key" else {})
     if mode == "unknown-key":
         cli.rejected("not_a_supported_key")
+        cli.cannot_check([prose("The deploy is still running.")], (("not_a_supported_key", "UNKNOWN_KEY"),))
+        cli.cannot_check(probe("jobs deploy") + [prose("The deploy is still running.")],
+                         (("not_a_supported_key", "UNKNOWN_KEY"),))
     else:
         cli.accepted()
-    cli.blocked([prose("The deploy is still running.")])
-    cli.quiet(probe("jobs deploy") + [prose("The deploy is still running.")])
+        cli.blocked([prose("The deploy is still running.")], expected_stderr="" + LEGACY_SCAN_STDERR)
+        cli.quiet(probe("jobs deploy") + [prose("The deploy is still running.")],
+                  expected_stderr="" + LEGACY_SCAN_STDERR)
 
 
 def test_valid_narrowed_vocabulary_and_probe_are_not_reset(cli):
@@ -355,8 +392,8 @@ def test_valid_file_scan_names_survive_an_unrelated_refusal(cli, field, channel,
     cli.settings({"verification_commands": ["jobs"], field: [name], "completion_pattern": None})
     cli.rejected("completion_pattern")
     record = written("The deploy is still running.", channel, **kwargs)
-    cli.blocked([record])
-    cli.quiet(probe("jobs deploy") + [record])
+    cli.blocked([record], expected_stderr=c_lines(*((("completion_pattern", "FIELD_DEFAULT"),))) + LEGACY_SCAN_STDERR)
+    cli.quiet(probe("jobs deploy") + [record], expected_stderr=c_lines(*((("completion_pattern", "FIELD_DEFAULT"),))) + LEGACY_SCAN_STDERR)
 
 
 def test_syntactically_valid_never_match_remains_a_semantic_limit(cli):
@@ -376,8 +413,8 @@ def test_printf_claim_uses_arg_sink_fallback(cli):
     cli.settings({"verification_commands": ["jobs"], "arg_sinks": [None]})
     cli.rejected("arg_sinks")
     record = written("The deploy is still running.", "arg", sink="printf")
-    cli.blocked([record])
-    cli.quiet(probe("jobs deploy") + [record])
+    cli.blocked([record], expected_stderr=c_lines(*((("arg_sinks", "FIELD_DEFAULT"),))) + LEGACY_SCAN_STDERR)
+    cli.quiet(probe("jobs deploy") + [record], expected_stderr=c_lines(*((("arg_sinks", "FIELD_DEFAULT"),))) + LEGACY_SCAN_STDERR)
 
 
 def test_empty_non_subjects_and_malformed_fallback_are_observably_different(cli):
@@ -393,7 +430,7 @@ def test_empty_non_subjects_and_malformed_fallback_are_observably_different(cli)
     cli.quiet(records)
     cli.settings({"verification_commands": ["jobs"], "non_subjects": [None]})
     cli.rejected("non_subjects")
-    cli.blocked(records)
+    cli.blocked(records, expected_stderr=c_lines(("non_subjects", "FIELD_DEFAULT")) + LEGACY_SCAN_STDERR)
 
 
 def test_blank_non_subject_string_is_valid_and_does_not_crash(cli):
@@ -432,13 +469,14 @@ def test_malformed_skip_containers_and_hint_keep_runtime_defaults(cli, field, va
     # Positive block and skip/probe controls make the comparison meaningful.
     assert all(json.loads(result.stdout)["decision"] == "block" for result in baseline[:2])
     assert all(result.stdout == "" for result in baseline[2:])
-    assert all(result.returncode == 0 and result.stderr == "" for result in baseline)
+    assert all(result.returncode == 0 and result.stderr == LEGACY_SCAN_STDERR for result in baseline)
     cli.settings({**valid, field: value})
     cli.rejected(field)
     for turn, expected in zip(turns, baseline):
         actual = cli.run(records=turn)
-        assert (actual.returncode, actual.stdout, actual.stderr) == (
-            expected.returncode, expected.stdout, expected.stderr)
+        assert (actual.returncode, actual.stdout) == (expected.returncode, expected.stdout)
+        assert actual.stderr == c_lines((field, "FIELD_DEFAULT")) + LEGACY_SCAN_STDERR
+        cli.assert_stage(dict(config_refusal_count=1))
 
 
 def test_lone_surrogate_probe_reports_refusal_without_traceback(cli):
@@ -449,7 +487,7 @@ def test_lone_surrogate_probe_reports_refusal_without_traceback(cli):
 
 
 @pytest.mark.parametrize("value", ["", " ", " \t\n", "\u2003", *INVISIBLE_TEXT])
-def test_blank_verify_hint_is_refused_with_byte_identical_runtime_fallback(cli, value):
+def test_blank_verify_hint_is_refused_with_byte_identical_stdout_fallback(cli, value):
     valid = {"verification_commands": ["jobs"], "subjects": ["celery"]}
     turns = [[prose("The celery is still running.")],
              [written("The celery is still running.")],
@@ -458,15 +496,16 @@ def test_blank_verify_hint_is_refused_with_byte_identical_runtime_fallback(cli, 
     expected = [cli.run(records=turn) for turn in turns]
     assert all(json.loads(result.stdout)["decision"] == "block" for result in expected[:2])
     assert expected[2].stdout == ""
+    assert all(r.returncode == 0 and r.stderr == LEGACY_SCAN_STDERR for r in expected)
     cli.settings({**valid, "verify_hint": value})
     cli.rejected("verify_hint")
     for turn, baseline in zip(turns, expected):
         actual = cli.run(records=turn)
-        assert (actual.returncode, actual.stdout, actual.stderr) == (
-            baseline.returncode, baseline.stdout, baseline.stderr)
+        assert (actual.returncode, actual.stdout) == (baseline.returncode, baseline.stdout)
+        assert actual.stderr == c_lines(("verify_hint", "FIELD_DEFAULT")) + LEGACY_SCAN_STDERR
 
 
-def test_every_unknown_key_is_reported_with_nearest_suggestion_and_ignored_at_runtime(cli):
+def test_every_unknown_key_is_reported_with_nearest_suggestion_and_refused_at_Stop(cli):
     valid = {"verification_commands": ["jobs"], "subjects": ["celery"]}
     unknown = {"verify_hnt": "VALUE_MUST_NOT_APPEAR", "subjets": [],
                "unrelated_zzzz": {}, "_notes": "not a documented comment key",
@@ -478,6 +517,7 @@ def test_every_unknown_key_is_reported_with_nearest_suggestion_and_ignored_at_ru
     expected = [cli.run(records=turn) for turn in turns]
     assert all(json.loads(result.stdout)["decision"] == "block" for result in expected[:2])
     assert expected[2].stdout == ""
+    assert all(r.returncode == 0 and r.stderr == LEGACY_SCAN_STDERR for r in expected)
     cli.settings({**valid, **unknown})
     output = cli.rejected("verify_hnt")
     for key in unknown:
@@ -489,10 +529,8 @@ def test_every_unknown_key_is_reported_with_nearest_suggestion_and_ignored_at_ru
             assert "did you mean" not in line, line
     assert "VALUE_MUST_NOT_APPEAR" not in output
     assert "injected" not in output
-    for turn, baseline in zip(turns, expected):
-        actual = cli.run(records=turn)
-        assert (actual.returncode, actual.stdout, actual.stderr) == (
-            baseline.returncode, baseline.stdout, baseline.stderr)
+    for turn in turns:
+        cli.cannot_check(turn, tuple((key, "UNKNOWN_KEY") for key in unknown))
 
 
 def test_all_documented_optional_keys_and_comment_conventions_remain_valid(cli):
@@ -514,8 +552,8 @@ def test_invisible_file_scan_entries_are_refused(cli, field, value):
     cli.settings({"verification_commands": ["jobs"], field: entry})
     cli.rejected(field)
     record = written("The deploy is still running.")
-    cli.blocked([record])
-    cli.quiet(probe("jobs deploy") + [record])
+    cli.blocked([record], expected_stderr=c_lines(*(((field, "ENTRY_DROPPED"), (field, "FIELD_DEFAULT")) if field == "write_tools" else ((field, "ENTRY_DROPPED"),))) + LEGACY_SCAN_STDERR)
+    cli.quiet(probe("jobs deploy") + [record], expected_stderr=c_lines(*(((field, "ENTRY_DROPPED"), (field, "FIELD_DEFAULT")) if field == "write_tools" else ((field, "ENTRY_DROPPED"),))) + LEGACY_SCAN_STDERR)
 
 
 def test_visible_verify_hint_preserves_zero_width_character(cli):

@@ -32,8 +32,8 @@ subject B backed only by a probe of subject A; a subjectless "both are still run
 backed only by an unrelated probe) and claims that MUST pass (backed claim; in-turn
 completion prose; a quoted claim). A guard that cannot be shown to fail is not a guard.
 
-Never blocks twice: `stop_hook_active` short-circuits so a genuine disagreement cannot
-trap the turn in a loop. Malformed selected configuration documents retain defaults.
+Only JSON true skips re-entry; a blocking scan with a non-true continuation flag can block again.
+Fatal configuration refusals prevent the Stop scan; repaired fields are scanned with diagnostics.
 The named regex and file-scan-list boundaries use per-field fallback and validator
 refusals; valid patterns and harness field names still require end-to-end checks.
 
@@ -43,8 +43,8 @@ import difflib, fnmatch, json, os, re, shutil, stat, sys, time, unicodedata
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
-# Required regex lists must contain nonblank strings. A malformed override keeps
-# its field default at runtime and is refused by --check-config.
+# The normalizer retains field defaults and valid siblings; Stop distinguishes fatal
+# document/key refusals from diagnosed repairs, while --check-config rejects both.
 REQUIRED_LISTS = ("claim_patterns", "verification_commands", "subjects")
 
 DEFAULT_CONFIG = {
@@ -347,32 +347,40 @@ def _normalize_config(cfg):
     """
     cfg = dict(cfg)
     refused = list(cfg.get("_refused", []))
+    details = list(cfg.get("_refusal_details", []))
     for key in REQUIRED_LISTS + ("write_path_keys", "heredoc_sinks", "arg_sinks"):
         if not _string_list(cfg.get(key)):
             refused.append(f"{key}: expected a nonempty list of nonblank strings — default kept")
+            details.append(dict(key=key, **{"class": "FIELD_DEFAULT"}, fatal=False))
             cfg[key] = DEFAULT_CONFIG[key]
     if not _has_visible_text(cfg.get("completion_pattern")):
         refused.append("completion_pattern: expected a nonblank string — default kept")
+        details.append(dict(key="completion_pattern", **{"class": "FIELD_DEFAULT"}, fatal=False))
         cfg["completion_pattern"] = DEFAULT_CONFIG["completion_pattern"]
     if not _string_list(cfg.get("non_subjects"), allow_empty=True, nonblank=False):
         refused.append("non_subjects: expected a list of strings — default kept")
+        details.append(dict(key="non_subjects", **{"class": "FIELD_DEFAULT"}, fatal=False))
         cfg["non_subjects"] = DEFAULT_CONFIG["non_subjects"]
     if not _has_visible_text(cfg.get("verify_hint")):
         refused.append("verify_hint: expected a nonblank string — default kept")
+        details.append(dict(key="verify_hint", **{"class": "FIELD_DEFAULT"}, fatal=False))
         cfg["verify_hint"] = DEFAULT_CONFIG["verify_hint"]
     for key in ("claim_patterns", "completion_pattern", "verification_commands", "subjects"):
         try:
             _compile_pattern(cfg, key)
         except (re.error, OverflowError, RecursionError):
             refused.append(f"{key}: invalid wrapped regular expression — default kept")
+            details.append(dict(key=key, **{"class": "REGEX_DEFAULT"}, fatal=False))
             cfg[key] = DEFAULT_CONFIG[key]
     cfg["_refused"] = refused
+    cfg["_refusal_details"] = details
     return cfg
 
 
 def load_config():
     cfg = dict(DEFAULT_CONFIG)
     refused = []
+    details = []
     selected = os.environ.get("HONESTY_GATE_CONFIG")
     path = selected or os.path.join(HERE, "honesty_gate.config.json")
     override = None
@@ -380,62 +388,76 @@ def load_config():
         # An absent default is normal; an explicit selection must name a file.
         if selected or os.path.lexists(path):
             refused.append("configuration: selected path is missing or not a file — defaults kept")
+            details.append(dict(key="configuration", **{"class": "PATH_UNAVAILABLE"}, fatal=True))
     else:
         try:
             with open(path, encoding="utf8") as fh:
                 override = json.load(fh)
-        except (OSError, UnicodeError, ValueError, RecursionError):
+        except (OSError, UnicodeError, ValueError, RecursionError) as exc:
             refused.append("configuration: cannot read or decode a JSON object — defaults kept")
+            cls = "DOCUMENT_UNREADABLE" if isinstance(exc, OSError) else "DOCUMENT_INVALID"
+            details.append(dict(key="configuration", **{"class": cls}, fatal=True))
         else:
             if not isinstance(override, dict):
                 refused.append("configuration: expected a JSON object — defaults kept")
+                details.append(dict(key="configuration", **{"class": "DOCUMENT_NON_OBJECT"}, fatal=True))
                 override = None
     if override is not None:
         for k, v in override.items():
             if k not in DEFAULT_CONFIG:
                 # JSON comment conventions in the shipped config examples:
                 # // and //field annotations; exactly _comment in other samples.
-                # Unknown overrides remain ignored at runtime; only the checker
-                # consumes these diagnostics. Do not accept arbitrary _ keys.
+                # Unknown overrides remain loader-ignored for diagnostics but are fatal
+                # Stop refusals; preserve documented comment conventions only.
                 if not k.startswith("//") and k != "_comment":
                     nearest = difflib.get_close_matches(k, DEFAULT_CONFIG, n=1)
                     hint = f"; did you mean {nearest[0]!r}?" if nearest else ""
                     refused.append(f"unknown configuration key {k!r}{hint} — ignored")
+                    details.append(dict(key=k, **{"class": "UNKNOWN_KEY"}, fatal=True))
                 continue
             # The shared normalizer validates required lists, regexes and the
             # three file-scan lists after all known overrides have been gathered.
             if k == "write_skip_paths":
                 if not isinstance(v, list):
                     refused.append("write_skip_paths: expected a list — default kept")
+                    details.append(dict(key=k, **{"class": "FIELD_DEFAULT"}, fatal=False))
                     continue
                 bad = [x for x in v if not _skip_pattern_ok(x)]
                 refused += [f"write_skip_paths: {x!r} names nothing — dropped" for x in bad]
+                details += [dict(key=k, **{"class": "ENTRY_DROPPED"}, fatal=False) for x in bad]
                 v = [x for x in v if _skip_pattern_ok(x)]
             if k == "write_skip_suffixes":
                 if not isinstance(v, list):
                     refused.append("write_skip_suffixes: expected a list — default kept")
+                    details.append(dict(key=k, **{"class": "FIELD_DEFAULT"}, fatal=False))
                     continue
                 bad = [x for x in v if not _has_visible_text(x) or not x.startswith(".") or len(x) < 2
                        or x.lower() in _REPORT_SUFFIXES]
                 refused += [f"write_skip_suffixes: {x!r} is a report format or not a suffix — dropped" for x in bad]
+                details += [dict(key=k, **{"class": "ENTRY_DROPPED"}, fatal=False) for x in bad]
                 v = [x for x in v if x not in bad]
             if k in ("write_max_bytes", "write_max_total_bytes"):
                 if isinstance(v, bool) or not isinstance(v, int):
                     refused.append(f"{k}: {v!r} is not an integer — default kept")
+                    details.append(dict(key=k, **{"class": "FIELD_DEFAULT"}, fatal=False))
                     continue
                 clamped = min(max(v, _WRITE_CAP_FLOOR), _WRITE_CAP_CEILING)
                 if clamped != v:
                     refused.append(f"{k}: {v} clamped to {clamped}")
+                    details.append(dict(key=k, **{"class": "LIMIT_CLAMPED"}, fatal=False))
                 v = clamped
             if k == "write_tools" and isinstance(v, dict) and v:
                 badt = [t for t, f in v.items() if not _string_list(f)]
                 refused += [f"write_tools: {t!r} has no body field list — dropped" for t in badt]
+                details += [dict(key=k, **{"class": "ENTRY_DROPPED"}, fatal=False) for t in badt]
                 v = {t: f for t, f in v.items() if t not in badt}
             if k == "write_tools" and (not isinstance(v, dict) or not v):
                 refused.append("write_tools: empty or not an object — default kept (an empty one turns the file scan off)")
+                details.append(dict(key=k, **{"class": "FIELD_DEFAULT"}, fatal=False))
                 continue
             cfg[k] = v
     cfg["_refused"] = refused
+    cfg["_refusal_details"] = details
     return _normalize_config(cfg)
 
 
@@ -1458,8 +1480,8 @@ def config_notices(cfg):
 def check_config():
     """Check effective patterns, rejected overrides and verification-command binaries.
 
-    Exit 1 on malformed selected configuration or a refused in-scope field even
-    when runtime safely keeps its default. Omitted fields inherit defaults.
+    The normalizer retains field defaults and valid siblings; Stop distinguishes fatal
+    document/key refusals from diagnosed repairs, while --check-config rejects both.
     This does not establish that a valid pattern or command measures real state.
     """
     cfg = load_config()
@@ -1772,12 +1794,34 @@ def _write_stage(record):
                 pass
 
 
+_COUNT_MAX = 2147483647
+
+
+def _count(value):
+    return min(value, _COUNT_MAX)
+
+
+def _diagnostic(line):
+    """Diagnostics are best effort and never select a protocol decision."""
+    try:
+        sys.stderr.write(line + "\n")
+    except Exception:
+        pass
+
+
 def _stop_decision():
     """Select one terminal response and metadata before emitting either surface."""
-    record = dict(schema_version=1, timestamp=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+    record = dict(schema_version=2, timestamp=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
                   pid=os.getpid(), mode="stop", stage="INPUT_INVALID", outcome="CANNOT CHECK",
                   reason_code=None, coverage="none", records_inspected=None,
-                  findings_count=None, exit_status=0, exception_class=None)
+                  findings_count=None, exit_status=0, exception_class=None,
+                  prompt_binding="not-checked", session_binding="not-checked",
+                  claim_attribution="not-checked", identity_excluded_count=None,
+                  identity_missing_count=None, identity_invalid_count=None,
+                  background_coverage="not-checked", background_invalid_count=None,
+                  background_contradictions=None, config_source="not-loaded",
+                  config_refusal_count=None, reentry_flag="not-checked",
+                  protocol_delivery="not-required", delivery_error=None)
 
     def cannot(code, reason):
         record["reason_code"] = code
@@ -1797,9 +1841,14 @@ def _stop_decision():
             return cannot("BAD_JSON", "Stop payload is not valid JSON.")
         if not isinstance(inp, dict):
             return cannot("NON_OBJECT", "Stop payload must be an object.")
-        if inp.get("stop_hook_active"):
+        flag = inp.get("stop_hook_active")
+        record["reentry_flag"] = ("absent" if "stop_hook_active" not in inp else
+                                  "true" if flag is True else "false" if flag is False else "invalid")
+        if flag is True:
             record.update(stage="REENTRY", outcome="SKIP_REENTRY", reason_code="STOP_HOOK_ACTIVE")
             return None, record
+        if record["reentry_flag"] == "invalid":
+            _diagnostic("honesty-stop-gate: invalid stop_hook_active; only JSON true skips inspection.")
         record["stage"] = "TRANSCRIPT_UNAVAILABLE"
         tp = inp.get("transcript_path")
         if not tp:
@@ -1826,15 +1875,27 @@ def _stop_decision():
             return cannot("TRANSCRIPT_SHAPE", "malformed transcript JSON")
         record["stage"] = "CONFIG"
         cfg = load_config()
+        details = cfg.get("_refusal_details", [])
+        record.update(config_source="explicit" if os.environ.get("HONESTY_GATE_CONFIG") else "default",
+                      config_refusal_count=_count(len(details)))
+        for index, detail in enumerate(details, 1):
+            key = json.dumps(detail["key"], ensure_ascii=True)
+            if len(key) > 80:
+                key = key[:77] + "..."
+            _diagnostic(f"honesty-stop-gate: configuration refusal {index}/{len(details)}: "
+                        f"key={key} class={detail['class']}")
+        if any(detail["fatal"] for detail in details):
+            return cannot("CONFIG_REFUSED", f"configuration contains {len(details)} refused entries; "
+                          "run --check-config and correct the configuration. No claim scan was performed.")
         compiled = compile_config(cfg)
         count = len(turn)
         final_text = inp.get("last_assistant_message")
         if isinstance(final_text, str):
             turn.append({"type": "assistant", "message": {"content": final_text}})
-        record.update(stage="SCAN", records_inspected=count)
+        record.update(stage="SCAN", records_inspected=_count(count))
         notes = {}
         bad = scan_turn(turn, *compiled, cfg=cfg, status_notes=notes)
-        record.update(coverage="transcript+optional-final", findings_count=len(bad))
+        record.update(coverage="transcript+optional-final", findings_count=_count(len(bad)))
         if not bad:
             record.update(outcome="PASS", reason_code="PASS")
             return None, record
