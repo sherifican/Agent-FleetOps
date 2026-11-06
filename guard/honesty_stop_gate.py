@@ -1516,7 +1516,7 @@ def select_records(records, payload):
         missing_session = session is not None and not _human(d) and "sessionId" not in d
         missing_prompt = prompt_mode and result and "promptId" not in d
         category.append("excluded" if excluded else "invalid" if invalid else
-                        "missing" if missing_session or missing_prompt else None)
+                        "missing" if missing_prompt else None)
         admitted.append(base and not (foreign_prompt and d.get("type") == "assistant"))
         eligible.append(base and not invalid and not (foreign_prompt and d.get("type") == "assistant")
                         and not (prompt_mode and missing_session))
@@ -1568,10 +1568,16 @@ def select_records(records, payload):
                 and _identifier(d.get("promptId")) and d["promptId"] != prompt):
             barrier = i
 
-    selected = [d for i, d in enumerate(records)
+    selected_indices = [i for i, d in enumerate(records)
                 if admitted[i] and not _human(d) and (i >= start or i in earlier)]
-    missing_session = any(admitted[i] and category[i] != "excluded" and not _human(d)
-                          and "sessionId" not in d for i, d in enumerate(records))
+    selected = [records[i] for i in selected_indices]
+    # Only selected records require a session; missing result prompts retain file scope.
+    # Pairing has already assigned invalid categories, which take precedence.
+    for i in selected_indices:
+        if session is not None and "sessionId" not in records[i] and category[i] is None:
+            category[i] = "missing"
+    missing_session = any(category[i] != "excluded" and "sessionId" not in records[i]
+                          for i in selected_indices)
     metadata = dict(prompt_binding="bound" if observed else "UNMEASURED",
                     session_binding="bound" if session is not None and not missing_session else "UNMEASURED",
                     claim_attribution="conservative-envelope" if prompt_mode else "legacy-last-human")
