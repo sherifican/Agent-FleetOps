@@ -328,6 +328,12 @@ def test_transcript_precedes_config(monkeypatch,tmp_path,directory):
     decision(hook(monkeypatch,json.dumps({"transcript_path":path}),loader=forbidden))
     assert stage()["reason_code"] == ("TP_UNREADABLE" if directory else "TP_MISSING")
 
+    rec = stage()
+    assert rec.get("config_source") == "not-loaded"
+    assert rec.get("config_refusal_count") is None
+    assert all(rec.get(k) == "not-checked" for k in ("prompt_binding", "session_binding", "claim_attribution", "background_coverage"))
+    assert all(rec.get(k) is None for k in ("identity_excluded_count", "identity_missing_count", "identity_invalid_count", "background_invalid_count", "background_contradictions", "records_inspected", "findings_count"))
+
 
 @pytest.mark.parametrize("name,expected", [("X"*120,"X"*80),("Échec异常","_chec__")])
 def test_exception_class_scope_and_bound(monkeypatch,tmp_path,name,expected):

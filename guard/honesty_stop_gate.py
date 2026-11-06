@@ -1288,8 +1288,8 @@ def scan_body(text, verified, claim_re, completion_re, subj_re, non_subjects, wh
     return bad
 
 
-def current_turn(path):
-    """Entries since the last genuine human message (tool results are type 'user' too)."""
+def read_records(path):
+    """Validate the entire JSONL file before configuration or identity selection."""
     out = []
     try:
         with open(path, encoding="utf-8") as fh:
@@ -1300,17 +1300,127 @@ def current_turn(path):
                     raise ValueError("malformed transcript JSON") from e
                 if not isinstance(d, dict) or ("message" in d and not isinstance(d["message"], dict)):
                     raise ValueError("malformed transcript JSON")
-                if d.get("type") == "user":
-                    c = (d.get("message") or {}).get("content", [])
-                    human = True if isinstance(c, str) else \
-                        "tool_result" not in {x.get("type") for x in c if isinstance(x, dict)}
-                    if human:
-                        out = []
-                        continue
                 out.append(d)
     except OSError as e:
         raise ValueError(f"cannot read transcript: {e}") from e
     return out
+
+
+def _blocks(record):
+    content = (record.get("message") or {}).get("content")
+    return [c for c in content if isinstance(c, dict)] if isinstance(content, list) else []
+
+
+def _human(record):
+    return record.get("type") == "user" and not any(
+        c.get("type") == "tool_result" for c in _blocks(record))
+
+
+def current_turn(path):
+    """Compatibility wrapper: entries after the last genuine human message."""
+    out = []
+    for record in read_records(path):
+        if _human(record):
+            out = []
+        else:
+            out.append(record)
+    return out
+
+
+def _identifier(value):
+    return isinstance(value, str) and bool(value.strip())
+
+
+def select_records(records, payload):
+    """Select claims and result-position credit without modifying transcript records.
+
+    Pair keys are block object identities within this invocation, never telemetry.
+    The lookup pass consumes candidates but does not grant verification credit.
+    """
+    prompt, session = payload.get("prompt_id"), payload.get("session_id")
+    prompt_mode = "prompt_id" in payload
+    reference = session
+    if session is None:
+        anchors = [d for d in records if _human(d) and d.get("isSidechain") is not True
+                   and (not prompt_mode or d.get("promptId") == prompt)]
+        anchor = (anchors[0] if prompt_mode else anchors[-1]) if anchors else {}
+        reference = anchor.get("sessionId") if _identifier(anchor.get("sessionId")) else None
+
+    admitted, eligible, category = [], [], []
+    for d in records:
+        foreign_session = (_identifier(d.get("sessionId")) and reference is not None
+                           and d["sessionId"] != reference)
+        base = d.get("isSidechain") is not True and not foreign_session
+        result = any(c.get("type") == "tool_result" for c in _blocks(d))
+        foreign_prompt = (prompt_mode and _identifier(d.get("promptId")) and d["promptId"] != prompt)
+        excluded = not base or (foreign_prompt and (result or d.get("type") == "assistant"))
+        invalid = (any(key in d and not _identifier(d[key]) for key in ("sessionId", "promptId"))
+                   or ("isSidechain" in d and type(d["isSidechain"]) is not bool))
+        missing_session = session is not None and not _human(d) and "sessionId" not in d
+        missing_prompt = prompt_mode and result and "promptId" not in d
+        category.append("excluded" if excluded else "invalid" if invalid else
+                        "missing" if missing_session or missing_prompt else None)
+        admitted.append(base and not (foreign_prompt and d.get("type") == "assistant"))
+        eligible.append(base and not invalid and not (foreign_prompt and d.get("type") == "assistant")
+                        and not (prompt_mode and missing_session))
+
+    observed = [i for i, d in enumerate(records) if admitted[i] and d.get("promptId") == prompt] if prompt_mode else []
+    if prompt_mode:
+        start = observed[0] if observed else len(records)
+        humans = [i for i in range(start) if admitted[i] and _human(records[i])]
+        if observed and humans and "promptId" not in records[humans[-1]]:
+            start = humans[-1]
+    else:
+        humans = [i for i, d in enumerate(records) if admitted[i] and _human(d)]
+        start = humans[-1] + 1 if humans else 0
+
+    pending, pairs, earlier = [], {}, set()
+    barrier = -1
+    for i, d in enumerate(records):
+        # In legacy mode earlier history is lookup-only, never same-turn credit.
+        if not prompt_mode and i < start:
+            continue
+        for c in _blocks(d):
+            kind = c.get("type")
+            if d.get("type") == "assistant" and kind == "tool_use":
+                tool_id = c.get("id")
+                if not _identifier(tool_id):
+                    if category[i] != "excluded": category[i] = "invalid"
+                elif eligible[i]:
+                    pending.append((i, tool_id, c))
+            elif d.get("type") == "user" and kind == "tool_result":
+                tool_id = c.get("tool_use_id")
+                if not _identifier(tool_id):
+                    if category[i] != "excluded": category[i] = "invalid"
+                    continue
+                candidates = [x for x in pending if x[0] > barrier and x[1] == tool_id]
+                # Retire every competitor; a replay cannot pick the survivor.
+                pending = [x for x in pending if x not in candidates]
+                if len(candidates) > 1:
+                    if category[i] != "excluded": category[i] = "invalid"
+                elif len(candidates) == 1:
+                    ui, _, use = candidates[0]
+                    us, rs = records[ui].get("sessionId"), d.get("sessionId")
+                    conflict = reference is None and _identifier(us) and _identifier(rs) and us != rs
+                    if (eligible[i] and not conflict and (not prompt_mode or d.get("promptId") == prompt)):
+                        pairs[id(c)] = use
+                        if ui < start: earlier.add(ui)
+        # The boundary is relative to each result, never the final file position.
+        if (prompt_mode and d.get("isSidechain") is not True
+                and not (_identifier(d.get("sessionId")) and reference is not None and d["sessionId"] != reference)
+                and _identifier(d.get("promptId")) and d["promptId"] != prompt):
+            barrier = i
+
+    selected = [d for i, d in enumerate(records)
+                if admitted[i] and not _human(d) and (i >= start or i in earlier)]
+    missing_session = any(admitted[i] and category[i] != "excluded" and not _human(d)
+                          and "sessionId" not in d for i, d in enumerate(records))
+    metadata = dict(prompt_binding="bound" if observed else "UNMEASURED",
+                    session_binding="bound" if session is not None and not missing_session else "UNMEASURED",
+                    claim_attribution="conservative-envelope" if prompt_mode else "legacy-last-human")
+    metadata.update({"identity_" + name + "_count": _count(category.count(name))
+                     for name in ("excluded", "missing", "invalid")})
+    return selected, pairs, metadata, bool(observed) or not prompt_mode
 
 
 def _error_result_credit(content):
@@ -1331,7 +1441,7 @@ def _error_result_credit(content):
     return bool(lines and lines[0] == "Exit code 1" and not refusal)
 
 
-def scan_turn(turn, claim_re, completion_re, measurement_re, subj_re, non_subjects, cfg=None, status_notes=None):
+def scan_turn(turn, claim_re, completion_re, measurement_re, subj_re, non_subjects, cfg=None, status_notes=None, pairs=None):
     """Return the list of unbacked claims (empty = clean). Each is
     (claim, missing_subjects, context, where) — `where` names the file a claim was written to,
     or None for prose. A "CANNOT CHECK" entry means a file body was in scope but too large to
@@ -1366,7 +1476,7 @@ def scan_turn(turn, claim_re, completion_re, measurement_re, subj_re, non_subjec
                     tool_input = c.get("input", {})
                     view, candidates = _runtime_candidates(tool_input, measurement_re, subj_re)
                     measured = set().union(*(candidate["subjects"] for candidate in candidates))
-                    if candidates:
+                    if candidates and pairs is None:
                         pending.append((c.get("id"), (view, candidates)))
                     # A file body is scanned against what was verified BEFORE this call: a
                     # probe in the same call has not returned yet, so it cannot vouch (arm H4).
@@ -1398,14 +1508,20 @@ def scan_turn(turn, claim_re, completion_re, measurement_re, subj_re, non_subjec
                                          subj_re, non_subjects))
         elif d.get("type") == "user":
             for c in content if isinstance(content, list) else []:
-                if c.get("type") != "tool_result" or not pending:
+                if c.get("type") != "tool_result":
                     continue
-                result_id = c.get("tool_use_id")
-                index = next((i for i, item in enumerate(pending)
-                              if result_id and item[0] == result_id), None)
-                if index is None:
-                    continue
-                _, (view, candidates) = pending.pop(index)
+                if pairs is not None:
+                    use = pairs.get(id(c))
+                    if use is None:
+                        continue
+                    view, candidates = _runtime_candidates(use.get("input", {}), measurement_re, subj_re)
+                else:
+                    result_id = c.get("tool_use_id")
+                    index = next((i for i, item in enumerate(pending)
+                                  if result_id and item[0] == result_id), None)
+                    if index is None:
+                        continue
+                    _, (view, candidates) = pending.pop(index)
                 exit1 = c.get("is_error") is True
                 if exit1 and not _error_result_credit(c.get("content")):
                     continue
@@ -1864,7 +1980,7 @@ def _stop_decision():
         except (ValueError, UnicodeError):
             return unavailable("TP_INVALID", "Transcript path is invalid.")
         try:
-            turn = current_turn(tp)
+            records = read_records(tp)
         except (OSError, UnicodeDecodeError, ValueError) as exc:
             cause = exc.__cause__ if isinstance(exc.__cause__, OSError) else exc
             if isinstance(cause, FileNotFoundError):
@@ -1888,14 +2004,45 @@ def _stop_decision():
             return cannot("CONFIG_REFUSED", f"configuration contains {len(details)} refused entries; "
                           "run --check-config and correct the configuration. No claim scan was performed.")
         compiled = compile_config(cfg)
-        count = len(turn)
+        record["stage"] = "IDENTITY"
+        invalid_identity = any(key in inp and not _identifier(inp[key]) for key in ("prompt_id", "session_id"))
         final_text = inp.get("last_assistant_message")
-        if isinstance(final_text, str):
+        has_final = isinstance(final_text, str)
+        if invalid_identity:
+            turn, pairs, observed = [], {}, False
+            record.update(prompt_binding="UNMEASURED", session_binding="UNMEASURED")
+        else:
+            turn, pairs, identity, observed = select_records(records, inp)
+            record.update(identity)
+        final_only = invalid_identity or not observed
+        if final_only:
+            turn, pairs = [], {}
+            record["claim_attribution"] = "final-only" if has_final else "none"
+        identity_reason = None
+        if invalid_identity:
+            identity_reason = ("CANNOT CHECK — Stop prompt_id and session_id, when present, must be nonblank strings. "
+                               "No transcript probe credit was used." +
+                               (" The supplied final message was scanned without tool evidence." if has_final else
+                                " No final message string was supplied; no claim scan was performed."))
+        if final_only and not has_final:
+            record.update(outcome="CANNOT CHECK" if invalid_identity else "PASS",
+                          reason_code="IDENTITY_INPUT_INVALID" if invalid_identity else "PASS")
+            return identity_reason, record
+        count = len(turn)
+        if has_final:
             turn.append({"type": "assistant", "message": {"content": final_text}})
-        record.update(stage="SCAN", records_inspected=_count(count))
+        record.update(stage="IDENTITY" if final_only else "SCAN", records_inspected=_count(count))
         notes = {}
-        bad = scan_turn(turn, *compiled, cfg=cfg, status_notes=notes)
-        record.update(coverage="transcript+optional-final", findings_count=_count(len(bad)))
+        bad = scan_turn(turn, *compiled, cfg=cfg, status_notes=notes, pairs=pairs)
+        record.update(coverage="final-only" if final_only else "transcript+optional-final", findings_count=_count(len(bad)))
+        if invalid_identity or (final_only and bad):
+            if identity_reason is None:
+                identity_reason = ("CANNOT CHECK — the Stop prompt was not observed in the admitted transcript records; "
+                                   "no transcript probe credit was used. The supplied final message was scanned without "
+                                   "tool evidence. Wait for the transcript to catch up or remove the unsupported claim.")
+            record.update(outcome="CANNOT CHECK",
+                          reason_code="IDENTITY_INPUT_INVALID" if invalid_identity else "PROMPT_NOT_OBSERVED")
+            return identity_reason + ("\n\n" + block_message(bad, cfg["verify_hint"], notes) if bad else ""), record
         if not bad:
             record.update(outcome="PASS", reason_code="PASS")
             return None, record
