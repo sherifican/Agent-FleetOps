@@ -44,6 +44,8 @@ Shared cloud/self-hosted runner sessions before CLI 2.1.317, and opt-in sharing 
 
 The background contradiction check covers only the declared anchored completion grammar and exact task-id or shell-command references; descriptions, aliases, paraphrases, unsupported adverb positions and other completion language remain outside that grammar.
 
+A bare completion clause beginning with `if`, `when`, `whether`, `until`, `once`, `unless`, `after` or `before` is skipped even when those words begin an exact task reference, so a running command named `until done` claimed as `until done has finished.` produces no background contradiction.
+
 The Stop process can exit 0 with an undelivered block; a local write success and a terminal stage record do not prove that the harness received or honored the decision.
 
 An untagged invocation separated from its result by an explicitly other-prompt record may receive no credit under the candidate boundary; the gate does not infer which execution produced such an invocation. Id-less assistant prose after S is conservatively included and may cause extra blocks during interleaving. In legacy mode, a stale boundary without an outside marker remains indistinguishable from a legitimate same-turn probe.

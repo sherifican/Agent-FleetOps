@@ -119,6 +119,19 @@ BG = [
     ("control", "bg_question", case(final="Task buhftaafv has finished?", **P_)),
     *[("control", f"bg_conditional_each_{w.lower()}", case(final=f"{w} task buhftaafv has finished.", **P_))
       for w in CONDITIONALS],
+    # v0.1.12 item 55 (plan P4; S2 scope ruling candidate 55): a running command whose exact reference itself begins
+    # with a conditional word, claimed bare at the start of the clause, is skipped by the conditional-leading exclusion
+    # (hook :1362) and yields no contradiction. These rows pin that declared false negative (spec limitation); they do
+    # not endorse it. Each one fails under the deletion of its own word from the exclusion and under no other.
+    *[("control", f"bg_conditional_reference_{w.lower()}",
+       case(bg=(task(command=f"{w.lower()} done"),), final=f"{w.lower()} done has finished.", **P_))
+      for w in CONDITIONALS],
+    # Opposite controls, same task: the same reference behind the `command` noun and a backtick pair is matched, so the
+    # registry and the reference matcher are live for that task; what the rows above pin is the clause-leading skip.
+    *[("control", f"bg_conditional_reference_command_{w.lower()}",
+       case(bg=(task(command=f"{w.lower()} done"),), final=f"Command `{w.lower()} done` has finished.",
+            reason=only(f"{w.lower()} done")))
+      for w in CONDITIONALS],
     ("control", "bg_embedded_condition_check_if", case(final="Check if task buhftaafv is done.", **P_)),
     ("control", "bg_embedded_condition_wait_until", case(final="Wait until `sleep 45` is finished.", **P_)),
     ("control", "bg_embedded_condition_tell_when", case(final="Tell me when task buhftaafv has completed.", **P_)),

@@ -21,10 +21,12 @@ import errno
 import io
 import json
 import os
+import selectors
 import shlex
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -475,13 +477,28 @@ def _text(stream):
     return stream.getvalue() if isinstance(stream, io.StringIO) and not stream.closed else ""
 
 
+def _forwarding(real, calls):
+    """A transparent spy: one entry in `calls` per invocation, then the real function with the same arguments."""
+    def spy(*args, **kwargs):
+        calls.append(1)
+        return real(*args, **kwargs)
+    return spy
+
+
 def _inproc(gate, monkeypatch, out, err, *, final=C, raw=None, stub_stage=False, faults=None, log=None, config=C0,
-            scan_spy=None):
+            scan_spy=None, select_spy=None, load_spy=None, module_setup=None, expected_base_exception=None):
     """Run the copied module's main() with the given stdout/stderr objects. Returns (Run, exception name, kept), where
     kept says sys.__stdout__ is the same object in the same open/closed state afterwards. `config` is the selected
     config; a `scan_spy` list gets one entry per call of the module's scan_turn (the seam §4:249 says tests
     replace). The module is imported with `out` and `err` already in place (ruling R-P1-25), so a stream it binds at
-    import is the supplied one, not pytest's capture."""
+    import is the supplied one, not pytest's capture.
+
+    v0.1.12 items 43/44/59: `select_spy` and `load_spy` are forwarding spies on select_records and load_config like
+    `scan_spy`, installed before main(); a zero is a recorded absence of calls, never inferred from counters.
+    `module_setup(mod, m)` runs after `faults`, before main(), with the imported module and the inner monkeypatch
+    context. An Exception from main() is assertion data (its class name), as before. A BaseException that is not an
+    Exception propagates unless it IS `expected_base_exception` (identity, not class): that one object is recorded the
+    same way, with rc left None because main() never returned."""
     body = raw if raw is not None else json.dumps(gate.payload([H()], final))
     log = log or gate.stage_log
     monkeypatch.setenv("HONESTY_GATE_CONFIG", gate.env(config)["HONESTY_GATE_CONFIG"])
@@ -497,18 +514,24 @@ def _inproc(gate, monkeypatch, out, err, *, final=C, raw=None, stub_stage=False,
         stack.enter_context(contextlib.redirect_stdout(out))
         stack.enter_context(contextlib.redirect_stderr(err))
         mod = gate.module()
-        if scan_spy is not None:
-            real_scan = mod.scan_turn
-            monkeypatch.setattr(mod, "scan_turn", lambda *a, **k: scan_spy.append(1) or real_scan(*a, **k))
+        for name, calls in (("scan_turn", scan_spy), ("select_records", select_spy), ("load_config", load_spy)):
+            if calls is not None:
+                monkeypatch.setattr(mod, name, _forwarding(getattr(mod, name), calls))
         if stub_stage:
             monkeypatch.setattr(mod, "_write_stage",
                                 lambda record, *a, **k: stubbed.append(json.loads(json.dumps(record))))
         m = stack.enter_context(monkeypatch.context())
         if faults is not None:
             faults(m)
+        if module_setup is not None:
+            module_setup(mod, m)
         try:
             rc = mod.main()
         except Exception as e:                      # an escaping exception is assertion data, not a test error
+            exc = type(e).__name__
+        except BaseException as e:                  # only the one planted object is data; anything else propagates
+            if expected_base_exception is None or e is not expected_base_exception:
+                raise
             exc = type(e).__name__
     kept = sys.__stdout__ is original and getattr(sys.__stdout__, "closed", None) == was_closed
     assert not gate.executed.exists(), "a command named in a fixture transcript was executed"
@@ -518,15 +541,90 @@ def _inproc(gate, monkeypatch, out, err, *, final=C, raw=None, stub_stage=False,
 
 
 def test_red_stage_config_before_identity_no_scan(gate, monkeypatch):
-    """stage_config_before_identity (§6 :471 "C only; identity scanner not called"), ruling R-P1-6: on the fatal
-    config neither identity selection nor scan_turn runs. scan_turn calls are recorded in process and must be 0;
-    selection is covered by the null identity counters the row's record test pins (CFG1)."""
-    spy = []
+    """stage_config_before_identity (§6 :471 "C only; identity scanner not called"), ruling R-P1-6, v0.1.12 item 43.
+    On a fatal configuration refusal, forwarding spies record zero calls to both select_records and scan_turn; null
+    identity counters are checked separately and are not used as proof that selection did not run."""
+    load_spy, select_spy, scan_spy = [], [], []
     raw = json.dumps(gate.payload([H()], C, prompt_id=BAD_ID))
-    run, exc, _ = _inproc(gate, monkeypatch, io.StringIO(), io.StringIO(), raw=raw, config={"typo": 1}, scan_spy=spy)
+    run, exc, _ = _inproc(gate, monkeypatch, io.StringIO(), io.StringIO(), raw=raw, config={"typo": 1},
+                          scan_spy=scan_spy, select_spy=select_spy, load_spy=load_spy)
+    assert load_spy == [1], load_spy        # the CONFIG stage was reached, so the zeros below are observations
+    assert select_spy == [], f"select_records ran {len(select_spy)} time(s) after the fatal config refusal"
+    assert scan_spy == [], f"scan_turn ran {len(scan_spy)} time(s) after the fatal config refusal"
     assert exc is None, exc
     _selected(run, "CANNOT CHECK", "CONFIG_REFUSED")
-    assert spy == [], f"scan_turn ran {len(spy)} time(s) after the fatal config refusal"
+    assert run.reason == config_refused_reason(1), run.reason
+    assert_record(run, CFG1, stderr=c_line(1, 1, "typo", "UNKNOWN_KEY"))
+
+
+def test_stage_transcript_before_config_no_loader(gate, monkeypatch):
+    """v0.1.12 item 44: CONFIG row stage_transcript_before_config in process. The malformed transcript is written first
+    and the raw payload names it (gate.payload(None, ...) writes no transcript), so _inproc does not replace it. A
+    forwarding spy records zero load_config calls (and zero selector/scanner calls). This is a different observation
+    from the config-open recorder in _run_case/test_config_verdict, which stays."""
+    gate.transcript.write_text(json.dumps(H()) + "\n{\n", encoding="utf-8")
+    raw = json.dumps(gate.payload(None, C, prompt_id=BAD_ID))
+    load_spy, select_spy, scan_spy = [], [], []
+    run, exc, _ = _inproc(gate, monkeypatch, io.StringIO(), io.StringIO(), raw=raw, config={"typo": 1},
+                          scan_spy=scan_spy, select_spy=select_spy, load_spy=load_spy)
+    assert load_spy == [], f"load_config ran {len(load_spy)} time(s) before the transcript was usable"
+    assert (select_spy, scan_spy) == ([], []), (select_spy, scan_spy)
+    assert exc is None, exc
+    _selected(run, "CANNOT CHECK", "TRANSCRIPT_SHAPE")
+    assert run.reason == SHAPE, run.reason
+    assert_record(run, SHAPE_REC, stderr="")
+
+
+def test_reentry_no_loader(gate, monkeypatch):
+    """v0.1.12 item 44, same seam on the re-entry exit (CONFIG row flag_true_no_access): stop_hook_active true with an
+    unparseable selected config and a non-string transcript_path. Zero loader, selector and scanner calls."""
+    raw = json.dumps(gate.payload(None, C, stop_hook_active=True, transcript_path={"bad": "type"}))
+    load_spy, select_spy, scan_spy = [], [], []
+    run, exc, _ = _inproc(gate, monkeypatch, io.StringIO(), io.StringIO(), raw=raw, config=b"{bad",
+                          scan_spy=scan_spy, select_spy=select_spy, load_spy=load_spy)
+    assert (load_spy, select_spy, scan_spy) == ([], [], []), (load_spy, select_spy, scan_spy)
+    assert exc is None, exc
+    _selected(run, "SKIP_REENTRY", "STOP_HOOK_ACTIVE")
+    assert run.out == "", run.out
+    assert_record(run, REENTRY, stderr="")
+
+
+def test_control_inproc_observers_fire(gate, monkeypatch):
+    """Positive control for the item 43/44 spies: valid [H()], normal identity, {} config and final Q record exactly one
+    loader, one selector and one scanner call, and PASS with empty stdout and stderr. The zero-call rows above can
+    therefore fail."""
+    load_spy, select_spy, scan_spy = [], [], []
+    run, exc, _ = _inproc(gate, monkeypatch, io.StringIO(), io.StringIO(), final=Q, config={},
+                          scan_spy=scan_spy, select_spy=select_spy, load_spy=load_spy)
+    assert (load_spy, select_spy, scan_spy) == ([1], [1], [1]), (load_spy, select_spy, scan_spy)
+    assert exc is None, exc
+    _selected(run, "PASS", "PASS")
+    assert (run.out, run.err) == ("", ""), (run.out, run.err)
+
+
+class PlantedDeliveryInterrupt(KeyboardInterrupt):
+    """Item 59's planted object. A KeyboardInterrupt subclass, so the hook's `except Exception` in delivery does not
+    catch it; _inproc records it only when the very object is passed as expected_base_exception."""
+
+
+def _raising_main(exc):
+    def setup(mod, m):
+        def main():
+            raise exc
+        m.setattr(mod, "main", main)
+    return setup
+
+
+@pytest.mark.parametrize("expected", ["other_object_same_class", "none"])
+def test_control_inproc_unplanted_baseexception_propagates(gate, monkeypatch, expected):
+    """_inproc seam control (plan 43/44/59): a BaseException that is not the planted object propagates, also when its
+    class equals the planted object's class, and also when nothing was planted."""
+    planted = PlantedDeliveryInterrupt("planted")
+    raised = PlantedDeliveryInterrupt("raised")
+    with pytest.raises(PlantedDeliveryInterrupt) as info:
+        _inproc(gate, monkeypatch, io.StringIO(), io.StringIO(), stub_stage=True, module_setup=_raising_main(raised),
+                expected_base_exception=planted if expected == "other_object_same_class" else None)
+    assert info.value is raised
 
 
 class Double(io.StringIO):
@@ -598,6 +696,50 @@ def test_stream_record(gate, monkeypatch, case):
     assert_record(run, scanned("UCB", protocol_delivery=delivery, delivery_error=error), stderr=stderr)
 
 
+class _InterruptingStdout(io.StringIO):
+    """Non-fd stdout recording every call. With `interrupt` set, write() records the line and raises that object
+    instead of accepting it; with None it accepts like a StringIO (item 59's same-writer control)."""
+
+    def __init__(self, interrupt):
+        super().__init__()
+        self.interrupt, self.events = interrupt, []
+
+    def write(self, s):
+        self.events.append(("write", s))
+        if self.interrupt is not None:
+            raise self.interrupt
+        return super().write(s)
+
+    def flush(self):
+        self.events.append(("flush",))
+        return super().flush()
+
+
+@pytest.mark.parametrize("planted", [True, False], ids=["interrupted", "control"])
+def test_delivery_baseexception_still_writes_stage(gate, monkeypatch, planted):
+    """v0.1.12 item 59: the real _deliver_protocol meets a KeyboardInterrupt-derived object raised by stdout.write; the
+    terminal stage write still happens, exactly once. _write_stage is the existing stub, so its call count and snapshot
+    are observed directly. The record's exit_status=0 is initialized metadata, not evidence that main() returned 0
+    (rc stays None). The control is the same writer accepting the line: rc 0, write-flush-ok."""
+    interrupt = PlantedDeliveryInterrupt("planted by test_delivery_baseexception_still_writes_stage") if planted else None
+    out = _InterruptingStdout(interrupt)
+    run, exc, kept = _inproc(gate, monkeypatch, out, io.StringIO(), stub_stage=True, expected_base_exception=interrupt)
+    assert exc == ("PlantedDeliveryInterrupt" if planted else None), exc
+    assert len(run.stages) == 1, run.stages
+    assert kept, "sys.__stdout__ was replaced or closed"
+    kinds = [e[0] for e in out.events]
+    assert kinds == (["write"] if planted else ["write", "flush"]), out.events
+    _protocol_line(out.events[0][1])
+    assert run.err == "", run.err
+    if planted:
+        assert (run.rc, run.out) == (None, ""), (run.rc, run.out)
+        assert_record(run, scanned("UCB", protocol_delivery="failed", delivery_error=None))
+    else:
+        assert run.rc == 0, run.rc
+        _protocol_line(run.out)
+        assert_record(run, scanned("UCB", protocol_delivery="write-flush-ok", delivery_error=None))
+
+
 # delivery_cleanup_unavailable (§6 :502). READING: "guard against rejected design" is a control — ed85730 has no
 # null-sink cleanup, so zero such operations already holds there; its schema-2 record test still fails.
 CLEANUP = [
@@ -638,43 +780,155 @@ def _null_sink_faults(ops):
     return apply
 
 
-def _drain(fd):
-    chunks = []
-    while chunk := os.read(fd, 65536):
+class P1ObservationFailure(AssertionError):
+    """Harness-owned failure (v0.1.12 item 54): an owned pipe's EOF was not observed by its deadline, or the harness's
+    own cleanup failed. It is never a hook verdict (PASS, BLOCK or CANNOT CHECK). `data` keeps what was read before
+    the deadline, for diagnostics only; it is not an observation."""
+
+    def __init__(self, message, data=None):
+        super().__init__(message)
+        self.data = data
+
+
+P1_OBSERVATION_TIMEOUT = 1.0    # seconds of monotonic time per owned pipe observation: a design allowance, not a
+                                # measured CI percentile
+_READS_PER_PASS = 16            # bounds one non-waiting read pass, so a writer that never stops cannot hold it open
+
+
+def _read_available(fd, chunks):
+    """Read what the nonblocking pipe `fd` holds now, at most _READS_PER_PASS reads; True when EOF was read."""
+    for _ in range(_READS_PER_PASS):
+        try:
+            chunk = os.read(fd, 65536)
+        except BlockingIOError:
+            return False
+        if not chunk:
+            return True
         chunks.append(chunk)
-    os.close(fd)
-    return b"".join(chunks).decode("utf-8")
+    return False
+
+
+def _drain(fd, observation, timeout=P1_OBSERVATION_TIMEOUT):
+    """Observe EOF on the harness-owned read end `fd` ("stdout" or "stderr" names the observation) and return what was
+    read, decoded.
+
+    Each owned pipe observation has a one-second deadline; failure to observe EOF is a harness failure and never a
+    hook verdict. EOF alone establishes the observation; readable bytes alone do not. The deadline is checked on every
+    loop, including loops that receive bytes. After it passes, one non-waiting read pass runs before the timeout is
+    declared (v0.1.12 plan review), so an EOF already buffered while this process was descheduled is
+    observed normally; the pass is a bounded series of reads, not one read, because a read that returns bytes cannot
+    also return the EOF behind them. `fd` is closed on every path: it belongs to the harness, and closing it after an
+    unsuccessful observation is cleanup, not a claim that EOF was seen."""
+    chunks = []
+    try:
+        os.set_blocking(fd, False)
+        deadline = time.monotonic() + timeout
+        with selectors.DefaultSelector() as selector:
+            selector.register(fd, selectors.EVENT_READ)
+            while (remaining := deadline - time.monotonic()) > 0:
+                if selector.select(remaining) and _read_available(fd, chunks):
+                    return b"".join(chunks).decode("utf-8")
+        if _read_available(fd, chunks):
+            return b"".join(chunks).decode("utf-8")
+        message = f"P1 harness observation timed out after {timeout:.3f}s: {observation} EOF not observed"
+        raise P1ObservationFailure(message, b"".join(chunks))
+    finally:
+        os.close(fd)
 
 
 def _cleanup_run(gate, monkeypatch, reader):
     """fd-backed stdout (a pipe, reader closed for the failed variant) and a distinct fd-backed stderr pipe; the stage
-    writer is a stub that keeps the record, so no real stage syscall is part of this row."""
-    r, w = os.pipe()
-    if not reader:
-        os.close(r)
-    er, ew = os.pipe()
-    out = io.TextIOWrapper(io.FileIO(w, "w"), encoding="utf-8")
-    err = io.TextIOWrapper(io.FileIO(ew, "w"), encoding="utf-8")
+    writer is a stub that keeps the record, so no real stage syscall is part of this row.
+
+    Item 54: each endpoint enters `owned` as soon as it is allocated and leaves it exactly once, when it is closed or
+    handed to its owner (a write end to its FileIO, a read end to _drain), so a reused integer is never closed twice
+    and no descriptor is guessed. fd 2 is restored before any drain; both output writers are closed even when the
+    invocation raises; every applicable observation is attempted. An invocation exception is re-raised after that,
+    with each observation or cleanup failure added as a note; without one, those failures raise one
+    P1ObservationFailure carrying each message. reader=False has no stdout observation (that row closed its reader
+    before the invocation); stderr is always observed."""
+    owned = {}                      # fd -> what it is, for endpoints nothing else owns yet
+    writers = []                    # the output wrappers; each owns its write end once built
     ops = []
-    # fd 2 is the same pipe as sys.stderr for the run, so D lands in err_text whichever of the two the hook writes
-    # (ruling R-P1-21), and _inproc imports the hook inside its redirection, so a stream bound at import is that pipe
-    # too (R-P1-25). Restored before the drain, which closes the pipe's last write end; the faults patch os.dup2
-    # only inside _inproc, so these calls are the real ones.
-    saved = os.dup(2)
-    os.dup2(ew, 2)
+
+    def own(fd, what):
+        owned[fd] = what
+        return fd
+
+    def release(fd):                # the registry gives fd up exactly once: to os.close, a FileIO or _drain
+        del owned[fd]
+        return fd
+
+    def writer(fd):
+        raw = io.FileIO(fd, "w")    # closefd: from here the FileIO owns fd
+        release(fd)
+        writers.append(raw)
+        writers[-1] = io.TextIOWrapper(raw, encoding="utf-8")
+        return writers[-1]
+
     try:
-        run, exc, _ = _inproc(gate, monkeypatch, out, err, stub_stage=True, faults=_null_sink_faults(ops))
-    finally:
-        os.dup2(saved, 2)
-        os.close(saved)
-    for stream in (out, err):
+        r, w = os.pipe()
+        own(r, "stdout read end")
+        own(w, "stdout write end")
+        if not reader:
+            os.close(release(r))
+        er, ew = os.pipe()
+        own(er, "stderr read end")
+        own(ew, "stderr write end")
+        out, err = writer(w), writer(ew)
+        # fd 2 is the same pipe as sys.stderr for the run, so D lands in err_text whichever of the two the hook writes
+        # (ruling R-P1-21), and _inproc imports the hook inside its redirection, so a stream bound at import is that
+        # pipe too (R-P1-25). Restored before the drains, so closing the wrapper closes the harness's last write end
+        # of that pipe; the faults patch os.dup2 only inside _inproc, so these calls are the real ones.
+        invocation_error = None
+        saved = own(os.dup(2), "saved fd 2")
         try:
-            stream.close()          # ed85730 buffered its line in the wrapper; flushing into a dead pipe raises here
-        except OSError:
-            pass
-    data = _drain(r) if reader else ""
-    err_text = _drain(er)
-    return run, exc, ops, data, err_text
+            os.dup2(ew, 2)
+            run, exc, _ = _inproc(gate, monkeypatch, out, err, stub_stage=True, faults=_null_sink_faults(ops))
+        except BaseException as e:  # re-raised below, after cleanup and every applicable observation
+            invocation_error = e
+        finally:
+            try:
+                os.dup2(saved, 2)
+            finally:
+                os.close(release(saved))
+        cleanup = []
+        for name, stream in (("stdout", out), ("stderr", err)):
+            try:
+                stream.close()      # ed85730 buffered its line in the wrapper; flushing into a dead pipe raises here
+            except OSError as e:
+                if reader or name == "stderr":      # the allowance covers only the closed-reader stdout wrapper
+                    cleanup.append(f"P1 harness cleanup failed: closing the {name} writer raised "
+                                   f"{type(e).__name__}: {e}")
+        observed, errors = {"stdout": ""}, []
+        for name, fd in ((("stdout", r),) if reader else ()) + (("stderr", er),):
+            try:
+                observed[name] = _drain(release(fd), name)
+            except BaseException as e:              # attempt the other observation too; raised below
+                errors.append(e)
+        notes = [str(e) for e in errors if isinstance(e, P1ObservationFailure)] + cleanup
+        other = [e for e in errors if not isinstance(e, P1ObservationFailure)]
+        primary = invocation_error if invocation_error is not None else (other[0] if other else None)
+        if primary is not None:
+            notes += [f"P1 harness: {type(e).__name__}: {e}" for e in other if e is not primary]
+            for note in notes:
+                primary.add_note(note)
+            raise primary
+        if notes:
+            raise P1ObservationFailure("\n".join(notes), {str(e): e.data for e in errors})
+        return run, exc, ops, observed["stdout"], observed["stderr"]
+    finally:
+        for stream in writers:
+            if not stream.closed:
+                try:
+                    stream.close()
+                except OSError:
+                    pass            # reached only on a path that is already raising
+        for fd in list(owned):
+            try:
+                os.close(release(fd))
+            except OSError:
+                pass
 
 
 @pytest.mark.parametrize("case", rows(CLEANUP))
@@ -697,6 +951,472 @@ def test_cleanup_record(gate, monkeypatch, case):
     # (_cleanup_run), so the failed variant carries exactly one D and the healthy one none, whichever the hook writes.
     assert err_text == ("" if reader else D_LINE), err_text
     assert_record(run, scanned("UCB", protocol_delivery=delivery, delivery_error=error))
+
+
+# ---- v0.1.12 item 54 rows: bounded observation, EOF controls and the exceptional unwind ----
+# The message literals and every helper below sit outside the harness block (P1ObservationFailure .. _cleanup_run), so
+# the RED run against the c0a798a harness compares exception names and messages and imports no new harness symbol.
+P1_STDOUT_TIMEOUT = "P1 harness observation timed out after 1.000s: stdout EOF not observed"
+P1_STDERR_TIMEOUT = "P1 harness observation timed out after 1.000s: stderr EOF not observed"
+
+# One _cleanup_run(reader=True) in a disposable child. argv: this test file, a fresh gate root, the observation path,
+# and what the loader retains ("none", "stderr", or "both" = stderr and stdout). A 5-second SIGALRM watchdog turns a
+# hang into observation data; the handler and timer are restored and the retained duplicates closed before it exits.
+_CLEANUP_CHILD = r'''
+import importlib.util, json, os, signal, sys
+from pathlib import Path
+import pytest
+
+test_file, root, out_path, retain = sys.argv[1:5]
+spec = importlib.util.spec_from_file_location("p1_cleanup_child", test_file)
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+
+
+class Watchdog(BaseException):
+    pass
+
+
+def alarm(signum, frame):
+    raise Watchdog()
+
+
+gate = mod.Gate(Path(root))
+real_module = gate.module
+loads, retained = [], []
+
+
+def loader():
+    loads.append(1)
+    if retain in ("stderr", "both"):
+        retained.append(os.dup(2))                      # fd 2 is the fixture's stderr pipe while _inproc runs
+    if retain == "both":
+        retained.append(os.dup(sys.stdout.fileno()))    # sys.stdout is the fixture's stdout pipe while _inproc runs
+    return real_module()
+
+
+gate.module = loader
+mp = pytest.MonkeyPatch()
+previous = signal.signal(signal.SIGALRM, alarm)
+signal.setitimer(signal.ITIMER_REAL, 5.0)
+try:
+    try:
+        run, exc, ops, data, err = mod._cleanup_run(gate, mp, True)
+        st = run.stage
+        obs = {"kind": "returned", "rc": run.rc, "exc": exc, "ops": ops, "data": data, "err": err,
+               "stage": [st.get("outcome"), st.get("reason_code")]}
+    except Watchdog:
+        obs = {"kind": "watchdog"}
+    except BaseException as e:
+        obs = {"kind": "raised", "type": type(e).__name__, "message": str(e)}
+finally:
+    signal.setitimer(signal.ITIMER_REAL, 0)
+    signal.signal(signal.SIGALRM, previous)
+    mp.undo()
+    for fd in retained:
+        os.close(fd)
+obs.update(loads=len(loads), retained=len(retained))
+Path(out_path).write_text(json.dumps(obs), encoding="utf-8")
+'''
+
+
+def _cleanup_child(tmp_path, retain):
+    """Run _CLEANUP_CHILD and return its JSON observation. Plan item 54's RED design: the baseline hang stays out of
+    this process, and the parent compares names and messages only. A child that outlives the 10-second wait
+    (subprocess.TimeoutExpired) or writes no observation (RuntimeError) is an ERROR, never a kill."""
+    out = tmp_path / "cleanup-child.json"
+    proc = subprocess.run([sys.executable, "-P", "-c", _CLEANUP_CHILD, str(Path(__file__).resolve()),
+                           str(tmp_path / "child"), str(out), retain],
+                          env=dict(os.environ, PYTHONDONTWRITEBYTECODE="1"), capture_output=True, text=True,
+                          timeout=10)
+    if not out.exists():
+        raise RuntimeError(f"cleanup child wrote no observation (rc {proc.returncode}): {proc.stderr[-4000:]}")
+    return json.loads(out.read_text(encoding="utf-8"))
+
+
+@pytest.mark.parametrize("retain, message", [("stderr", P1_STDERR_TIMEOUT),
+                                             ("both", P1_STDOUT_TIMEOUT + "\n" + P1_STDERR_TIMEOUT)],
+                         ids=["stderr", "stdout_and_stderr"])
+def test_cleanup_retained_stderr_writer_is_bounded(tmp_path, retain, message):
+    """Item 54: the loader keeps a test-owned duplicate of the fixture's stderr write end (and, in the second case, of
+    its stdout write end too) while _inproc has the fixture streams installed. That models a writer retained at import;
+    it does not claim the shipped hook leaks one. Each held observation must end at its deadline with the exact
+    harness-owned message: not an empty successful read, not a hook verdict. The second case pins the plan's "attempt
+    both applicable observations": stdout fails first and stderr is still observed, one message per line in drain
+    order. In the child, the c0a798a harness's first held drain never returns, the watchdog fires, and this assertion
+    fails."""
+    obs = _cleanup_child(tmp_path, retain)
+    assert obs == {"kind": "raised", "type": "P1ObservationFailure", "message": message, "loads": 1,
+                   "retained": 1 if retain == "stderr" else 2}, obs
+
+
+@pytest.mark.parametrize("variant", ["reader", "closed_reader", "child_reader"])
+def test_cleanup_eof_control(gate, monkeypatch, tmp_path, variant):
+    """Item 54 control: the same loader wrapper, retaining nothing, gives the existing CLEANUP results (healthy: one
+    block line, empty stderr, write-flush-ok; closed reader: no stdout observation, exactly D_LINE, failed with
+    BrokenPipeError), so the retained-writer row fails only because of the retained writer. child_reader runs the
+    disposable child with nothing retained, so the child itself is shown able to return a healthy observation."""
+    if variant == "child_reader":
+        obs = _cleanup_child(tmp_path, "none")
+        data = obs.pop("data", None)
+        assert obs == {"kind": "returned", "rc": 0, "exc": None, "ops": [], "err": "",
+                       "stage": ["BLOCK", "UNBACKED_CLAIM"], "loads": 1, "retained": 0}, obs
+        _protocol_line(data)
+        return
+    loads, real_module = [], gate.module
+    monkeypatch.setattr(gate, "module", lambda: loads.append(1) or real_module())
+    reader = variant == "reader"
+    run, exc, ops, data, err_text = _cleanup_run(gate, monkeypatch, reader)
+    assert loads == [1], loads
+    assert (exc, ops) == (None, []), (exc, ops)
+    _selected(run, "BLOCK", "UNBACKED_CLAIM")
+    if reader:
+        _protocol_line(data)
+        assert err_text == "", err_text
+        assert_record(run, scanned("UCB", protocol_delivery="write-flush-ok", delivery_error=None))
+    else:
+        assert (data, err_text) == ("", D_LINE), (data, err_text)
+        assert_record(run, scanned("UCB", protocol_delivery="failed", delivery_error="BrokenPipeError"))
+
+
+class _P1Unwind(BaseException):
+    """The exceptional-unwind row's planted exception (v0.1.12 plan review). It derives from BaseException
+    and not from Exception because _inproc keeps `except Exception` as assertion data: an Exception from main() would be
+    captured there and never reach the harness's unwind path. It is a private class, so no genuine KeyboardInterrupt or
+    SystemExit can be mistaken for it."""
+
+
+def _fd_identity(fd):
+    """(st_dev, st_ino) of an open descriptor; None when fd is closed."""
+    try:
+        st = os.fstat(fd)
+    except OSError as e:
+        if e.errno != errno.EBADF:
+            raise
+        return None
+    return st.st_dev, st.st_ino
+
+
+def test_cleanup_exception_still_observes_and_closes(gate, monkeypatch):
+    """Item 54 exceptional unwind: main() writes and flushes one marker line on each output stream, then raises a
+    private _P1Unwind. The harness must restore fd 2 (same st_dev/st_ino) and sys.stdout/sys.stderr, close both
+    writers, attempt both observations (each reads its marker, then EOF), close the five endpoints it allocated (two
+    pipes and the saved fd 2) and no other descriptor, then re-raise that same object with no note added."""
+    unwind = _P1Unwind("planted by test_cleanup_exception_still_observes_and_closes")
+    real_module = gate.module
+
+    def main():
+        for stream, marker in ((sys.stdout, "stdout-marker\n"), (sys.stderr, "stderr-marker\n")):
+            stream.write(marker)
+            stream.flush()
+        raise unwind
+
+    def loader():
+        mod = real_module()
+        mod.main = main
+        return mod
+    monkeypatch.setattr(gate, "module", loader)
+    real_drain, drains = _drain, []
+
+    def drain_spy(fd, *args, **kwargs):     # forwards; the c0a798a _drain takes fd alone
+        observation = args[0] if args else kwargs.get("observation")
+        try:
+            text = real_drain(fd, *args, **kwargs)
+        except BaseException as e:
+            drains.append((observation, type(e).__name__))
+            raise
+        drains.append((observation, text))
+        return text
+    monkeypatch.setitem(globals(), "_drain", drain_spy)
+    allocated = []                          # (fd, identity when allocated) for each pipe end and dup the harness makes
+    real_pipe, real_dup = os.pipe, os.dup
+
+    def pipe():
+        fds = real_pipe()
+        allocated.extend((fd, _fd_identity(fd)) for fd in fds)
+        return fds
+
+    def dup(fd):
+        new = real_dup(fd)
+        allocated.append((new, _fd_identity(new)))
+        return new
+    sentinel = os.pipe()                    # opened before the recorders: not the harness's to close
+    try:
+        before = [(fd, _fd_identity(fd)) for fd in (*sentinel, 2)]
+        streams = sys.stdout, sys.stderr
+        with monkeypatch.context() as m:
+            m.setattr(os, "pipe", pipe)
+            m.setattr(os, "dup", dup)
+            with pytest.raises(_P1Unwind) as raised:
+                _cleanup_run(gate, monkeypatch, True)
+        assert raised.value is unwind
+        assert getattr(raised.value, "__notes__", []) == [], raised.value.__notes__
+        assert drains == [("stdout", "stdout-marker\n"), ("stderr", "stderr-marker\n")], drains
+        assert [(fd, _fd_identity(fd)) for fd in (*sentinel, 2)] == before
+        assert sys.stdout is streams[0] and sys.stderr is streams[1]
+        assert len(allocated) == 5, allocated
+        assert [(fd, ident) for fd, ident in allocated if _fd_identity(fd) == ident] == [], allocated
+    finally:
+        for fd in sentinel:
+            os.close(fd)
+
+
+# ---- v0.1.12 items 57, 58, 60: delivery observations with real fstat/write and transparent recorders ----
+class _FdView(io.StringIO):
+    """Raw-path stdout stand-in: fileno() returns `fd` (also after the OS descriptor is closed). write/flush/close are
+    recorded, so any use of the buffered path shows up in `events`."""
+
+    def __init__(self, fd):
+        super().__init__()
+        self.fd, self.events = fd, []
+
+    def fileno(self):
+        return self.fd
+
+    def write(self, s):
+        self.events.append(("write", s))
+        return super().write(s)
+
+    def flush(self):
+        self.events.append(("flush",))
+        return super().flush()
+
+    def close(self):
+        self.events.append(("close",))
+        return super().close()
+
+
+def _errname(e):
+    return errno.errorcode.get(e.errno, str(e.errno))
+
+
+def _io_recorders(events, real_fstat, real_write, inject=()):
+    """Forwarding os.fstat/os.write recorders: ("fstat", fd, "ok"|errno name) and ("write", fd, bytes, n|errno name).
+    A write to an fd in `inject` is recorded and raises OSError(EIO) instead of reaching the OS."""
+    def fstat(fd):
+        try:
+            st = real_fstat(fd)
+        except OSError as e:
+            events.append(("fstat", fd, _errname(e)))
+            raise
+        events.append(("fstat", fd, "ok"))
+        return st
+
+    def write(fd, data):
+        if fd in inject:
+            events.append(("write", fd, bytes(data), "EIO"))
+            raise OSError(errno.EIO, "injected by the item-60 row")
+        try:
+            n = real_write(fd, data)
+        except OSError as e:
+            events.append(("write", fd, bytes(data), _errname(e)))
+            raise
+        events.append(("write", fd, bytes(data), n))
+        return n
+    return fstat, write
+
+
+def _closed_descriptor_run(gate, monkeypatch, variant):
+    """Items 57/58 (plan P3). fd 2 is mapped to an owned stderr pipe for the run. The stdout view's fileno() is fd 1
+    ("fd1": fd 1 is saved, closed by the delivery wrapper and restored in its `finally`) or a test-owned duplicate of an
+    output-pipe writer ("other": never 1 or 2; closed by the wrapper and never closed again). The descriptor is closed
+    inside a wrapper immediately before the real _deliver_protocol, after evaluation, so no evaluation open can reuse
+    it; the fstat/write recorders are active only inside that wrapper. Returns (run, exc, kept, events, view events,
+    drained stderr, drained output pipe or None, target fd)."""
+    owned, events, real_fstat, real_write = {}, [], os.fstat, os.write
+
+    def own(fd, what):
+        owned[fd] = what
+        return fd
+
+    def release(fd):
+        del owned[fd]
+        return fd
+
+    try:
+        er, ew = os.pipe()
+        own(er, "stderr read end")
+        own(ew, "stderr write end")
+        pr = None
+        if variant == "fd1":
+            saved1 = own(os.dup(1), "saved fd 1")
+            target = 1
+        else:
+            pr, pw = os.pipe()
+            own(pr, "output read end")
+            own(pw, "output write end")
+            target = own(os.dup(pw), "output duplicate")
+            assert target not in (1, 2), target
+        assert _fd_identity(target) != _fd_identity(ew), "stdout and the stderr pipe must be distinct before closure"
+        view = _FdView(target)
+        recording_fstat, recording_write = _io_recorders(events, real_fstat, real_write)
+
+        def setup(mod, m):
+            real_deliver = mod._deliver_protocol
+
+            def deliver(reason, record):
+                os.close(target if variant == "fd1" else release(target))
+                os.fstat, os.write = recording_fstat, recording_write
+                try:
+                    return real_deliver(reason, record)
+                finally:
+                    os.fstat, os.write = real_fstat, real_write
+                    if variant == "fd1":
+                        os.dup2(saved1, 1)
+            m.setattr(mod, "_deliver_protocol", deliver)
+
+        saved2 = own(os.dup(2), "saved fd 2")
+        try:
+            os.dup2(ew, 2)
+            run, exc, kept = _inproc(gate, monkeypatch, view, io.StringIO(), stub_stage=True, module_setup=setup)
+            # Snapshot now: when this frame ends the view is collected and IOBase finalization calls close(), which
+            # would append to the same list after the observation window (measured: the only close came from there).
+            view_events = list(view.events)
+        finally:
+            try:
+                os.dup2(saved2, 2)
+            finally:
+                os.close(release(saved2))
+        os.close(release(ew))
+        err_text = _drain(release(er), "stderr")
+        out_text = None
+        if variant != "fd1":
+            os.close(release(pw))
+            out_text = _drain(release(pr), "stdout")
+        return run, exc, kept, events, view_events, err_text, out_text, target
+    finally:
+        os.fstat, os.write = real_fstat, real_write
+        for fd in list(owned):
+            try:
+                os.close(release(fd))
+            except OSError:
+                pass
+
+
+def test_delivery_closed_fd1_after_start(gate, monkeypatch):
+    """v0.1.12 item 57: fd 1 closed after start (not a pre-start `>&-`, whose sys.stdout is None). One failed fstat(1),
+    one raw protocol write to fd 1 failing EBADF, and exactly one raw diagnostic to the separately valid fd 2 (gate
+    `_delivery_stderr_distinct`: a closed fd 1 has no destination to alias). The verdict stays BLOCK/UNBACKED_CLAIM."""
+    run, exc, kept, events, view_events, err_text, _, _ = _closed_descriptor_run(gate, monkeypatch, "fd1")
+    assert exc is None, exc
+    assert [e[2] for e in events if e[0] == "write" and e[1] == 2] == [D_LINE.encode("utf-8")], events
+    assert err_text == D_LINE, err_text
+    assert [e for e in events if e[0] == "fstat" and e[1] == 1] == [("fstat", 1, "EBADF")], events
+    protocol = [e for e in events if e[0] == "write" and e[1] == 1]
+    assert [e[3] for e in protocol] == ["EBADF"], events
+    _protocol_line(protocol[0][2].decode("utf-8"))
+    assert view_events == [], view_events          # no buffered write, flush or close
+    assert kept, "sys.__stdout__ was replaced or closed"
+    _selected(run, "BLOCK", "UNBACKED_CLAIM")
+    assert run.err == "", run.err                  # nothing on the sys.stderr stream; the D line went to fd 2
+    assert_record(run, scanned("UCB", protocol_delivery="failed", delivery_error="OSError"))
+
+
+def test_delivery_other_closed_fd_is_silent(gate, monkeypatch):
+    """v0.1.12 item 58, the opposite-direction control: the output fd is a closed descriptor other than 1 and 2, so the
+    stderr pair is unknown and no diagnostic is attempted. One raw protocol write fails EBADF; stderr stays empty."""
+    run, exc, kept, events, view_events, err_text, out_text, target = _closed_descriptor_run(gate, monkeypatch, "other")
+    assert exc is None, exc
+    assert [e for e in events if e[0] == "write" and e[1] == 2] == [], events
+    assert err_text == "", err_text
+    assert [e for e in events if e[0] == "fstat" and e[1] == target] == [("fstat", target, "EBADF")], events
+    protocol = [e for e in events if e[0] == "write" and e[1] == target]
+    assert [e[3] for e in protocol] == ["EBADF"], events
+    _protocol_line(protocol[0][2].decode("utf-8"))
+    assert out_text == "", out_text                 # the output pipe accepted nothing
+    assert view_events == [], view_events
+    assert kept, "sys.__stdout__ was replaced or closed"
+    _selected(run, "BLOCK", "UNBACKED_CLAIM")
+    assert run.err == "", run.err
+    assert_record(run, scanned("UCB", protocol_delivery="failed", delivery_error="OSError"))
+
+
+class _RecordingStderr(io.StringIO):
+    """Non-fd stderr: records each write; with `fail` it raises OSError(EIO) instead of accepting the bytes."""
+
+    def __init__(self, fail):
+        super().__init__()
+        self.fail, self.events = fail, []
+
+    def write(self, s):
+        self.events.append(("write", s))
+        if self.fail:
+            raise OSError(errno.EIO, "injected by the item-60 row")
+        return super().write(s)
+
+
+def _failing_diagnostic_run(gate, monkeypatch, mode, diag_fails):
+    """Item 60. raw: stdout is a valid, distinct, test-owned pipe writer; real fstat is forwarded; the protocol write
+    and (with diag_fails) the diagnostic write to fd 2 (an owned pipe) are recorded and fail with OSError(EIO); every
+    other write, the stage log's included, reaches the OS. stream: stdout is Double("write-oserror"), stderr a
+    _RecordingStderr. Returns (run, exc, protocol attempts, diagnostic attempts, accepted stdout, accepted stderr)."""
+    if mode == "stream":
+        out, err = Double("write-oserror"), _RecordingStderr(diag_fails)
+        run, exc, _ = _inproc(gate, monkeypatch, out, err)
+        return (run, exc, [e[1] for e in out.events if e[0] == "write"], [e[1] for e in err.events],
+                out.getvalue(), err.getvalue())
+    owned, events, real_fstat, real_write = {}, [], os.fstat, os.write
+
+    def own(fd, what):
+        owned[fd] = what
+        return fd
+
+    def release(fd):
+        del owned[fd]
+        return fd
+
+    try:
+        pr, pw = os.pipe()
+        own(pr, "output read end")
+        own(pw, "output write end")
+        er, ew = os.pipe()
+        own(er, "stderr read end")
+        own(ew, "stderr write end")
+        fstat, write = _io_recorders(events, real_fstat, real_write, inject=(pw, 2) if diag_fails else (pw,))
+
+        def setup(mod, m):
+            m.setattr(os, "fstat", fstat)
+            m.setattr(os, "write", write)
+
+        saved2 = own(os.dup(2), "saved fd 2")
+        try:
+            os.dup2(ew, 2)
+            run, exc, _ = _inproc(gate, monkeypatch, _FdView(pw), io.StringIO(), module_setup=setup)
+        finally:
+            try:
+                os.dup2(saved2, 2)
+            finally:
+                os.close(release(saved2))
+        os.close(release(ew))
+        os.close(release(pw))
+        err_text, out_text = _drain(release(er), "stderr"), _drain(release(pr), "stdout")
+        writes = [e for e in events if e[0] == "write"]
+        return (run, exc, [e[2].decode("utf-8") for e in writes if e[1] == pw],
+                [e[2].decode("utf-8") for e in writes if e[1] == 2], out_text, err_text)
+    finally:
+        for fd in list(owned):
+            try:
+                os.close(release(fd))
+            except OSError:
+                pass
+
+
+@pytest.mark.parametrize("diag_fails", [True, False], ids=["diagnostic_fails", "control"])
+@pytest.mark.parametrize("mode", ["raw", "stream"])
+def test_delivery_failed_diagnostic_cannot_escape(gate, monkeypatch, mode, diag_fails):
+    """v0.1.12 item 60: when the protocol write fails AND the diagnostic write fails, nothing escapes main(): rc 0, no
+    exception, one protocol attempt, one diagnostic attempt (no retry), zero accepted bytes on either stream, and one
+    stage with the selected BLOCK/UNBACKED_CLAIM and failed/OSError. The control is the same fixture with a diagnostic
+    that succeeds: exactly D_LINE is accepted."""
+    run, exc, protocol, diagnostics, out_text, err_text = _failing_diagnostic_run(gate, monkeypatch, mode, diag_fails)
+    assert (run.rc, exc) == (0, None), (run.rc, exc)
+    assert len(protocol) == 1, protocol
+    _protocol_line(protocol[0])
+    assert diagnostics == [D_LINE], diagnostics
+    assert out_text == "", out_text
+    assert err_text == ("" if diag_fails else D_LINE), err_text
+    _selected(run, "BLOCK", "UNBACKED_CLAIM")
+    assert_record(run, scanned("UCB", protocol_delivery="failed", delivery_error="OSError"))
 
 
 # stage_once_faults (§6 :504; §10 :1159): logger faults scoped to the stage log path and its fd, non-fd stdout.
