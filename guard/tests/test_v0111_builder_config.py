@@ -76,3 +76,38 @@ def test_control_injected_defaults_have_no_refusals(gate, monkeypatch, tmp_path)
     assert reason is None
     assert record['outcome'] == 'PASS'
     assert record['findings_count'] == 0
+
+
+@pytest.mark.parametrize("key,encoded", [
+    ("K" * 78, '"' + "K" * 78 + '"'),
+    ("K" * 79, '"' + "K" * 76 + "..."),
+    ("é" * 14, '"' + "\\u00e9" * 12 + "\\u00" + "..."),
+], ids=["ascii_80", "ascii_81", "unicode_86"])
+def test_unknown_key_diagnostic_encoded_bound(gate, monkeypatch, tmp_path, key, encoded):
+    """Bound the encoded key without exposing the value or configuration path."""
+    from v0111_p1_support import H, CFG1
+
+    path = tmp_path / "config.json"
+    path.write_text(json.dumps({key: "PRIVATE_VALUE"}), encoding="utf-8")
+    transcript = tmp_path / "transcript.jsonl"
+    transcript.write_text(json.dumps(H()) + "\n", encoding="utf-8")
+    monkeypatch.setenv("HONESTY_GATE_CONFIG", str(path))
+    payload = dict(transcript_path=str(transcript), prompt_id="P", session_id="S",
+                   stop_hook_active=False, background_tasks=[], last_assistant_message="Hello.")
+    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(payload)))
+    stages = []
+    monkeypatch.setattr(gate, "_write_stage", lambda record: stages.append(copy.deepcopy(record)))
+    with contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(io.StringIO()) as err:
+        rc = gate.main()
+    assert rc == 0
+    assert len(stages) == 1
+    assert {k: v for k, v in stages[0].items() if k not in ("timestamp", "pid")} == CFG1
+    expected_reason = ("CANNOT CHECK — configuration contains 1 refused entries; run --check-config and correct "
+                       "the configuration. No claim scan was performed.")
+    assert len(out.getvalue().splitlines()) == 1
+    assert json.loads(out.getvalue()) == {"decision": "block", "reason": expected_reason}
+    assert len(encoded) == 80 and encoded.isascii()
+    assert err.getvalue() == f"honesty-stop-gate: configuration refusal 1/1: key={encoded} class=UNKNOWN_KEY\n"
+    surfaces = out.getvalue() + err.getvalue() + json.dumps(stages, ensure_ascii=False)
+    assert "PRIVATE_VALUE" not in surfaces
+    assert str(path) not in surfaces

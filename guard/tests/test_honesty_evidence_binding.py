@@ -158,6 +158,8 @@ MATRIX = [
     ("pgrep -af deploy | echo done",False,LATER),
     ("pgrep -af deploy &",False,BACKGROUND),
     ("pgrep -af deploy & echo done",False,BACKGROUND),
+    # Pins the same-call priority that the cross-call test does not cover.
+    ("pgrep -af deploy & pgrep -af deploy | tail",False,BACKGROUND),
     ("pgrep -af deploy\necho done",False,LATER),
     ("for s in deploy\ndo\n  pgrep -f deploy\ndone",False,None),
     ("if false; then\npgrep -af deploy\nfi",False,None),
@@ -198,6 +200,9 @@ def test_masked_status_matrix(monkeypatch,tmp_path,command,credited,note,sink):
         assert message==""
     else:
         assert "deploy" in {subject for finding in bad for subject in finding[1]}
+        if command=="pgrep -af deploy & pgrep -af deploy | tail":
+            assert message.splitlines().count(BACKGROUND)==1
+            assert LATER not in message
         if note:
             assert message.splitlines().count(note)==1
             lines=message.splitlines(); i=lines.index(note)
