@@ -930,6 +930,17 @@ def _runtime_candidates(tool_input, measurement_re, subj_re):
     return view, candidates
 
 
+_EXIT1_LIVENESS_PROBES = ("pgrep", "ps")
+_EXIT1_LIVENESS_HEAD = re.compile(
+    r"^\s*(?:[A-Za-z_]\w*=\S+\s+)*(?:/\S*/)?(?:"
+    + "|".join(re.escape(name) for name in _EXIT1_LIVENESS_PROBES) + r")(?=$|\s)", re.I)
+
+
+def _exit1_liveness_candidate(statement, candidate):
+    raw = statement["stages"][candidate["first_stage"]]["raw"]
+    return bool(_EXIT1_LIVENESS_HEAD.search(_blank_groups(raw)))
+
+
 def _status_credit(view, candidates, exit1):
     """Return earned subjects and causes of qualifying status-only withholds."""
     earned, withheld = set(), {}
@@ -950,7 +961,8 @@ def _status_credit(view, candidates, exit1):
         if exit1 and "&&" in chain["operators"]:
             continue  # execution is uncertain; do not invent a later-command explanation
         if cause is None:
-            earned |= candidate["subjects"]
+            if not exit1 or _exit1_liveness_candidate(statement, candidate):
+                earned |= candidate["subjects"]
         else:
             for subject in candidate["subjects"]:
                 if withheld.get(subject) != "background":
@@ -1587,7 +1599,7 @@ def select_records(records, payload):
 
 
 def _error_result_credit(content):
-    """Only the harness's exact exit-1 shape without a refusal can earn error credit."""
+    """Screen the exact flagged exit-1 body; per-candidate command eligibility is checked by _status_credit."""
     if isinstance(content, str):
         text = content
     elif isinstance(content, list) and content and all(
