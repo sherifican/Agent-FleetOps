@@ -11,11 +11,11 @@ Written by the orchestrator. The builder reads this module and the P1 test files
 The parametrize id of every row starts with its baseline class: ``red-`` (the ed85730 verdict must fail),
 ``control-`` or ``char-`` (it must pass). ``classify_baseline.py`` checks that split against a real run.
 
-Every Stop invocation runs a fresh copy of the hook as a subprocess, as test_honesty_config_validation.py
-does: the copy's directory is the default-config location, PATH holds only the STUB_PROBES stubs, which record
-any execution made through PATH, and HONESTY_CONFIG_TEST_SOURCE selects an old or mutated source for discrimination
-runs. No fixture command name in STUB_PROBES (sleep, pgrep and check among them) is executed through PATH; the stub
-PATH records any such execution. An absolute path or a shell builtin would bypass the stubs.
+Gate.run invokes the fixture-owned hook copy in a subprocess, while Gate.module and the stop-boundary in-process
+runner import that copy into the test process; the copy's directory is its default-config location, the fixture PATH
+contains recording stubs, and HONESTY_CONFIG_TEST_SOURCE selects an old or mutated source for discrimination runs.
+No fixture command name in STUB_PROBES (sleep, pgrep and check among them) is executed through PATH; the stub PATH
+records any such execution. An absolute path or a shell builtin would bypass the stubs.
 """
 import importlib.util
 import json

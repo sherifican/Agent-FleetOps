@@ -1,12 +1,13 @@
 """v0.1.11 P1 acceptance gate: `|&` file writes, statement splitting and the OR status note (plan v3.2 §6,
 table "`|&`, status cause, delivery, schema and inventory", the shell, splitter, lexical and OR rows; R9, R16).
 
-Orchestrator-owned; the builder reads it and never edits it. Rows not executed as shell: every command string is
-an input to the hook's own extraction (no command named here runs; the support module's stub PATH proves it).
-Shell end-to-end rows use `[H(),U(command),R()]`, final `See the file.` unless the row says C, config C0, BND
-bindings, no stderr. `test_*_verdict` checks only what ed85730's schema-1 record and stdout carry; `test_*_record`
-checks the 26-key schema-2 record and exact stderr. Helper rows have no Stop invocation: rc, outcome, coverage,
-bindings and stderr are not applicable to them (§6 fixture language).
+Orchestrator-owned; the builder reads it and never edits it. Fixture command strings are inputs to the hook's
+extraction and scan paths; the support module's stub PATH records execution of names routed through it, but does not
+observe absolute-path or shell-builtin execution. Shell end-to-end rows use `[H(),U(command),R()]`, final `See the
+file.` unless the row says C, config C0, BND bindings, no stderr. `test_*_verdict` checks only what ed85730's
+schema-1 record and stdout carry; `test_*_record` checks the 26-key schema-2 record and exact stderr. Helper rows
+have no Stop invocation: rc, outcome, coverage, bindings and stderr are not applicable to them (§6 fixture
+language).
 """
 import copy
 import sys

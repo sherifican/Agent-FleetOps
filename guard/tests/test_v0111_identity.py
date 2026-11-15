@@ -3,13 +3,13 @@ tables "FI-10 exact script and marker variants (R1–R4)" and "Identity, chronol
 the earlier_id_reuse_* clarification after that table; §3 D1/R1–R4; §2 [A5] I selector; §10 unreached-stage
 inventory, null-versus-zero ledger and I/B routes).
 
-Orchestrator-owned; the builder reads it and never edits it. Every row is one Stop invocation of a fresh hook copy
-(the support module's stub PATH proves no fixture command runs). Unless a row says otherwise: §6 default payload
-(session S, prompt P, flag false, background [], final C), config C0 selected explicitly, BND bindings, no stderr.
-`test_*_verdict` checks only what ed85730's schema-1 record and stdout carry; `test_*_record` checks the 26-key
-schema-2 record and the exact stderr. Identity counters, records_inspected and findings_count in the record tests
-are the plan's row values where it prints them and §3 derivations otherwise (each non-printed value that needed a
-judgement is marked READING).
+Orchestrator-owned; the builder reads it and never edits it. Stop rows use the fixture-owned hook copy; the support
+module's stub PATH records execution of the fixture command names routed through it, but does not observe
+absolute-path or shell-builtin execution. Unless a row says otherwise: §6 default payload (session S, prompt P, flag
+false, background [], final C), config C0 selected explicitly, BND bindings, no stderr. `test_*_verdict` checks only
+what ed85730's schema-1 record and stdout carry; `test_*_record` checks the 26-key schema-2 record and the exact
+stderr. Identity counters, records_inspected and findings_count in the record tests are the plan's row values where
+it prints them and §3 derivations otherwise (each non-printed value that needed a judgement is marked READING).
 
 Counting conventions used for the derived values (plan :222 admission, :226-228 pairing, :230 envelope, :232
 counters, :142 records_inspected):

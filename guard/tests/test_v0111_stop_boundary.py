@@ -3,12 +3,13 @@ and stage-log faults (plan v3.2 §6 table "Config/reentry/order (R2/R8)", every 
 cause, delivery, schema and inventory" the delivery_*, schema_max_width and stage_once_faults rows and the read-end
 paragraph at :511).
 
-Orchestrator-owned; the builder reads it and never edits it. No command named in a fixture transcript runs (the
-support module's stub PATH proves it). `test_*_verdict` checks only what ed85730's schema-1 record and stdout carry,
-plus the calls a row's own recording double observes; `test_*_record` checks the 26-key schema-2 record and the exact
-stderr. Config rows use the strict default fixture ([H()], ids P/S, background [], flag false), so a scanned record is
-TC/BND with no I/B line; their record tests also assert that the fixture root path and every planted sentinel stay out
-of stderr and the stage log (plan :445).
+Orchestrator-owned; the builder reads it and never edits it. The support module's stub PATH records execution of
+fixture command names routed through it; it does not observe absolute-path or shell-builtin execution, and
+in-process spies establish only the calls they explicitly record. `test_*_verdict` checks only what ed85730's
+schema-1 record and stdout carry, plus the calls a row's own recording double observes; `test_*_record` checks the
+26-key schema-2 record and the exact stderr. Config rows use the strict default fixture ([H()], ids P/S, background
+[], flag false), so a scanned record is TC/BND with no I/B line; their record tests also assert that the fixture
+root path and every planted sentinel stay out of stderr and the stage log (plan :445).
 
 Delivery rows run the copied hook as a subprocess: fd 1 is a pipe whose reader the parent closed before the child
 started, fd 1 closed with `>&-`, or a driver replaces os.write for fd 1 only and then runs the hook with runpy, so the
