@@ -15,6 +15,13 @@ import honesty_stop_gate as h
 
 D = "honesty-stop-gate: protocol delivery failed; see stage record.\n"
 
+# `h.os` is the os module itself, so a fake os.fstat set on it answers every caller in the
+# process, pytest included. pytest's output capture calls os.fstat on its own temporary files
+# and, from 9.2.0, reads st_size from the result. Each fake below answers only for the
+# descriptors the gate stats (2 and the output descriptor) and hands every other descriptor
+# to the real call.
+REAL_FSTAT = os.fstat
+
 
 def invoke(monkeypatch, out, err, record, reason="selected reason"):
     events = []
@@ -53,7 +60,8 @@ def test_red_raw_delivery_once(monkeypatch, mode):
             raise OSError(errno.EIO, "PRIVATE exception detail")
         return len(data) - (mode == "short")
     monkeypatch.setattr(h.os, "write", writing)
-    monkeypatch.setattr(h.os, "fstat", lambda fd: SimpleNamespace(st_dev=1, st_ino=fd))
+    monkeypatch.setattr(h.os, "fstat",
+                        lambda fd: SimpleNamespace(st_dev=1, st_ino=fd) if fd in (2, 73) else REAL_FSTAT(fd))
     record = dict(protocol_delivery="not-required", delivery_error=None, outcome="BLOCK")
     result = invoke(monkeypatch, out, err, record, "selected reason \ud800")
     assert len(raw) == 1
@@ -82,6 +90,8 @@ def test_red_raw_alias_or_uncertainty_suppresses_d(monkeypatch, alias):
         diagnostics.append(data)
         return len(data)
     def fstat(target):
+        if target not in (2, fd):
+            return REAL_FSTAT(target)
         if (alias == "unknown-out" and target == 73) or (alias == "unknown-err" and target == 2):
             raise OSError(errno.EIO, "PRIVATE identity")
         return SimpleNamespace(st_dev=1, st_ino=2 if alias == "same-inode" else target)
