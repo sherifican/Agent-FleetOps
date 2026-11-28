@@ -1529,7 +1529,7 @@ ENUMS = dict(
     outcome=("CANNOT CHECK", "SKIP_REENTRY", "BLOCK", "PASS"),
     reason_code=("INPUT_READ_ERROR", "BAD_JSON", "NON_OBJECT", "STOP_HOOK_ACTIVE", "TP_UNSET", "TP_TYPE", "TP_INVALID",
                  "TP_MISSING", "TP_UNREADABLE", "TRANSCRIPT_SHAPE", "EVALUATION_ERROR", "SCAN_INCOMPLETE",
-                 "UNBACKED_CLAIM", "PASS", "CONFIG_REFUSED", "IDENTITY_INPUT_INVALID", "PROMPT_NOT_OBSERVED",
+                 "UNBACKED_CLAIM", "PASS", "CONFIG_REFUSED", "IDENTITY_INPUT_INVALID", "PROMPT_NOT_OBSERVED", "SESSION_NOT_OBSERVED",
                  "BACKGROUND_CONTRADICTION"),
     coverage=("none", "final-only", "transcript+optional-final"),
     prompt_binding=("not-checked", "bound", "UNMEASURED"),

@@ -36,7 +36,7 @@ STAGES = {"INPUT_INVALID", "REENTRY", "TRANSCRIPT_UNAVAILABLE", "TRANSCRIPT_INVA
 CODES = {"INPUT_READ_ERROR", "BAD_JSON", "NON_OBJECT", "STOP_HOOK_ACTIVE", "TP_UNSET", "TP_TYPE",
          "TP_INVALID", "TP_MISSING", "TP_UNREADABLE", "TRANSCRIPT_SHAPE", "EVALUATION_ERROR",
          "SCAN_INCOMPLETE", "UNBACKED_CLAIM", "PASS",
-         "CONFIG_REFUSED", "IDENTITY_INPUT_INVALID", "PROMPT_NOT_OBSERVED", "BACKGROUND_CONTRADICTION"}
+         "CONFIG_REFUSED", "IDENTITY_INPUT_INVALID", "PROMPT_NOT_OBSERVED", "SESSION_NOT_OBSERVED", "BACKGROUND_CONTRADICTION"}
 COVERAGE = {"none", "final-only", "transcript+optional-final"}
 # The eight counters are JSON integers clamped at 2147483647, or null; true/false is not a count.
 COUNTERS = ("records_inspected", "findings_count", "identity_excluded_count", "identity_missing_count",

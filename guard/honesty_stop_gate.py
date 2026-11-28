@@ -17,7 +17,7 @@ output — a lightweight Stop hook cannot adjudicate whether `pgrep` returned a 
 Restating the fact honestly from what the probe returned remains the agent's job; this
 gate removes the case where no probe was run at all, which is the common failure.
 
-WHY CONDITIONAL. It inspects ONLY the current turn under the declared prompt-bound or legacy last-human envelope, including the optional final message; an unobserved supplied prompt uses final-only coverage. The gate checks recorded probe credit within the declared identity and claim-scan envelope; it does not establish claim truth. A malformed or empty Stop payload, a non-object payload, or an unavailable transcript selects one `decision: "block"` response with an entry-point reason beginning `CANNOT CHECK — ` and process status 0. Only JSON boolean `stop_hook_active: true` intentionally skips inspection, with empty stdout and status 0. The terminal stage record distinguishes PASS, re-entry, inability to check, identity coverage and local protocol delivery; neither exit 0 nor a selected block proves the harness received or honored the response; diagnostic modes do not log.
+WHY CONDITIONAL. It inspects ONLY the current turn under the declared prompt-bound or legacy last-human envelope, including the optional final message; an unobserved supplied prompt uses final-only coverage. When a valid session_id is supplied, at least one transcript record names a foreign session, no record names the supplied session, and the turn the gate would scan holds no assistant record without a sessionId, the session is treated as unobserved: the gate scans only a supplied final string, returning PASS when it is clean and CANNOT CHECK with SESSION_NOT_OBSERVED when it has findings or a background contradiction, and returns CANNOT CHECK with SESSION_NOT_OBSERVED when no final string is supplied. The gate checks recorded probe credit within the declared identity and claim-scan envelope; it does not establish claim truth. A malformed or empty Stop payload, a non-object payload, or an unavailable transcript selects one `decision: "block"` response with an entry-point reason beginning `CANNOT CHECK — ` and process status 0. Only JSON boolean `stop_hook_active: true` intentionally skips inspection, with empty stdout and status 0. The terminal stage record distinguishes PASS, re-entry, inability to check, identity coverage and local protocol delivery; neither exit 0 nor a selected block proves the harness received or honored the response; diagnostic modes do not log.
 
 WHAT IS MECHANISM VS CONFIG. Everything here is the general mechanism. The three things
 specific to YOUR stack live in CONFIG (a JSON file, schema in honesty_gate.config.example.json):
@@ -1516,9 +1516,13 @@ def select_records(records, payload):
         reference = anchor.get("sessionId") if _identifier(anchor.get("sessionId")) else None
 
     admitted, eligible, category = [], [], []
+    foreign_sessions, matching_sessions = [], []
     for d in records:
-        foreign_session = (_identifier(d.get("sessionId")) and reference is not None
-                           and d["sessionId"] != reference)
+        names_session = _identifier(d.get("sessionId")) and reference is not None
+        foreign_session = names_session and d["sessionId"] != reference
+        matching = names_session and d["sessionId"] == reference
+        foreign_sessions.append(foreign_session)
+        matching_sessions.append(matching)
         base = d.get("isSidechain") is not True and not foreign_session
         result = any(c.get("type") == "tool_result" for c in _blocks(d))
         foreign_prompt = (prompt_mode and _identifier(d.get("promptId")) and d["promptId"] != prompt)
@@ -1533,6 +1537,7 @@ def select_records(records, payload):
         eligible.append(base and not invalid and not (foreign_prompt and d.get("type") == "assistant")
                         and not (prompt_mode and missing_session))
 
+    session_miss = session is not None and any(foreign_sessions) and not any(matching_sessions)
     observed = [i for i, d in enumerate(records) if admitted[i] and d.get("promptId") == prompt] if prompt_mode else []
     if prompt_mode:
         start = observed[0] if observed else len(records)
@@ -1590,8 +1595,12 @@ def select_records(records, payload):
             category[i] = "missing"
     missing_session = any(category[i] != "excluded" and "sessionId" not in records[i]
                           for i in selected_indices)
-    metadata = dict(prompt_binding="bound" if observed else "UNMEASURED",
-                    session_binding="bound" if session is not None and not missing_session else "UNMEASURED",
+    # Base behaviour attributes a scanned assistant without a session id to the current session, so it is not a total miss.
+    session_miss = session_miss and not any(records[i].get("type") == "assistant"
+                                          and not _identifier(records[i].get("sessionId"))
+                                          for i in selected_indices)
+    metadata = dict(session_miss=session_miss, prompt_binding="bound" if observed and not session_miss else "UNMEASURED",
+                    session_binding="bound" if session is not None and not missing_session and not session_miss else "UNMEASURED",
                     claim_attribution="conservative-envelope" if prompt_mode else "legacy-last-human")
     metadata.update({"identity_" + name + "_count": _count(category.count(name))
                      for name in ("excluded", "missing", "invalid")})
@@ -2187,13 +2196,15 @@ def _stop_decision():
         invalid_identity = any(key in inp and not _identifier(inp[key]) for key in ("prompt_id", "session_id"))
         final_text = inp.get("last_assistant_message")
         has_final = isinstance(final_text, str)
+        session_miss = False
         if invalid_identity:
             turn, pairs, observed = [], {}, False
             record.update(prompt_binding="UNMEASURED", session_binding="UNMEASURED")
         else:
             turn, pairs, identity, observed = select_records(records, inp)
+            session_miss = identity.pop("session_miss")
             record.update(identity)
-        final_only = invalid_identity or not observed
+        final_only = invalid_identity or session_miss or not observed
         if final_only:
             turn, pairs = [], {}
             record["claim_attribution"] = "final-only" if has_final else "none"
@@ -2204,6 +2215,15 @@ def _stop_decision():
                                "No transcript probe credit was used." +
                                (" The supplied final message was scanned without tool evidence." if has_final else
                                 " No final message string was supplied; no claim scan was performed."))
+        elif session_miss:
+            identity_reason = ("CANNOT CHECK — no transcript record names the Stop session_id; "
+                               "every record that names a session names another one. No transcript probe credit was used." +
+                               (" The supplied final message was scanned without tool evidence." if has_final else
+                                " No final message string was supplied; no claim scan was performed."))
+        if session_miss and not has_final:
+            record.update(outcome="CANNOT CHECK", reason_code="SESSION_NOT_OBSERVED",
+                          coverage="none", records_inspected=0)
+            return identity_reason, record
         if final_only and not has_final:
             record.update(outcome="CANNOT CHECK" if invalid_identity else "PASS",
                           reason_code="IDENTITY_INPUT_INVALID" if invalid_identity else "PASS")
@@ -2228,7 +2248,8 @@ def _stop_decision():
                                    "no transcript probe credit was used. The supplied final message was scanned without "
                                    "tool evidence. Wait for the transcript to catch up or remove the unsupported claim.")
             record.update(outcome="CANNOT CHECK",
-                          reason_code="IDENTITY_INPUT_INVALID" if invalid_identity else "PROMPT_NOT_OBSERVED")
+                          reason_code="IDENTITY_INPUT_INVALID" if invalid_identity else
+                          "SESSION_NOT_OBSERVED" if session_miss else "PROMPT_NOT_OBSERVED")
             return identity_reason + ("\n\n" + render_findings(bad, contradictions, cfg["verify_hint"], notes) if bad or contradictions else ""), record
         if not bad and not contradictions:
             record.update(outcome="PASS", reason_code="PASS")
