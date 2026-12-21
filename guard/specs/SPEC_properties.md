@@ -53,6 +53,10 @@ there is exactly one definition:
     import sys, os
     sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     from check_leg_contract import BUCKETS, ACTIONS, BANNED, PRIOS, PROJECTS, RATINGS
+    from check_leg_contract import LINE_END, section5_lines
+
+The second line imports the rule for which lines belong to §5, for the same reason: the contract checker and
+this module must judge the same table.
 
 If that import fails, raise ImportError at module import time. Do NOT fall back to a local copy — a
 silently-duplicated vocabulary is the exact drift bug this whole subsystem exists to prevent.
@@ -72,8 +76,9 @@ the section they describe is absent (then `ok=False`).
    least one rating was found AND the set of distinct ratings has no intersection with {"NONE","LOW"}.
    (Mirrors the existing "everything HIGH is uncalibrated" rule.) value = the sorted distinct ratings.
 
-4. `table_present` — a §5 actionable table was found, OR the text contains an explicit `NONE —` /
-   `NONE -` no-items declaration. value = True/False.
+4. `table_present` — a §5 actionable table was found, OR §5 contains an explicit `NONE —` /
+   `NONE -` no-items declaration. A table or declaration in another section does not count, and a report
+   with no §5 heading has neither. value = True/False.
 
 5. `row_count` — number of data rows parsed from the §5 table. value = int. **ok is True whenever the
    count could be determined at all**, including zero — this property REPORTS, it does not judge.
@@ -116,11 +121,14 @@ the section they describe is absent (then `ok=False`).
 
 - Table parsing must tolerate `**bold**`, backticks and stray spaces in cells: strip `*`, backtick and
   whitespace from every cell before comparing.
+- Split the text with `LINE_END` (LF, CRLF, CR), never `str.splitlines()`, which also breaks on characters
+  that can sit inside a cell. Properties 4 to 9 read only the lines `section5_lines` returns; the others read
+  the whole text.
 - Locate the table by finding a header row (a line starting with `|`) that has BOTH an "item"-ish column
   and an "action"/"suggested"-ish column at DIFFERENT indices. Data rows start two lines below the
   header (header, then the `|:---|` separator). Stop at the first line that does not start with `|`.
 - A row whose item cell is empty or consists only of `:`, `-` and spaces is a separator, not data.
-- Use only the FIRST table that qualifies.
+- Use only the FIRST table in §5 that qualifies.
 - Never assume a column exists; a missing optional column means that property has nothing to judge for
   that row, not a violation.
 

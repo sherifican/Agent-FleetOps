@@ -41,6 +41,7 @@ def section5_lines(lines):
     ITEMS`. So a heading numbered §5 marks the section, and only a report with no such heading falls back to
     the title. A heading without a number belongs to the numbered section around it: "Actionable items"
     under §4 is part of §4. Only `#` headings count, and a `#` line inside a code fence is read as one.
+    Known limit: a combined heading such as `## §3b / §5 — …` is read as §3, so its table is not found.
     """
     kinds, enclosing, kind = [], [], None      # enclosing: (level, kind) of the open headings, outermost first
     for line in lines:

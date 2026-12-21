@@ -16,11 +16,13 @@ import re
 import sys
 from dataclasses import dataclass
 
-# The vocabularies have exactly ONE owner: check_leg_contract.py in the parent directory.
+# The vocabularies, and the rule for which lines are §5, have exactly ONE owner: check_leg_contract.py in
+# the parent directory.
 # If this import fails we raise ImportError at module import time — deliberately. Falling back to
 # a local copy is the exact drift bug this subsystem exists to prevent.
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from check_leg_contract import BUCKETS, ACTIONS, BANNED, PRIOS, PROJECTS, RATINGS  # noqa: E402
+from check_leg_contract import LINE_END, section5_lines  # noqa: E402
 
 _ID = r"A-Za-z0-9_-"  # a YouTube id is 11 chars from this class (yes, '_' and '-' included)
 
@@ -74,8 +76,13 @@ def _relevance_pairs(text):
     return pairs
 
 
+def _section5(text):
+    """The lines of §5; [] when no heading marks it."""
+    return section5_lines(LINE_END.split(text))
+
+
 def _find_table(text):
-    """Locate the FIRST qualifying §5 table.
+    """Locate the FIRST qualifying table inside §5. A table in any other section is never returned.
 
     A header row is a line starting with '|' that has BOTH an "item"-ish column and an
     "action"/"suggested"-ish column at DIFFERENT indices. Data rows start two lines below the
@@ -86,7 +93,7 @@ def _find_table(text):
     item/action/bucket/priority columns; a missing optional column maps to None, which means the
     corresponding property has nothing to judge for that table — never a violation by itself.
     """
-    lines = text.splitlines()
+    lines = _section5(text)
     for i, line in enumerate(lines):
         if not line.lstrip().startswith("|"):
             continue
@@ -172,7 +179,7 @@ def extract(text, *, id_registry=None, kind="leg"):
 
     def p_table_present():
         found = _find_table(text) is not None
-        declared = bool(_RE_NONE_DECL.search(text))
+        declared = bool(_RE_NONE_DECL.search("\n".join(_section5(text))))
         ok = found or declared
         return Property("table_present", ok, ok,
                         "" if ok else "no §5 actionable table and no explicit NONE declaration")

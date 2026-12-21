@@ -1,0 +1,115 @@
+"""Gate for the table properties of guard/research_properties.py: they read §5, and whole rows of it.
+
+The section rule itself is imported from check_leg_contract.py and tested in test_check_leg_contract.py. This
+file pins that the properties use it, and that the properties about the whole document do not. Arms named
+`control_*` pin behaviour that must not change.
+"""
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+import check_leg_contract as clc  # noqa: E402
+from guard.research_properties import extract  # noqa: E402
+
+RELEVANCE = "\n".join(f"RELEVANCE: {p} = {'LOW' if p == 'Memory' else 'NONE'}" for p in clc.PROJECTS) + "\n"
+HEADER = ("| Item | What it is | Bucket | Action | Priority | Why | [MM:SS] |\n"
+          "| :--- | :--- | :---: | :---: | :---: | :--- | :---: |\n")
+GOOD = "| uv | package manager | Tooling-Infra | GET | P1 | unlinted scripts | 04:12 |\n"
+BAD = "| ruff | linter | Tooling-Infra | TRY | P2 | same tree | 05:30 |\n"
+S4 = "## §4 — STANDOUT AND SKILLS\n\n"
+S5 = "## §5 — ACTIONABLE ITEMS\n\n"
+FILLED_S4 = S4 + HEADER + GOOD + "\n"
+
+# Characters str.splitlines() breaks on and Markdown does not.
+NOT_LINE_ENDS = [" ", " ", "\x85", "\x0b", "\x0c", "\x1c", "\x1d", "\x1e"]
+
+
+def report(body):
+    return "# RESULT\n\n" + RELEVANCE + "\n" + body
+
+
+@pytest.mark.parametrize("ch", NOT_LINE_ENDS, ids=lambda c: f"U+{ord(c):04X}")
+def test_a_separator_character_inside_a_cell_does_not_hide_the_next_row(ch):
+    row = GOOD.replace("unlinted scripts", f"unlinted{ch}scripts")
+    p = extract(report(S5 + HEADER + row + BAD))
+    assert p["row_count"].value == 2
+    assert not p["no_banned_verbs"].ok, "the invented verb one row down must be read"
+
+
+NO_SECTION_TABLE = {
+    "missing-section": FILLED_S4,
+    "section-without-a-table": FILLED_S4 + S5 + "See above.\n",
+    "table-in-a-later-section": S5 + "## §6 — APPENDIX\n\n" + HEADER + GOOD,
+    "titled-subsection-of-another-section": S4 + "### Actionable items\n\n" + HEADER + GOOD,
+    "none-declared-in-another-section": S4 + "Skills: NONE — nothing installable.\n\n" + S5 + "See above.\n",
+    "none-ratings-above-a-rule": "RELEVANCE: Memory = NONE\n\n---\n\n" + S5 + "See above.\n",
+}
+
+
+@pytest.mark.parametrize("body", NO_SECTION_TABLE.values(), ids=NO_SECTION_TABLE.keys())
+def test_nothing_outside_the_section_stands_in_for_its_table(body):
+    p = extract(report(body))
+    assert not p["table_present"].ok
+    assert p["row_count"].value == 0
+
+
+def test_an_empty_section_table_does_not_borrow_rows_from_an_earlier_one():
+    p = extract(report(FILLED_S4 + S5 + HEADER))
+    assert p["table_present"].ok, "an empty table is a valid result"
+    assert p["row_count"].value == 0
+
+
+@pytest.mark.parametrize("name, old, new", [
+    ("actions_in_vocab", "| GET |", "| YOINK |"),
+    ("no_banned_verbs", "| GET |", "| TRY |"),
+    ("buckets_in_vocab", "| Tooling-Infra |", "| DevOps |"),
+    ("priorities_in_vocab", "| P1 |", "| P3 |"),
+])
+def test_every_cell_property_judges_the_section_table(name, old, new):
+    bad = GOOD.replace(old, new)
+    assert not extract(report(FILLED_S4 + S5 + HEADER + bad))[name].ok, "a defect in §5 is seen past a clean table"
+    assert extract(report(S4 + HEADER + bad + "\n" + S5 + HEADER + GOOD))[name].ok, "another table is not judged"
+
+
+def test_the_contract_checker_and_the_properties_agree(tmp_path):
+    """Same documents, same answer on two questions: is there a §5 table (or NONE), and how many rows."""
+    bodies = dict(NO_SECTION_TABLE, **{
+        "filled": S5 + HEADER + GOOD + BAD,
+        "empty-table": FILLED_S4 + S5 + HEADER,
+        "none-inside": S5 + "NONE — nothing in this video.\n",
+        "title-only": "## ACTIONABLE ITEMS\n\n" + HEADER + GOOD,
+        "number-wins-over-title": "## Actionable items\n\n" + HEADER + GOOD + "\n## §5\n\nSee above.\n",
+        "combined-heading": "## §3b / §5 — ACTIONABLE ITEMS\n\n" + HEADER + GOOD,
+        "separator-character": S5 + HEADER + GOOD.replace("unlinted ", "unlinted ") + BAD,
+    })
+    for name, body in bodies.items():
+        path = tmp_path / "RESULT_x.md"
+        path.write_text(report(body), encoding="utf-8")
+        rows, violations = clc.check(str(path))
+        p = extract(report(body))
+        assert (p["table_present"].ok, p["row_count"].value) == (
+            not any(v.startswith("NO §5") for v in violations), rows), name
+
+
+@pytest.mark.parametrize("newline", ["\n", "\r\n", "\r"], ids=["LF", "CRLF", "CR"])
+def test_control_every_markdown_line_end_still_separates_rows(newline):
+    p = extract((S5 + HEADER + GOOD + BAD).replace("\n", newline))
+    assert p["row_count"].value == 2 and not p["no_banned_verbs"].ok
+
+
+@pytest.mark.parametrize("heading", ["## §5 — ACTIONABLE ITEMS", "## ACTIONABLE ITEMS",
+                                     "## Surviving actionable items"], ids=["addendum", "result", "final"])
+def test_control_the_shipped_headings_are_recognised(heading):
+    p = extract(report(heading + "\n\n" + HEADER + GOOD))
+    assert p["table_present"].ok and p["row_count"].value == 1
+
+
+def test_control_whole_document_properties_still_read_the_whole_document():
+    text = report(S4 + "Source: https://youtu.be/dQw4w9WgXcQ\n\n" + S5 + HEADER + GOOD)
+    p = extract(text, id_registry=frozenset(), kind="final")
+    assert p["video_ids_resolve"].value == ("dQw4w9WgXcQ",), "an id outside §5 is still checked"
+    assert p["has_source_link"].ok, "a link outside §5 still counts"
+    assert p["relevance_lines_present"].ok, "the RELEVANCE lines sit outside §5"
+    assert p["word_count"].value == len(text.split())
