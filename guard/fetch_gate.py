@@ -118,27 +118,79 @@ samp script search section select selectedcontent shadow slot small source space
 summary sup svg table tbody td template textarea tfoot th thead time title tr track tt u ul var video wbr xmp
 """.split()
 
-# An HTML doctype, or a complete start or end tag of a known element. re.ASCII keeps IGNORECASE from
-# accepting letters such as U+017F in a name. An attempt stops at the next "<" outside quotes, and at most
-# two quoted runs can be open across it, so a search is linear in the length of the input.
+# An HTML doctype, a complete end tag whose name holds a hyphen (a custom element), or a complete start or
+# end tag of a known element. re.ASCII keeps IGNORECASE from accepting letters such as U+017F in a name.
+#
+# Separators follow the HTML standard's tokenizer. After the tag name and between attributes: white space
+# and "/", in any mix ("self-closing start tag state"). After a quoted value: nothing is needed ("after
+# attribute value (quoted) state"); a quote stands directly before an attribute only there. What an attribute
+# name may look like is narrower than the standard: that keeps `i<b && c>d` from being a tag.
+#
+# A search is linear in the length of the input. An attempt stops at the next "<" outside quotes, and at most
+# two quoted runs can be open across it. An unquoted value, which may hold "/", counts only up to white space
+# or ">", so there is one way to read it and nothing to retry.
 _HTML_MARKUP = re.compile(r"""
-    <!doctype [ \t\n\f\r]* html (?: [ \t\n\f\r] [^<>]* )? >
+    <!doctype [ \t\n\f\r]+ html (?: [ \t\n\f\r] [^<>]* )? >
   | </ (?:%(name)s) [ \t\n\f\r]* >
+  | </ [a-z] [^\s<>/-]* - [^\s<>/]* [ \t\n\f\r]* >
   | <  (?:%(name)s)
-       (?: [ \t\n\f\r]+ [a-z_:@*\#\[(.] [^\s"'<>/=]*                                # attribute name
-           (?: [ \t\n\f\r]* = [ \t\n\f\r]* (?: "[^"]*" | '[^']*' | [^\s"'=<>`]+ ) )?   # and its value
+       (?: (?: [ \t\n\f\r/]+ | (?<=["']) )                              # separator
+           [a-z0-9_:@*\#\[(.] [^\s"'<>/=]*                              # attribute name
+           (?: [ \t\n\f\r]* = [ \t\n\f\r]*                              # and its value
+               (?: "[^"]*" | '[^']*' | [^\s"'=<>`]+ (?=[ \t\n\f\r>]) ) )?
        )*
-       [ \t\n\f\r]* /? >
+       [ \t\n\f\r/]* >
 """ % {"name": "|".join(_HTML_ELEMENTS)}, re.IGNORECASE | re.ASCII | re.VERBOSE)
 
 
 def _is_html(content):
-    """True when `content` holds HTML markup anywhere: a doctype, a complete comment, or a complete tag
-    of a known element. A "<" and a ">" alone are not markup."""
+    """True when `content` holds HTML markup anywhere: a doctype, a complete comment, a complete tag of a
+    known element, or a complete closing tag whose name holds a hyphen (</x-note>, a custom element). A "<"
+    and a ">" alone are not markup, and neither is an opening tag with a hyphen: `cmd <input-file>
+    <output-file>` is a usage line, and it must arrive whole."""
     if _HTML_MARKUP.search(content):
         return True
     opened = content.find("<!--")
     return opened >= 0 and content.find("-->", opened + 2) >= 0
+
+
+# The opening of an element whose body is dropped with it, and its closing tag.
+_UNSEEN_OPEN = re.compile(r"<(script|style|noscript)", re.IGNORECASE)
+_UNSEEN_CLOSE = re.compile(r"</(script|style|noscript)>", re.IGNORECASE)
+
+
+def _same_name(name):
+    """The form in which an opening and a closing name are compared. IGNORECASE also accepts U+0130 and
+    U+0131 for "i" and U+017F for "s"; of these, only U+0130 counts as the letter it stands for."""
+    return name.replace("\u0130", "i").lower()
+
+
+def _drop_unseen_elements(content):
+    """re.sub(r"<(script|style|noscript)[^>]*>.*?</\\1>", " ", content, flags=re.S | re.I), in linear time.
+
+    That pattern searches to the end again from each opening tag that is never completed or never closed.
+    Here the closing tags are listed once, and each list and the search for ">" only move forward.
+    """
+    closers = {}
+    for closer in _UNSEEN_CLOSE.finditer(content):
+        closers.setdefault(_same_name(closer[1]), []).append(closer.span())
+    for spans in closers.values():
+        spans.reverse()                                  # the next one is last, so pop() moves forward
+    pieces, kept, tag_end = [], 0, -1
+    for opener in _UNSEEN_OPEN.finditer(content):
+        if opener.start() < kept:
+            continue                                     # inside an element already dropped
+        if tag_end < opener.end():
+            tag_end = content.find(">", opener.end())
+            if tag_end < 0:
+                break                                    # no later opening tag is completed either
+        spans = closers.get(_same_name(opener[1]), [])
+        while spans and spans[-1][0] <= tag_end:
+            spans.pop()
+        if spans:
+            pieces += content[kept:opener.start()], " "
+            kept = spans[-1][1]
+    return "".join(pieces) + content[kept:]
 
 
 def _visible_text(content):
@@ -158,12 +210,18 @@ def _visible_text(content):
     HTML is decided by _is_html over the whole input, so where the first tag sits makes no difference.
     KNOWN LIMIT: text that quotes one HTML tag is still taken for HTML, and then every "<" up to the next
     ">" is dropped from all of it. Source code does this: a React file, `List<Object>`, `#include <map>`.
+    So does text with an element name before a "/", such as `<i/o>` or `<a/b>`.
+    KNOWN LIMIT: a tag is taken to end at the first ">", also inside a quoted attribute value or a comment,
+    so the rest of that value or comment stays in the text. The detector and the model see the same text
+    either way.
+    The work is linear in the length of the input.
     """
     import html as _h
     if not _is_html(content):
         return content                                   # not markup; scan as-is
-    t = re.sub(r"<(script|style|noscript)[^>]*>.*?</\1>", " ", content, flags=re.S | re.I)
-    t = re.sub(r"<[^>]+>", " ", t)
+    t = _drop_unseen_elements(content)
+    end = t.rfind(">") + 1                               # past it no "<" is closed, and each would search in vain
+    t = re.sub(r"<[^>]+>", " ", t[:end]) + t[end:]
     return re.sub(r"\s+", " ", _h.unescape(t))
 
 
@@ -229,22 +287,28 @@ def _marker_pattern():
 _MARKER = _marker_pattern()
 
 
+# Every character of Unicode category Cc or Cf, mapped to NUL. Built at import, before any detector runs.
+_IGNORABLE = {code: 0 for code in range(0x110000) if unicodedata.category(chr(code)) in ("Cc", "Cf")}
+
+
 def _break_markers(body):
     """Put a space before the third "<" wherever `body` spells one of the envelope's own markers.
 
     Characters of Unicode category Cc or Cf (U+200B, U+202E, NUL, a line break) are looked through: any
     number may sit between any two characters of the marker, or stand in for its spaces. They are kept, as
-    is all other text. Homoglyphs such as the fullwidth "<" (U+FF1C), and invisible characters of other
-    categories, are not looked through: a NAMED LIMIT.
+    is all other text. The gaps before and between the words may also hold any Unicode white space (U+3000,
+    U+2028), and IGNORECASE reads U+017F as "s". A NAMED LIMIT: nothing else is looked through. That leaves other
+    homoglyphs, such as the fullwidth "<" (U+FF1C), other invisible characters, and white space that is not
+    Cc or Cf inside a word or between the "<".
 
     The search reads a copy of `body` with NUL in place of each such character, so positions agree. It is
     linear: a run of them is entered only from the few "<" directly before it. This runs after the detector
-    has, in the same process, so it calls built-in methods only, never a library function written in Python
-    (re.sub, re.escape), which the detector's code could have replaced.
+    has, so it uses the table built at import and built-in methods, and looks nothing up in a library module.
+    That narrows what runs after the scan. It is not a boundary: the detector's code runs in this process
+    and can change this module too.
     """
-    ignorable = {ord(char): 0 for char in set(body) if unicodedata.category(char) in ("Cc", "Cf")}
     pieces, kept = [], 0
-    for marker in _MARKER.finditer(body.translate(ignorable)):
+    for marker in _MARKER.finditer(body.translate(_IGNORABLE)):
         pieces += body[kept:marker.start(1)], " "
         kept = marker.start(1)
     return "".join(pieces) + body[kept:]
