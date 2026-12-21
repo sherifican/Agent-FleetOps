@@ -7,11 +7,17 @@ import pytest
 from ._isolation import _dispatch_fixture
 
 
-def test_process_allowlist_checks_script_and_paths(tmp_path):
+def _dispatch_script(base, worker='true'):
+    q = shlex.quote
+    return (f'{worker} {q(base + ".brief")} {q(base + ".out")} > {q(base + ".log")} 2>&1; '
+            f'echo $? > {q(base + ".rc.tmp")}; mv {q(base + ".rc.tmp")} {q(base + ".rc")}; '
+            f'touch {q(base + ".done")}')
+
+
+@pytest.mark.parametrize('worker', ['true', 'false'])
+def test_process_allowlist_checks_script_and_paths(tmp_path, worker):
     base = str(tmp_path / 'fixture with spaces')
-    brief, out, log, done = [base + suffix for suffix in ('.brief', '.out', '.log', '.done')]
-    script = (f'true {shlex.quote(brief)} {shlex.quote(out)} '
-              f'> {shlex.quote(log)} 2>&1; touch {shlex.quote(done)}')
+    script = _dispatch_script(base, worker)
     command = ['setsid', 'sh', '-c', script]
     assert _dispatch_fixture(command, tmp_path)
     assert not _dispatch_fixture(command, tmp_path / 'different-root')
@@ -133,7 +139,7 @@ def test_planted_reader_hits_process_block(reader, args, _isolate_processes):
 @pytest.mark.parametrize('option', ['preexec_fn', 'cwd', 'env'])
 def test_allowlisted_process_refuses_launch_overrides(tmp_path, option, _isolate_processes):
     base = str(tmp_path / 'fixture')
-    script = (f'true {base}.brief {base}.out > {base}.log 2>&1; touch {base}.done')
+    script = _dispatch_script(base)
     value = {'preexec_fn': lambda: None, 'cwd': str(tmp_path), 'env': {}}[option]
     global _ESCAPE_ARMED
     _ESCAPE_ARMED = True
@@ -187,7 +193,7 @@ def test_saved_native_fork_exec_is_blocked_and_recorded(tmp_path, _isolate_proce
 def test_allowlisted_child_receives_only_explicit_environment(tmp_path, monkeypatch):
     """Read the real child's environment while its approved redirection waits."""
     base = str(tmp_path / 'environment')
-    script = (f'true {base}.brief {base}.out > {base}.log 2>&1; touch {base}.done')
+    script = _dispatch_script(base)
     forbidden = ('LD_AUDIT', 'LD_PRELOAD', 'LD_LIBRARY_PATH', 'GCONV_PATH', 'PROCESS_GATE_UNKNOWN')
     for key in forbidden:
         monkeypatch.setenv(key, str(tmp_path / 'nonexistent-loader-fixture'))
@@ -451,7 +457,7 @@ def test_dispatch_options_cannot_execute_user_code(tmp_path, _isolate_processes)
     class Text(str):
         __str__ = __eq__ = __hash__ = escape
     base = str(tmp_path / 'fixture')
-    script = f'true {base}.brief {base}.out > {base}.log 2>&1; touch {base}.done'
+    script = _dispatch_script(base)
     command = ['setsid', 'sh', '-c', script]
     for key in ('stdin', 'stdout', 'stderr', 'bufsize', 'close_fds', 'start_new_session'):
         for value in (Fileno(), Number(1)):
@@ -481,7 +487,7 @@ def test_dispatch_options_cannot_execute_user_code(tmp_path, _isolate_processes)
 def test_dispatch_snapshots_caller_argv_before_validation(tmp_path, monkeypatch):
     from . import _isolation
     base = str(tmp_path / 'snapshot')
-    script = f'true {base}.brief {base}.out > {base}.log 2>&1; touch {base}.done'
+    script = _dispatch_script(base)
     caller = ['setsid', 'sh', '-c', script]
     marker = tmp_path / 'changed-command'
     observed = []
@@ -529,7 +535,7 @@ def test_dispatch_latch_refuses_nested_spawn(tmp_path, monkeypatch, _isolate_pro
     from . import conftest as boundary
     global _NESTED_CALLBACK
     base = str(tmp_path / 'latch')
-    script = f'true {base}.brief {base}.out > {base}.log 2>&1; touch {base}.done'
+    script = _dispatch_script(base)
     command = ['setsid', 'sh', '-c', script]
     marker = tmp_path / 'nested'
     nested = command if route == 'audit-same-argv' else ['/bin/touch', str(marker)]
@@ -627,7 +633,7 @@ def test_dispatch_latch_refuses_nested_spawn(tmp_path, monkeypatch, _isolate_pro
 @pytest.mark.parametrize('option', ['stdin', 'stdout', 'stderr', 'bufsize'])
 def test_dispatch_refuses_bool_outside_boolean_flags(tmp_path, option, _isolate_processes):
     base = str(tmp_path / 'boolean')
-    script = f'true {base}.brief {base}.out > {base}.log 2>&1; touch {base}.done'
+    script = _dispatch_script(base)
     for value in (True, False):
         with pytest.raises(FileNotFoundError, match='TUI test blocked process'):
             subprocess.Popen(['setsid', 'sh', '-c', script], **{option: value})
@@ -651,8 +657,7 @@ sys.addaudithook(_window_open_hook)
 
 def _latch_command(tmp_path):
     base = str(tmp_path / 'bound')
-    return ['setsid', 'sh', '-c',
-            f'true {base}.brief {base}.out > {base}.log 2>&1; touch {base}.done']
+    return ['setsid', 'sh', '-c', _dispatch_script(base)]
 
 
 @pytest.mark.parametrize('route', ['saved-popen-path', 'posix-spawn-path'])

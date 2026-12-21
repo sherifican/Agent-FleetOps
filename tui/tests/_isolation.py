@@ -593,7 +593,7 @@ for _key in ("BASH_ENV", "ENV", "ZDOTDIR", "HISTFILE", "INPUTRC"):
 
 
 def _dispatch_fixture(args, scratch):
-    """Allow only the tests' true + touch script, with every file in tmp_path.
+    """Allow only the tests' true/false dispatch script inside tmp_path.
 
     Allowing a shell name alone would permit arbitrary commands. Reconstruct
     the exact fixture grammar instead, including quoting and suffixes.
@@ -608,15 +608,23 @@ def _dispatch_fixture(args, scratch):
         words = shlex.split(args[3])
     except ValueError:
         return False
-    if len(words) != 8 or words[0] != 'true':
+    if len(words) != 15 or words[0] not in ('true', 'false'):
         return False
-    brief, out, log, done = (words[i] for i in (1, 2, 4, 7))
+    worker, brief, out, log, rc_tmp, rc, done = (words[i] for i in (0, 1, 2, 4, 11, 12, 14))
+    rc = rc.removesuffix(';')
     base = brief.removesuffix('.brief')
-    if [brief, out, log, done] != [base + suffix for suffix in ('.brief', '.out', '.log', '.done')]:
+    paths = (brief, out, log, rc_tmp, rc, done)
+    suffixes = ('.brief', '.out', '.log', '.rc.tmp', '.rc', '.done')
+    if paths != tuple(base + suffix for suffix in suffixes):
         return False
-    if not all(Path(path).resolve().is_relative_to(scratch.resolve())
-               for path in (brief, out, log, done)):
+    try:
+        root = scratch.resolve()
+        contained = all(Path(path).resolve().is_relative_to(root) for path in paths)
+    except (OSError, RuntimeError, ValueError):
+        contained = False
+    if not contained:
         return False
-    expected = (f'true {shlex.quote(brief)} {shlex.quote(out)} '
-                f'> {shlex.quote(log)} 2>&1; touch {shlex.quote(done)}')
+    q = shlex.quote
+    expected = (f'{worker} {q(brief)} {q(out)} > {q(log)} 2>&1; '
+                f'echo $? > {q(rc_tmp)}; mv {q(rc_tmp)} {q(rc)}; touch {q(done)}')
     return args[3] == expected

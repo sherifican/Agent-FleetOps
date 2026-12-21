@@ -12,6 +12,7 @@ import shlex
 import subprocess
 import tempfile
 import time
+from decimal import Decimal
 
 from fleet_tui.sources import targets
 
@@ -78,6 +79,14 @@ LEGS = {
 }
 
 
+def _shell_command(cmd: str, base: str) -> str:
+    # The trusted allow-list may supply fixed arguments along with the command.
+    q = shlex.quote
+    return (f"{cmd} {q(base + '.brief')} {q(base + '.out')} > {q(base + '.log')} 2>&1; "
+            f"echo $? > {q(base + '.rc.tmp')}; mv {q(base + '.rc.tmp')} {q(base + '.rc')}; "
+            f"touch {q(base + '.done')}")
+
+
 def submit(cmd: str, brief: str, label: str = None, allowed=None):
     """Write the brief to a file and run `<cmd> <brief-file> <out>` in the background. `cmd` is a full
     command (may include fixed args, e.g. 'fleet-model-dispatch qwen3-coder:30b'); it is validated against
@@ -91,15 +100,11 @@ def submit(cmd: str, brief: str, label: str = None, allowed=None):
         ts = time.strftime("%Y%m%d-%H%M%S")
         slug = re.sub(r"[^A-Za-z0-9._-]+", "-", (label or cmd)).strip("-")[:40] or "dispatch"
         base = os.path.join(DISPATCH_DIR, f"{ts}-{slug}")
-        brief_f, out_f, log_f, done_f, meta_f = (base + s for s in (".brief", ".out", ".log", ".done", ".meta"))
-        with open(brief_f, "w") as f:
+        with open(base + ".brief", "w") as f:
             f.write(brief)
-        with open(meta_f, "w") as f:
+        with open(base + ".meta", "w") as f:
             json.dump({"leg": label or cmd, "cmd": cmd, "brief": brief[:240], "started": ts}, f)
-        # cmd is from the trusted allow-list (word-split by sh so its args survive); brief/out/log shlex-quoted
-        full = (f"{cmd} {shlex.quote(brief_f)} {shlex.quote(out_f)} "
-                f"> {shlex.quote(log_f)} 2>&1; touch {shlex.quote(done_f)}")
-        subprocess.Popen(["setsid", "sh", "-c", full],
+        subprocess.Popen(["setsid", "sh", "-c", _shell_command(cmd, base)],
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
         # Add feedback debt gate - create a marker file indicating this dispatch owes feedback
         feedback_file = base + ".feedback_required"
@@ -130,11 +135,53 @@ def _is_partial(base: str) -> bool:
         return False
 
 
+def _outcome_and_rc(base: str) -> tuple[str, int | None]:
+    try:
+        if not os.path.exists(base + ".done"):
+            return "running", None
+        if _is_partial(base):
+            return "partial", None
+        with open(base + ".rc", encoding="utf-8") as f:
+            value = f.read().strip(" \t\n\r\v\f")
+        if value == "0":
+            return "ok", 0
+        if re.fullmatch(r"[1-9][0-9]*", value):
+            # Decimal keeps conversion exact even beyond Python's int string limit.
+            return "failed", int(Decimal(value))
+    except Exception:
+        pass
+    return "unknown", None
+
+
+def outcome_of(base: str) -> str:
+    """Read the status of a dispatch from its completion files."""
+    return _outcome_and_rc(base)[0]
+
+
+def status_markup(outcome: str | None, rc: int | None) -> str:
+    """Format the dispatch status for either modal."""
+    if outcome == "ok":
+        return "[green]✓ done[/]"
+    if outcome == "failed":
+        return f"[red]✗ FAILED (rc {Decimal(rc)})[/]" if rc is not None else "[red]✗ FAILED[/]"
+    if outcome == "partial":
+        return "[red]⚠ PARTIAL — worker rc≠0, output UNVERIFIED/truncated[/]"
+    if outcome == "running":
+        return "[yellow]▶ running…[/]"
+    return "[yellow]⚠ unknown (no exit status recorded)[/]"
+
+
 def full_output(base_name: str) -> dict:
     """The COMPLETE output of one dispatch (by its base name, from recent()['base']): the full .out (or
-    .log) text + running status + the brief. Safe {} default. Lets the TUI open/watch a dispatch's result."""
+    .log) text + status + the brief. Lets the TUI open/watch a dispatch's result."""
+    outcome, rc = "unknown", None
     try:
         base = os.path.join(DISPATCH_DIR, base_name)
+        exists = any(os.path.exists(base + s) for s in (".meta", ".brief", ".out", ".log"))
+        outcome, rc = _outcome_and_rc(base)
+        # A base absent from the dispatch directory has no known status.
+        if outcome == "running" and not exists:
+            outcome = "unknown"
         text = ""
         for f in (base + ".out", base + ".log"):
             if os.path.exists(f):
@@ -144,17 +191,15 @@ def full_output(base_name: str) -> dict:
         brief = ""
         if os.path.exists(base + ".brief"):
             brief = open(base + ".brief", errors="replace").read()
-        # running only if the dispatch actually EXISTS and hasn't marked .done (else it's gone/unknown)
-        exists = any(os.path.exists(base + s) for s in (".meta", ".brief", ".out", ".log"))
-        running = exists and not os.path.exists(base + ".done")
-        return {"text": text or "(no output yet)", "running": running, "brief": brief,
-                "partial": _is_partial(base)}
+        return {"text": text or "(no output yet)", "running": outcome == "running", "brief": brief,
+                "partial": _is_partial(base), "outcome": outcome, "rc": rc}
     except Exception:
-        return {"text": "(unavailable)", "running": False, "brief": "", "partial": False}
+        return {"text": "(unavailable)", "running": False, "brief": "", "partial": False,
+                "outcome": outcome, "rc": rc}
 
 
 def recent(limit=8) -> list:
-    """[{leg, brief, when, running, tail}] newest-first — the recent dispatches + their status/output tail."""
+    """Recent dispatches, newest first, with status, exit code, and output tail."""
     out = []
     try:
         metas = sorted(glob.glob(os.path.join(DISPATCH_DIR, "*.meta")), key=os.path.getmtime, reverse=True)
@@ -172,7 +217,8 @@ def recent(limit=8) -> list:
                         tail = "\n".join(ln.rstrip() for ln in lines[-8:]).strip()
                         break
             done = base + ".done"
-            running = not os.path.exists(done)
+            outcome, rc = _outcome_and_rc(base)
+            running = outcome == "running"
             elapsed = None
             if not running:                                  # MEASURED wall-clock: .done mtime − brief mtime
                 try:
@@ -208,6 +254,8 @@ def recent(limit=8) -> list:
                 "age": age,
                 "stale": stale,
                 "partial": _is_partial(base),
+                "outcome": outcome,
+                "rc": rc,
             })
     except Exception:
         pass
@@ -227,7 +275,7 @@ def clear_done() -> int:
             base = meta[:-len(".meta")]
             if not os.path.exists(base + ".done"):
                 continue  # still running → keep it
-            for ext in (".meta", ".brief", ".out", ".log", ".done", ".feedback_required"):
+            for ext in (".meta", ".brief", ".out", ".log", ".done", ".feedback_required", ".rc", ".rc.tmp"):
                 f = base + ext
                 if os.path.exists(f):
                     try:

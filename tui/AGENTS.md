@@ -246,6 +246,14 @@ so the mask cannot hide requested group/other write bits.
 All invocations run during module-scoped setup. These launches do not grant
 process creation during ordinary function-scoped test execution.
 
+## Dispatch outcome
+
+The detached worker records its exit code in `.rc.tmp`, renames it to `.rc`,
+and then marks `.done`. A finished dispatch with a partial marker renders as
+partial. Other finished dispatches need a valid `.rc` to show success or failure.
+The test process allow-list admits only the exact script with `true` or `false`
+as the worker and all dispatch files inside fixture scratch.
+
 ## Stored string path inspection
 
 Home-isolation controls decode str/bytes subclasses through base type slots.

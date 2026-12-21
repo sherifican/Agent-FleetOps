@@ -352,12 +352,7 @@ class DispatchOutputModal(FleetModal):
 
     def _refresh(self) -> None:
         o = dispatch.full_output(self._base)
-        if o["running"]:
-            status = "[yellow]▶ running…[/]"
-        elif o.get("partial"):
-            status = "[red]⚠ PARTIAL — worker rc≠0, output UNVERIFIED/truncated[/]"
-        else:
-            status = "[green]✓ done[/]"
+        status = dispatch.status_markup(o.get("outcome"), o.get("rc"))
         self.query_one("#modaltitle", Static).update(f"DISPATCH OUTPUT — {self._label} · {status}")
         # keep the last ~300 lines (a long agentic run can be huge), color-coded
         text = "\n".join(o["text"].splitlines()[-300:])
@@ -444,12 +439,7 @@ class DispatchModal(FleetModal):
                 summ = ratings.summary()
                 if self._recents:
                     for j, d in enumerate(self._recents):
-                        if d["running"]:
-                            mark = "[yellow]▶ running[/]"
-                        elif d.get("partial"):
-                            mark = "[red]⚠ PARTIAL (rc≠0 — UNVERIFIED)[/]"
-                        else:
-                            mark = "[green]✓ done[/]"
+                        mark = dispatch.status_markup(d.get("outcome"), d.get("rc"))
                         spd = f" · {d['elapsed']}s" if d.get("elapsed") is not None else ""
                         s = summ.get(d["leg"])
                         wr = f"  [dim]win {s['win_rate']}% ({s['n']})[/]" if s and s["n"] else ""
