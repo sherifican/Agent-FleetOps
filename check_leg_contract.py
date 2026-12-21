@@ -26,6 +26,40 @@ PRIOS = {"P0", "P1", "P2"}
 PROJECTS = ["Local-Models", "Flagship-App", "Fleet-Ops", "Tooling-Infra", "Research-Pipeline", "Memory"]
 RATINGS = {"HIGH", "MED", "LOW", "NONE"}
 
+# The line ends Markdown knows. str.splitlines() also breaks on U+2028, U+0085, form feed and others, which
+# are ordinary characters inside a table cell: it cut such a row in two and hid every row below it.
+LINE_END = re.compile(r"\r\n|\r|\n")
+HEADING = re.compile(r" {0,3}(#{1,6})(?:[ \t]+(.*))?$")
+SECTION_NUMBER = re.compile(r"[\W_]*(?:§|section\b)\s*(\d+)", re.I)   # "§5 — …", "**§4: …**", "Section 4 …"
+SECTION_TITLE = re.compile(r"actionable\s+items", re.I)
+
+
+def section5_lines(lines):
+    """The lines of §5, headings included; [] when no heading marks it.
+
+    ACTIONABLE_ADDENDUM.md asks for `## §5 — ACTIONABLE ITEMS`; RESULT.md.template writes `## ACTIONABLE
+    ITEMS`. So a heading numbered §5 marks the section, and only a report with no such heading falls back to
+    the title. A heading without a number belongs to the numbered section around it: "Actionable items"
+    under §4 is part of §4. Only `#` headings count, and a `#` line inside a code fence is read as one.
+    """
+    kinds, enclosing, kind = [], [], None      # enclosing: (level, kind) of the open headings, outermost first
+    for line in lines:
+        h = HEADING.match(line)
+        if h:
+            level, title = len(h.group(1)), h.group(2) or ""
+            while enclosing and enclosing[-1][0] >= level:
+                enclosing.pop()
+            kind = enclosing[-1][1] if enclosing else None
+            number = SECTION_NUMBER.match(title)
+            if number:
+                kind = "numbered" if int(number.group(1)) == 5 else "other"
+            elif kind is None and SECTION_TITLE.search(title):
+                kind = "titled"
+            enclosing.append((level, kind))
+        kinds.append(kind)
+    wanted = "numbered" if "numbered" in kinds else "titled"
+    return [line for line, k in zip(lines, kinds) if k == wanted]
+
 
 def check(path):
     try:
@@ -51,7 +85,7 @@ def check(path):
                  f"(most videos are NONE/LOW for most projects)")
 
     # --- §5 table ------------------------------------------------------------------------------------
-    lines, rows, hdr_found = t.splitlines(), 0, False
+    lines, rows, hdr_found = section5_lines(LINE_END.split(t)), 0, False
     for i, l in enumerate(lines):
         if not l.lstrip().startswith("|"):
             continue
@@ -99,7 +133,10 @@ def check(path):
                         v.append(f"row '{lbl}': priority '{g(cp)}' is not P0/P1/P2")
             j += 1
         break
-    if not hdr_found and "NONE —" not in t and "NONE -" not in t:
+    section = "\n".join(lines)
+    if not lines:
+        v.append("NO §5 heading found — expected `## §5 — ACTIONABLE ITEMS` or `## ACTIONABLE ITEMS`")
+    elif not hdr_found and "NONE —" not in section and "NONE -" not in section:
         v.append("NO §5 actionable table found (and no explicit 'NONE — <why>')")
     return rows, v
 

@@ -205,6 +205,8 @@ def main(argv=None) -> int:
     state, state_status = read_state(args.state)
     if state_status == "bootstrap":
         print(f"BOOTSTRAP: no state file at {args.state} — first run")
+    elif state_status == "corrupt" and args.dry_run:
+        print(f"UNMEASURED: state file at {args.state} did not parse — dry run, no copy written")
     elif state_status == "corrupt":
         raw = Path(args.state).read_bytes()
         ts = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())

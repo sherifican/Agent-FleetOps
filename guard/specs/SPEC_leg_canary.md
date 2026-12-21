@@ -134,7 +134,8 @@ Default 26 hours (not 24) so a daily cron does not false-alarm on ordinary jitte
 
 `--dry-run` uses a built-in fake runner that always returns the token — it exercises the wiring without
 spending a cloud call, and must be clearly labelled as such in the output so a dry run can never be
-mistaken for a real probe.
+mistaken for a real probe. A dry run writes nothing: it reports a corrupt state file and leaves the
+copy beside it to a real run.
 
 Print one line per leg: `<outcome padded> <leg>  rc=<rc>  <evidence excerpt>`.
 Then a `STALE: <leg> (last alive <n>h ago | never)` line per stale leg.

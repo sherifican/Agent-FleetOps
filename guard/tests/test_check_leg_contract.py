@@ -1,0 +1,150 @@
+"""Gate for check_leg_contract.py: which lines count as table rows, and which section is judged as §5.
+
+Every arm writes a whole report to disk and calls `check()`, so the file read (which already turns CR and
+CRLF into LF) is part of what is measured. Arms named `control_*` pin behaviour that must not change.
+"""
+import os
+import sys
+from pathlib import Path
+
+import pytest
+
+REPO = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(REPO))
+import check_leg_contract as clc  # noqa: E402
+
+RELEVANCE = "\n".join(f"RELEVANCE: {p} = {'LOW' if p == 'Memory' else 'NONE'}" for p in clc.PROJECTS) + "\n"
+HEADER = ("| Item | What it is | Bucket | Action | Priority | Why | [MM:SS] |\n"
+          "| :--- | :--- | :---: | :---: | :---: | :--- | :---: |\n")
+GOOD = "| uv | package manager | Tooling-Infra | GET | P1 | unlinted scripts | 04:12 |\n"
+BAD = "| ruff | linter | Tooling-Infra | TRY | P2 | same tree | 05:30 |\n"
+
+# Characters str.splitlines() breaks on and Markdown does not.
+NOT_LINE_ENDS = [" ", " ", "\x85", "\x0b", "\x0c", "\x1c", "\x1d", "\x1e"]
+
+
+def check(tmp_path, body, newline="\n"):
+    path = tmp_path / "RESULT_x.md"
+    path.write_bytes(("# RESULT\n\n" + RELEVANCE + "\n" + body).replace("\n", newline).encode("utf-8"))
+    return clc.check(str(path))
+
+
+# --- line ends ------------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("ch", NOT_LINE_ENDS, ids=lambda c: f"U+{ord(c):04X}")
+def test_a_separator_character_inside_a_cell_does_not_hide_the_next_row(tmp_path, ch):
+    """The character used to cut the first row in two; the second half ended the table, so the invented
+    verb one row down was never read and the report came back clean."""
+    row = GOOD.replace("unlinted scripts", f"unlinted{ch}scripts")
+    rows, violations = check(tmp_path, "## §5 — ACTIONABLE ITEMS\n\n" + HEADER + row + BAD)
+    assert rows == 2
+    assert len(violations) == 1 and "'ruff'" in violations[0] and "INVENTED VERB 'TRY'" in violations[0]
+
+
+@pytest.mark.parametrize("newline", ["\n", "\r\n", "\r"], ids=["LF", "CRLF", "CR"])
+def test_control_every_markdown_line_end_still_separates_rows(tmp_path, newline):
+    rows, violations = check(tmp_path, "## §5 — ACTIONABLE ITEMS\n\n" + HEADER + GOOD + BAD, newline)
+    assert rows == 2
+    assert len(violations) == 1 and "INVENTED VERB 'TRY'" in violations[0], \
+        "the relevance lines must be found too: a missing one would add a violation"
+
+
+# --- §5 is the section that is judged -------------------------------------------------------------------
+
+FILLED_S4 = "## §4 — STANDOUT AND SKILLS\n\n" + HEADER + GOOD + "\n"
+
+
+def test_a_filled_earlier_table_does_not_stand_in_for_a_missing_section(tmp_path):
+    rows, violations = check(tmp_path, FILLED_S4)
+    assert rows == 0
+    assert len(violations) == 1 and "NO §5 heading" in violations[0]
+
+
+def test_a_filled_earlier_table_does_not_stand_in_for_a_section_without_a_table(tmp_path):
+    rows, violations = check(tmp_path, FILLED_S4 + "## §5 — ACTIONABLE ITEMS\n\nSee above.\n")
+    assert rows == 0
+    assert len(violations) == 1 and "NO §5 actionable table" in violations[0]
+
+
+def test_a_filled_earlier_table_is_not_counted_for_an_empty_section_table(tmp_path):
+    """The addendum calls an empty table a valid result, so this stays clean, with the true count."""
+    assert check(tmp_path, FILLED_S4 + "## §5 — ACTIONABLE ITEMS\n\n" + HEADER) == (0, [])
+
+
+def test_the_section_table_is_judged_when_an_earlier_table_is_clean(tmp_path):
+    rows, violations = check(tmp_path, FILLED_S4 + "## §5 — ACTIONABLE ITEMS\n\n" + HEADER + GOOD + BAD)
+    assert rows == 2
+    assert len(violations) == 1 and "INVENTED VERB 'TRY'" in violations[0]
+
+
+def test_a_later_section_does_not_stand_in_either(tmp_path):
+    rows, violations = check(tmp_path, "## §5 — ACTIONABLE ITEMS\n\n## §6 — APPENDIX\n\n" + HEADER + GOOD)
+    assert rows == 0
+    assert len(violations) == 1 and "NO §5 actionable table" in violations[0]
+
+
+@pytest.mark.parametrize("label", ["§4 — Standout", "Section 4: Standout"], ids=["sign", "word"])
+def test_a_titled_subsection_of_another_numbered_section_is_not_section_five(tmp_path, label):
+    rows, violations = check(tmp_path, f"## {label}\n\n### Actionable items\n\n" + HEADER + GOOD)
+    assert rows == 0
+    assert len(violations) == 1 and "NO §5 heading" in violations[0]
+
+
+def test_a_numbered_section_wins_over_an_earlier_heading_with_only_the_title(tmp_path):
+    rows, violations = check(tmp_path, "## Actionable items\n\n" + HEADER + GOOD + "\n## §5\n\nSee above.\n")
+    assert rows == 0
+    assert len(violations) == 1 and "NO §5 actionable table" in violations[0]
+
+
+@pytest.mark.parametrize("tail, expected", [
+    ("", "NO §5 heading"),
+    ("## §5 — ACTIONABLE ITEMS\n\nSee above.\n", "NO §5 actionable table"),
+], ids=["no-heading", "empty-section"])
+def test_a_none_declaration_elsewhere_does_not_excuse_the_section(tmp_path, tail, expected):
+    rows, violations = check(tmp_path, "## §4 — STANDOUT\n\nSkills: NONE — nothing installable.\n\n" + tail)
+    assert rows == 0
+    assert len(violations) == 1 and expected in violations[0]
+
+
+@pytest.mark.parametrize("heading", [
+    "## §5 — ACTIONABLE ITEMS",                                              # ACTIONABLE_ADDENDUM.md
+    "## §5 — ACTIONABLE ITEMS (REQUIRED — the owner reads this section first)",
+    "## ACTIONABLE ITEMS",                                                   # RESULT.md.template
+    "## Surviving actionable items",                                         # FINAL.md.template
+    "# §5 Actionable Items",
+    "### **§5: Actionable items** ###",
+    "## §5",
+], ids=["addendum", "addendum-full", "result-template", "final-template", "level-one", "bold-closed", "bare-number"])
+def test_control_the_headings_reports_use_are_recognised(tmp_path, heading):
+    assert check(tmp_path, f"{heading}\n\n" + HEADER + GOOD) == (1, [])
+
+
+def test_control_a_table_under_a_subheading_belongs_to_the_section(tmp_path):
+    assert check(tmp_path, "## §5 — ACTIONABLE ITEMS\n\n### Table\n\n" + HEADER + GOOD) == (1, [])
+
+
+def test_control_a_none_declaration_inside_the_section_is_accepted(tmp_path):
+    assert check(tmp_path, "## §5 — ACTIONABLE ITEMS\n\nNONE — nothing in this video.\n") == (0, [])
+
+
+def test_control_the_shipped_result_template_finds_its_table():
+    rows, violations = clc.check(str(REPO / "templates" / "video-research" / "RESULT.md.template"))
+    assert (rows, violations) == (1, [])
+
+
+def test_control_the_shipped_addendum_heading_is_recognised(tmp_path):
+    """If the brief ever renames the section, the checker has to follow."""
+    lines = (REPO / "ACTIONABLE_ADDENDUM.md").read_text(encoding="utf-8").split("\n")
+    table = next(i for i, line in enumerate(lines) if line.startswith("| Item |"))
+    heading = next(line for line in reversed(lines[:table]) if line.startswith("#"))
+    assert check(tmp_path, f"{heading}\n\n" + HEADER + GOOD) == (1, [])
+
+
+def test_the_exit_code_reports_a_missing_section(tmp_path, monkeypatch, capsys):
+    path = tmp_path / "RESULT_x.md"
+    path.write_text("# RESULT\n\n" + RELEVANCE + "\n" + FILLED_S4, encoding="utf-8")
+    monkeypatch.setattr(sys, "argv", ["check_leg_contract.py", os.fspath(path)])
+    with pytest.raises(SystemExit) as stop:
+        clc.main()
+    assert stop.value.code == 1
+    assert "(0 §5 rows)" in capsys.readouterr().out

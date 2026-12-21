@@ -33,6 +33,10 @@ ACTIONS = ["GET", "ADOPT", "ADAPT", "VET", "EXPLORE", "WATCH", "REJECT"]
 # trust order: a FINAL is reconciled + audited; a synthesis is one model; a single leg is one model unverified
 SRC_TRUST = {"FINAL": 3, "SYNTHESIS": 2, "LEDGER": 2, "RESULT": 1}
 
+# The line ends Markdown knows. str.splitlines() also breaks on U+2028, U+0085, form feed and others, which
+# are ordinary characters inside a table cell: it cut such a row in two and dropped every row below it.
+LINE_END = re.compile(r"\r\n|\r|\n")
+
 # heuristic bucketing for v1 rows (no Bucket column). First match wins; deliberately conservative —
 # anything that does not clearly match stays Unsorted so a human re-triages rather than trusting a guess.
 BUCKET_HINTS = [
@@ -88,7 +92,7 @@ def parse_tables(text, source_label, video_label, track_headings=False):
     "video" label, which is exactly the traceability the column exists to provide. (fix 2026-07-30)
     """
     rows = []
-    lines = text.splitlines()
+    lines = LINE_END.split(text)
     i = 0
     cur_video = video_label
     # section-ish headings that are never a video name, matched ANYWHERE in the heading, not just the start
