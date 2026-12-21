@@ -205,7 +205,7 @@ def check(root):
 # ---- §8 table text (exact; the synthetic fixture tree and the real-repo pins both use it) -----------
 PLAN_ROWS = [
     (GATE, "Stop", "Claude Code 2.1.310", "headless -p", "UNMEASURED",
-     "2026-11-04 HOSTCHECK_S0 H2: four Stop payloads reached a probe hook; this shipped guard's planted-claim "
+     "2026-11-04 measurement on one host: four Stop payloads reached a probe hook; this shipped guard's planted-claim "
      "enforcement was not measured there.", "UNMEASURED"),
     (GATE, "Stop", "cursor-agent 2026.10.19", "headless -p",
      "2026-10-31 negative observation: 0 of 4 configured runs fired Stop",

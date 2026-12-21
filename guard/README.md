@@ -40,7 +40,7 @@ Observations below are limited to the named harness, build and mode; UNMEASURED 
 
 | Entry point | Event | Harness/build | Mode | Dated guard observation | Evidence / limitation | Other modes |
 |---|---|---|---|---|---|---|
-| guard/honesty_stop_gate.py | Stop | Claude Code 2.1.310 | headless -p | UNMEASURED | 2026-11-04 HOSTCHECK_S0 H2: four Stop payloads reached a probe hook; this shipped guard's planted-claim enforcement was not measured there. | UNMEASURED |
+| guard/honesty_stop_gate.py | Stop | Claude Code 2.1.310 | headless -p | UNMEASURED | 2026-11-04 measurement on one host: four Stop payloads reached a probe hook; this shipped guard's planted-claim enforcement was not measured there. | UNMEASURED |
 | guard/honesty_stop_gate.py | Stop | cursor-agent 2026.10.19 | headless -p | 2026-10-31 negative observation: 0 of 4 configured runs fired Stop | specs/honesty-stop-gate.md Install, dated Cursor paragraph; no Stop-based firing in these runs, no claim about other builds/modes. | UNMEASURED |
 | guard/hooks/commit-msg | commit-msg | Git | commit | UNMEASURED | guard/tests/test_commit_msg_hook.py:31 directly invokes Bash; source assertions do not establish dated Git firing. | UNMEASURED |
 | guard/hooks/pre-push | pre-push | Git | push | UNMEASURED | guard/hooks/pre-push:16–17 records the 2026-09-05 historical two-ref/zero-scanned defect; it is not acceptance of current bytes; tests/test_pre_push_hook.py:97–103 drives Bash directly. | UNMEASURED |
