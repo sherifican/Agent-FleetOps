@@ -1,7 +1,7 @@
 """Gate for the table properties of guard/research_properties.py: they read §5, and whole rows of it.
 
-The section rule itself is imported from check_leg_contract.py and tested in test_check_leg_contract.py. This
-file pins that the properties use it, and that the properties about the whole document do not. Arms named
+The section, table and NONE rules are imported from check_leg_contract.py and tested in
+test_check_leg_contract.py. This file pins that the properties use them, and that the properties about the whole document do not. Arms named
 `control_*` pin behaviour that must not change.
 """
 import sys
@@ -73,15 +73,34 @@ def test_every_cell_property_judges_the_section_table(name, old, new):
     assert extract(report(S4 + HEADER + bad + "\n" + S5 + HEADER + GOOD))[name].ok, "another table is not judged"
 
 
+NOT_A_TABLE_TO_THE_CHECKER = {
+    "item-inside-a-longer-phrase": S5 + HEADER.replace("| Item |", "| Line item |") + GOOD,
+    "action-inside-a-longer-phrase": S5 + HEADER.replace("| Action |", "| Recommended action |") + GOOD,
+    "bold-header-cells": S5 + HEADER.replace("| Item |", "| **Item** |") + GOOD,
+    "none-without-a-space": S5 + "NONE— nothing in this video.\n",
+    "none-above-a-list": S5 + "NONE\n\n- nothing in this video\n",
+}
+
+
+@pytest.mark.parametrize("body", NOT_A_TABLE_TO_THE_CHECKER.values(), ids=NOT_A_TABLE_TO_THE_CHECKER.keys())
+def test_what_the_checker_does_not_accept_the_properties_do_not_either(body):
+    """The properties used to match headers and NONE with looser patterns of their own."""
+    p = extract(report(body))
+    assert not p["table_present"].ok
+    assert p["row_count"].value == 0
+
+
 def test_the_contract_checker_and_the_properties_agree(tmp_path):
     """Same documents, same answer on two questions: is there a §5 table (or NONE), and how many rows."""
-    bodies = dict(NO_SECTION_TABLE, **{
+    bodies = dict(NO_SECTION_TABLE, **NOT_A_TABLE_TO_THE_CHECKER, **{
         "filled": S5 + HEADER + GOOD + BAD,
         "empty-table": FILLED_S4 + S5 + HEADER,
         "none-inside": S5 + "NONE — nothing in this video.\n",
         "title-only": "## ACTIONABLE ITEMS\n\n" + HEADER + GOOD,
         "number-wins-over-title": "## Actionable items\n\n" + HEADER + GOOD + "\n## §5\n\nSee above.\n",
         "combined-heading": "## §3b / §5 — ACTIONABLE ITEMS\n\n" + HEADER + GOOD,
+        "suggested-column": S5 + HEADER.replace("| Action |", "| Suggested action |") + GOOD,
+        "row-with-an-empty-first-cell": S5 + HEADER + GOOD + "|| linter | Tooling-Infra | VET | P2 |\n",
         "separator-character": S5 + HEADER + GOOD.replace("unlinted ", "unlinted ") + BAD,
     })
     for name, body in bodies.items():

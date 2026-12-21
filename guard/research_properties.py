@@ -16,13 +16,13 @@ import re
 import sys
 from dataclasses import dataclass
 
-# The vocabularies, and the rule for which lines are §5, have exactly ONE owner: check_leg_contract.py in
-# the parent directory.
+# The vocabularies, and the rules for finding §5, its table and its NONE line, have exactly ONE owner:
+# check_leg_contract.py in the parent directory.
 # If this import fails we raise ImportError at module import time — deliberately. Falling back to
 # a local copy is the exact drift bug this subsystem exists to prevent.
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from check_leg_contract import BUCKETS, ACTIONS, BANNED, PRIOS, PROJECTS, RATINGS  # noqa: E402
-from check_leg_contract import LINE_END, section5_lines  # noqa: E402
+from check_leg_contract import LINE_END, declares_none, find_table, section5_lines  # noqa: E402
 
 _ID = r"A-Za-z0-9_-"  # a YouTube id is 11 chars from this class (yes, '_' and '-' included)
 
@@ -38,7 +38,6 @@ _RE_ID_SLUG = re.compile(r"(?<![%s])[%s]*_([%s]{11})(?![%s])" % (_ID, _ID, _ID, 
 _RE_ID_RUN = re.compile(r"(?<![%s])([%s]{11})(?![%s])" % (_ID, _ID, _ID))
 
 _RE_RELEVANCE = re.compile(r"^\s*RELEVANCE:\s*(.+?)\s*=\s*(\S+)\s*$", re.MULTILINE)
-_RE_NONE_DECL = re.compile(r"\bNONE\s*[—-]")  # explicit "NONE —"/"NONE -" no-items declaration
 
 
 @dataclass(frozen=True)
@@ -57,15 +56,6 @@ def _clean_cell(cell):
     return cell.replace("*", "").replace("`", "").strip()
 
 
-def _split_row(line):
-    parts = line.strip().split("|")
-    if parts and parts[0] == "":
-        parts = parts[1:]
-    if parts and parts[-1] == "":
-        parts = parts[:-1]
-    return [_clean_cell(p) for p in parts]
-
-
 def _relevance_pairs(text):
     """All (project, rating) pairs from RELEVANCE lines whose project is in PROJECTS."""
     pairs = []
@@ -82,49 +72,17 @@ def _section5(text):
 
 
 def _find_table(text):
-    """Locate the FIRST qualifying table inside §5. A table in any other section is never returned.
+    """The contract checker's §5 table as (rows, column_map), or None. Cells are cleaned for comparison.
 
-    A header row is a line starting with '|' that has BOTH an "item"-ish column and an
-    "action"/"suggested"-ish column at DIFFERENT indices. Data rows start two lines below the
-    header (header, then the |:---| separator) and stop at the first line not starting with '|'.
-    A row whose item cell is empty or only ':'/'-'/spaces is a separator, not data.
-
-    Returns (header_cells, data_rows, column_map) or None. column_map holds the indices of the
-    item/action/bucket/priority columns; a missing optional column maps to None, which means the
-    corresponding property has nothing to judge for that table — never a violation by itself.
+    column_map holds the indices of the item/action/bucket/priority columns; a missing optional column
+    maps to None, which means the corresponding property has nothing to judge for that table — never a
+    violation by itself.
     """
-    lines = _section5(text)
-    for i, line in enumerate(lines):
-        if not line.lstrip().startswith("|"):
-            continue
-        header = [c.lower() for c in _split_row(line)]
-        item_idx = next((j for j, c in enumerate(header) if "item" in c), None)
-        act_idx = next((j for j, c in enumerate(header)
-                        if "action" in c or "suggested" in c), None)
-        if item_idx is None or act_idx is None or item_idx == act_idx:
-            continue
-
-        def _col(*needles):
-            return next((j for j, c in enumerate(header)
-                         if any(n in c for n in needles)), None)
-
-        cols = {
-            "item": item_idx,
-            "action": act_idx,
-            "bucket": _col("bucket"),
-            "priority": _col("prior"),
-        }
-        rows = []
-        for body in lines[i + 2:]:
-            if not body.lstrip().startswith("|"):
-                break
-            row = _split_row(body)
-            item = row[item_idx] if item_idx < len(row) else ""
-            if not item or all(ch in ":- " for ch in item):
-                continue  # separator, not data
-            rows.append(row)
-        return header, rows, cols
-    return None
+    table = find_table(_section5(text))
+    if table is None:
+        return None
+    cols, rows = table
+    return [[_clean_cell(c) for c in row] for row in rows], cols
 
 
 def _cell(row, idx):
@@ -179,23 +137,23 @@ def extract(text, *, id_registry=None, kind="leg"):
 
     def p_table_present():
         found = _find_table(text) is not None
-        declared = bool(_RE_NONE_DECL.search("\n".join(_section5(text))))
+        declared = declares_none(_section5(text))
         ok = found or declared
         return Property("table_present", ok, ok,
                         "" if ok else "no §5 actionable table and no explicit NONE declaration")
 
     def _table():
         t = _find_table(text)
-        return t if t is not None else ([], [], {})
+        return t if t is not None else ([], {})
 
     def p_row_count():
-        _, rows, _ = _table()
+        rows, _ = _table()
         # REPORTS, does not judge: ok is True whenever the count could be determined at all,
         # including zero. Only the closure checks turn a count into a verdict.
         return Property("row_count", True, len(rows), "")
 
     def p_actions_in_vocab():
-        _, rows, cols = _table()
+        rows, cols = _table()
         bad = sorted({_cell(r, cols.get("action")) for r in rows
                       if _cell(r, cols.get("action"))
                       and _cell(r, cols.get("action")).upper() not in ACTIONS})
@@ -204,7 +162,7 @@ def extract(text, *, id_registry=None, kind="leg"):
                         "" if ok else "actions outside the vocabulary: " + ", ".join(bad))
 
     def p_no_banned_verbs():
-        _, rows, cols = _table()
+        rows, cols = _table()
         hits = []
         for r in rows:
             cell = _cell(r, cols.get("action"))
@@ -220,7 +178,7 @@ def extract(text, *, id_registry=None, kind="leg"):
                         + ", ".join("%s -> %s" % h for h in sorted(hits)))
 
     def p_buckets_in_vocab():
-        _, rows, cols = _table()
+        rows, cols = _table()
         bad = sorted({_cell(r, cols.get("bucket")) for r in rows
                       if _cell(r, cols.get("bucket"))
                       and _cell(r, cols.get("bucket")) not in BUCKETS})
@@ -229,7 +187,7 @@ def extract(text, *, id_registry=None, kind="leg"):
                         "" if ok else "buckets outside the vocabulary: " + ", ".join(bad))
 
     def p_priorities_in_vocab():
-        _, rows, cols = _table()
+        rows, cols = _table()
         bad = []
         for r in rows:
             cell = _cell(r, cols.get("priority"))

@@ -53,10 +53,10 @@ there is exactly one definition:
     import sys, os
     sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     from check_leg_contract import BUCKETS, ACTIONS, BANNED, PRIOS, PROJECTS, RATINGS
-    from check_leg_contract import LINE_END, section5_lines
+    from check_leg_contract import LINE_END, declares_none, find_table, section5_lines
 
-The second line imports the rule for which lines belong to §5, for the same reason: the contract checker and
-this module must judge the same table.
+The second line imports the rules for finding §5, its table and its NONE line, for the same reason: the
+contract checker and this module must judge the same table.
 
 If that import fails, raise ImportError at module import time. Do NOT fall back to a local copy — a
 silently-duplicated vocabulary is the exact drift bug this whole subsystem exists to prevent.
@@ -124,8 +124,9 @@ the section they describe is absent (then `ok=False`).
 - Split the text with `LINE_END` (LF, CRLF, CR), never `str.splitlines()`, which also breaks on characters
   that can sit inside a cell. Properties 4 to 9 read only the lines `section5_lines` returns; the others read
   the whole text.
-- Locate the table by finding a header row (a line starting with `|`) that has BOTH an "item"-ish column
-  and an "action"/"suggested"-ish column at DIFFERENT indices. Data rows start two lines below the
+- Locate the table with `find_table`, never with a second copy of its test. It takes a header row (a line
+  starting with `|`) in which one cell STARTS with "item" and a different one with "action" or
+  "suggested"; "Line item" or a bold `**Item**` does not count. Data rows start two lines below the
   header (header, then the `|:---|` separator). Stop at the first line that does not start with `|`.
 - A row whose item cell is empty or consists only of `:`, `-` and spaces is a separator, not data.
 - Use only the FIRST table in §5 that qualifies.

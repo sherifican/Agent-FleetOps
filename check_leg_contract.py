@@ -62,6 +62,53 @@ def section5_lines(lines):
     return [line for line, k in zip(lines, kinds) if k == wanted]
 
 
+def find_table(lines):
+    """The first table with an item and an action column, as (columns, rows); None when there is none.
+
+    A header cell counts when it STARTS with the column's name. `columns` maps item, bucket, action and
+    priority to an index, or None for a column the table lacks. `rows` holds the raw cells of each data row.
+    """
+    def split(line):
+        return line.strip().strip("|").split("|")
+
+    for i, l in enumerate(lines):
+        if not l.lstrip().startswith("|"):
+            continue
+        hdr = [c.strip().lower() for c in split(l)]
+
+        def col(*names):
+            for n in names:
+                for k, c in enumerate(hdr):
+                    if c.startswith(n):
+                        return k
+            return None
+        columns = {"item": col("item"), "bucket": col("bucket"),
+                   "action": col("action", "suggested"), "priority": col("prior")}
+        ci = columns["item"]
+        if ci is None or columns["action"] is None or ci == columns["action"]:
+            continue
+        rows = []
+        for body in lines[i + 2:]:
+            if not body.lstrip().startswith("|"):
+                break
+            cells = split(body)
+            item = clean_cell(cells[ci]) if ci < len(cells) else ""
+            if item and not set(item) <= set(":- "):
+                rows.append(cells)
+        return columns, rows
+    return None
+
+
+def clean_cell(cell):
+    return cell.strip().strip("*` ")
+
+
+def declares_none(lines):
+    """True when the lines carry the explicit `NONE — <why>` that can replace the table."""
+    text = "\n".join(lines)
+    return "NONE —" in text or "NONE -" in text
+
+
 def check(path):
     try:
         t = open(path, encoding="utf-8", errors="replace").read()
@@ -86,60 +133,41 @@ def check(path):
                  f"(most videos are NONE/LOW for most projects)")
 
     # --- §5 table ------------------------------------------------------------------------------------
-    lines, rows, hdr_found = section5_lines(LINE_END.split(t)), 0, False
-    for i, l in enumerate(lines):
-        if not l.lstrip().startswith("|"):
-            continue
-        hdr = [c.strip().lower() for c in l.strip().strip("|").split("|")]
+    lines = section5_lines(LINE_END.split(t))
+    table = find_table(lines)
+    columns, rows = table if table else ({}, [])
+    for cells in rows:
+        c = [clean_cell(x) for x in cells]
 
-        def col(*names):
-            for n in names:
-                for k, c in enumerate(hdr):
-                    if c.startswith(n):
-                        return k
-            return None
-        ci, cb, ca, cp = col("item"), col("bucket"), col("action", "suggested"), col("prior")
-        if ci is None or ca is None or ci == ca:
-            continue
-        hdr_found = True
-        j = i + 2
-        while j < len(lines) and lines[j].lstrip().startswith("|"):
-            c = [x.strip().strip("*` ") for x in lines[j].strip().strip("|").split("|")]
-
-            def g(k):
-                return c[k] if k is not None and k < len(c) else ""
-            item = g(ci)
-            if item and not set(item) <= set(":- "):
-                rows += 1
-                lbl = item[:38]
-                a = g(ca).upper().strip()
-                a_clean = re.sub(r"[^A-Z/]", "", a)
-                if a_clean not in ACTIONS:
-                    hit = next((b for b in BANNED if b in a_clean), None)
-                    if hit:
-                        v.append(f"row '{lbl}': INVENTED VERB '{hit}' — use {BANNED[hit]}")
-                    elif a_clean:
-                        v.append(f"row '{lbl}': action '{a}' not in the closed vocabulary")
-                    else:
-                        v.append(f"row '{lbl}': no action")
-                if cb is not None:
-                    b = g(cb).strip()
-                    if b and b not in BUCKETS:
-                        v.append(f"row '{lbl}': bucket '{b}' is not one of the six exact strings")
-                    elif not b:
-                        v.append(f"row '{lbl}': no bucket")
-                if cp is not None:
-                    p = re.sub(r"[^P012]", "", g(cp).upper())
-                    if p and p not in PRIOS:
-                        v.append(f"row '{lbl}': priority '{g(cp)}' is not P0/P1/P2")
-            j += 1
-        break
-    section = "\n".join(lines)
+        def g(name):
+            k = columns[name]
+            return c[k] if k is not None and k < len(c) else ""
+        lbl = g("item")[:38]
+        a = g("action").upper().strip()
+        a_clean = re.sub(r"[^A-Z/]", "", a)
+        if a_clean not in ACTIONS:
+            hit = next((b for b in BANNED if b in a_clean), None)
+            if hit:
+                v.append(f"row '{lbl}': INVENTED VERB '{hit}' — use {BANNED[hit]}")
+            elif a_clean:
+                v.append(f"row '{lbl}': action '{a}' not in the closed vocabulary")
+            else:
+                v.append(f"row '{lbl}': no action")
+        if columns["bucket"] is not None:
+            b = g("bucket").strip()
+            if b and b not in BUCKETS:
+                v.append(f"row '{lbl}': bucket '{b}' is not one of the six exact strings")
+            elif not b:
+                v.append(f"row '{lbl}': no bucket")
+        if columns["priority"] is not None:
+            p = re.sub(r"[^P012]", "", g("priority").upper())
+            if p and p not in PRIOS:
+                v.append(f"row '{lbl}': priority '{g('priority')}' is not P0/P1/P2")
     if not lines:
         v.append("NO §5 heading found — expected `## §5 — ACTIONABLE ITEMS` or `## ACTIONABLE ITEMS`")
-    elif not hdr_found and "NONE —" not in section and "NONE -" not in section:
+    elif table is None and not declares_none(lines):
         v.append("NO §5 actionable table found (and no explicit 'NONE — <why>')")
-    return rows, v
+    return len(rows), v
 
 
 def main():
