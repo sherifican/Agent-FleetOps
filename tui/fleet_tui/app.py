@@ -1435,9 +1435,11 @@ class FleetTUI(App):
 
         # titles: collapse chevron + live count + an active spinner (respecting the per-panel anim gate)
         def health_title():
-            # HEALTH heartbeat: a breathing ● — palegreen when calm, red on alarm — so the panel always reads "live"
+            # HEALTH heartbeat: a breathing ● — palegreen when calm, red on alarm, yellow while fleet-doctor's answer or the
+            # state of a critical capability is not known — so the panel always reads "live"
             h_collapsed = self._is_collapsed("health")
-            _hb_color = "red" if bool(getattr(self, "_alerts", None)) else "palegreen"
+            unknown = d["health"].caps_unread or any(c.get("ok") is None for c in d["health"].critical_caps)
+            _hb_color = "red" if getattr(self, "_alerts", None) else "yellow" if unknown else "palegreen"
             _hb = f" {anim.glow('●', _hb_color, self._frame)}" if (fh is not None and not h_collapsed) else ""
             return f"{'▶' if h_collapsed else '▼'}{_hb} HEALTH  (body / x = failures)"
 

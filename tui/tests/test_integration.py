@@ -261,6 +261,26 @@ async def test_an_operations_row_without_an_id_ends_nothing():
     assert all(SHOWN[pid] in text[pid] for pid in SHOWN)
 
 
+@pytest.mark.parametrize("found,alerts,colour", [
+    ({}, [], "palegreen"), ({"critical_caps": [{"cap": "c", "ok": True}]}, [], "palegreen"),
+    ({"critical_caps": [{"cap": "c", "ok": False}]}, [], "palegreen"),   # as before: the line in the panel is red
+    ({"caps_unread": True}, [], "yellow"), ({"critical_caps": [{"cap": "b", "ok": True}, {"cap": "c", "ok": None}]}, [], "yellow"),
+    ({"caps_unread": True}, ["down"], "red"), ({"critical_caps": [{"cap": "c", "ok": None}]}, ["down"], "red"), ({}, ["down"], "red")])
+async def test_the_dot_of_health_is_yellow_while_something_is_not_known(found, alerts, colour):
+    """It was green while fleet-doctor could not be read."""
+    import re
+    import fleet_tui.app as app_module
+    from fleet_tui.models import HealthSnapshot
+    app = app_module.FleetTUI()
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        app._data = {**_filled(app_module), "health": HealthSnapshot(**found)}
+        app._alerts = set(alerts)
+        app._paint()
+        title = app.query_one("#health", Static).border_title
+    assert re.findall(r"\[(?:b |dim )?(\w+)\]●", title) == [colour]
+
+
 async def test_a_tick_while_the_app_closes_ends_quietly():
     """The panels go before the timers do."""
     import fleet_tui.app as app_module
