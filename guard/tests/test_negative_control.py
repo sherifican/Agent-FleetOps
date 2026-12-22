@@ -49,7 +49,7 @@ def test_a_clean_read_of_the_broken_fixture_is_rejected():
 
 
 def test_the_committed_fixture_still_reads_as_broken_end_to_end():
-    rc, out, _err = nc.run(nc.FIXTURE)
+    rc, out = nc.run(nc.FIXTURE)
     accepted, why = nc.verdict(rc, out)
     assert accepted, "the standing negative control no longer fires:\n%s\n%s" % (why, out)
 
@@ -94,30 +94,29 @@ def test_red_real_crashing_child(monkeypatch,tmp_path,capsys):
     assert "UNMEASURED" in printed
 
 
-QUOTE = "  ✗ log.txt:3: Traceback (most recent call last):"
-SAY = "import sys\nprint(%r)\n" % REAL
+HEADER = "Traceback (most recent call last):"
+SAY = "import sys, traceback\nprint(%r)\n" % REAL
 
 
-@pytest.mark.parametrize("body,want", [
-    (SAY + "print(%r)\nsys.exit(1)\n" % QUOTE, 0),
-    (SAY + "print(%r)\nsys.exit(1)\n" % QUOTE.split(": ", 1)[1], 0),
-    (SAY + "print(%r, file=sys.stderr)\nsys.exit(1)\n" % (QUOTE + " is quoted"), 0),
-    ("import sys\nprint('check-config: OK')\nprint(%r)\n" % QUOTE, 1),
-    (SAY + "print(%r)\nraise RuntimeError('real')\n" % QUOTE, 2),
-    (SAY + "print('checking ', end='')\nraise RuntimeError('real')\n", 2),
-    (SAY + "sys.stderr.write('checking ')\nraise RuntimeError('real')\n", 2),
-    (SAY + "raise ExceptionGroup('g', [ValueError('real')])\n", 2),
-], ids=["quoted", "quoted-at-line-start", "quoted-on-stderr", "quoted-and-measured-wrong", "quoted-then-crashed",
-        "crashed-in-a-stdout-line", "crashed-in-a-stderr-line", "crashed-with-a-group"])
-def test_a_quoted_traceback_is_told_from_a_crash(monkeypatch, tmp_path, capsys, body, want):
-    """A real gate program: one that quotes the sentence has answered, one that crashed has not."""
+@pytest.mark.parametrize("body", [
+    SAY + "try:\n    1 / 0\nexcept ZeroDivisionError:\n    traceback.print_exc(file=sys.stdout)\nsys.exit(1)\n",
+    SAY + "try:\n    1 / 0\nexcept ZeroDivisionError:\n    traceback.print_exc()\nsys.exit(1)\n",
+    SAY + "raise RuntimeError('real')\n",
+    SAY + "print('checking ', end='')\nraise RuntimeError('real')\n",
+    SAY + "sys.stderr.write('checking ')\nraise RuntimeError('real')\n",
+    SAY + "raise ExceptionGroup('g', [ValueError('real')])\n",
+    SAY + "print('log.txt:3: %s is in the middle')\nsys.exit(1)\n" % HEADER,
+], ids=["caught-and-printed-on-stdout", "caught-and-printed-on-stderr", "crashed", "crashed-in-a-stdout-line",
+        "crashed-in-a-stderr-line", "crashed-with-a-group", "in-the-middle-of-a-stdout-line"])
+def test_a_traceback_in_either_stream_is_unmeasured_beside_a_rejection(monkeypatch, tmp_path, capsys, body):
+    """A real gate program that prints the marker and the reason. A crash it caught is still a crash."""
     script = tmp_path / "gate.py"
     script.write_text(body, encoding="utf-8")
     real = nc.run
     monkeypatch.setenv("PYTHONIOENCODING", "utf-8")
     monkeypatch.setattr(nc, "run", lambda config: real(config, gate=str(script)))
-    assert nc.main([]) == want, capsys.readouterr().out
-    assert ("UNMEASURED" in capsys.readouterr().out) == (want == 2)
+    assert nc.main([]) == 2
+    assert "UNMEASURED" in capsys.readouterr().out
 
 
 @pytest.mark.parametrize("rc,out", [(1,"check-config: PROBLEMS\nother reason"),

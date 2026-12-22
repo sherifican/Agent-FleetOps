@@ -40,21 +40,18 @@ VERIFIER_NAME = "nonexistent-verifier-9f3a"
 EXPECTED_RC = 1                      # the gate's documented "this config is bad" exit
 MARKER = "check-config: PROBLEMS"    # printed only by the config validation's reject path
 REASON = re.compile(r"verification command '%s' does not resolve" % re.escape(VERIFIER_NAME))
-# A traceback of Python's own on stderr, by the rule of run_guards.sh: at the start of a line, or at the
-# end of one, because something may have begun the line before the crash.
-CRASH = re.compile(r"^Traceback \(most recent call last\)|Traceback \(most recent call last\):\s*$", re.M)
 
 
-def classify(rc, out, err=None):
-    """(state, reason): accepted 0, measured wrong 1, unmeasured 2.
-
-    `out` is everything the gate printed and `err` its stderr alone, where a crash is looked for.
-    Without `err` a crash cannot be told from a line of stdout, so `out` is searched for it."""
+def classify(rc, out):
+    """(state, reason): accepted 0, measured wrong 1, unmeasured 2."""
     lines = [line.strip() for line in out.splitlines()]
     rejected = any(line == MARKER for line in lines)
     clean = any(line == "check-config: OK" or line.startswith("check-config: OK — ")
                 for line in lines)
-    if (CRASH.search(out if err is None else err) or rc is None or rc == 127
+    # `out` is both streams. The runner looks for a crash on stderr only, because a guard may quote one.
+    # This gate quotes none, so the sentence anywhere means that it crashed, also when it caught the
+    # crash and printed it on stdout: such a run proves nothing, whatever verdict stands beside it.
+    if ("Traceback (most recent call last)" in out or rc is None or rc == 127
             or rc < 0 or rc >= 128 or (rc == 1 and not rejected and not clean)):
         return 2, "exit %s without a measurable config verdict" % rc
     if rejected and clean:
@@ -78,14 +75,13 @@ def verdict(rc, out):
 
 
 def run(config, gate=GATE):
-    """(exit status, stdout and stderr, stderr alone), or (None, why it did not start)."""
     env = dict(os.environ, HONESTY_GATE_CONFIG=config)
     try:
         proc = subprocess.run([sys.executable, gate, "--check-config"], env=env,
                               capture_output=True, text=True)
     except OSError as exc:
         return None, str(exc)
-    return proc.returncode, proc.stdout + proc.stderr, proc.stderr
+    return proc.returncode, proc.stdout + proc.stderr
 
 
 def main(argv=None):
@@ -93,9 +89,8 @@ def main(argv=None):
     ap.add_argument("--config", default=FIXTURE, help="the deliberately broken config")
     args = ap.parse_args(argv)
 
-    result = run(args.config)
-    out = result[1]
-    state, why = classify(*result)
+    rc, out = run(args.config)
+    state, why = classify(rc, out)
     if state == 2:
         print("2 UNMEASURED — the control could not be run: %s" % why)
         for line in out.splitlines():
