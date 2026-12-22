@@ -1130,11 +1130,17 @@ def _exit1_liveness_candidate(statement, candidate):
 _BUILT_IN_PROBE = _compile_pattern(DEFAULT_CONFIG, "verification_commands")
 _TEST_WORD = (r"(?:[^\s=]*(?<!la)(?<!con)(?<!at)tests?(?![a-z])"
               r"|(?:[^\s=]*[^a-z\s=])?(?:suites?|r?specs?|tox|nox|jest|mocha|karma|cypress|phpunit|bats)(?![a-z]))")
+# Commands that search, print or look something up. The word after one is a pattern, a file or a host: `grep test a.log`
+# runs no tests. A command that can start another one (ssh, find) is not here, nor is one that is not known: a write
+# then takes the credit back, which asks for one check too many and never for one too few.
+_NO_RUNNER = (r"[\s({\"'\\]*(?:[a-z]?grep|rg|ag|ack|[gmn]?awk|sed|jq|yq|cat|tac|bat|less|more|head|tail|cut|sort|uniq|tr|wc|nl|strings"
+              r"|diff|cmp|comm|ls|stat|file|du|readlink|realpath|basename|dirname|which|type|whereis|man|echo|printf|test"
+              r"|curl|wget|ping|dig|host|nslookup|nc|lsof|pidof|journalctl)[\"']?\s")
 _TEST_RUN = re.compile(
     r"(?!test\s)" + _TEST_WORD                            # pytest, ctest, ./run_tests.sh; `test -f x` is no test run
     + r"|(?:\S*/)?(?:(?:ba|da|z)?sh|python[\d.]*|node|npx|bunx|uvx?|poetry|pipenv|pdm|hatch|bundle|coverage)\s+"
       r"(?:(?:run|exec|-\S+)\s+)*" + _TEST_WORD           # python3 -m pytest, uv run pytest, bash scripts/test.sh
-    + r"|\S+\s+(?:run\s+)?(?:nex)?tests?(?=[:\s]|$)"      # npm test, go test, npm run test:unit
+    + r"|(?!" + _NO_RUNNER + r")\S+\s+(?:run\s+)?(?:nex)?tests?(?=[:\s]|$)"      # npm test, go test, npm run test:unit
       r"|(?:g?make|\S*gradlew?)\s+check(?=\s|$)", re.I)
 _TEST_SUBJECT = re.compile(r"(?:^|[-_./])(?:suites?|tests|specs)$|^(?:test|spec)$")    # `api-test` can be a service
 

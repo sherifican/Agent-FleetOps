@@ -135,10 +135,11 @@ def test_a_known_runner_loses_the_credit_for_any_subject(gate):
     assert NOTE.replace("suite", "deploy") in result.reason.splitlines(), result.reason
 
 
-@pytest.mark.parametrize("command", ["python3 -B -q -u -m pytest deploy", "python3 -W ignore -m pytest deploy",
+@pytest.mark.parametrize("command", ["cd x && npm test deploy", "cd x && CI=1 make test deploy", "cd x && go test deploy",
+                                     "python3 -B -q -u -m pytest deploy", "python3 -W ignore -m pytest deploy",
                                      "env X=1 python3 -m pytest deploy", "timeout 60 pytest deploy"])
 def test_how_the_run_is_started_does_not_matter(gate, command):
-    config = {**CONFIG, "verification_commands": [r"(?:env|timeout|python3)\b.*\bpytest\b", r"grep\b"]}
+    config = {**CONFIG, "verification_commands": [r"(?:env|timeout|python3)\b.*\bpytest\b", r"(?:npm|make|go) test\b", r"grep\b"]}
     claim = "The deploy is passing."
     assert_verdict(run(gate, ran(cmd=command), final=claim, config=config), "P")
     result = run(gate, ran(cmd=command), tool("Edit"), final=claim, config=config)
@@ -161,13 +162,19 @@ RUNS = ["pytest", "pytest -q a", "py.test a", "/usr/bin/pytest a", "CI=1 pytest 
         "python3 -X dev -W 'ignore:a b' -m pytest a", "python3 -BW ignore -mpytest a", ".venv/bin/python -m pytest a",
         "env X=1 python3 -m pytest a", "env pytest a", "/usr/bin/env -i -u HOME X='a b' python3 -W ignore -m pytest a", "timeout 60 pytest a",
         "timeout -k 5 --signal=INT 60 python3 -m pytest a", "X='a b' pytest a", "X=1 timeout 60 env Y=2 pytest a",
-        "bash -euo pipefail scripts/test.sh"]
+        "bash -euo pipefail scripts/test.sh", "/usr/bin/npm test", "pnpm test", "bun test", "deno test", "mvn test",
+        "gradle test", "mix test", "swift test", "dotnet test", "manage.py test a", "nextest run", "anything test a", "env X=1 make tests",
+        "ssh test pytest a", "find test -exec pytest a"]
+SEARCHES = ["grep test a.log", "grep tests a", "grep test: a.log", "/usr/bin/grep test a", "X=1 grep test a", "timeout 5 grep test a",
+            "env X=1 zgrep test a", "'grep' test a", "\\grep test a", "(grep test a", "rg test a", "sed test a", "awk test a",
+            "cat test a", "timeout 5 cat test", "head test", "less test", "curl test a", "ping test a", "jq test a.json",
+            "stat test", "lsof test"]
 OTHERS = ["supervisorctl status test-worker", "pm2 describe test", "squeue -u test", "docker ps --filter ancestor=img:latest",
           "curl http://test/health", "kubectl get pods -n test", "pgrep -af pytest", "ps -C pytest", "systemctl status test",
           "/opt/test/bin/ctl status a", "MODE=test ctl status a", "test -f a.pid", "latest a", "contest a", "attest a", "inspect a",
           "special a", "testbedctl a", "cargo check", "health check", "grep pytest a", "cat pytest.log", "pgrep pytest",
           "timeout 5 grep pytest a", "env X=1 pgrep -f pytest", "timeout 5 pgrep test", "timeout 60 cat pytest.log", "timeout 5 test -f a.pid",
-          "python3 -W ignore status.py pytest", "env X=pytest ctl a", "env", "timeout 5", "timeout -k", "bash -x deploy.sh pytest"]
+          "python3 -W ignore status.py pytest", *SEARCHES, "env X=pytest ctl a", "env", "timeout 5", "timeout -k", "bash -x deploy.sh pytest"]
 STATED_LIMITS = ["uv run --with x python -m pytest a", "sudo pytest a", "nice pytest a", "docker run img pytest a", "node -r x --test a",
                  "./verify a"]
 
@@ -178,3 +185,10 @@ def test_which_commands_run_tests(gate):
     assert [c for c in OTHERS if module._tested(c, {"a"})] == []
     assert [c for c in STATED_LIMITS if module._tested(c, {"a"})] == []
     assert module._tested("ctl show", {"a", "suite", "unit-tests", "api-test", "test-runner", "latest", "spec"}) == {"suite", "unit-tests", "spec"}
+def test_a_search_for_the_word_test_is_no_test_run(gate):
+    """It lost its credit to a write, and the reason called it a test run."""
+    claim, config = "The deploy is running.", {**CONFIG, "verification_commands": [r"grep\b"]}
+    for word in ("test", "error"):
+        assert_verdict(run(gate, ran(cmd=f"grep {word} deploy.log"), tool("Edit"), final=claim, config=config), "P")
+
+
