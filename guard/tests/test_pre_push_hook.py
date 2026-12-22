@@ -309,6 +309,9 @@ def _marking_module(path, ran):
     path.write_text(f"open({str(ran)!r}, 'w').close()\n")
 
 
+BESIDE = "a module beside the scanner"
+
+
 def _caller_settings(name, tmp_path, repo):
     """The variables, and the file that a module leaves which Python runs because of them (or None)."""
     ran = tmp_path / "ran"
@@ -320,6 +323,9 @@ def _caller_settings(name, tmp_path, repo):
     if name == "PYTHONPATH":                            # an empty entry is the working directory
         _marking_module(repo / "tempfile.py", ran)
         return {name: ":"}, ran
+    if name == BESIDE:
+        _marking_module(repo / "_tools" / "tempfile.py", ran)
+        return {}, ran
     if name == "PYTHONHOME":
         return {name: str(tmp_path / "no-python-here")}, None
     if name == "PYTHONIOENCODING":
@@ -332,17 +338,21 @@ def _caller_settings(name, tmp_path, repo):
 
 
 @pytest.mark.parametrize("name", ["TAR_OPTIONS", "TAPE", "PYTHONPATH", "PYTHONHOME", "PYTHONIOENCODING",
-                                  "PYTHONUSERBASE", "user site in HOME"])
+                                  "PYTHONUSERBASE", "user site in HOME", BESIDE])
 def test_a_setting_of_the_caller_changes_no_verdict_and_runs_no_module(tmp_path, monkeypatch, name):
     repo = _fixture(tmp_path)
     base = _git(repo, "rev-parse", "HEAD").stdout.strip()
     clean = _commit(repo, "docs/ordinary.md", "an ordinary line\n")
     leak = _commit(repo, "docs/leak.md", "key = " + PLANTED_SECRET + "\n")
     monkeypatch.delenv("PYTHONNOUSERSITE", raising=False)
+    monkeypatch.delenv("PYTHONSAFEPATH", raising=False)
+    if name == BESIDE and sys.version_info < (3, 11):
+        pytest.skip("UNMEASURED: this Python has no PYTHONSAFEPATH")
     settings, ran = _caller_settings(name, tmp_path, repo)
     if ran is not None:
-        subprocess.run(["python3", "-c", "import tempfile"], cwd=str(repo), env={**os.environ, **settings},
-                       stdin=subprocess.DEVNULL)
+        alone = ["_tools/scan_gate.py", "--self-test"] if name == BESIDE else ["-c", "import tempfile"]
+        subprocess.run(["python3", *alone], cwd=str(repo), env={**os.environ, **settings}, stdin=subprocess.DEVNULL,
+                       capture_output=True)
         if not ran.exists():
             pytest.skip(f"UNMEASURED: {name}: this python3 does not run the planted module on its own either")
         ran.unlink()

@@ -21,10 +21,11 @@ cat > "$push_input" || block "cannot read the push protocol input."
 
 # The caller's settings must not decide which files tar unpacks or which modules Python runs. The scanner starts
 # Python itself, so an option on the command line is not enough. PYTHONNOUSERSITE: no usercustomize either.
+# PYTHONSAFEPATH: no module that somebody left beside the scanner (Python 3.11 or newer; an older one ignores it).
 # Not covered: which programs PATH finds, and what changes bash before this line runs (BASH_ENV, SHELLOPTS, an
 # exported function named tar).
 unset TAR_OPTIONS TAPE "${!PYTHON@}"
-export PYTHONNOUSERSITE=1
+export PYTHONNOUSERSITE=1 PYTHONSAFEPATH=1
 
 # First gate, even for empty input: prove the configured scanner can run its tests.
 # </dev/null so the scanner can never consume this hook's stdin.
