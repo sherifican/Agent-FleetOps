@@ -109,7 +109,8 @@ def read_meminfo() -> dict:
 
 
 def read_fleet_doctor() -> dict:
-    """Read fleet-doctor output as JSON, return empty dict on any error. Cached ~30s (heavy probe)."""
+    """Read fleet-doctor output as JSON, return empty dict on any error. Cached ~30s (heavy probe).
+    An answer always has a list of capabilities, so {} is no healthy answer: build_snapshot marks it as unread."""
     def _do():
         try:
             result = subprocess.run(
@@ -118,7 +119,8 @@ def read_fleet_doctor() -> dict:
                 text=True,
                 timeout=30
             )
-            return json.loads(result.stdout)
+            answer = json.loads(result.stdout)
+            return answer if isinstance(answer, dict) else {}
         except Exception:
             return {}
     return _cached("fleet_doctor", FLEET_DOCTOR_TTL, _do)
@@ -339,11 +341,13 @@ def build_snapshot(doctor: dict, ps: list, services: dict, reliability_tail: str
     big = sum(1 for m in ps if amount(m.get("size")) > BIG_MODEL_BYTES)
     vram_note = f"{big} model(s) span both cards" if big else ""
 
+    capabilities = doctor.get("capabilities")
+    listed = capabilities if isinstance(capabilities, list) else []
     critical_caps = [
         {"cap": c.get("capability", ""), "ok": c.get("available") if isinstance(c.get("available"), bool) else None,
          "detail": c.get("detail", "")}
-        for c in doctor.get("capabilities", [])
-        if c.get("kind") == "CRITICAL"
+        for c in listed
+        if isinstance(c, dict) and c.get("kind") == "CRITICAL"
     ]
 
     sensors = sensors or {}
@@ -354,6 +358,7 @@ def build_snapshot(doctor: dict, ps: list, services: dict, reliability_tail: str
         loaded=loaded,
         vram_note=vram_note,
         critical_caps=critical_caps,
+        caps_unread=not isinstance(capabilities, list) or not all(isinstance(c, dict) for c in listed),
         reliability_tail=reliability_tail,
         gpu=gpu or [],
         cpu_temp=sensors.get("cpu_temp", 0),

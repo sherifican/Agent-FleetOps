@@ -400,8 +400,10 @@ def format_health(snap: HealthSnapshot, frame=None, hist=None, net=None) -> str:
         lines.append(f"vram: {snap.vram_note}")
     
     # critical caps
-    if snap.critical_caps:
-        critical_lines = [f"{_line(c.get('cap',''))} {_okfail(c.get('ok'))}" for c in snap.critical_caps]
+    critical_lines = [f"{_line(c.get('cap',''))} {_okfail(c.get('ok'))}" for c in snap.critical_caps]
+    if snap.caps_unread:
+        critical_lines.append(("the rest " if critical_lines else "") + "[yellow]could not be read[/] (fleet-doctor --json)")
+    if critical_lines:
         lines.append("critical: " + ", ".join(critical_lines))
 
     # stability — uptime + last GPU Xid/hang (from the forensics logger)

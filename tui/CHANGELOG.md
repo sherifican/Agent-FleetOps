@@ -79,6 +79,9 @@
   Its status is then `partial` or `blocked`, never `ok`; `needs_owner` and `needs_feedback` are `true` or `null` (not
   known), and the suggested next step is to read the rest. Before, such a summary looked complete.
 - `~` in the paths of `boxes.json` stands for the home directory.
+- HEALTH says `critical: could not be read (fleet-doctor --json)` when that program is missing, fails, takes too long or
+  gives no list of capabilities. Before, there was no line at all, as after an answer without a critical capability, and
+  an answer that was a list stopped the monitor.
 - A lane, download, model or receipt name that comes from outside keeps its brackets and backslashes, and a line
   break in it no longer starts a new row.
 

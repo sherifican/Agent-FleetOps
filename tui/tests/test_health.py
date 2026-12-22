@@ -2,6 +2,7 @@
 
 import os
 import json
+import subprocess
 from unittest.mock import patch, Mock
 
 import pytest
@@ -261,3 +262,34 @@ def test_a_critical_capability_is_ok_only_with_a_json_true(available, shown):
     by_hand = HealthSnapshot(critical_caps=[{"cap": "c", "ok": json.loads(available)}])
     for one in (snap, by_hand):
         assert [line for line in format_health(one).splitlines() if line.startswith("critical")] == [f"critical: c {shown}"]
+
+
+def _critical(monkeypatch, answer):
+    """The critical line of HEALTH for what `fleet-doctor --json` does: print a text, or raise."""
+    from fleet_tui.widgets.format import format_health
+    result = Mock(side_effect=answer) if isinstance(answer, Exception) else Mock(return_value=Mock(stdout=answer))
+    monkeypatch.setattr(health.subprocess, "run", result)
+    health._cache.clear()
+    lines = format_health(build_snapshot(read_fleet_doctor(), [], {})).splitlines()
+    return [line for line in lines if line.startswith("critical")]
+
+
+@pytest.mark.parametrize("answer", [FileNotFoundError("fleet-doctor"), subprocess.TimeoutExpired("fleet-doctor", 30), "", "no json",
+                                    "null", "[]", "{}", '{"capabilities": null}', '{"capabilities": {"a": 1}}', "9" * 5000],
+                         ids=["missing", "timeout", "empty", "no-json", "null", "list", "no-capabilities", "null-list", "object", "long-number"])
+def test_a_doctor_that_could_not_be_read_is_not_a_healthy_one(monkeypatch, answer):
+    """There was no critical line, as after a healthy answer; a list stopped the snapshot."""
+    assert _critical(monkeypatch, answer) == ["critical: [yellow]could not be read[/] (fleet-doctor --json)"]
+
+
+def test_a_capability_that_is_no_object_costs_only_itself_and_is_reported(monkeypatch):
+    answer = '{"capabilities": [7, {"capability": "c", "kind": "CRITICAL", "available": true}]}'
+    assert _critical(monkeypatch, answer) == ["critical: c [green]ok[/], the rest [yellow]could not be read[/] (fleet-doctor --json)"]
+
+
+@pytest.mark.parametrize("answer,lines", [
+    ('{"capabilities": []}', []), ('{"capabilities": [{"capability": "x", "kind": "info", "available": true}]}', []),
+    ('{"capabilities": [{"capability": "c", "kind": "CRITICAL", "available": false}]}', ["critical: c [red]FAIL[/]"])],
+    ids=["none", "none-critical", "critical"])
+def test_control_an_answer_that_was_read_looks_as_before(monkeypatch, answer, lines):
+    assert _critical(monkeypatch, answer) == lines
