@@ -61,3 +61,10 @@ def test_control_an_output_that_was_read_whole_gets_the_reply_as_it_is(run, tmp_
     result, summary, actions, _ = run(text)
     assert summary == "all done" and actions == {key: value for key, value in REPLY.items() if key != "summary_md"}
     assert result == {"ok": True, "summary_path": str(tmp_path / "d.summary.md"), "actions_path": str(tmp_path / "d.actions.json"), "status": "ok"}
+
+
+@pytest.mark.parametrize("value", ["false", "true", [False], 1, 0, "", {}], ids=repr)
+def test_a_need_that_is_not_true_is_not_known(run, value):
+    """A text or a list came through as it was, though only true and null are promised."""
+    _, _, actions, _ = run(_text(20_000), {**REPLY, "needs_owner": value, "needs_feedback": value})
+    assert actions["needs_owner"] is None and actions["needs_feedback"] is None

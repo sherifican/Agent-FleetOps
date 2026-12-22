@@ -94,7 +94,7 @@ def summarize_dispatch(base_name: str, min_words: int = 300) -> dict:
 def _of_a_part(parsed: dict, out_path: str) -> dict:
     """The actions of a reply to the first part of an output: the end may hold a failure, a request or the next step."""
     return {**parsed, "status": "blocked" if parsed["status"] == "blocked" else "partial",
-            "needs_owner": parsed["needs_owner"] or None, "needs_feedback": parsed["needs_feedback"] or None,
+            **{key: True if parsed[key] is True else None for key in ("needs_owner", "needs_feedback")},
             "suggested_next": f"read the rest of {out_path}"}
 
 
