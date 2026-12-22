@@ -123,7 +123,14 @@ class Transaction:
                 restored_paths.append(path)
                 self._committed = [p for p in self._committed if p != path]
         
-        # Remove all tmp files, and any copy that did not get into place
+        tmp_error = self._remove_tmps(problems)
+        if problems:
+            raise TransactionError("Rollback incomplete: " + "; ".join(problems)) from first_error or tmp_error
+        return restored_paths
+
+    def _remove_tmps(self, problems: List[str]) -> Exception | None:
+        """Remove all tmp files, and any copy that did not get into place. Returns the first error."""
+        first_error = None
         for tmp_path in [*self._staged.values(), *self._scratch]:
             try:
                 self._remove(tmp_path)
@@ -133,10 +140,7 @@ class Transaction:
             else:
                 self._staged = {p: t for p, t in self._staged.items() if t != tmp_path}
                 self._scratch = [t for t in self._scratch if t != tmp_path]
-        
-        if problems:
-            raise TransactionError("Rollback incomplete: " + "; ".join(problems)) from first_error
-        return restored_paths
+        return first_error
 
     def _restore(self, path: str) -> None:
         """Return one committed path to its state before its latest commit."""
@@ -173,7 +177,8 @@ class Transaction:
         return self
 
     def __exit__(self, exc_type, exc, tb) -> bool:
-        # Rollback if an exception is propagating OR if commit was never called
+        # Rollback if an exception is propagating OR if commit was never called. Otherwise the commits
+        # stay, and only a file staged after the last of them is left to remove.
         if exc_type is not None or not self._committed:
             commit_error, commit_failure = self._incomplete_commit
             try:
@@ -193,4 +198,9 @@ class Transaction:
                 if exc is not None and exc is commit_error:
                     # commit()'s own rollback left paths behind; this one returned them.
                     exc.args = (commit_failure,)
+        else:
+            problems = []
+            first_error = self._remove_tmps(problems)
+            if problems:
+                raise TransactionError("Cleanup incomplete: " + "; ".join(problems)) from first_error
         return False  # Never swallow exceptions

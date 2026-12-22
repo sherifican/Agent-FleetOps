@@ -4,7 +4,7 @@ Two faults are pinned here. Rollback used to read "is there a .prev file?" as "d
 before the commit?", so a .prev left by an older transaction brought a deleted file back. And it
 copied .prev over the live file in place, although the spec allows only os.replace on a live path.
 Later sections pin a second commit of a path that fails, one path that cannot be restored while the
-others are, and which error leaves a `with` block.
+others are, which error leaves a `with` block, and what happens to a file staged after the commit.
 
 Rows marked CONTROL also pass on the source that had both faults. They pin behaviour that the fix
 must keep.
@@ -743,6 +743,62 @@ def test_the_error_that_leaves_the_block_describes_what_the_second_rollback_left
     assert b not in message
     assert ("Rollback incomplete" in message) == (c in message) == bool(left)
     assert [_state(path)[0] for path in (a, b, c, d)] == [V0, V0, V1 if left else V0, V0]
+
+
+# ── a file staged after the commit ─────────────────────────────────────────────────────────────
+
+@pytest.fixture
+def own_dir(tmp_path):
+    """The suite's isolation puts directories of its own in tmp_path; this one is listed whole."""
+    path = tmp_path / "own"
+    path.mkdir()
+    return path
+
+
+def test_a_file_staged_after_the_commit_is_cleaned_up_and_nothing_else_changes(own_dir):
+    """Leaving the block kept its tmp file, although the block promises to leave none lying around."""
+    a = _write(own_dir / "a.txt", V0, 0o640)
+    with Transaction() as txn:
+        txn.stage(a, V1)
+        txn.commit()
+        txn.stage(a, V2)
+        txn.stage(str(own_dir / "new.txt"), V2)
+    assert sorted(os.listdir(own_dir)) == ["a.txt", "a.txt.prev"]
+    assert _state(a) == (V1, 0o640) and _state(a + ".prev") == (V0, 0o640)
+
+
+def test_a_late_tmp_that_cannot_be_removed_is_named_and_the_commit_stays(own_dir, monkeypatch):
+    a = _write(own_dir / "a.txt", V0)
+    late, other = str(own_dir / "late.txt"), str(own_dir / "other.txt")
+    real_remove = os.remove
+
+    def remove(path, *args, **kwargs):
+        if path == late + ".dl.tmp":
+            raise PermissionError(13, "injected removal failure")
+        return real_remove(path, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "remove", remove)
+        with pytest.raises(TransactionError) as caught:
+            with Transaction() as txn:
+                txn.stage(a, V1)
+                txn.commit()
+                txn.stage(late, V2)
+                txn.stage(other, V2)
+    assert late + ".dl.tmp" in str(caught.value) and "injected removal failure" in str(caught.value)
+    assert isinstance(caught.value.__cause__, PermissionError)
+    assert sorted(os.listdir(own_dir)) == ["a.txt", "a.txt.prev", "late.txt.dl.tmp"]
+    assert _state(a)[0] == V1 and _state(a + ".prev")[0] == V0
+
+
+def test_control_a_file_staged_after_the_commit_can_still_be_committed(tmp_path):
+    a, b = _existing(tmp_path, "ab")
+    with Transaction() as txn:
+        txn.stage(a, V1)
+        txn.commit()
+        txn.stage(b, V1)
+        assert txn.commit() == [b]
+    assert [_state(path)[0] for path in (a, b)] == [V1, V1]
 
 
 # ── the spec's fault table ─────────────────────────────────────────────────────────────────────

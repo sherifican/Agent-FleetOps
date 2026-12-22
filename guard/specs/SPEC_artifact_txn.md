@@ -64,7 +64,10 @@ It returns False so the original exception still propagates (the one exception i
 rollback, below): a transaction that swallows the error it rolled back for is worse than no transaction.
 
 **After a successful commit** the `.prev` files REMAIN on disk. They are the one-step history the hub
-never had. Tmp files are removed.
+never had. Tmp files are removed. Staging again is allowed, because one `Transaction` may commit more than
+once. If the block is left without an exception, a file staged after the last commit is not committed: its tmp
+file is removed and nothing that was committed changes. A tmp file that cannot be removed raises
+`TransactionError` naming it. Without a `with` block, the next `commit()` or `rollback()` deals with it.
 
 **How rollback decides and restores.** `commit()` records, per path, whether the live file existed. That
 record decides between restore and delete; the presence of a `.prev` does not, because an older
@@ -120,6 +123,8 @@ What is on disk after each fault. "Not covered" means the module makes no promis
 | `commit()` in a `with` block leaves paths behind, and leaving the block returns some or all of them | The error names the commit failure and only what is still left. | `test_the_error_that_leaves_the_block_describes_what_the_second_rollback_left` |
 | A restore or delete fails during rollback | That path keeps its whole committed content and its `.prev`. Every other path is restored and staged tmp files are removed. Raises `TransactionError` naming the paths left, and the commit failure if there was one. `rollback()` retries only those paths. | `test_explicit_rollback_continues_past_a_failed_middle_path`, `test_failed_commit_continues_past_a_failed_middle_path`, `test_a_failed_delete_of_the_middle_path_does_not_stop_the_others` |
 | A committed path or a tmp cannot be looked up, for example in a directory without access | Counts as not returned or not removed, never as absent. | `test_a_directory_without_access_does_not_make_its_files_absent` |
+| A file is staged after the last `commit()` and the `with` block ends without an exception | Its tmp file is removed. Committed files, their modes and their `.prev` stay as they are. | `test_a_file_staged_after_the_commit_is_cleaned_up_and_nothing_else_changes` |
+| The same, and that tmp cannot be removed | Raises `TransactionError` naming the tmp. The commits stay. | `test_a_late_tmp_that_cannot_be_removed_is_named_and_the_commit_stays` |
 | A staged tmp cannot be removed during rollback | Everything else is still restored and removed. Raises `TransactionError` naming the tmp; `rollback()` retries it. | `test_a_tmp_that_cannot_be_removed_is_named_and_the_others_are_removed` |
 | The copy for a restore fails, and so does removing that copy | Both errors are named, with the path and the scratch file. `rollback()` retries both. | `test_a_failed_copy_and_a_failed_removal_of_that_copy_are_both_named` |
 | Another file has the tmp name when a path is restored | It is left alone. `stage()` still overwrites that name. | `test_a_restore_leaves_another_file_at_the_tmp_name_alone` |
