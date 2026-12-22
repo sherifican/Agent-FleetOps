@@ -23,6 +23,17 @@ def check(name, cond, detail=""):
         FAILED.append(name)
 
 
+def classify(frames):
+    """(vm.classify_sequence(frames), "") or (None, why) when it computes with a frame that is not there. The check
+    that asked then fails by its name. Any other exception ends this guard, so that the harness can tell them apart."""
+    try:
+        return vm.classify_sequence(frames), ""
+    except TypeError as exc:
+        if not str(exc).startswith("unsupported operand") or "'NoneType'" not in str(exc):
+            raise
+        return None, f"it computed with a missing frame: {exc}"
+
+
 def scene(kind="texture"):
     """A synthetic 'screen' with real structure — flat noise would make alignment trivial and the test weak."""
     g = np.zeros((vm.H, vm.W), dtype=np.float32)
@@ -109,7 +120,8 @@ print("\n[5] THRESHOLDS critical — a wrong value must change the verdict")
 # Use a realistic (noisy) pan, where ratio ~0.15, so the threshold is genuinely critical.
 cur = np.clip(translate(base, 6, 0) + rng.normal(0, 4, base.shape), 0, 255).astype(np.float32)
 v = vm.motion_verdict(base, cur)
-assert vm.is_motion(*v), "fixture precondition: a realistic pan must be MOTION at default thresholds"
+check("fixture precondition: a realistic pan is MOTION at the default thresholds", vm.is_motion(*v),
+      f"ratio={v[2]/max(v[3],1e-9):.3f}")
 old = vm.RESID_MAX
 vm.RESID_MAX = 0.05
 check("tightening resid threshold suppresses a realistic pan", not vm.is_motion(*v),
@@ -132,16 +144,16 @@ check("a motion run collapses to its LAST frame", keep == {"a", "d", "e", "f"}, 
 check("never returns empty", len(vm.collapse_runs([("x", True)])) > 0)
 allstatic = vm.collapse_runs([(k, False, 0, 0, 0.0, 0.0) for k in "xyz"])
 check("all-static keeps everything", allstatic == {"x", "y", "z"})
-first = vm.classify_sequence([("f0", base), ("f1", translate(base, 6, 0))])
-check("first frame is never MOTION (no predecessor)", first[0][1] is False)
+first, why = classify([("f0", base), ("f1", translate(base, 6, 0))])
+check("first frame is never MOTION (no predecessor)", first is not None and first[0][1] is False, why)
 
 # ---------- 7. Determinism + unreadable handling ----------
 print("\n[7] DETERMINISM and unreadable frames")
 r1 = vm.motion_verdict(base, translate(base, 5, 3))
 r2 = vm.motion_verdict(base, translate(base, 5, 3))
 check("identical inputs -> identical verdict", r1 == r2)
-seq = vm.classify_sequence([("a", base), ("b", None), ("c", translate(base, 6, 0))])
-check("unreadable frame -> STATIC, never dropped", seq[1][1] is False)
+seq, why = classify([("a", base), ("b", None), ("c", translate(base, 6, 0))])
+check("unreadable frame -> STATIC, never dropped", seq is not None and seq[1][1] is False, why)
 
 print("\n" + "=" * 78)
 if FAILED:

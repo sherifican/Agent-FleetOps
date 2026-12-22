@@ -34,6 +34,17 @@ def _record(verified, mechanism="supported", action="ACT"):
                       "verifier": "independent fetch" if verified else ""}]}]}
 
 
+def _judged(judge, *args):
+    """What gate(), or its selftest, returns. An absent conclusion_verdict that it looks up fails the check that
+    asked, by its name. Any other exception ends the standalone run, so that the harness can tell them apart."""
+    try:
+        return judge(*args)
+    except KeyError as exc:
+        if exc.args != ("conclusion_verdict",):
+            raise
+        raise AssertionError("an ACT without a conclusion_verdict field was judged as if it had one") from None
+
+
 def test_unanimous_act_on_unverified_shared_premise_is_refused():
     rc, out = gate(_record(verified=False))
     assert rc == 1, ("three legs repeating one unverified source premise cleared ACT — "
@@ -58,7 +69,7 @@ def test_act_missing_the_conclusion_verdict_field_is_unjudgeable():
     right is distinguishable from having diagnosed correctly."""
     rec = _record(verified=True)
     del rec["claims"][0]["conclusion_verdict"]
-    rc, out = gate(rec)
+    rc, out = _judged(gate, rec)
     assert rc == 2, "a required verdict field can be omitted and the ACT still ships"
     assert any("conclusion_verdict" in ln for ln in out), out
 
@@ -110,7 +121,7 @@ def test_invalid_record_is_cannot_check():
 def test_selftest_is_green():
     buf = io.StringIO()
     with contextlib.redirect_stdout(buf):
-        rc = selftest()
+        rc = _judged(selftest)
     assert rc == 0, "selftest red:\n" + buf.getvalue()
 
 

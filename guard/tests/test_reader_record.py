@@ -37,6 +37,15 @@ class Skip(Exception):
     """A case that could not run. It withholds the marker; it is never an ok."""
 
 
+def _reported(read, *args, **kwargs):
+    """What read_state, or its selftest, returns. A decode error that comes out of it fails the check that
+    asked, by its name. Any other exception ends the standalone run, so that the harness can tell them apart."""
+    try:
+        return read(*args, **kwargs)
+    except UnicodeDecodeError as exc:
+        raise AssertionError("undecodable bytes were raised, not reported: %s" % exc) from None
+
+
 def test_ok_read_carries_the_value():
     with tempfile.TemporaryDirectory() as d:
         p = os.path.join(d, "s.json")
@@ -87,7 +96,7 @@ def test_undecodable_bytes_do_not_raise():
         p = os.path.join(d, "raw.bin")
         with open(p, "wb") as fh:
             fh.write(b"\xff")
-        rec = read_state(p)          # must not raise
+        rec = _reported(read_state, p)          # must not raise
     assert rec["status"] == "decode-error", repr(rec)
     assert rec["value"] is None
 
@@ -122,7 +131,7 @@ def test_the_states_are_pairwise_distinct():
         seen["missing"] = read_state(os.path.join(d, "absent"))["status"]
         seen["permission"] = read_state(ok, opener=refusing_opener)["status"]
         seen["not-a-file"] = read_state(d)["status"]
-        seen["decode-error"] = read_state(raw)["status"]
+        seen["decode-error"] = _reported(read_state, raw)["status"]
         seen["parse-error"] = read_state(bad, parse=json.loads)["status"]
     assert len(set(seen.values())) == len(seen), (
         "%d different realities produced only %d distinct statuses: %r"
@@ -137,7 +146,7 @@ def test_selftest_is_green():
     import io
     buf = io.StringIO()
     with contextlib.redirect_stdout(buf):
-        rc = selftest()
+        rc = _reported(selftest)
     assert rc == 0, "selftest red:\n" + buf.getvalue()
 
 
