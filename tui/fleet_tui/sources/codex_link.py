@@ -41,7 +41,8 @@ def _port_listening(port) -> bool:
     """Is 127.0.0.1:<port> a local LISTEN socket (the forwarded tunnel end)? False on any error."""
     try:
         r = subprocess.run(["ss", "-ltn"], capture_output=True, text=True, timeout=4)
-        return f"127.0.0.1:{port}" in r.stdout
+        # a whole word, as `ss` prints it: as a part of the text, port 80 would be found in 127.0.0.1:8080
+        return f"127.0.0.1:{port}" in r.stdout.split()
     except Exception:
         return False
 

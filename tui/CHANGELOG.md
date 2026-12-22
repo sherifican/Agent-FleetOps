@@ -27,6 +27,7 @@
   without `job` stopped the panels, and a number of more than 4,300 digits emptied the JOBS panel. The inbox detail
   counts the lines it could not read and quotes the first five, because ✓ ack clears them with the rest.
 - The `dev` extra now brings PyYAML, which the guard tests import.
+- The port of the `codex` bridge is compared whole: port 80 is no longer found in 8080.
 - The stated Textual minimum is now 8.2.8, the only version this TUI has been tested with; it was 0.60.
 - The dispatch list shows how a job ended: `done`, `FAILED` with the exit code, `PARTIAL`, or `unknown`.
   Before, a finished job was `done` whatever its exit code was. A job from before this change has no

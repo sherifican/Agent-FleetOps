@@ -107,3 +107,32 @@ def test_probe_helpers_never_raise(monkeypatch):
     monkeypatch.setattr(cl.subprocess, "run", boom)
     assert cl._port_listening(4500) is False
     assert cl._readyz(4500) == 0
+
+
+def _ss(monkeypatch, *addresses):
+    out = "State  Recv-Q Send-Q Local Address:Port  Peer Address:PortProcess\n" + "".join(
+        f"LISTEN 0      128    {a.ljust(24)} 0.0.0.0:*\n" for a in addresses)
+    monkeypatch.setattr(cl.subprocess, "run", lambda *a, **k: type("Result", (), {"stdout": out, "returncode": 0}))
+
+
+@pytest.mark.parametrize("port,listening", [(80, False), (8, False), (808, False), (450, False), (8080, True), (4500, True),
+                                            (80800, False), (0, False)])
+def test_a_port_is_compared_whole(monkeypatch, port, listening):
+    _ss(monkeypatch, "127.0.0.1:8080", "127.0.0.1:4500")
+    assert cl._port_listening(port) is listening
+
+
+def test_a_longer_port_does_not_put_the_bridge_up_for_a_shorter_one(monkeypatch, tmp_path):
+    _reset()
+    cfg = tmp_path / "c.json"
+    cfg.write_text(json.dumps({"port": 80}))
+    monkeypatch.setenv("FLEET_CODEX_LINK_CONFIG", str(cfg))
+    _ss(monkeypatch, "127.0.0.1:8080")
+    monkeypatch.setattr(cl, "_readyz", lambda p: pytest.fail("asked a port nobody listens on"))
+    assert cl.read_status(force=True)["state"] == "off"
+
+
+@pytest.mark.parametrize("address", ["0.0.0.0:4500", "[::]:4500", "192.0.2.1:4500", "127.0.0.1:14500"])
+def test_control_only_the_local_tunnel_end_counts(monkeypatch, address):
+    _ss(monkeypatch, address)
+    assert cl._port_listening(4500) is False
