@@ -1,6 +1,7 @@
 """orchestrator-authored gate for the v3.12 inbox alert-channel extension (spec_inbox_alerts.md).
 Pure-source tests — no textual, no I/O beyond tmp fixtures."""
 import json
+import os
 import sys
 
 import pytest
@@ -327,6 +328,110 @@ def test_control_ack_still_clears_an_alert_file_nobody_can_parse(tmp_path, monke
     assert inbox.ack("automation") is True and path.read_bytes() == b""
     path.write_text("bad JSON")
     assert inbox.ack("automation") is True and path.read_bytes() == b""
+
+
+ACKED = {"BACKUP_ALERT": "backup", "SUPPLY_ALERT": "supply", "DEP_TRIGGER": "dep", "CURATION_TRIGGER": "curation"}
+acked = pytest.mark.parametrize("name", ACKED)
+FLAG = '{"pending": true, "detail": "caf\\u00e9", "n": [1, 2.50, null]}'
+
+
+def _flag_file(tmp_path, monkeypatch, name, text=FLAG):
+    path = tmp_path / "flags" / name
+    path.parent.mkdir()
+    path.write_text(text)
+    monkeypatch.setattr(inbox, name, str(path))
+    return path
+
+
+@acked
+def test_ack_leaves_a_flag_nested_too_deeply_to_be_written_as_it_is(tmp_path, monkeypatch, name):
+    """json.dump() gave up in the middle, and the file was cut there."""
+    text = '{"pending": true, "detail": "keep", "n": ' + "[" * 2000 + "]" * 2000 + "}"
+    path = _flag_file(tmp_path, monkeypatch, name, text)
+    assert inbox.ack(ACKED[name]) is False
+    assert path.read_text() == text and os.listdir(path.parent) == [name]
+
+
+@acked
+@pytest.mark.parametrize("step", ["fsync", "replace"])
+def test_ack_leaves_the_old_flag_if_the_write_fails(tmp_path, monkeypatch, name, step):
+    path = _flag_file(tmp_path, monkeypatch, name)
+    called = []
+
+    def fail(*args):
+        called.append(step)
+        raise OSError(28, "No space left on device")
+    with monkeypatch.context() as patch:
+        patch.setattr(inbox.os, step, fail)
+        assert inbox.ack(ACKED[name]) is False
+    assert called == [step] and path.read_text() == FLAG and os.listdir(path.parent) == [name]
+
+
+def test_ack_writes_what_it_read(tmp_path, monkeypatch):
+    """It read the file twice, so an unreadable text could come in between."""
+    path = _flag_file(tmp_path, monkeypatch, "BACKUP_ALERT")
+    read = inbox.read_json
+
+    def then_cut(name):
+        found = read(name)
+        path.write_text('{"pend')
+        return found
+    monkeypatch.setattr(inbox, "read_json", then_cut)
+    assert inbox.ack("backup") is True and json.loads(path.read_text()) == {**json.loads(FLAG), "pending": False}
+
+
+def test_two_acks_that_overlap_both_work(tmp_path, monkeypatch):
+    path = _flag_file(tmp_path, monkeypatch, "BACKUP_ALERT")
+    replace, inner = os.replace, []
+
+    def ack_first(new, old):
+        if not inner:
+            inner.append(None)
+            inner.append(inbox.ack("backup"))
+        replace(new, old)
+    monkeypatch.setattr(inbox.os, "replace", ack_first)
+    assert inbox.ack("backup") is True and inner == [None, True]
+    assert json.loads(path.read_text())["pending"] is False and os.listdir(path.parent) == ["BACKUP_ALERT"]
+
+
+@pytest.mark.parametrize("mode", [0o600, 0o640, 0o666])
+def test_the_acknowledged_flag_keeps_its_mode_and_is_never_open_to_more(tmp_path, monkeypatch, mode):
+    path = _flag_file(tmp_path, monkeypatch, "BACKUP_ALERT")
+    path.chmod(mode)
+    copymode, first = inbox.shutil.copymode, []
+
+    def note(old, new):
+        first.append(os.stat(new).st_mode & 0o777)
+        copymode(old, new)
+    monkeypatch.setattr(inbox.shutil, "copymode", note)
+    before = os.umask(0o027)
+    try:
+        assert inbox.ack("backup") is True
+    finally:
+        os.umask(before)
+    assert first == [mode & ~0o027] and path.stat().st_mode & 0o777 == mode
+
+
+@acked
+def test_control_ack_writes_the_same_text_as_before_and_keeps_a_link(tmp_path, monkeypatch, name):
+    path = _flag_file(tmp_path, monkeypatch, name)
+    link = tmp_path / "link"
+    link.symlink_to(path)
+    monkeypatch.setattr(inbox, name, str(link))
+    assert inbox.ack(ACKED[name]) is True and link.is_symlink()
+    assert path.read_text() == json.dumps({**json.loads(FLAG), "pending": False}, indent=2)
+
+
+@acked
+def test_control_a_missing_flag_is_acknowledged_and_a_read_only_or_empty_one_is_not(tmp_path, monkeypatch, name):
+    path = _flag_file(tmp_path, monkeypatch, name)
+    path.chmod(0o400)
+    assert inbox.ack(ACKED[name]) is False and path.read_text() == FLAG
+    path.chmod(0o600)
+    path.write_text("")
+    assert inbox.ack(ACKED[name]) is False and path.read_text() == ""
+    path.unlink()
+    assert inbox.ack(ACKED[name]) is True and os.listdir(path.parent) == []
 
 
 async def test_the_inbox_panel_shows_damaged_alerts_and_ack_says_what_it_did(tmp_path, monkeypatch):

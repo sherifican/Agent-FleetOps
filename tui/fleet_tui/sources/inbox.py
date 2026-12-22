@@ -4,7 +4,9 @@ from fleet_tui.models import InboxItem
 import json
 import os
 import re
+import shutil
 import unicodedata
+import uuid
 
 DEP_TRIGGER   = resolve("curation_dir", ".dep_update_trigger")
 CURATION_TRIGGER = resolve("curation_dir", ".trigger")
@@ -367,47 +369,55 @@ def list_inbox() -> list[InboxItem]:
     )
 
 
+def _replace(path, text: str) -> None:
+    """Put a new file with `text` in the place of the one at `path`. Raises if it cannot; the old file is whole then."""
+    path = os.path.realpath(path)       # a link stays a link
+    open(path, "r+").close()            # a file that may not be written is refused
+    mode = os.stat(path).st_mode & 0o777
+    # its own for each call, as two may overlap; never open to more users than the file is
+    new = os.path.join(os.path.dirname(path), f"inbox-ack-{uuid.uuid4().hex}.tmp")
+    f = open(new, "x", opener=lambda name, flags: os.open(name, flags, mode))
+    try:   # from here on the file is this call's to remove
+        with f:
+            shutil.copymode(path, new)   # what the umask took away
+            f.write(text)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(new, path)
+    except BaseException:
+        if os.path.exists(new):
+            os.remove(new)
+        raise
+
+
 def ack(source: str) -> bool:
     """Owner GATE action — acknowledge/clear a pending inbox item by source (via the existing gated path:
-    truncate the alert / set the trigger's pending=false). Returns True if it cleared something. A file that could not be read stays as it is."""
+    truncate the alert / set the trigger's pending=false). Returns True if it cleared something. A file that could not be read stays as it is,
+    and so does a trigger whose new text could not be written."""
     configured = {"github": GITHUB_ALERT, "dep": DEP_TRIGGER,
                   "curation": CURATION_TRIGGER, "automation": AUTOMATION_ALERT,
                   "hive": HIVE_ALERT, "backup": BACKUP_ALERT, "supply": SUPPLY_ALERT}
     if configured.get(source) is None:
         return False
     read = read_text if source in ("github", "automation", "hive") else read_json
-    if getattr(read(configured[source]), "reason", ""):
+    found = read(configured[source])
+    if getattr(found, "reason", ""):
         return False                                 # nobody could read what is in it
     try:
         if source == "github":
             open(GITHUB_ALERT, "w").close()          # truncate the alert file
             return True
-        if source in ("dep", "curation"):
-            path = DEP_TRIGGER if source == "dep" else CURATION_TRIGGER
-            if os.path.exists(path):
-                d = json.load(open(path))
-                d["pending"] = False
-                json.dump(d, open(path, "w"), indent=2)
+        if source in ("dep", "curation", "backup", "supply"):
+            if not found:
+                return not os.path.exists(configured[source])   # an empty file has nothing to clear
+            found["pending"] = False
+            _replace(configured[source], json.dumps(found, indent=2))
             return True
         if source == "automation":
             open(AUTOMATION_ALERT, "w").close()      # truncate the alert file
             return True
         if source == "hive":
             open(HIVE_ALERT, "w").close()            # truncate the alert file
-            return True
-        if source == "backup":
-            path = BACKUP_ALERT
-            if os.path.exists(path):
-                d = json.load(open(path))
-                d["pending"] = False
-                json.dump(d, open(path, "w"), indent=2)
-            return True
-        if source == "supply":
-            path = SUPPLY_ALERT
-            if os.path.exists(path):
-                d = json.load(open(path))
-                d["pending"] = False
-                json.dump(d, open(path, "w"), indent=2)
             return True
     except Exception:
         pass

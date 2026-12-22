@@ -77,6 +77,8 @@ EXTEND ack(source) with these cases (same gated-path semantics as the existing o
     "backup"     -> set pending=False in BACKUP_ALERT json (same pattern as dep/curation); return True
     "supply"     -> set pending=False in SUPPLY_ALERT json; return True
     A file that could not be read is never changed: ack returns False.
+    pending=False is written to a new file beside the old one, which then takes its place (a link stays a link, the mode
+    is kept). If that fails, the old file is whole and ack returns False. It also does so for an empty flag file and for {}.
     ("telegram" gets NO ack case — the orchestrator owns clearing that trigger; ack("telegram") must return False.)
 
 The orchestrator-authored gate is tui/tests/test_inbox_alerts.py — your file must pass it

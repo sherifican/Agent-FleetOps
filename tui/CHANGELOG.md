@@ -17,6 +17,9 @@
   `FLEET_TUI_SERVICES='["hermes-gateway", "openrgb-server"]'`.
 - `fleet preflight` warns about `hermes-gateway` only when that variable lists it; an unprobed service
   is not reported as down.
+- ✓ ack on a dependency, curation, backup or supply-chain flag replaces the file in one step. If that fails, for
+  example because the file is nested too deeply for Python to write, the file and the inbox item stay as they were; before,
+  a cut file was left.
 - **Default changed:** the `bridges:` row probes and shows only bridges that are set up: `PC` with
   `FLEET_PC_IP` or `FLEET_LINK_IP`, `telegram` with `hermes-gateway` in `FLEET_TUI_SERVICES`, `codex`
   with a `codex_link.json` file. Before, a fresh monitor called the first two down and pinged a
