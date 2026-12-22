@@ -1265,6 +1265,12 @@ def test_a_lock_taken_by_a_command_that_has_exited_is_not_stale():
         wrong_owner = _cli(d, "--release", "--owner", "job-b")
         released = _cli(d, "--release", "--owner", "job-a")
         fourth = _cli(d, "--acquire", "--owner", "job-b")
+        _cli(d, "--release", "--owner", "job-b")
+        unnamed = _cli(d, "--acquire")
+        given = (gate.held_by(d) or {}).get("owner")
+        plain = _cli(d, "--release")
+        as_told = _cli(d, *unnamed[1].split("release this lock with ")[-1].split())
+        after = _cli(d, "--status")
     assert first[0] == 0 and pid is None, (first, pid)
     assert status[0] == 1 and "GONE" not in status[1] and "cannot tell" in status[1], status
     assert second[0] == 1 and "job-a" in second[1] and "--break-stale" not in second[1], second
@@ -1272,6 +1278,10 @@ def test_a_lock_taken_by_a_command_that_has_exited_is_not_stale():
     assert third[0] == 1 and holder == "job-a", (third, holder)
     assert wrong_owner[0] == 1 and released[0] == 0 and fourth[0] == 0, (
         wrong_owner, released, fourth)
+    # Without --owner the recorded name differs for every call, so the command prints it.
+    assert "release this lock with" not in first[1] + second[1], (first, second)
+    assert unnamed[0] == 0 and given in unnamed[1] and plain[0] == 1, (unnamed, given, plain)
+    assert as_told == (0, "released\n") and after[0] == 0, (as_told, after)
 
 
 def test_a_named_holder_process_decides_whether_the_lock_is_stale():

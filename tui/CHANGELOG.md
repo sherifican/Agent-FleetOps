@@ -14,7 +14,17 @@
   addresses set, only that half is probed, and the row says `not set` for the other.
 - The digest says `services: could not be read` when the health snapshot fails, instead of `all up`.
 - The `dev` extra now brings PyYAML, which the guard tests import.
-- The stated Textual minimum is now 8.2.8, the only version this TUI has been tested with; it was 0.60. Receipt, box and download names are escaped for Textual's own markup parser. A parser that follows Rich's rules reads some of them differently: Rich raises an error for a file named `\[/]`.
+- The stated Textual minimum is now 8.2.8, the only version this TUI has been tested with; it was 0.60.
+- The dispatch list shows how a job ended: `done`, `FAILED` with the exit code, `PARTIAL`, or `unknown`.
+  Before, a finished job was `done` whatever its exit code was. A job from before this change has no
+  recorded code and shows `unknown (no exit status recorded)`. New jobs also write a `.rc` file.
+- Receipt files may hold the receipts of `templates/dispatch-wrapper.sh.template`, one per line.
+  `tui/README.md` lists the fields.
+- The MODELS panel counts the receipt, download and agent rows it could not use. A receipt with a
+  negative or fractional size, or with `true` as its exit code, is one of them; before, it was shown
+  with a changed value. One undecodable byte no longer empties a whole file.
+- `~` in the paths of `boxes.json` stands for the home directory.
+- Names from outside are shown as they are, on one row, also with brackets or a backslash in them.
 
 ## v4.0 — 2026-08-22 — Generalized multi-box fleet monitor
 

@@ -699,8 +699,9 @@ def main():
     ap.add_argument("--repo", default=".")
     ap.add_argument("--claim", nargs="*", default=[],
                     help="files this job owns (dirty inside the claim does not refuse)")
-    ap.add_argument("--owner", default="one-writer-%d" % os.getpid(),
-                    help="who is taking the lock (recorded in it)")
+    ap.add_argument("--owner", default=None,
+                    help="who is taking the lock (recorded in it). The default differs for "
+                         "every call, so name the owner when you will use --release")
     ap.add_argument("--pid", type=int, default=None,
                     help="with --acquire: the process that holds the lock for the whole "
                          "transaction. Without it no pid is recorded, the holder is "
@@ -715,6 +716,9 @@ def main():
                            "running, or if that cannot be established)")
     ap.add_argument("--selftest", action="store_true")
     args = ap.parse_args()
+    unnamed = args.owner is None
+    if unnamed:
+        args.owner = "one-writer-%d" % os.getpid()
     if args.pid is not None:
         if not args.acquire or args.selftest:
             ap.error("--pid only applies to --acquire, without --selftest")
@@ -754,6 +758,9 @@ def main():
         return 0 if ok else 1
     if args.acquire:
         rc, lines, acquired = open_transaction(args.repo, args.owner, args.claim, args.pid)
+        if acquired and unnamed:
+            lines = list(lines) + ["no --owner was given: release this lock with --release "
+                                   "--owner %s" % args.owner]
         try:
             for ln in lines:
                 print(ln, flush=True)

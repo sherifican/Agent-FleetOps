@@ -37,8 +37,9 @@ it: the command itself exits before the work starts. Recording the command's own
 read as stale at once, so the next job was told to break it and both then edited one tree. The
 caller names the process with `--acquire --pid PID`. Without `--pid` no pid is recorded, and the
 holder is unknown: the lock is not stale, `--break-stale` does not clear it, and it ends when its
-owner releases it or a person removes the file. A Python caller of `acquire()` or
-`open_transaction()` is its own holder by default.
+owner releases it or a person removes the file. The default owner name differs for every call, so
+when `--owner` is not given, `--acquire` prints the name that `--release` needs. A Python caller of
+`acquire()` or `open_transaction()` is its own holder by default.
 
 **2. The dirty-tree refusal, evaluated under the lock.** A working tree carrying another job's
 dirty files means someone edited without the lock, and the pass still refuses to start — commit
