@@ -25,15 +25,17 @@ assert not any(name == "fleet_tui" or name.startswith("fleet_tui.") for name in 
 # only through HOME: if it resolves outside HOME, itself or through a
 # symlinked parent such as ~/.local, it is not a root, and paths under it are
 # not reported.
-_ORIGINAL_USER_ROOTS = tuple(dict.fromkeys(
-    [Path.home().resolve()] + [
-        Path(value).resolve()
-        for key in ("XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME",
-                    "XDG_STATE_HOME", "XDG_RUNTIME_DIR", "XDG_CONFIG_DIRS", "XDG_DATA_DIRS")
-        for value in os.environ.get(key, "").split(os.pathsep)
-        if value and os.path.isabs(value)
-    ]
-))
+# Plain loops, not a comprehension: on CPython 3.12.3 a module-level
+# comprehension here lost its variables (they became None) while the module was
+# traced, as test_startup_detached_tree_survives_later_retirement traces it.
+_ORIGINAL_USER_ROOTS = [Path.home().resolve()]
+for key in ("XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME",
+            "XDG_RUNTIME_DIR", "XDG_CONFIG_DIRS", "XDG_DATA_DIRS"):
+    for value in os.environ.get(key, "").split(os.pathsep):
+        if value and os.path.isabs(value):
+            _ORIGINAL_USER_ROOTS.append(Path(value).resolve())
+_ORIGINAL_USER_ROOTS = tuple(dict.fromkeys(_ORIGINAL_USER_ROOTS))
+del key, value
 # The locations site.py derived the license helper's files from, taken before
 # fleet_tui can rebind them.
 _ORIGINAL_INTERPRETER_LOCATIONS = (
