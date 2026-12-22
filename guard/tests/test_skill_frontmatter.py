@@ -53,8 +53,9 @@ ALLOWED_FIELDS = {"name", "description", "license", "allowed-tools", "metadata",
 def _format_problems(data, folder):
     """What the published Agent Skills format does not allow in a parsed header, one line each.
 
-    As in the format's reference validator, a letter is any lower-case Unicode letter, and the
-    name and the folder are compared after NFKC normalisation. The metadata rule is the one rule
+    As in the format's reference validator, a letter is any lower-case Unicode letter, blanks
+    around the name are stripped before its rules are applied, and the name and the folder are
+    compared after NFKC normalisation. The metadata rule is the one rule
     here that this validator does not check: the specification says that metadata maps strings to
     strings, the validator accepts any value. The types of license and allowed-tools are not
     checked here.
