@@ -123,3 +123,86 @@ def test_download_rows_keep_explicit_box_attribution(tmp_path):
 def test_markup_exact_fit_preserves_color_and_power_uses_configured_cap():
     assert _pad_markup("abc", "[green]abc[/]", 3) == "[green]abc[/]"
     assert " [yellow]120.0W[/]" == power_cell(120, 240)
+
+
+# As JSON writes them. None of these is an amount; a missing one is 0.
+ODD_NUMBERS = {"400-digits": "9" * 400, "5000-digits": "9" * 5000, "20-digits": "1" + "0" * 19, "nan": "NaN", "infinity": "Infinity",
+               "minus-infinity": "-Infinity", "1e400": "1e400", "1e300": "1e300", "true": "true", "false": "false", "negative": "-5",
+               "text": '"[/x]"', "digits-as-text": '"' + "9" * 400 + '"', "nan-as-text": '"nan"', "backslash": '"\\\\"',
+               "line-break": '"\\n"', "escape": '"\\u001b[2J"', "right-to-left": '"\\u202e5"', "empty": '""', "null": "null", "list": "[1]"}
+odd_number = pytest.mark.parametrize("number", ODD_NUMBERS.values(), ids=ODD_NUMBERS)
+
+
+def _shown(markup):
+    """What Textual's own parser makes of `markup`."""
+    return pytest.importorskip("textual.content").Content.from_markup(markup).plain
+
+
+@odd_number
+def test_an_odd_power_cap_costs_only_itself(tmp_path, number):
+    path = tmp_path / "boxes.json"
+    path.write_text('[{"name":"desk","kind":"local","device_labels":{"a":{"badge":"A","power_cap_w":%s},"b":{"power_cap_w":45}}},'
+                    '{"name":"rack","kind":"remote"}]' % number)
+    desk, rack = boxes.read_boxes(path)
+    assert (desk.name, rack.name) == ("desk", "rack")
+    assert (desk.device_labels["a"].badge, desk.device_labels["a"].power_cap_w, desk.device_labels["b"].power_cap_w) == ("A", 0.0, 45.0)
+    assert power_cell(120, desk.device_labels["a"].power_cap_w) == power_cell(120) == " 120.0W"
+
+
+@odd_number
+def test_an_odd_number_in_a_relay_file_costs_only_itself(tmp_path, number):
+    """And the MODELS panel prints the row as it does for one that has no such value."""
+    models, rates, ledger = tmp_path / "models.json", tmp_path / "rates.json", tmp_path / "lanes.json"
+    desk = FleetBox(name="desk", kind="remote", models_path=str(models), throughput_path=str(rates), ledger_path=str(ledger))
+    rack = FleetBox(name="rack")
+
+    def panel(gb="0", port="0", rate="0", admits="0"):
+        models.write_text('[{"name":"one","state":"busy","gb":%s,"port":%s},{"name":"two","state":"busy","gb":3,"port":81}]' % (gb, port))
+        rates.write_text('{"one":{"tok_s":%s},"two":{"tok_s":11}}' % rate)
+        ledger.write_text('[{"lane":"a","admits":%s},{"lane":"b","admits":3}]' % admits)
+        rows = {"desk": boxes.read_models(desk), "rack": [ModelState("three", loaded=True)]}
+        assert [(row.name, row.gb, row.port) for row in rows["desk"]] == [("one", 0.0, 0), ("two", 3.0, 81)]
+        return _shown(format_box_models([desk, rack], rows, throughput.read_throughput([desk, rack])) + "\n"
+                      + format_lanes(lanes.read_lanes([desk]), [desk, rack]))
+
+    without = panel()
+    assert without == ("desk MODELS\n▶ one busy\n▶ two :81 busy 11.0 tok/s\nrack MODELS\n◍ three idle\n"
+                       "LANES\na 0  desk:0  rack:0\nb 3  desk:3 +3D  rack:0")
+    assert panel(gb=number) == panel(port=number) == panel(rate=number) == panel(admits=number) == without
+
+
+# Without the 5000 digits: Python refuses the whole answer, which reads as "no models".
+@pytest.mark.parametrize("number", [text for text in ODD_NUMBERS.values() if len(text) < 4300], ids=[key for key in ODD_NUMBERS if key != "5000-digits"])
+def test_an_odd_model_size_from_the_model_server_costs_only_itself(number):
+    from fleet_tui.sources import health, modelstate
+    served = [{"name": "one", "size": json.loads(number)}, {"name": "two", "size": 5_000_000_000}]
+    expected = [("one", 0.0), ("two", 5.0)]
+    snap = health.build_snapshot({}, served, {})
+    assert [(row.name, row.gb) for row in snap.loaded] == expected and snap.vram_note == ""
+    assert [(row.name, row.gb) for row in modelstate.build_model_states(served, [], 0)] == expected
+    assert sorted((row.name, row.size_gb) for row in modelstate.build_installed(served)) == expected
+
+
+def test_ordinary_numbers_are_read_as_before(tmp_path):
+    path = tmp_path / "file.json"
+
+    def read(text, reader):
+        path.write_text(text)
+        return reader()
+    for written, number in (("240", 240.0), ("0.5", 0.5), ('"45"', 45.0), ("9" * 15, 999999999999999.0), ("0", 0.0), ("-0.0", 0.0)):
+        label = read('[{"name":"d","kind":"local","device_labels":{"a":{"power_cap_w":%s}}}]' % written, lambda: boxes.read_boxes(path)[0].device_labels["a"])
+        row, = read('[{"name":"m","gb":%s}]' % written, lambda: boxes.read_models(FleetBox(kind="remote", models_path=str(path))))
+        rates = read('{"m":{"tok_s":%s}}' % written, lambda: throughput.read_throughput([FleetBox(throughput_path=str(path))])["local"])
+        assert (label.power_cap_w, row.gb, rates["m"].tok_s if rates else 0.0) == (number,) * 3
+    for written, whole in (("8123", 8123), ('"8123"', 8123), ("2.0", 2)):
+        row, = read('[{"name":"m","port":%s}]' % written, lambda: boxes.read_models(FleetBox(kind="remote", models_path=str(path))))
+        lane, = read('[{"lane":"a","live":%s}]' % written, lambda: lanes.read_lanes([FleetBox(ledger_path=str(path))]))
+        assert (row.port, lane.live) == (whole, whole) and type(row.port) is type(lane.live) is int
+
+
+def test_the_example_names_only_paths_that_are_read():
+    """`health_path` is accepted in boxes.json, but no reader uses it."""
+    root = Path(__file__).parents[1]
+    code = "\n".join(path.read_text(encoding="utf-8") for path in (root / "fleet_tui").rglob("*.py"))
+    named = {key for box in json.loads((root / "docs" / "boxes.example.json").read_text())["boxes"] for key in box if key.endswith("_path")}
+    assert named and [key for key in sorted(named) if f"box.{key}" not in code and f'(box, "{key}"' not in code] == []

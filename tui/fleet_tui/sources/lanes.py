@@ -1,8 +1,8 @@
 """Union admission ledgers by box; no machine name has semantic meaning here."""
-import json
 from pathlib import Path
 
 from fleet_tui.models import LaneState
+from fleet_tui.sources.receipts import amount, load_json
 
 
 def read_lanes(boxes):
@@ -12,13 +12,13 @@ def read_lanes(boxes):
         if not path:
             continue
         try:
-            raw = json.loads(Path(path).read_text(encoding="utf-8"))
+            raw = load_json(Path(path).read_text(encoding="utf-8"))
             rows = raw.get("lanes", raw) if isinstance(raw, dict) else raw
             for row in rows if isinstance(rows, list) else []:
                 if not isinstance(row, dict) or not row.get("lane"):
                     continue
                 lane = grouped.setdefault(str(row["lane"]), LaneState(str(row["lane"])))
-                count = max(0, int(row.get("admits", row.get("live", 0)) or 0))
+                count = int(amount(row.get("admits", row.get("live"))))
                 lane.live += count
                 lane.admits_by_box[box.name] = count
         except Exception:

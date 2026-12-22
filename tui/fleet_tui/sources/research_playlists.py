@@ -36,7 +36,7 @@ def _read_state() -> dict:
         with open(_state_path()) as f:
             data = json.load(f)
         return data if isinstance(data, dict) else {}
-    except (json.JSONDecodeError, OSError, TypeError):
+    except (ValueError, OSError, TypeError):
         return {}
 
 
@@ -63,7 +63,7 @@ def read_playlists() -> list:
                 last_result=str(st.get("last_result", "")),
             ))
         return out
-    except (json.JSONDecodeError, OSError, TypeError, AttributeError):
+    except (ValueError, OSError, TypeError, AttributeError):
         return []
 
 

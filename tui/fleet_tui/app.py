@@ -9,11 +9,10 @@ from textual.widgets import Static, Footer, Header, Input, Button, TabbedContent
 from textual.containers import Vertical, VerticalScroll, Horizontal
 from textual.command import Provider, Hit, Hits, DiscoveryHit
 from textual import work
-from rich.markup import escape
 from fleet_tui.sources import jobs, inbox, health, focus, modelstate, joboutput, failures, dispatch, cosmetics, targets, ratings, network, ops, cloud_legs, posture, passback, curation, actions, inflight, research_playlists, codex_link, boxes, receipts, throughput, lanes, downloads, bg_agents
 from fleet_tui.widgets import format as fmt
 from fleet_tui.widgets import anim
-from fleet_tui.widgets.format import _clean_model_name, _color_model
+from fleet_tui.widgets.format import _color_model, _line, _lines, _stamp
 from textual.binding import Binding
 from fleet_tui.widgets.terminal import TerminalPane
 
@@ -176,8 +175,8 @@ class DetailModal(FleetModal):
                 else:
                     for i, it in enumerate(self._items):
                         mark = {"crit": "[!]", "fyi": "[.]"}.get(it.priority, "[•]")
-                        yield Static(f"{mark} {it.title}", classes="itemtitle")
-                        yield Static(it.body or it.detail or "(no detail)", classes="itembody")
+                        yield Static(f"{mark} {_line(it.title)}", classes="itemtitle")
+                        yield Static(_lines(it.body or it.detail or "(no detail)"), classes="itembody")
                         with Horizontal(classes="alertrow"):
                             yield Button("▶ hand off", id=f"handoff-{i}", variant="primary")
                             if it.source in self._CLEARABLE:
@@ -193,7 +192,7 @@ class DetailModal(FleetModal):
             return
         if bid.startswith("handoff-"):
             ok = actions.request_action(it.source, it.title, it.detail or it.body or "")
-            self.app.notify(f"▶ handed off: {it.title[:60]} — queued for the orchestrator to action/route"
+            self.app.notify(f"▶ handed off: {_line(str(it.title)[:60])} — queued for the orchestrator to action/route"
                             if ok else "hand-off failed", timeout=8)
             # do NOT dismiss — the owner may hand off / ack several items in one visit
         elif bid.startswith("ack-"):
@@ -224,7 +223,7 @@ class FocusHelpModal(FleetModal):
             yield Static("FOCUS MODE — what it does", id="modaltitle")
             with VerticalScroll(id="modalbody"):
                 st = focus.read_state()
-                _cur = f"CURRENT: {'● ON' if st.on else '○ off'}" + (f"  (scope={st.scope})" if st.on else "")
+                _cur = f"CURRENT: {'● ON' if st.on else '○ off'}" + (f"  (scope={_line(st.scope)})" if st.on else "")
                 yield Static(notice(missing(("curation_dir",))) or _cur)
                 yield Static(self.HELP)
             yield Static("press  f  to toggle · Esc to close", id="modalhint")
@@ -327,9 +326,9 @@ def _build_legend(groups) -> str:
              "[gold]✨ Revise (Kimi)[/] — reformat your brief + surface relevant tools/files/paths (K2.7)"]
     for g in groups:
         c = _TGT_GROUP_COLOR.get(g.get("name", ""), "silver")
-        lines.append(f"[b]{g.get('name','')}[/b]")
+        lines.append(f"[b]{_line(g.get('name',''))}[/b]")
         for t in g.get("targets", []):
-            lines.append(f"  [{c}]{t.get('id','?')}[/] — {t.get('desc','')}")
+            lines.append(f"  [{c}]{_line(t.get('id','?'))}[/] — {_line(t.get('desc',''))}")
     return "\n".join(lines)
 
 
@@ -345,7 +344,7 @@ class DispatchOutputModal(FleetModal):
 
     def compose(self) -> ComposeResult:
         with Vertical(id="modalbox"):
-            yield Static(f"DISPATCH OUTPUT — {self._label}", id="modaltitle")
+            yield Static(f"DISPATCH OUTPUT — {_line(self._label)}", id="modaltitle")
             with VerticalScroll(id="modalbody"):
                 yield Static("", id="dispout", classes="itembody")
             yield Static("auto-refreshes while running · Esc to close", id="modalhint")
@@ -357,7 +356,7 @@ class DispatchOutputModal(FleetModal):
     def _refresh(self) -> None:
         o = dispatch.full_output(self._base)
         status = dispatch.status_markup(o.get("outcome"), o.get("rc"))
-        self.query_one("#modaltitle", Static).update(f"DISPATCH OUTPUT — {self._label} · {status}")
+        self.query_one("#modaltitle", Static).update(f"DISPATCH OUTPUT — {_line(self._label)} · {status}")
         # keep the last ~300 lines (a long agentic run can be huge), color-coded
         text = "\n".join(o["text"].splitlines()[-300:])
         # when done, surface a failure classification (reason + next action) if it looks like a failure
@@ -393,21 +392,21 @@ class InFlightTasksModal(FleetModal):
                     yield Static("Nothing in-flight right now — no busy models or running legs.")
                 for i, e in enumerate(self._entries):
                     kind = e.get("kind")
-                    name = escape(str(e.get("name", "?") or "?"))
+                    name = _line(e.get("name", "?") or "?")
                     title = str(e.get("title", "") or "")
                     if kind == "service":
                         # a persistent llama-server sidecar (vision :8336 / GLM :8090) — a SERVICE, not a
                         # task: distinct glyph, no "→ dispatch" arrow, and NO watch button (nothing to watch).
-                        yield Static(f"⚙ [b]{name}[/b]  ·  {escape(title)}", classes="itemtitle")
+                        yield Static(f"⚙ [b]{name}[/b]  ·  {_line(title)}", classes="itemtitle")
                         yield Static("[dim](persistent service — always loaded; no task to watch)[/]", classes="itembody")
                         continue
                     icon = "☁" if kind == "cloud" else "▶"
                     head = f"{icon} [b]{name}[/b]"
                     if title and title != str(e.get("name", "")):   # local: show the dispatch label; cloud name==title
-                        head += f"  →  {escape(title)}"
+                        head += f"  →  {_line(title)}"
                     yield Static(head, classes="itemtitle")
                     brief = str(e.get("brief", "") or "").strip()
-                    yield Static(escape(brief[:400]) if brief else "[dim](no brief captured)[/]", classes="itembody")
+                    yield Static(_lines(brief[:400]) if brief else "[dim](no brief captured)[/]", classes="itembody")
                     if e.get("base"):
                         with Horizontal(classes="alertrow"):
                             yield Button("▶ watch output", id=f"watch-{i}", variant="primary")
@@ -447,9 +446,9 @@ class DispatchModal(FleetModal):
                         spd = f" · {d['elapsed']}s" if d.get("elapsed") is not None else ""
                         s = summ.get(d["leg"])
                         wr = f"  [dim]win {s['win_rate']}% ({s['n']})[/]" if s and s["n"] else ""
-                        yield Static(f"[{d['when']}] {d['leg']}{spd} · {mark}{wr}", classes="itemtitle")
+                        yield Static(f"{_stamp(d['when'])} {_line(d['leg'])}{spd} · {mark}{wr}", classes="itemtitle")
                         if d.get("brief"):
-                            yield Static(f"  {d['brief'][:100]}", classes="itembody")
+                            yield Static(f"  {_lines(str(d['brief'])[:100])}", classes="itembody")
                         with Horizontal(classes="raterow"):
                             yield Button("📄 output", id=f"view-{j}")     # watch/see the full result
                             if not d["running"]:      # rate finished dispatches → the win-tracking log
@@ -469,10 +468,10 @@ class DispatchModal(FleetModal):
             with VerticalScroll(id="dispatch_targets"):
                 i = 0
                 for g in groups:
-                    yield Static(f"[b]{g.get('name','')}[/b]", classes="tgtgroup")
+                    yield Static(f"[b]{_line(g.get('name',''))}[/b]", classes="tgtgroup")
                     with Horizontal(classes="tgtrow"):
                         for t in g.get("targets", []):
-                            yield Button(t.get("id", "?"), id=f"tgt-{i}",
+                            yield Button(_line(t.get("id", "?")), id=f"tgt-{i}",
                                          variant=self._GROUP_VARIANT.get(g.get("name", ""), "default"))
                             i += 1
                 # ⚡ Presets — saved (cmd+prefix) shortcuts (fleet_cli/presets.py); applied to the typed brief
@@ -480,8 +479,8 @@ class DispatchModal(FleetModal):
                     yield Static("[b]⚡ Presets[/b]", classes="tgtgroup")
                     with Horizontal(classes="tgtrow"):
                         for name, p in self._presets.items():
-                            b = Button(f"⚡ {name}", id=f"preset-{name}", variant="warning")
-                            b.tooltip = p.get("desc", "")
+                            b = Button(f"⚡ {_line(name)}", id=f"preset-{name}", variant="warning")
+                            b.tooltip = _lines(p.get("desc", ""))
                             yield b
             yield Static(_build_legend(groups), id="dispatch_legend")
             yield Static("type a brief → ✨ Revise, or pick a target · ❔ legend · Esc to close", id="modalhint")
@@ -519,7 +518,7 @@ class DispatchModal(FleetModal):
             except (ValueError, IndexError):
                 return
             ratings.rate(d["leg"], up, speed_s=d.get("elapsed"))
-            self.app.notify(f"{'👍' if up else '👎'} recorded for {d['leg']}", timeout=4)
+            self.app.notify(f"{'👍' if up else '👎'} recorded for {_line(d['leg'])}", timeout=4)
             event.button.disabled = True                     # one rating per button press
             return
         if bid.startswith("card-"):                          # 📊 → hand the pairings data to visual/vega
@@ -563,10 +562,10 @@ class DispatchModal(FleetModal):
             allowed = targets.allowed_cmds() | {pp.get("cmd", "") for pp in self._presets.values()}  # presets.json is trusted owner config
             base = dispatch.submit(p["cmd"], p.get("prefix", "") + brief, label=name, allowed=allowed)
             if base:
-                self.app.notify(f"⚡ {name} → {os.path.basename(base)}.out (press d to watch)", timeout=10)
+                self.app.notify(f"⚡ {_line(name)} → {_line(os.path.basename(base))}.out (press d to watch)", timeout=10)
                 self.dismiss()
             else:
-                self.app.notify(f"preset dispatch failed ({name})", severity="error", timeout=6)
+                self.app.notify(f"preset dispatch failed ({_line(name)})", severity="error", timeout=6)
             return
         # else: a target button (tgt-<i>) → dispatch its command
         if bid.startswith("tgt-"):
@@ -580,10 +579,10 @@ class DispatchModal(FleetModal):
             full_brief = t.get("prefix", "") + brief         # team targets prepend a framing prefix
             base = dispatch.submit(t["cmd"], full_brief, label=t.get("id"))
             if base:
-                self.app.notify(f"📤 dispatched to {t.get('id')} → {os.path.basename(base)}.out (press d to watch)", timeout=10)
+                self.app.notify(f"📤 dispatched to {_line(t.get('id'))} → {_line(os.path.basename(base))}.out (press d to watch)", timeout=10)
                 self.dismiss()
             else:
-                self.app.notify(f"dispatch failed ({t.get('id')})", severity="error", timeout=6)
+                self.app.notify(f"dispatch failed ({_line(t.get('id'))})", severity="error", timeout=6)
 
     @work(thread=True, exclusive=True)
     def _revise(self, brief: str) -> None:
@@ -645,14 +644,14 @@ class CosmeticsModal(FleetModal):
         self.query_one("#cos-enabled", Button).label = f"animations:  {'ON' if c['enabled'] else 'off'}"
         keys = anim.SPINNER_KEYS
         pos = (keys.index(c["spinner"]) + 1) if c["spinner"] in keys else 0
-        self.query_one("#cos-spinner", Button).label = f"spinner: {c['spinner']} ({pos}/{len(keys)}) next ▶"
+        self.query_one("#cos-spinner", Button).label = f"spinner: {_line(c['spinner'])} ({pos}/{len(keys)}) next ▶"
         self.query_one("#cos-glow", Button).label = f"glow (breathing pulse):  {'on' if c['glow'] else 'off'}"
         self.query_one("#cos-speed", Button).label = f"speed:  {c['speed']}"
         for cat in cosmetics.CATS:
             self.query_one(f"#cos-cat-{cat}", Button).label = f"  {cat}:  {'on' if c['cats'][cat] else 'off'}"
         for slot, dflt in cosmetics.COLOR_SLOTS.items():
             col = c.get("colors", {}).get(slot, dflt)
-            self.query_one(f"#cos-color-{slot}", Button).label = f"  {slot}:  {col}"
+            self.query_one(f"#cos-color-{slot}", Button).label = f"  {slot}:  {_line(col)}"
 
     def _tick_preview(self) -> None:
         self._pf += 1
@@ -787,15 +786,15 @@ class JobDetailModal(FleetModal):
     def compose(self) -> ComposeResult:
         j = self._job
         with Vertical(id="modalbox"):
-            yield Static(f"JOB — {j.name}", id="modaltitle")
+            yield Static(f"JOB — {_line(j.name)}", id="modaltitle")
             with VerticalScroll(id="modalbody"):
                 yield Static(
-                    f"[b]kind[/b]      {j.kind}\n"
-                    f"[b]schedule[/b]  {j.schedule}\n"
-                    f"[b]status[/b]    {j.last_status}\n"
-                    f"[b]next run[/b]  {j.next_run or '—'}\n"
-                    f"[b]last run[/b]  {j.last_run or '—'}\n"
-                    f"[b]id[/b]        {j.id or '(system cron — no Hermes id)'}",
+                    f"[b]kind[/b]      {_line(j.kind)}\n"
+                    f"[b]schedule[/b]  {_line(j.schedule)}\n"
+                    f"[b]status[/b]    {_line(j.last_status)}\n"
+                    f"[b]next run[/b]  {_line(j.next_run or '—')}\n"
+                    f"[b]last run[/b]  {_line(j.last_run or '—')}\n"
+                    f"[b]id[/b]        {_line(j.id or '(system cron — no Hermes id)')}",
                     classes="itembody")
                 tail = joboutput.job_output_tail(getattr(j, "id", "") or "")
                 if tail:
@@ -810,7 +809,7 @@ class JobDetailModal(FleetModal):
         if event.button.id == "job-run":
             ok = jobs.run_now(self._job.id)
             if ok:
-                self.app.notify(f"▶ {self._job.name} triggered — runs on the next scheduler tick", timeout=6)
+                self.app.notify(f"▶ {_line(self._job.name)} triggered — runs on the next scheduler tick", timeout=6)
             else:
                 self.app.notify("run-now failed", severity="error", timeout=6)
             event.button.disabled = True
@@ -830,7 +829,7 @@ class AlertsModal(FleetModal):
             with VerticalScroll(id="modalbody"):
                 if self._history:
                     for when, msg in reversed(self._history):
-                        yield Static(f"[dim]{when}[/]  {msg}", classes="itembody")
+                        yield Static(f"[dim]{when}[/]  {_line(msg)}", classes="itembody")
                 else:
                     yield Static("no alerts this session — all clear.", classes="itembody")
             yield Static("click anywhere or Esc to close", id="modalhint")
@@ -855,11 +854,11 @@ class FailuresModal(FleetModal):
                     yield Static(notice(missing(("hermes_state_db",))) or "No failed tool calls in the recent window. ✓")
                 else:
                     for f in self._fails:
-                        yield Static(f"[{f['when']}]  {f['tool']}  ·  {_color_model(f['model'])}",
+                        yield Static(f"{_stamp(f['when'])}  {_line(f['tool'])}  ·  {_color_model(f['model'])}",
                                      classes="itemtitle")
                         if f.get("task"):
-                            yield Static(f"  task:  {f['task']}", classes="itembody")
-                        yield Static(f"  error: {f['error']}", classes="itembody")
+                            yield Static(f"  task:  {_line(f['task'])}", classes="itembody")
+                        yield Static(f"  error: {_line(f['error'])}", classes="itembody")
             yield Static("click anywhere or press Esc to close", id="modalhint")
 
     def on_click(self) -> None:
@@ -889,9 +888,9 @@ class PassbackModal(FleetModal):
                 else:
                     for it in self._items:
                         dot = "[cyan]●[/] " if it.get("new") else "[gray]○[/] "
-                        yield Static(f"{dot}[b]{escape(str(it.get('title','?')))}[/b]  "
-                                     f"[dim]· {escape(str(it.get('age','')))}[/]", classes="itemtitle")
-                        yield Static(f"  [dim]{escape(str(it.get('name','')))}[/]", classes="itembody")
+                        yield Static(f"{dot}[b]{_line(it.get('title','?'))}[/b]  "
+                                     f"[dim]· {_line(it.get('age',''))}[/]", classes="itemtitle")
+                        yield Static(f"  [dim]{_line(it.get('name',''))}[/]", classes="itembody")
             yield Static("newest first · ● = new since last view · Esc to close", id="modalhint")
 
     def on_mount(self) -> None:
@@ -921,7 +920,7 @@ class JobOutputModal(FleetModal):
                     yield Static(notice(missing(("hermes_cron_dir",))) or "No recent job output on disk (Hermes crons write to the configured cron output directory).")
                 else:
                     for o in self._outputs:
-                        yield Static(o["name"], classes="itemtitle")
+                        yield Static(_line(o["name"]), classes="itemtitle")
                         yield Static(fmt._colorize_log(o["tail"]), classes="itembody")
             yield Static("click anywhere or press Esc to close", id="modalhint")
 
@@ -1020,7 +1019,7 @@ class WarmModal(FleetModal):
                 if self._cold:
                     for j, m in enumerate(self._cold):
                         with Horizontal(classes="raterow"):
-                            yield Button(f"🔥 {m.name}", id=f"warm-{j}", variant="success")
+                            yield Button(f"🔥 {_line(m.name)}", id=f"warm-{j}", variant="success")
                             gb = getattr(m, "gb", 0) or 0
                             yield Static(f"  {gb:.0f}GB" if gb else "", classes="itembody")
                 else:
@@ -1040,9 +1039,9 @@ class WarmModal(FleetModal):
             # argv form (no shell, injection-proof); detached so it survives + loads resident per keep_alive
             subprocess.Popen(["ollama", "run", m.name, "ok"],
                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
-            self.app.notify(f"🔥 warming {m.name} — loading into VRAM (a few seconds)…", timeout=8)
+            self.app.notify(f"🔥 warming {_line(m.name)} — loading into VRAM (a few seconds)…", timeout=8)
         except Exception:
-            self.app.notify(f"warm failed ({m.name})", severity="error", timeout=6)
+            self.app.notify(f"warm failed ({_line(m.name)})", severity="error", timeout=6)
         self.dismiss()
 
 
@@ -1053,7 +1052,6 @@ class ModelsListModal(FleetModal):
     BINDINGS = [("escape", "dismiss", "Close")]
 
     def compose(self) -> ComposeResult:
-        from rich.markup import escape
         from fleet_tui.sources import modelstate
         self._installed = modelstate.installed_models()   # already sorted by size desc
         total = sum(getattr(m, "size_gb", 0) or 0 for m in self._installed)
@@ -1063,9 +1061,9 @@ class ModelsListModal(FleetModal):
                 if self._installed:
                     for m in self._installed:
                         det = " · ".join(x for x in (m.param_size, m.quant, m.family, m.modified) if x)
-                        line = f"[b]{m.size_gb:>5.1f}GB[/b]  {escape(m.name)}"
+                        line = f"[b]{m.size_gb:>5.1f}GB[/b]  {_line(m.name)}"
                         if det:
-                            line += f"   [dim]{escape(det)}[/]"
+                            line += f"   [dim]{_line(det)}[/]"
                         yield Static(line, classes="itembody")
                 else:
                     yield Static("no models found (ollama unreachable?).", classes="itembody")
@@ -1089,8 +1087,8 @@ class CurationModal(FleetModal):
             yield Static(notice(missing(("curation_dir",))))
             if st.get("pending"):
                 reasons = ", ".join(str(r) for r in st.get("reasons", []))[:90]
-                yield Static(f"[yellow]● a pass is QUEUED[/] (pass {st.get('pass_n','?')}) — runs on the next "
-                             f"orchestrator turn{('  · ' + escape(reasons)) if reasons else ''}", classes="itembody")
+                yield Static(f"[yellow]● a pass is QUEUED[/] (pass {_line(st.get('pass_n','?'))}) — runs on the next "
+                             f"orchestrator turn{('  · ' + _line(reasons)) if reasons else ''}", classes="itembody")
             else:
                 yield Static("[dim]no pass queued right now[/]", classes="itembody")
             with Horizontal(id="cur_tools"):
@@ -1102,12 +1100,12 @@ class CurationModal(FleetModal):
                 else:
                     for p in self._passes:
                         kc = "green" if p.get("kind") == "CHANGE" else "gray"
-                        head = f" — {escape(p['headline'])}" if p.get("headline") else ""
-                        yield Static(f"[{kc}]PASS {escape(str(p.get('pass_n','?')))}[/] · "
-                                     f"[dim]{escape(str(p.get('date',''))[:16])}[/] · "
-                                     f"[{kc}]{escape(str(p.get('kindraw','')))}[/]{head}", classes="itemtitle")
+                        head = f" — {_line(p['headline'])}" if p.get("headline") else ""
+                        yield Static(f"[{kc}]PASS {_line(p.get('pass_n','?'))}[/] · "
+                                     f"[dim]{_line(str(p.get('date',''))[:16])}[/] · "
+                                     f"[{kc}]{_line(p.get('kindraw',''))}[/]{head}", classes="itemtitle")
                         if p.get("summary"):
-                            yield Static(f"  [dim]{escape(str(p['summary'])[:150])}[/]", classes="itembody")
+                            yield Static(f"  [dim]{_line(str(p['summary'])[:150])}[/]", classes="itembody")
             yield Static("▶ queues a pass (the orchestrator runs it next turn) · full log: CURATION_LEDGER.md · Esc to close",
                          id="modalhint")
 
@@ -1307,15 +1305,15 @@ class FleetTUI(App):
         if prev is not None:
             fresh = cur_keys - prev
             if fresh:
-                titles = ", ".join(t for _, t in fresh)[:70]
-                self.notify(f"📥 inbox: {len(fresh)} new — {titles}", title="Inbox", timeout=10)
+                titles = ", ".join(str(t) for _, t in fresh)[:70]
+                self.notify(f"📥 inbox: {len(fresh)} new — {_line(titles)}", title="Inbox", timeout=10)
         self._inbox_keys = cur_keys
         # proactive alerts — notify on NEW attention conditions (fail / down / hot)
         cur_alerts = set(data.get("alerts", []))
         pa = getattr(self, "_alerts", None)
         if pa is not None:
             for msg in sorted(cur_alerts - pa):
-                self.notify(msg, title="Alert", severity="warning", timeout=15)
+                self.notify(_line(msg), title="Alert", severity="warning", timeout=15)
                 self._alert_history.append((time.strftime("%H:%M:%S"), msg))   # rolling log (press a)
         self._alerts = cur_alerts
         self._paint()
@@ -1422,7 +1420,7 @@ class FleetTUI(App):
         filt = getattr(self, "_ops_filter", "all")
         ftag = "" if filt == "all" else f" ({filt})"              # parens, NOT [brackets] — [x] parses as Rich markup in a border title
         txt = getattr(self, "_ops_text", "")
-        ttag = f" [cyan]/{escape(txt)}[/]" if txt else ""         # active free-text filter (press / to edit, cyan so it stands out)
+        ttag = f" [cyan]/{_line(txt)}[/]" if txt else ""         # active free-text filter (press / to edit, cyan so it stands out)
         n_stale = len(ops.filter_ops(ops_list, "stale"))          # full-fleet stale count (independent of the active filter)
         stale_tag = f" [red]⚠{n_stale}[/]" if n_stale else ""     # early in the title so a narrow border never truncates the warning
 
@@ -1525,7 +1523,7 @@ class FleetTUI(App):
                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         except Exception:
             pass
-        self.notify(f"▶ Requested check: {name} — the orchestrator will stage any new videos", title="Research", timeout=5)
+        self.notify(f"▶ Requested check: {_line(name)} — the orchestrator will stage any new videos", title="Research", timeout=5)
         self.refresh_panels()
 
     def action_refresh_now(self) -> None:
@@ -1575,7 +1573,7 @@ class FleetTUI(App):
                     pass  # Continue with other models if one fails
 
         if unloaded:
-            self.notify(f"✅ Unloaded idle models: {', '.join(unloaded)}", timeout=6)
+            self.notify(f"✅ Unloaded idle models: {_line(', '.join(unloaded))}", timeout=6)
         else:
             self.notify("No idle models to unload.", severity="warning", timeout=4)
 
@@ -1618,7 +1616,8 @@ class FleetTUI(App):
         c = getattr(self, "_cos", None) or cosmetics.DEFAULTS
         self._fx = c["enabled"]
         anim.set_style(c["spinner"], c["glow"])
-        anim.set_colors(c.get("colors", {}))
+        # a colour is printed as the tag itself, so one that is no tag falls back to the default of its slot
+        anim.set_colors({slot: name for slot, name in c.get("colors", {}).items() if fmt._is_style(name)})
         interval = cosmetics.SPEEDS.get(c["speed"], 0.12)
         t = getattr(self, "_cos_timer", None)
         if t is not None:
@@ -1670,9 +1669,9 @@ class FleetTUI(App):
             path = os.path.join(outdir, "Fleet_Fleet_" + time.strftime("%Y-%m-%dT%H-%M-%S") + ".svg")
             with open(path, "w", encoding="utf-8") as f:
                 f.write(svg)
-            self.notify(f"screenshot saved: {path}", timeout=6)
+            self.notify(f"screenshot saved: {_line(path)}", timeout=6)
         except Exception as e:
-            self.notify(f"screenshot failed: {e}", severity="error", timeout=6)
+            self.notify(f"screenshot failed: {_line(e)}", severity="error", timeout=6)
 
 
 def main():

@@ -2,6 +2,7 @@
 from fleet_tui.paths import resolve
 
 from fleet_tui.models import HealthSnapshot, LoadedModel
+from fleet_tui.sources.receipts import amount
 import glob
 import json
 import os
@@ -331,11 +332,11 @@ def build_snapshot(doctor: dict, ps: list, services: dict, reliability_tail: str
     (modelstate.read_sidecars) — they're loaded local models too, so HEALTH's `loaded:` must
     count them. Without this, HEALTH shows 'loaded: none' while a resident sidecar (gemma4-vision
     :8336 / GLM :8090) is holding VRAM — the HEALTH↔MODELS discrepancy the owner spotted."""
-    loaded = [LoadedModel(name=m.get("name", "?"), gb=round(m.get("size", 0) / 1e9, 1)) for m in ps]
+    loaded = [LoadedModel(name=m.get("name", "?"), gb=round(amount(m.get("size")) / 1e9, 1)) for m in ps]
     for sc in (sidecars or []):
         loaded.append(LoadedModel(name=f"{sc.get('name','?')} (:{sc.get('port','?')})", gb=sc.get("gb", 0.0)))
 
-    big = sum(1 for m in ps if m.get("size", 0) > BIG_MODEL_BYTES)
+    big = sum(1 for m in ps if amount(m.get("size")) > BIG_MODEL_BYTES)
     vram_note = f"{big} model(s) span both cards" if big else ""
 
     critical_caps = [

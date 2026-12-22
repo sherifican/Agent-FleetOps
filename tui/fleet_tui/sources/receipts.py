@@ -63,6 +63,30 @@ def json_rows(data):
         yield row if isinstance(row, dict) else None
 
 
+def _json_int(text):
+    try:
+        return int(text)
+    except ValueError:   # over 4300 digits; Python would refuse the whole document
+        return float(text)
+
+
+def load_json(text):
+    """json.loads() for a file that holds one document: a number too long for Python costs itself, not the file."""
+    return json.loads(text, parse_int=_json_int)
+
+
+def amount(value):
+    """A recorded number as a float; 0.0, which every reader takes as "none recorded", if it cannot be an amount.
+
+    That is a boolean, NaN, infinity, a negative number, a text that is no number, or 10**19 and more, as in _size.
+    """
+    try:
+        number = 0.0 if isinstance(value, bool) else float(value)
+    except (TypeError, ValueError, OverflowError):
+        return 0.0
+    return number if 0 <= number < 10 ** 19 else 0.0
+
+
 def _first(raw, *keys):
     """The value of the first key that has one; a missing, null or "" key passes to the next."""
     return next((raw[key] for key in keys if raw.get(key) not in (None, "")), None)

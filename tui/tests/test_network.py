@@ -189,3 +189,22 @@ def test_status_shape(monkeypatch):
     assert isinstance(s, dict) and "pc" in s and "telegram" in s
     assert set(s["pc"]) == {"link_up", "reachable", "ip"}
     assert set(s["telegram"]) == {"gateway_up", "poller", "last_seen_mtime"}
+
+
+@pytest.mark.parametrize("listing,own,up", [
+    ("eth0 UP 192.0.2.2/24", "192.0.2.2", True),
+    ("lo UNKNOWN 127.0.0.1/8 ::1/128\neth0 UP 198.51.100.1/24 192.0.2.2/24 fe80::2/64", "192.0.2.2", True),
+    ("eth0 UP 198.51.100.1/24 fe80::2/64", "fe80::2", True),
+    ("eth0 UP 192.0.2.2/24", "192.0.2.2/24", True),       # with its prefix length, as `ip` prints it
+    ("eth0 UP 192.0.2.2/24", " 192.0.2.2 ", True),
+    ("eth0 UP 192.0.2.20/24", "192.0.2.2", False),
+    ("eth0 UP 192.0.2.200/24 192.0.2.21/24", "192.0.2.2", False),
+    ("eth0 UP 10.192.0.2.2/24", "192.0.2.2", False),
+    ("eth0 UP fe80::22/64", "fe80::2", False),
+    ("eth0 UP 2001:db8:fe80::2/64", "fe80::2", False),
+    ("eth0 UP 192.0.2.2/24", "192.0.2.2/2", False),
+    ("eth0 UP 192.0.2.2/24", " ", False),
+    ("", "192.0.2.2", False),
+])
+def test_the_link_address_is_compared_as_a_whole(listing, own, up):
+    assert network.build_network(listing, False, False, "", 0, link_ip=own)["pc"]["link_up"] is up

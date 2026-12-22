@@ -16,7 +16,7 @@ Also: `fleet_tui/fleet_cli/` (control-plane runners), `tests/` + `tests/fixtures
 
 ## Boxes configuration
 
-Optional `~/.fleet_tui/boxes.json` is a list (or `{ "boxes": [...] }`) of box objects. Each has `name`, `kind` (`local` or `remote`), optional relay paths (`receipts_path`, `models_path`, `health_path`, `ledger_path`, `downloads_path`, `throughput_path`), and `device_labels`. A label maps a device key to `{ "badge", "color", "power_cap_w" }`. With no file, the TUI uses one box named `local` and its existing local readers. See [`docs/boxes.example.json`](docs/boxes.example.json).
+Optional `~/.fleet_tui/boxes.json` is a list (or `{ "boxes": [...] }`) of box objects. Each has `name`, `kind` (`local` or `remote`), optional relay paths (`receipts_path`, `models_path`, `ledger_path`, `downloads_path`, `throughput_path`), and `device_labels`. `health_path` is accepted too, but nothing reads it: the HEALTH panel shows only the machine the TUI runs on. A label maps a device key to `{ "badge", "color", "power_cap_w" }`. A `power_cap_w`, or a `gb`, `port`, `tok_s` or `admits` in a relay file, counts as missing if it is not a number of 0 or more with at most 19 digits before the point. With no file, the TUI uses one box named `local` and its existing local readers. See [`docs/boxes.example.json`](docs/boxes.example.json).
 
 ## Receipt fields
 

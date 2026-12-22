@@ -5,11 +5,11 @@ mounted or relayed locally.  The monitor never opens a network connection merely
 """
 from __future__ import annotations
 
-import json
 import os
 from pathlib import Path
 
 from fleet_tui.models import DeviceLabel, FleetBox, ModelState
+from fleet_tui.sources.receipts import amount, load_json
 
 CONFIG_PATH = Path.home() / ".fleet_tui" / "boxes.json"
 
@@ -17,12 +17,8 @@ CONFIG_PATH = Path.home() / ".fleet_tui" / "boxes.json"
 def _label(raw):
     if not isinstance(raw, dict):
         return DeviceLabel()
-    try:
-        cap = float(raw.get("power_cap_w", 0) or 0)
-    except (TypeError, ValueError):
-        cap = 0.0
     return DeviceLabel(str(raw.get("badge", "") or "")[:8],
-                       str(raw.get("color", "") or "")[:32], max(0.0, cap))
+                       str(raw.get("color", "") or "")[:32], amount(raw.get("power_cap_w")))
 
 
 def _path(raw, key):
@@ -53,7 +49,7 @@ def _box(raw):
 def read_boxes(path=None):
     """Return configured boxes, or a useful zero-config single local box. Never raises."""
     try:
-        raw = json.loads(Path(path or CONFIG_PATH).read_text(encoding="utf-8"))
+        raw = load_json(Path(path or CONFIG_PATH).read_text(encoding="utf-8"))
         rows = raw.get("boxes", raw) if isinstance(raw, dict) else raw
         out = [_box(row) for row in rows] if isinstance(rows, list) else []
         out = [row for row in out if row is not None]
@@ -71,7 +67,7 @@ def read_models(box, local_models=()):
     if getattr(box, "kind", "local") == "local" and not getattr(box, "models_path", ""):
         return list(local_models or [])
     try:
-        raw = json.loads(Path(box.models_path).read_text(encoding="utf-8"))
+        raw = load_json(Path(box.models_path).read_text(encoding="utf-8"))
         rows = raw.get("models", raw) if isinstance(raw, dict) else raw
         out = []
         for row in rows if isinstance(rows, list) else []:
@@ -81,8 +77,8 @@ def read_models(box, local_models=()):
             if state not in {"", "busy", "idle", "asleep", "down"}:
                 state = ""
             out.append(ModelState(name=str(row["name"]), loaded=bool(row.get("loaded", state in {"busy", "idle"})),
-                                  gb=float(row.get("gb", 0) or 0), busy=bool(row.get("busy", state == "busy")),
-                                  device=str(row.get("device", "") or ""), port=int(row.get("port", 0) or 0),
+                                  gb=amount(row.get("gb")), busy=bool(row.get("busy", state == "busy")),
+                                  device=str(row.get("device", "") or ""), port=int(amount(row.get("port"))),
                                   state=state, wake_on_use=bool(row.get("wake_on_use", False))))
         return out
     except Exception:

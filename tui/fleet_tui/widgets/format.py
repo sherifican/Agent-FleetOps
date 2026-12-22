@@ -8,7 +8,6 @@ import re
 import time
 import zlib
 from rich.cells import cell_len, set_cell_size
-from rich.markup import escape
 from fleet_tui.models import (Job, InboxItem, HealthSnapshot, LoadedModel, FocusState, ModelState, Playlist,
                               NO_SERVICES)
 from fleet_tui.widgets import anim
@@ -17,7 +16,7 @@ from fleet_tui.sources.receipts import screen_text
 
 
 # log-line coloring for the job-output view — matched by priority (first hit wins), word-boundaried so
-# "token"/"broken" don't false-match "ok". Each raw line is Rich-ESCAPED first so brackets/paths in the
+# "token"/"broken" don't false-match "ok". Each raw line is made LITERAL first so brackets/paths in the
 # log ([2026-…], [cron], list reprs) can't be parsed as markup.
 _LOG_RULES = [
     (re.compile(r"\b(error|errors|traceback|exception|fatal|critical|failed|failure|fail|denied|refused)\b", re.I), "red"),
@@ -25,23 +24,27 @@ _LOG_RULES = [
     (re.compile(r"\b(success|succeeded|completed|complete|done|passed|ok|ready|started|✓)\b", re.I), "green"),
 ]
 _LOG_TS = re.compile(r"^(\s*(?:\[[^\]]+\]|\d{4}-\d\d-\d\d[ T][\d:.,]+|\d\d:\d\d:\d\d))")
+_ANSI_COLOR = re.compile("\x1b\\[[0-9;]*m")   # a log written for a terminal; the codes are no text
+# No tag to Textual, so these brackets need no backslash ("?" and "" are what a missing time is).
+_BRACKETED_TIME = re.compile(r"\s*\[([0-9][0-9T:.,+Z -]*|\??)\]")
 
 
 def _colorize_log(text: str) -> str:
     """Color a block of log output by level (red=error / yellow=warn / green=success), dimming a leading
-    timestamp. Pure + markup-safe (escapes each line first). Blank/None → ''."""
+    timestamp. Pure + markup-safe (each line goes through _lines). Blank/None → ''."""
     if not text:
         return ""
     out = []
     for line in text.splitlines():
+        line = _ANSI_COLOR.sub("", line)
         color = next((c for rx, c in _LOG_RULES if rx.search(line)), None)
         m = _LOG_TS.match(line)
         if m:
-            ts = escape(m.group(1))
-            rest = escape(line[m.end():])
+            ts = m.group(1) if _BRACKETED_TIME.fullmatch(m.group(1)) else _lines(m.group(1))
+            rest = _lines(line[m.end():])
             body = f"[dim]{ts}[/]" + (f"[{color}]{rest}[/]" if color else rest)
         else:
-            e = escape(line)
+            e = _lines(line)
             body = f"[{color}]{e}[/]" if color else e
         out.append(body)
     return "\n".join(out)
@@ -60,7 +63,7 @@ _FALLBACK_COLORS = ["cyan", "green", "gold", "magenta", "orange", "dodgerblue",
 
 def _model_family(name: str) -> str:
     """Family key = leading alpha run of the cleaned name (qwen3-coder→qwen, gemma4→gemma, Ornith-1.0→ornith)."""
-    m = re.match(r"[A-Za-z]+", _clean_model_name(name).lstrip())
+    m = re.match(r"[A-Za-z]+", str(_clean_model_name(name)).lstrip())
     return m.group(0).lower() if m else "?"
 
 
@@ -79,12 +82,12 @@ def _color_model(name: str) -> str:
     """Cleaned model name in its color — per-family by default, or the cosmetics 'model' color if set."""
     disp = _clean_model_name(name)
     col = _model_slot(_model_color(name))
-    return f"[{col}]{disp}[/]"
+    return f"[{col}]{_line(disp)}[/]"
 
 
 def _model_cell(name: str) -> str:
     """The name as in _color_model, printed unchanged, and the space after it."""
-    return _tagged(_model_slot(_model_color(name)), _one_line(_clean_model_name(name)))
+    return _tagged(_model_slot(_model_color(name)), _one_line(str(_clean_model_name(name))))
 
 
 # uniform temp thresholds (owner 2026-07-03): above 59°C → yellow, above 85°C → red, for ALL components.
@@ -150,6 +153,7 @@ def _clean_model_name(name: str) -> str:
     (used for /api calls, matching, etc.) is never changed — this only touches the rendered string."""
     if not name:
         return name
+    name = str(name)
     display = name.rsplit("/", 1)[-1] if "/" in name else name   # drop registry host + org path
     display = re.sub(r"-GGUF(?=:|$)", "", display, flags=re.IGNORECASE)  # drop the redundant GGUF marker
     # llama-server SIDECARS come named `<id>-<gguf-quant> (:<port>)` and overflow the kanban column
@@ -160,10 +164,10 @@ def _clean_model_name(name: str) -> str:
 
 
 def _sched(job) -> str:
-    """The schedule cell, colored + ESCAPED by kind: hermes crons (humanized 'every 3hrs') → cyan;
+    """The schedule cell, colored + LITERAL by kind: hermes crons (humanized 'every 3hrs') → cyan;
     system crons (raw '0 */6 * * *') → dim. (The old `[{kind}]` tag was invisible — Rich swallowed it
     as bad markup — so the color IS the kind cue now.)"""
-    s = escape(job.schedule or "")
+    s = _line(job.schedule or "")
     return f"[gray]{s}[/]" if job.kind == "systemcron" else f"[{anim.color('schedule', 'cyan')}]{s}[/]"
 
 
@@ -179,7 +183,7 @@ def format_jobs(jobs: list, frame=None) -> str:
         if job.running:
             if frame is not None:
                 rc = anim.color("running", "yellow")
-                lines.append(f"{anim.active('running', rc, frame)}  {anim.glow(job.name, rc, frame)}  {_sched(job)}")
+                lines.append(f"{anim.active('running', rc, frame)}  {anim.glow(_line(job.name), rc, frame)}  {_sched(job)}")
                 continue
             mark = "[yellow]▶ [/]"  # actively firing right now
         elif job.last_status == "ok":
@@ -188,7 +192,7 @@ def format_jobs(jobs: list, frame=None) -> str:
             mark = f"[{anim.color('fail', 'red')}]!![/]"
         else:
             mark = "  "  # unknown status: blank (no noisy marker)
-        lines.append(f"{mark} {job.name}  {_sched(job)}")
+        lines.append(f"{mark} {_line(job.name)}  {_sched(job)}")
 
     return "\n".join(lines)
 
@@ -206,7 +210,7 @@ def format_inbox(items: list) -> str:
             tag = "[.]"
         else:
             tag = "[•]"
-        line = f"{tag} {item.title} - {item.detail}"
+        line = f"{tag} {_line(item.title)} - {_line(item.detail)}"
         lines.append(line)
     
     return "\n".join(lines)
@@ -229,22 +233,22 @@ def format_posture(p: dict) -> str:
         last = b.get("last")
         if last:
             gl = "[green]✓[/]" if last.get("ok") else f"[{ac}]⚠[/]"
-            lines.append(f"backup {gl} last {escape(str(last.get('ts','?')))}")
+            lines.append(f"backup {gl} last {_line(last.get('ts','?'))}")
         else:
             lines.append("[gray]backup: no log[/]")
         repos, mirror = b.get("last_repos_ok"), b.get("last_mirror_ok")
-        lines.append(f"  repos ✓ {escape(str(repos))}   mirror ✓ {escape(str(mirror))}"
+        lines.append(f"  repos ✓ {_line(repos)}   mirror ✓ {_line(mirror)}"
                      if (repos or mirror) else "  [gray]no good push recorded[/]")
         ab = b.get("last_abort")
         if ab:
-            lines.append(f"  [{ac}]last abort {escape(str(ab.get('ts','?')))}: "
-                         f"{escape(str(ab.get('reason',''))[:60])}[/]")
+            lines.append(f"  [{ac}]last abort {_line(ab.get('ts','?'))}: "
+                         f"{_line(str(ab.get('reason',''))[:60])}[/]")
 
         # — supply-chain —
         if s.get("ts"):
             al = s.get("alerts", 0)
             alc = f"[{ac}]" if al else "[green]"
-            lines.append(f"supply {escape(str(s.get('ts')))} · {alc}alerts:{al}[/] · "
+            lines.append(f"supply {_line(s.get('ts'))} · {alc}alerts:{al}[/] · "
                          f"hooks:{s.get('install_hooks',0)} · new:{s.get('new_since_last',0)}"
                          + (f"  [{ac}]⚠ alert pending[/]" if s.get("alert_pending") else ""))
         else:
@@ -258,8 +262,8 @@ def format_posture(p: dict) -> str:
             lines.append(f"upstream {bc}{behind} behind[/]"
                          + (f", [{ac}]{len(crit)} CRITICAL[/]" if crit else ""))
             for c in crit[:3]:
-                lines.append(f"  [{ac}]‣ {escape(str(c.get('name','?')))} "
-                             f"{escape(str(c.get('local','?')))}→{escape(str(c.get('latest','?')))}[/]")
+                lines.append(f"  [{ac}]‣ {_line(c.get('name','?'))} "
+                             f"{_line(c.get('local','?'))}→{_line(c.get('latest','?'))}[/]")
         else:
             lines.append("[green]upstream: all current[/]")
         return "\n".join(lines)
@@ -301,8 +305,8 @@ def format_health(snap: HealthSnapshot, frame=None, hist=None, net=None) -> str:
     if snap.services:
         def svc(n, up):
             if not up and frame is not None:
-                return f"{n} {anim.glow('DOWN', 'red', frame)}"
-            return f"{n} {_status(up)}"
+                return f"{_line(n)} {anim.glow('DOWN', 'red', frame)}"
+            return f"{_line(n)} {_status(up)}"
         lines.extend(svc(n, up) for n, up in snap.services.items())   # each service on its own row
     else:
         lines.append(f"services: {NO_SERVICES}")
@@ -321,7 +325,7 @@ def format_health(snap: HealthSnapshot, frame=None, hist=None, net=None) -> str:
         seg = [s for bridge, s in ((pc, f"PC {pc_s}"), (tg, f"telegram {tg_s}")) if bridge]
         if _cxst and _cxst != "disabled":   # owner-disabled bridge is omitted entirely, not shown as "off"
             cx_s = f"[{okc}]up[/]" if _cxst == "up" else (f"[{failc}]down[/]" if _cxst == "down" else "[gray]off[/]")
-            cx_label = escape(str(cx.get("host_label") or codex_link.DEFAULT_HOST_LABEL))
+            cx_label = _line(cx.get("host_label") or codex_link.DEFAULT_HOST_LABEL)
             seg.append(f"codex↔{cx_label} {cx_s}")
         if seg:
             lines.append("bridges: " + "  ·  ".join(seg))
@@ -374,7 +378,7 @@ def format_health(snap: HealthSnapshot, frame=None, hist=None, net=None) -> str:
     # loaded
     if snap.loaded:
         mcol = _model_slot("magenta")   # 'model' color slot; default magenta (owner's earlier pick)
-        loaded_lines = [f"[{mcol}]{_clean_model_name(m.name)}[/] {m.gb}GB" for m in snap.loaded]
+        loaded_lines = [f"[{mcol}]{_line(_clean_model_name(m.name))}[/] {m.gb}GB" for m in snap.loaded]
         lines.append("loaded: " + ", ".join(loaded_lines))
     else:
         lines.append("loaded: none")
@@ -385,12 +389,12 @@ def format_health(snap: HealthSnapshot, frame=None, hist=None, net=None) -> str:
     
     # critical caps
     if snap.critical_caps:
-        critical_lines = [f"{c.get('cap','')} {_okfail(c.get('ok'))}" for c in snap.critical_caps]
+        critical_lines = [f"{_line(c.get('cap',''))} {_okfail(c.get('ok'))}" for c in snap.critical_caps]
         lines.append("critical: " + ", ".join(critical_lines))
 
     # stability — uptime + last GPU Xid/hang (from the forensics logger)
     if snap.uptime:
-        lines.append(f"up {snap.uptime}  ·  Xid: {snap.xid}")
+        lines.append(f"up {snap.uptime}  ·  Xid: {_line(snap.xid)}")
 
     # reliability — the event counts (402s / tool-errors / loop-breaks) over the report window
     if snap.reliability_tail:
@@ -476,13 +480,18 @@ def format_ops_list(items, selected_id=None, frame=None) -> str:
             glyph = _OPS_GLYPH.get(getattr(item, "kind", None), "•")
             status = getattr(item, "status", "") or ""
             mark_markup, mark_plain = _ops_mark(status, frame)
-            name_plain = escape(str(getattr(item, "title", "") or ""))
+            name_plain = _one_line(str(getattr(item, "title", "") or ""))
+            name_text = _line(name_plain)
+            name_plain += " " * name_plain.endswith("\\")   # the space _line puts there
             selected = selected_id is not None and getattr(item, "id", None) == selected_id
             if selected:
                 sc = _ops_status_color(status)
-                name_markup = f"[b {sc}]{name_plain}[/]" if sc else f"[b]{name_plain}[/]"
+                name_markup = f"[b {sc}]{name_text}[/]" if sc else f"[b]{name_text}[/]"
             else:
-                name_markup = name_plain
+                name_markup = name_text
+            if len(name_plain) > 26:   # no colour, as in _pad_markup, which would print the cut text as markup
+                name_plain = name_plain[:26]
+                name_markup = _literal(name_plain)
             prefix = "▸ " if selected else "  "
             last_run = getattr(item, "last_run", None)
             lastrun = _ops_ago(last_run) if isinstance(last_run, (int, float)) else ""
@@ -500,7 +509,7 @@ def format_ops_list(items, selected_id=None, frame=None) -> str:
                    + _pad_markup(mark_plain, mark_markup, 3) + " "
                    + _pad_markup(name_plain, name_markup, 26) + " "
                    + lastrun.ljust(9) + " "
-                   + escape(timing))
+                   + _line(timing))
             lines.append(row.rstrip())
         except Exception:
             continue
@@ -513,36 +522,36 @@ def format_ops_detail(item) -> str:
     if item is None:
         return "(select an item)"
     try:
-        kind = escape(str(getattr(item, "kind", "") or ""))
-        title = escape(str(getattr(item, "title", "") or ""))
+        kind = _line(getattr(item, "kind", "") or "")
+        title = _line(getattr(item, "title", "") or "")
         status = getattr(item, "status", "") or ""
         sc = _ops_status_color(status)
-        status_r = f"[{sc}]{status}[/]" if sc else escape(str(status))
+        status_r = f"[{sc}]{status}[/]" if sc else _line(status)
         last_run = getattr(item, "last_run", None)
         lr = (_ops_ago(last_run) or "never") if isinstance(last_run, (int, float)) else "never"
-        detail = escape(str(getattr(item, "detail", "") or ""))
+        detail = _lines(getattr(item, "detail", "") or "")
         lines = [f"kind: {kind}", f"title: {title}", f"status: {status_r}", f"last run: {lr}"]
         ref = getattr(item, "source_ref", None)
         if isinstance(ref, dict):                        # dispatch → show the brief
-            brief = escape(str(ref.get("brief", "") or "")[:120])
+            brief = _lines(str(ref.get("brief", "") or "")[:120])
             if brief:
                 lines.append(f"brief: {brief}")
         elif ref is not None:                            # Job → schedule / next-run / last-exit / command
             for label, attr in (("schedule", "schedule"), ("next run", "next_run")):
                 v = getattr(ref, attr, "")
                 if v:
-                    lines.append(f"{label}: {escape(str(v))}")
+                    lines.append(f"{label}: {_line(v)}")
             ls = getattr(ref, "last_status", "")
             if ls and str(ls) != "unknown":
-                lines.append(f"last exit: {escape(str(ls))}")
+                lines.append(f"last exit: {_line(ls)}")
             cmd = getattr(ref, "command", "")
             if cmd:
-                lines.append(f"command: {escape(str(cmd)[:120])}")
+                lines.append(f"command: {_line(str(cmd)[:120])}")
         if detail:
             lines.append(detail)
         src = _ops_source(ref)
         if src:
-            lines.append(f"source: {escape(src)}")
+            lines.append(f"source: {_line(src)}")
         return "\n".join(lines)
     except Exception:
         return "(item unavailable)"
@@ -660,7 +669,7 @@ def format_coding(dispatches: list, models: list, util: int, frame=None) -> str:
         dc = anim.color("dispatching", "yellow")
         for d in running:
             mark = anim.glow(anim.spin(frame), dc, frame) if frame is not None else "[yellow]▶[/]"
-            lines.append(f"  {mark} {d.get('leg','?')} · {(d.get('brief') or '')[:90]}")
+            lines.append(f"  {mark} {_line(d.get('leg','?'))} · {_lines(str(d.get('brief') or '')[:90])}")
     else:
         lines.append("  (none running — press d to dispatch)")
     lines.append("")
@@ -683,7 +692,8 @@ def format_coding(dispatches: list, models: list, util: int, frame=None) -> str:
     if done:
         lines.append("[b]● RECENT DISPATCHES[/b]")
         for d in done:
-            lines.append(f"  [{anim.color('ok', 'green')}]✓[/] [{d.get('when','')}] {d.get('leg','?')} · {(d.get('brief') or '')[:70]}")
+            lines.append(f"  [{anim.color('ok', 'green')}]✓[/] {_stamp(d.get('when',''))} "
+                         f"{_line(d.get('leg','?'))} · {_lines(str(d.get('brief') or '')[:70])}")
     return "\n".join(lines)
 
 
@@ -691,9 +701,9 @@ def format_focus(state: FocusState) -> str:
     """Format a focus state into a display string."""
     if state.on:
         if state.since:
-            return f"FOCUS ON - scope={state.scope} since {state.since}"
+            return f"FOCUS ON - scope={_line(state.scope)} since {_line(state.since)}"
         else:
-            return f"FOCUS ON - scope={state.scope}"
+            return f"FOCUS ON - scope={_line(state.scope)}"
     else:
         return "focus: off"
 
@@ -721,12 +731,12 @@ def _human_checked(ts: str) -> str:
 
 def format_research_playlists(playlists, frame=None) -> str:
     """Render the Research Playlists panel: one clickable row per playlist (▶ check = ask the orchestrator to check
-    it for new videos + stage them). Pure — no I/O, no state. Names are escaped (Rich markup safety)."""
+    it for new videos + stage them). Pure — no I/O, no state. Names are literal text."""
     if not playlists:
         return "[dim]No research playlists configured (~/.fleet_tui/research_playlists.json).[/]"
     lines = []
     for p in playlists:
-        lines.append(f"[cyan]▶ check[/]  [b]{escape(p.name)}[/]   [dim]{_human_checked(p.last_checked)}[/]")
+        lines.append(f"[cyan]▶ check[/]  [b]{_line(p.name)}[/]   [dim]{_human_checked(p.last_checked)}[/]")
     lines.append("[dim]click a playlist → the orchestrator checks it for new videos + stages them for the research team[/]")
     return "\n".join(lines)
 
@@ -767,6 +777,23 @@ def _literal(text):
     A "\\" at the end would escape the tag after it, so put a space before that tag.
     """
     return text.replace("[", r"\[")
+
+
+def _lines(value):
+    """A value from outside as markup that Textual prints unchanged, over its own lines. A tag may follow it directly."""
+    text = _literal(re.sub("[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u2028\u2029]", " ", screen_text(value)))
+    return text + " " if text.endswith("\\") else text
+
+
+def _line(value):
+    """The same on one line."""
+    return _lines(_one_line(screen_text(value)))
+
+
+def _stamp(when):
+    """`when` in brackets, on one line."""
+    text = f"[{screen_text(when)}]"
+    return text if _BRACKETED_TIME.fullmatch(text) else _line(text)
 
 
 def _tagged(style, text):

@@ -5,6 +5,7 @@ safe-default to []. Loaded models come from /api/ps (with an idle-unload countdo
 the rest of the pulled models (/api/tags) are the cold/idle set.
 """
 from fleet_tui.models import ModelState, InstalledModel
+from fleet_tui.sources.receipts import amount
 import datetime
 import json
 import subprocess
@@ -156,7 +157,7 @@ def build_installed(tag_models: list) -> list:
         modified = str(m.get("modified_at", "") or "")[:10]   # date portion of the RFC3339 stamp
         out.append(InstalledModel(
             name=m.get("name", "?"),
-            size_gb=round(m.get("size", 0) / 1e9, 1),
+            size_gb=round(amount(m.get("size")) / 1e9, 1),
             family=str(det.get("family", "") or ""),
             quant=str(det.get("quantization_level", "") or ""),
             param_size=str(det.get("parameter_size", "") or ""),
@@ -203,7 +204,7 @@ def build_model_states(ps_models: list, tag_names: list, now_epoch: float, gpu_b
         states.append(ModelState(
             name=name,
             loaded=True,
-            gb=round(m.get("size", 0) / 1e9, 1),
+            gb=round(amount(m.get("size")) / 1e9, 1),
             idle_in=_idle_in(m.get("expires_at", ""), now_epoch),
             busy=gpu_busy,
         ))

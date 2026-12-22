@@ -49,7 +49,7 @@ def dep_item(d: dict) -> InboxItem | None:
             age=d.get("iso",""),
             priority="normal",
             pending=True,
-            detail=", ".join(u.get("name","?") for u in updates),
+            detail=", ".join(str(u.get("name","?")) for u in updates),
             body="\n".join(f"• {u.get('name','?')}: {u.get('local','?')} → {u.get('latest','?')}"
                            f"  ({u.get('crit','')})" for u in updates)
         )
@@ -66,7 +66,7 @@ def curation_item(d: dict) -> InboxItem | None:
             age=d.get("iso",""),
             priority="normal",
             pending=True,
-            detail="; ".join(reasons),
+            detail="; ".join(map(str, reasons)),
             body="Reasons:\n" + "\n".join(f"• {r}" for r in reasons) + f"\n\n(pass {d.get('pass_n','?')})"
         )
     return None
@@ -159,7 +159,7 @@ def automation_item(text: str) -> InboxItem | None:
         age=first_ts,
         priority="crit",
         pending=True,
-        detail=", ".join(jobs),
+        detail=", ".join(map(str, jobs)),
         body="\n".join(f"• [{e['ts']}] {e['job']}: {e['detail']}" for e in parsed)
     )
 

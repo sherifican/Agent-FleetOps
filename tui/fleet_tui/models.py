@@ -143,7 +143,7 @@ class FleetBox:
     kind: str = "local"
     receipts_path: str = ""
     models_path: str = ""
-    health_path: str = ""
+    health_path: str = ""       # accepted in boxes.json; nothing reads it
     ledger_path: str = ""
     downloads_path: str = ""
     throughput_path: str = ""

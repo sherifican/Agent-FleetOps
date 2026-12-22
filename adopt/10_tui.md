@@ -53,7 +53,7 @@ If `python3 -m venv` or dependency installation is unavailable, stop and show th
 
 ## Step 2 — choose the minimum configuration
 
-`~/.fleet_tui/boxes.json` is optional. The shipped reader accepts either a top-level list or an object with `boxes`. Every configured box needs `name` and `kind` (`local` or `remote`). Optional local-file relay fields are `receipts_path`, `models_path`, `health_path`, `ledger_path`, `downloads_path`, and `throughput_path`. `device_labels` maps a device key to `badge`, `color`, and `power_cap_w`.
+`~/.fleet_tui/boxes.json` is optional. The shipped reader accepts either a top-level list or an object with `boxes`. Every configured box needs `name` and `kind` (`local` or `remote`). Optional local-file relay fields are `receipts_path`, `models_path`, `ledger_path`, `downloads_path`, and `throughput_path`. `health_path` is accepted too, but nothing reads it. `device_labels` maps a device key to `badge`, `color`, and `power_cap_w`.
 
 For the minimum single-box path, create no configuration file. The shipped `read_boxes()` implementation returns one usable box named `local` when the file is absent or malformed. Its local readers may show missing data as `n/a`; that is the intended degradation behavior.
 

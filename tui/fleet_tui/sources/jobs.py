@@ -80,11 +80,11 @@ def _human_interval(minutes) -> str:
     e.g. 60→'every 1hr', 180→'every 3hrs', 1440→'every 24hrs (1 Day)', 10080→'every 168hrs (7 Days)'."""
     try:
         m = int(minutes)
-    except (TypeError, ValueError):
+        hrs = m / 60
+    except (TypeError, ValueError, OverflowError):
         return f"every {minutes}m"
     if m < 60:
         return f"every {m}m"
-    hrs = m / 60
     hrs_s = str(int(hrs)) if hrs == int(hrs) else f"{hrs:.1f}"
     if m < 1440:
         return f"every {hrs_s}hr" + ("" if hrs == 1 else "s")

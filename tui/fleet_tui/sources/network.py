@@ -72,6 +72,11 @@ def read_telegram_seen_mtime(path: str = TELEGRAM_SEEN) -> float:
         return 0.0
 
 
+def _has_address(ip_addr: str, address: str) -> bool:
+    """Whether `ip -br addr` lists exactly this address. It prints each one with its prefix length: 192.0.2.2/24."""
+    return any(address.strip() in (word, word.partition("/")[0]) for word in ip_addr.split())
+
+
 def build_network(ip_addr: str, pc_reachable: bool, gateway: bool, cron_list: str, tg_seen_mtime: float,
                   pc_ip: str = "", link_ip: str = "") -> dict:
     """PURE (no I/O). Returns EXACTLY the specified shape. The PC link has two halves: `reachable`
@@ -79,7 +84,7 @@ def build_network(ip_addr: str, pc_reachable: bool, gateway: bool, cron_list: st
     is neither up nor down."""
     return {
         "pc": {
-            "link_up": (link_ip in ip_addr) if link_ip else None,
+            "link_up": _has_address(ip_addr, link_ip) if link_ip else None,
             "reachable": bool(pc_reachable) if pc_ip else None,
             "ip": pc_ip or None
         },

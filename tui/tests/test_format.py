@@ -283,3 +283,370 @@ def test_sidecar_cell_fits_and_keeps_family_color():
     assert "gemma4-e4b (:8336)" in plain           # display shortened
     assert "0.3GB" in plain                          # GB not truncated away
     assert "[green]gemma4-e4b (:8336)[/]" in out     # family color PRESERVED (the anti-"gray" assert)
+
+
+# --- text from outside is shown as it is, in every panel, modal and notification ---
+
+# id -> (value, on one line, over its own lines). A blank follows a "\" at the end, so that it cannot escape a tag.
+ODD_TEXT = {
+    "plain": ("nightly sweep", "nightly sweep", "nightly sweep"),
+    "unfinished-tag": ("[link='", "[link='", "[link='"),
+    "capital-tag": ("[B]", "[B]", "[B]"),
+    "closing-tag": ("[/x]", "[/x]", "[/x]"),
+    "auto-close": ("[/]", "[/]", "[/]"),
+    "tags": ("[b]x[/b]", "[b]x[/b]", "[b]x[/b]"),
+    "digit-tag": ("12:00] [b", "12:00] [b", "12:00] [b"),
+    "backslash": ("a\\", "a\\ ", "a\\ "),
+    "backslash-close": ("\\[/]", "\\[/]", "\\[/]"),
+    "backslash-tag": ("a\\\\[b]x", "a\\\\[b]x", "a\\\\[b]x"),
+    "line-break": ("a\nb\tc", "a b c", "a\nb\tc"),
+    "escape": ("a\x1b[2Jb\x9b\x00", "a [2Jb  ", "a [2Jb  "),
+    "right-to-left": ("\u202eabc\u200f", "\u202eabc\u200f", "\u202eabc\u200f"),
+    "surrogate": ("caf\udce9", "caf?", "caf?"),
+    "long-number": (10 ** 400, "1" + "0" * 400, "1" + "0" * 400),
+    "nan": (float("nan"), "nan", "nan"),
+    "infinity": (float("-inf"), "-inf", "-inf"),
+    "boolean": (True, "True", "True"),
+    "negative": (-5, "-5", "-5"),
+}
+MODAL_TEXT = ("unfinished-tag", "capital-tag", "closing-tag", "backslash", "line-break", "escape", "long-number", "boolean")
+odd_text = pytest.mark.parametrize("value,line,block", ODD_TEXT.values(), ids=ODD_TEXT)
+
+
+def _shown(markup):
+    """What Textual's own parser makes of `markup`."""
+    return pytest.importorskip("textual.content").Content.from_markup(markup).plain
+
+
+@odd_text
+def test_jobs_show_text_as_it_is(value, line, block):
+    job = dict(id="1", name=value, schedule=value)
+    assert _shown(format_jobs([Job(**job, last_status="ok"), Job(**job, kind="systemcron"), Job(**job, running=True)])) == (
+        f"OK {line}  {line}\n   {line}  {line}\n▶  {line}  {line}")
+    assert _shown(format_jobs([Job(**job, running=True)], 0))[1:] == f" running  {line}  {line}"
+
+
+@odd_text
+def test_the_inbox_shows_text_as_it_is(value, line, block):
+    items = [InboxItem("dep", value, detail=value, priority=priority) for priority in ("crit", "normal", "fyi")]
+    assert _shown(format_inbox(items)) == "\n".join(f"{mark} {line} - {line}" for mark in ("[!]", "[•]", "[.]"))
+
+
+@odd_text
+def test_playlists_show_text_as_it_is(value, line, block):
+    from fleet_tui.models import Playlist
+    from fleet_tui.widgets.format import format_research_playlists
+    first, hint = _shown(format_research_playlists([Playlist(value)])).split("\n")
+    assert first == f"▶ check  {line}   never checked" and hint.startswith("click a playlist")
+
+
+@odd_text
+def test_ops_show_text_as_it_is(value, line, block):
+    from fleet_tui.models import OpsItem
+    from fleet_tui.widgets.format import format_ops_detail, format_ops_list
+    job = Job(value, value, kind=value, schedule=value, next_run=value, last_status=value, command=value)
+    items = [OpsItem("a", "loop", value, "ok", source_ref=job), OpsItem("b", "loop", value, "idle", source_ref=job)]
+    # A title has 26 characters, a schedule none to spare or cut.
+    rows = _shown(format_ops_list(items, "a")).split("\n")
+    assert rows[0].rstrip() == f"▸ ↻ OK  {line[:26]:26} {'':9} {line}".rstrip()
+    assert rows[1].rstrip() == f"  ↻     {line[:26]:26} {'':9} {line}".rstrip()
+    item = OpsItem("a", value, value, value, detail=value, source_ref=job)
+    assert _shown(format_ops_detail(item)) == "\n".join((
+        f"kind: {line}", f"title: {line}", f"status: {line}", "last run: never", f"schedule: {line}", f"next run: {line}",
+        f"last exit: {line}", f"command: {line[:120]}", block, f"source: {_shown_pair(value)}"))
+    item = OpsItem("a", "dispatch", "t", "ok", source_ref={"brief": value, "leg": value})
+    assert _shown(format_ops_detail(item)).split("\n", 4)[4] == f"brief: {block[:120]}\nsource: {line}"
+
+
+def _shown_pair(value):
+    """`value · value` in the source line, where a blank follows only the last "\\"."""
+    line = next(line for odd, line, _ in ODD_TEXT.values() if odd is value)
+    return f"{line.rstrip() if line.endswith(chr(92) + ' ') else line} · {line}"
+
+
+@odd_text
+def test_the_coding_tab_shows_text_as_it_is(value, line, block):
+    from fleet_tui.models import ModelState
+    from fleet_tui.widgets.format import _clean_model_name, format_coding
+    when = "10:02" if line == "nightly sweep" else value   # an ordinary time in the ordinary row
+    legs = [{"leg": value, "brief": value, "when": when, "running": running} for running in (True, False)]
+    model = {"closing-tag": "x]", "auto-close": "]", "tags": "b]", "backslash-close": "]"}   # cut at the last "/"
+    name = next(model.get(key, line) for key, row in ODD_TEXT.items() if row[0] is value)
+    for frame in (None, 0):
+        text = _shown(format_coding(legs, [ModelState(value, loaded=True), ModelState(value, loaded=True, busy=True)], 3, frame))
+        assert f" {line} · {block[:90]}\n\n● MODELS" in text
+        assert f"◍ warm      {name} 0.0GB\n" in text and f"in-flight  {name} 0.0GB\n" in text
+        shown = "10:02" if when == "10:02" else "a\\" if value == "a\\" else line   # the blank follows the bracket's end
+    assert text.endswith(f"\n  ✓ [{shown}] {line} · {block[:70]}")
+    assert _clean_model_name("") == "" and _clean_model_name(None) is None
+
+
+@odd_text
+def test_health_shows_text_as_it_is(value, line, block):
+    snap = HealthSnapshot(services={value: True, "x": False}, loaded=[LoadedModel(value, 1.0), LoadedModel("m", 2.0)],
+                          critical_caps=[{"cap": value, "ok": True}], uptime="1h", xid=value)
+    net = {"codex": {"state": "up", "host_label": value}}
+    model = {"closing-tag": "x]", "auto-close": "]", "tags": "b]", "backslash-close": "]"}
+    name = next(model.get(key, line) for key, row in ODD_TEXT.items() if row[0] is value)
+    assert _shown(format_health(snap, net=net)) == "\n".join((
+        f"{line} up", "x DOWN", f"bridges: codex↔{line} up", f"loaded: {name} 1.0GB, m 2.0GB", f"critical: {line} ok",
+        f"up 1h  ·  Xid: {line}"))
+    assert _shown(format_health(HealthSnapshot(services={value: False}), 0)).startswith(f"{line} DOWN\n")
+
+
+@odd_text
+def test_posture_shows_text_as_it_is(value, line, block):
+    from fleet_tui.widgets.format import format_posture
+    text = _shown(format_posture({
+        "backup": {"last": {"ts": value, "ok": True}, "last_repos_ok": value, "last_mirror_ok": value,
+                   "last_abort": {"ts": value, "reason": value}},
+        "supply": {"ts": value}, "upstream": {"behind": 1, "critical": [{"name": value, "local": value, "latest": value}]}}))
+    assert text == "\n".join((
+        f"backup ✓ last {line}", f"  repos ✓ {line}   mirror ✓ {line}", f"  last abort {line}: {line[:60]}",
+        f"supply {line} · alerts:0 · hooks:0 · new:0", "upstream 1 behind, 1 CRITICAL", f"  ‣ {line} {line}→{line}"))
+
+
+@pytest.mark.parametrize("line,shown", [
+    ("[B] error", "[B] error"), ("error [/x]", "error [/x]"), ("[link=' failed", "[link=' failed"), ("[b] ok [/]", "[b] ok [/]"),
+    ("done a\\", "done a\\ "), ("a\tb \\[/] warn", "a\tb \\[/] warn"), ("[2026-07-03 05:40:01] [B] ok", "[2026-07-03 05:40:01] [B] ok"),
+    ("\x1b[1;31merror\x1b[0m x\x1b[2J", "error x [2J"), ("\u202eabc\u200f", "\u202eabc\u200f"), ("[a\\] x", "[a\\] x")])
+def test_a_log_line_is_shown_as_it_is(line, shown):
+    from fleet_tui.widgets.format import _colorize_log
+    assert _shown(_colorize_log(f"first\n{line}\nlast")) == f"first\n{shown}\nlast"
+
+
+def test_a_coloured_log_line_is_coloured_by_level():
+    from fleet_tui.widgets.format import _colorize_log
+    assert _colorize_log("\x1b[31merror\x1b[0m: x") == "[red]error: x[/]"
+
+
+def test_ordinary_text_gives_the_same_markup_as_before():
+    """Character for character: a value without a bracket, and a time in brackets, get no backslash."""
+    from fleet_tui.models import ModelState, OpsItem, Playlist
+    from fleet_tui.widgets.format import (_colorize_log, format_coding, format_ops_detail, format_ops_list,
+                                          format_research_playlists)
+    job = Job("a1", "hf-watch", schedule="every 3hrs", last_status="ok")
+    assert format_jobs([job, Job("", "sweep.sh", "systemcron", "0 0 * * *")]) == (
+        "[green]OK[/] hf-watch  [cyan]every 3hrs[/]\n   sweep.sh  [gray]0 0 * * *[/]")
+    assert format_inbox([InboxItem("dep", "2 updates", detail="a, b")]) == "[•] 2 updates - a, b"
+    assert format_research_playlists([Playlist("AI Stuff")]).startswith("[cyan]▶ check[/]  [b]AI Stuff[/]   [dim]never")
+    item = OpsItem("a", "loop", "hf-watch", "ok", detail="line one\n\tline two", source_ref=job)
+    assert format_ops_list([item], "a") == "▸ ↻ [green]OK[/]  [b green]hf-watch[/]" + " " * 29 + "every 3hrs"
+    assert format_ops_list([OpsItem("b", "loop", "n" * 30, "ok")], "b") == "▸ ↻ [green]OK[/]  " + "n" * 26
+    assert "\nline one\n\tline two\nsource: a1 · cron" in format_ops_detail(item)
+    legs = [{"leg": "codex", "brief": "one\ntwo", "when": when} for when in ("20261221-101010", "10:02", "")]
+    text = format_coding(legs, [ModelState("qwen3:30b", loaded=True, gb=1.5)], 3)
+    assert "  [green]◍ warm[/]      [cyan]qwen3:30b[/] 1.5GB\n" in text
+    assert text.endswith("".join(f"\n  [green]✓[/] [{leg['when']}] codex · one\ntwo" for leg in legs))
+    assert format_health(HealthSnapshot({"a.service": True}, [LoadedModel("m:7b", 2.0)])) == (
+        "a.service [green]up[/]\nloaded: [magenta]m:7b[/] 2.0GB")
+    assert _colorize_log("[2026-07-03 05:40:01] start\n2026-07-03T05:40 done\n\tplain") == (
+        "[dim][2026-07-03 05:40:01][/][green] start[/]\n[dim]2026-07-03T05:40[/][green] done[/]\n\tplain".replace(
+            "[green] start[/]", " start"))
+
+
+def _on_screen(screen):
+    """Every text the screen's Statics and Buttons show, one per line, and the tooltips."""
+    from textual.content import Content
+    from textual.widgets import Button, Static
+    texts = [str(widget.render()) for widget in screen.query(Static)] + [widget.label.plain for widget in screen.query(Button)]
+    return "\n".join(texts + [Content.from_markup(widget.tooltip).plain for widget in screen.query(Button) if widget.tooltip])
+
+
+@odd_text
+async def test_every_panel_stays_with_one_odd_text(monkeypatch, value, line, block):
+    app_module = pytest.importorskip("fleet_tui.app")
+    from fleet_tui.models import Playlist
+    snapshot = app_module.gather_data()   # the empty one of conftest.py
+    panels = {"research_playlists": [Playlist(value)], "jobs": [Job("1", value, schedule=value)],
+              "health": HealthSnapshot(loaded=[LoadedModel(value, 1.0)]), "inbox": [InboxItem("dep", value, detail=value)],
+              "posture": {"backup": {"last": {"ts": value, "ok": True}}}, "alerts": ["one", value]}
+    monkeypatch.setattr(app_module, "gather_data", lambda: snapshot)
+    app = app_module.FleetTUI()
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        app._apply({**snapshot, "alerts": []})
+        if isinstance(value, str):   # alerts are texts the TUI itself puts together
+            app._apply({**snapshot, **panels})
+        else:
+            app._apply({**snapshot, **panels, "alerts": []})
+        await pilot.pause()
+        text = {name: str(app.query_one("#" + name).render()) for name in ("research_playlists", "health", "jobs", "posture", "inbox")}
+        toasts = [_shown(note.message) for note in app._notifications]
+        history = [message for _, message in app._alert_history]
+    assert f"▶ check  {line}   never" in text["research_playlists"] and "loaded: " in text["health"]
+    assert f"{line}  {line}" in text["jobs"] and f"last {line}\n" in text["posture"] and text["inbox"] == f"[•] {line} - {line}"
+    cut = str(value)[:70]
+    assert f"📥 inbox: 1 new — {line if len(cut) < 70 else cut}" in toasts
+    assert not isinstance(value, str) or (line in toasts and value in history)
+
+
+# Mounting thirteen modals takes seconds, so not every value: one per way in which the parser or the helper can go wrong.
+@pytest.mark.parametrize("value,line,block", [ODD_TEXT[key] for key in MODAL_TEXT], ids=MODAL_TEXT)
+async def test_every_modal_opens_with_one_odd_text(monkeypatch, tmp_path, value, line, block):
+    app_module = pytest.importorskip("fleet_tui.app")
+    from types import SimpleNamespace
+    from fleet_tui.fleet_cli import presets
+    from fleet_tui.models import InstalledModel, ModelState
+    leg = {"when": value, "leg": value, "brief": value, "running": False, "outcome": "ok", "rc": 0, "elapsed": 3, "base": "b"}
+    job = Job(value, value, kind=value, schedule=value, last_status=value, next_run=value, last_run=value)
+    group = {"name": value, "targets": [{"id": value, "cmd": "c", "desc": value}]}
+    for source, name, result in (
+            ("joboutput", "job_output_tail", ""), ("focus", "read_state", FocusState(True, scope=value)),
+            ("dispatch", "recent", [leg]), ("ratings", "summary", {}), ("targets", "list_groups", [group]),
+            ("dispatch", "full_output", {"text": str(value), "running": False, "outcome": "ok", "rc": 0}),
+            ("modelstate", "list_models", [ModelState(value)]), ("passback", "mark_all_seen", None),
+            ("modelstate", "installed_models", [InstalledModel(value, 1.0, family=str(value))]),
+            ("curation", "trigger_status", {"pending": True, "pass_n": value, "reasons": [value]}),
+            ("curation", "recent_passes", [dict.fromkeys(("pass_n", "date", "kindraw", "headline", "summary"), value)])):
+        monkeypatch.setattr(getattr(app_module, source), name, lambda *args, result=result: result)
+    monkeypatch.setattr(app_module, "missing", lambda keys: [])
+    monkeypatch.setattr(presets, "load_presets", lambda: {"mine": {"cmd": "c", "desc": value}})
+    when = line if value != "a\\" else "a\\"   # the blank follows the bracket's end, not the time in it
+    model = {"[/x]": "x]", "[/]": "]", "[b]x[/b]": "b]", "\\[/]": "]"}.get(value, line)   # cut at the last "/"
+    name, task = {"name": value, "title": value}, {"when": value, "tool": value, "model": value, "task": value, "error": value}
+    modals = (
+        (app_module.DetailModal([InboxItem("dep", value, body=value)]), [f"[•] {line}\n{block}\n"]),
+        (app_module.FocusHelpModal(), [f"CURRENT: ● ON  (scope={line})\n"]),
+        (app_module.DispatchOutputModal("b", value), [f"DISPATCH OUTPUT — {line} · ✓ done\n"]),
+        (app_module.InFlightTasksModal([{**name, "kind": "service"}, {"name": "m", "title": value, "brief": f"[B] {value}"}]),
+         [f"⚙ {line}  ·  {line}\n", f"▶ m  →  {line}\n[B] {block[:396].rstrip() if value != chr(97) + chr(92) else block}"]),
+        (app_module.DispatchModal(), [f"[{when}] {line} · 3s · ✓ done\n  {block[:100]}\n", f"\n{line}\n⚡ Presets", f"\n{line}\n⚡ mine\n",
+                                      f"\n{line}\n  {line} — {line}\n", f"⚡ mine\n{block}"]),
+        (app_module.JobDetailModal(job), [f"JOB — {line}\n", f"kind      {line}\nschedule  {line}\nstatus    {line}\n"
+                                          f"next run  {line}\nlast run  {line}\nid        {line}\n"]),
+        (app_module.AlertsModal([("10:00:00", value)]), [f"10:00:00  {line}\n"]),
+        (app_module.FailuresModal([task]), [f"[{when}]  {line}  ·  {model}\n  task:  {line}\n  error: {line}\n"]),
+        (app_module.PassbackModal([{**name, "age": value}]), [f"○ {line}  · {line}\n  {line}\n"]),
+        (app_module.JobOutputModal([{"name": value, "tail": "x"}]), [f"\n{line}\nx\n"]),
+        (app_module.WarmModal(), [f"🔥 {line}"]),
+        (app_module.ModelsListModal(), [f"  1.0GB  {line}   {line}\n"]),
+        (app_module.CurationModal(), [f"QUEUED (pass {line}) — runs on the next orchestrator turn  · {line[:90]}\n",
+                                      f"PASS {line} · {line[:16]} · {line} — {line}\n  {line[:150]}\n"]),
+    )
+    app = app_module.FleetTUI()
+    async with app.run_test() as pilot:
+        for modal, expected in modals:
+            await app.push_screen(modal)
+            await pilot.pause()
+            text = _on_screen(modal)
+            for part in expected:
+                assert part in text, (type(modal).__name__, part, text)
+            app.pop_screen()
+            await pilot.pause()
+
+
+@odd_text
+async def test_every_notification_shows_text_as_it_is(monkeypatch, tmp_path, value, line, block):
+    app_module = pytest.importorskip("fleet_tui.app")
+    from types import SimpleNamespace
+    from fleet_tui.models import ModelState, Playlist
+    text, sent = str(value), []
+    out = text.replace("/", "")   # a file name
+    monkeypatch.setattr(app_module.dispatch, "submit", lambda cmd, *args, **kw: "/x/" + out if cmd == "c" else None)
+    for source, name, result in (
+            ("ratings", "rate", True), ("actions", "request_action", True), ("jobs", "run_now", True), ("targets", "allowed_cmds", {"c"}),
+            ("research_playlists", "request_check", ""), ("modelstate", "list_models", [ModelState(text, loaded=True)])):
+        monkeypatch.setattr(getattr(app_module, source), name, lambda *args, result=result, **kw: result)
+    monkeypatch.setattr(app_module, "resolve", lambda *args: str(tmp_path / ("[B]" if "[" in text else "shots")))
+
+    def fails(*args, **kw):
+        raise OSError(text)
+
+    def press(modal, *buttons):
+        for button in buttons:
+            modal.on_button_pressed(SimpleNamespace(button=SimpleNamespace(id=button, disabled=False)))
+
+    app = app_module.FleetTUI()
+    monkeypatch.setattr(app, "notify", lambda message, **kw: sent.append(_shown(message)))
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        monkeypatch.setattr("subprocess.Popen", lambda *args, **kw: None)
+        app.request_playlist_check(Playlist(value))
+        app.action_unload_idle_models()
+        monkeypatch.setattr(app, "export_screenshot", lambda **kw: "<svg/>")
+        app.action_screenshot()
+        monkeypatch.setattr(app, "export_screenshot", fails)
+        app.action_screenshot()
+        press(app_module.DetailModal([InboxItem("dep", value)]), "handoff-0")
+        press(app_module.JobDetailModal(Job("1", value)), "job-run")
+        warm, send = app_module.WarmModal(), app_module.DispatchModal()
+        for modal in (warm, send):
+            monkeypatch.setattr(modal, "dismiss", lambda: None)
+        monkeypatch.setattr(send, "query_one", lambda *args: SimpleNamespace(text="brief"))
+        send._recents, send._targets = [{"leg": value}], [{"id": value, "cmd": cmd} for cmd in "cx"]
+        send._presets = {text: {"cmd": "c"}, "2" + text: {"cmd": "x"}}
+        press(send, "rate-up-0", "tgt-0", "tgt-1", "preset-" + text, "preset-2" + text)
+        warm._cold = [ModelState(text)]
+        press(warm, "warm-0")
+        monkeypatch.setattr("subprocess.Popen", fails)
+        press(warm, "warm-0")
+    assert sent.pop(2).startswith(f"screenshot saved: {tmp_path}/{'[B]' if '[' in text else 'shots'}/Fleet_Fleet_")
+    out = line.replace("/", "")
+    assert sent == [
+        f"▶ Requested check: {line} — the orchestrator will stage any new videos", f"✅ Unloaded idle models: {line}",
+        f"screenshot failed: {line}",
+        f"▶ handed off: {line if len(text) < 60 else text[:60]} — queued for the orchestrator to action/route",
+        f"▶ {line} triggered — runs on the next scheduler tick", f"👍 recorded for {line}",
+        f"📤 dispatched to {line} → {out}.out (press d to watch)", f"dispatch failed ({line})",
+        f"⚡ {line} → {out}.out (press d to watch)", f"preset dispatch failed (2{line})",
+        f"🔥 warming {line} — loading into VRAM (a few seconds)…", f"warm failed ({line})"]
+
+
+async def test_a_configured_colour_that_is_no_tag_falls_back_to_the_default(monkeypatch):
+    """A colour is printed as the tag itself, so it cannot go through the literal text."""
+    app_module = pytest.importorskip("fleet_tui.app")
+    from fleet_tui.widgets import anim
+    colors = {"ok": "red][/", "fail": "[/x]", "schedule": "deeppink", "running": "bold red", "model": "family"}
+    config = {**app_module.cosmetics.DEFAULTS, "spinner": "[/x]", "colors": colors}
+    monkeypatch.setattr(app_module.cosmetics, "load", lambda: config)
+    app = app_module.FleetTUI()
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        assert anim._colors == {"schedule": "deeppink", "running": "bold red", "model": "family"}
+        modal = app_module.CosmeticsModal()
+        await app.push_screen(modal)
+        await pilot.pause()
+        text = _on_screen(modal)
+    assert "spinner: [/x] (0/" in text and "  ok:  red][/\n" in text and "  fail:  [/x]\n" in text
+
+
+@pytest.mark.parametrize("number,shown", [("9" * 400, "9" * 400), ("Infinity", "inf"), ("1e400", "inf"), ("NaN", "nan"), ("true", "True")],
+                         ids=lambda text: text[:9])
+def test_a_number_where_a_file_should_hold_text_costs_no_panel(tmp_path, monkeypatch, number, shown):
+    """The readers behind the jobs and inbox panels ran into an exception, which ended the whole refresh."""
+    import json
+    from fleet_tui.sources import inbox, jobs
+    path = tmp_path / "jobs.json"
+    path.write_text('{"jobs":[{"name":%s,"schedule":{"kind":"interval","minutes":%s}},{"name":"next"}]}' % (number, number))
+    first, second = jobs.build_jobs(jobs.read_hermes_jobs(path), "")
+    minutes = "1" if number == "true" else shown
+    assert _shown(format_jobs([first, second])) == f"   {shown}  every {minutes}m\n   next  "
+    odd = json.loads(number)
+    assert inbox.dep_item({"pending": True, "updates": [{"name": odd}, {"name": "k"}]}).detail == f"{shown}, k"
+    assert inbox.curation_item({"pending": True, "reasons": [odd, "k"]}).detail == f"{shown}; k"
+    line = '{"ts":1,"detail":"d","job":%s}'
+    assert inbox.automation_item(line % number + "\n" + line % '"k"').detail == f"{shown}, k"
+
+
+@pytest.mark.parametrize("content", [b'{"playlists":[{"name":"one","url":' + b"9" * 5000 + b"}]}", b'{"playlists":[{"name":"\xff"}]}'],
+                         ids=["5000-digits", "not-utf-8"])
+def test_a_playlist_file_python_cannot_read_is_an_empty_panel(tmp_path, monkeypatch, content):
+    from fleet_tui.sources import research_playlists
+    config, state = tmp_path / "playlists.json", tmp_path / "state.json"
+    config.write_bytes(content)
+    monkeypatch.setenv("FLEET_RESEARCH_PLAYLISTS", str(config))
+    monkeypatch.setenv("FLEET_RESEARCH_STATE", str(state))
+    assert research_playlists.read_playlists() == []
+    config.write_text('{"playlists":[{"name":"one"}]}')
+    state.write_bytes(content)
+    assert [row.name for row in research_playlists.read_playlists()] == ["one"]
+
+
+def test_no_text_is_escaped_for_another_parser():
+    """rich.markup.escape leaves "[B]" and "[link='" as tags for Textual; every text goes through _literal instead."""
+    from pathlib import Path
+    from fleet_tui.widgets import format as fmt
+    sources = sorted(Path(fmt.__file__).parents[1].rglob("*.py"))
+    assert len(sources) > 30
+    assert [path.name for path in sources if "rich.markup" in path.read_text(encoding="utf-8")] == []

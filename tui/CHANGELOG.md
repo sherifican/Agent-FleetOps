@@ -1,5 +1,11 @@
 ## Unreleased
 
+- Names, titles, briefs, log lines and other text from files and services are now printed as they are in every panel, modal and
+  notification. Before, a job named `[B]` was shown without its name, and one named `[/x]` stopped the panels from being updated.
+- One unusable number in `boxes.json`, in a relay file or in an answer of the model server counts as missing and no longer
+  takes the other boxes, models, rates or lanes with it.
+- `FLEET_LINK_IP` is compared with whole addresses: `192.0.2.2` no longer matches `192.0.2.20`.
+- `health_path` is no longer in the example `boxes.json`. It is still accepted, but nothing reads it.
 - **Default changed:** no service is probed unless `FLEET_TUI_SERVICES` names one. The old default
   listed two services (`hermes-gateway`, `openrgb-server`) that most machines do not run, so a fresh
   monitor showed them DOWN. HEALTH, `fleet status`, the context dump and the digest now say
