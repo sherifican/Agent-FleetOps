@@ -22,6 +22,8 @@ a hyphen-joined compound is a name and must not fire; the bare pronoun in prose 
 file whose only "plural" was a compound is now STALE, because the declaration is checked.
 """
 import os
+import shutil
+import socket
 import subprocess
 import sys
 
@@ -200,6 +202,8 @@ def _unfinished(report):
     pytest.param("README.md\t", NO_REASON, id="path and tab"),
     pytest.param("README.md\t  ", NO_REASON, id="reason of blanks"),
     pytest.param("README.md    it quotes a phrase", NO_REASON, id="blanks for the tab"),
+    pytest.param("\tREADME.md\t", NO_REASON, id="indented path and tab"),
+    pytest.param(" \t README.md\t \t", NO_REASON, id="indented path and a reason of blanks"),
     pytest.param("\tit quotes a phrase", NO_PATH, id="no path"),
     pytest.param("  \tit quotes a phrase", NO_PATH, id="path of blanks"),
 ])
@@ -254,3 +258,103 @@ def test_with_no_file_to_scan_a_finished_exemption_adds_nothing(tmp_path):
     assert voice_check.check(str(root)) == (2, [UNMEASURED])
     (root / voice_check.ALLOW).write_text("README.md\tit quotes a phrase\n", encoding="utf-8")
     assert voice_check.check(str(root)) == (2, [UNMEASURED])
+
+
+# --- a list that cannot be read is "not measured", and no list can block the run ------------------
+
+def _shipped_run(root):
+    """The entry point itself, over ROOT. It finds its tree from its own place."""
+    for name in ("voice_check.py", "verdict_file.py"):
+        shutil.copy(os.path.join(REPO, "guard", name), root / "guard")
+    return subprocess.run([sys.executable, os.path.join("guard", "voice_check.py")], cwd=root,
+                          capture_output=True, text=True, timeout=60)
+
+
+def _not_utf8(allow):
+    allow.write_bytes(b"# a comment\nREADME.md\t\xff\n")
+
+
+def _closed(allow):
+    allow.write_text("README.md\tit quotes a phrase\n", encoding="utf-8")
+    allow.chmod(0)
+    if os.access(allow, os.R_OK):
+        pytest.skip("this user may read a file of mode 0")
+
+
+def _loop(allow):
+    allow.symlink_to(allow.name)
+
+
+@pytest.mark.parametrize("text", ["We ship.\n", "It ships.\n"], ids=["plural", "singular"])
+@pytest.mark.parametrize("make, why", [
+    pytest.param(_not_utf8, "it is not valid UTF-8", id="not UTF-8"),
+    pytest.param(_closed, "Permission denied", id="no permission"),
+    pytest.param(_loop, "Too many levels of symbolic links", id="a link to itself"),
+])
+def test_a_list_that_cannot_be_read_is_unmeasured_and_named(tmp_path, make, why, text):
+    """The first two ended in a traceback with exit status 1, which this file documents as a
+    violation; the third was taken for no list. Status 2 and one line, whatever the prose says."""
+    root = _front_facing_tree(tmp_path)
+    (root / "README.md").write_text(text, encoding="utf-8")
+    make(root / voice_check.ALLOW)
+    run = _shipped_run(root)
+    assert (run.returncode, run.stdout, run.stderr) == (
+        2, "voice \u2014 UNMEASURED: %s could not be read: %s\n" % (voice_check.ALLOW, why), "")
+
+
+@pytest.mark.parametrize("arrives", [
+    pytest.param("os.path.isfile = lambda path: True\n", id="after a test of the name"),
+    pytest.param("", id="before the run"),
+])
+def test_a_pipe_in_the_place_of_the_list_does_not_block(tmp_path, arrives):
+    """The name was tested and then opened, and a pipe that arrived between the two made the open wait
+    for good. In the first case the test of the name answers "a file" although a pipe is there. The
+    second case is a control. Both in a process of their own, so that a wait is a failure."""
+    root = _front_facing_tree(tmp_path)
+    (root / "README.md").write_text("We ship.\n", encoding="utf-8")
+    os.mkfifo(root / voice_check.ALLOW)
+    code = ("import os, sys; sys.path.insert(0, sys.argv[1]); import voice_check\n" + arrives +
+            "print(voice_check.check(sys.argv[2])[0])")
+    try:
+        run = subprocess.run([sys.executable, "-c", code, os.path.join(REPO, "guard"), str(root)],
+                             capture_output=True, text=True, timeout=20)
+    except subprocess.TimeoutExpired:
+        pytest.fail("the open of the allow-list waited for a writer")
+    assert (run.returncode, run.stdout, run.stderr) == (0, "1\n", "")
+
+
+def _socket(allow):
+    here = os.getcwd()
+    os.chdir(allow.parent)                 # the address of a socket has a short limit
+    try:
+        with socket.socket(socket.AF_UNIX) as sock:
+            sock.bind(allow.name)
+    finally:
+        os.chdir(here)
+
+
+@pytest.mark.parametrize("make", [
+    pytest.param(lambda allow: None, id="absent"),
+    pytest.param(lambda allow: allow.parent.rmdir(), id="no guard directory"),
+    pytest.param(lambda allow: (allow.parent.rmdir(), allow.parent.write_text("x\n")),
+                 id="guard is a file"),
+    pytest.param(os.mkdir, id="directory"),
+    pytest.param(_socket, id="socket"),
+    pytest.param(lambda allow: allow.symlink_to("nowhere"), id="dangling link"),
+])
+def test_what_is_no_regular_file_is_no_list(tmp_path, make):
+    """Control, green before and after: no exemption, and the verdict is the one the prose earns."""
+    root = _front_facing_tree(tmp_path)
+    (root / "README.md").write_text("We ship.\n", encoding="utf-8")
+    make(root / voice_check.ALLOW)
+    code, report = voice_check.check(str(root))
+    assert code == 1 and "0 declared exemption(s)" in report[1], report
+
+
+def test_a_link_to_a_list_is_followed(tmp_path):
+    """Control, green before and after."""
+    root = _front_facing_tree(tmp_path)
+    (root / "README.md").write_text("We ship.\n", encoding="utf-8")
+    (root / "guard" / "list").write_text("README.md\tit quotes a phrase\n", encoding="utf-8")
+    (root / voice_check.ALLOW).symlink_to("list")
+    assert voice_check.check(str(root))[0] == 0

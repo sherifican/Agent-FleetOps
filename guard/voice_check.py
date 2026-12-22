@@ -31,13 +31,15 @@ Blanks and tabs before the path are allowed: an indented line with a path and a 
 
   0  the published prose is first-person singular
   1  plural voice found in prose, or a stale exemption
-  2  UNMEASURED — the file list could not be read, or nothing was scanned
+  2  UNMEASURED — the file list or the allow-list could not be read, or nothing was scanned
 
 GUARD-CLASS: guard — published prose that slips into the plural must go red
 """
 
+import errno
 import os
 import re
+import stat
 import subprocess
 import sys
 
@@ -99,16 +101,47 @@ def _tracked(root):
     return sorted(found)
 
 
+def _open_allow(path):
+    """The allow-list, open for reading, or None when there is no regular file of that name.
+
+    Opened without waiting for a writer, and the type is asked of the descriptor: a named pipe put
+    there after a test of the name would block a plain open for good. Like `_open_untrusted_text` in
+    `_tools/scan_gate.py`, except that a list which is there and cannot be opened raises. To call it
+    absent would report every file it exempts as a violation.
+    """
+    try:
+        fd = os.open(path, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0))
+    except OSError as err:
+        if err.errno in (errno.ENOENT, errno.ENOTDIR, errno.ENXIO):     # ENXIO: a socket
+            return None
+        raise
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            _close_quietly(fd)
+            return None
+        return os.fdopen(fd, "r", encoding="utf-8")
+    except BaseException:
+        _close_quietly(fd)
+        raise
+
+
+def _close_quietly(fd):
+    try:
+        os.close(fd)
+    except OSError:
+        pass
+
+
 def _allowed(root):
     """({path: reason}, [(line number, what is missing)]).
 
     A declaration without a reason is not a declaration, so it is in the second list only.
     """
-    path = os.path.join(root, ALLOW)
     out, unfinished = {}, []
-    if not os.path.isfile(path):
+    fh = _open_allow(os.path.join(root, ALLOW))
+    if fh is None:
         return out, unfinished
-    with open(path, encoding="utf-8") as fh:
+    with fh:
         for number, raw in enumerate(fh, 1):
             line = raw.strip()
             if not line or line.startswith("#"):
@@ -116,7 +149,7 @@ def _allowed(root):
             rel, _, reason = line.partition("\t")
             if rel.strip() and reason.strip():
                 out[rel.strip()] = reason.strip()
-            elif "\t" in raw and not raw.partition("\t")[0].strip():
+            elif "\t" in raw and "\t" not in raw.lstrip():      # no text before any tab
                 unfinished.append((number, "no path before the tab"))
             else:
                 unfinished.append((number, "no reason: a tab and the reason must follow the path"))
@@ -161,7 +194,12 @@ def check(root=ROOT):
         return 2, ["UNMEASURED: no text files were scanned, so a clean result would "
                    "mean nothing"] + also
 
-    allow, unfinished = _allowed(root)
+    try:
+        allow, unfinished = _allowed(root)
+    except (OSError, UnicodeError) as err:
+        why = "it is not valid UTF-8" if isinstance(err, UnicodeError) else (
+            err.strerror or type(err).__name__)
+        return 2, [f"UNMEASURED: {ALLOW} could not be read: {why}"]
     hits = scan(root)
     offenders = {p: v for p, v in hits.items() if p not in allow}
     stale = [p for p in allow if p not in hits]
