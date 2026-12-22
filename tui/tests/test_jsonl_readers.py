@@ -459,7 +459,7 @@ def test_the_separator_keeps_its_position(left, right):
 
 
 async def _painted(markup, width=300):
-    """The lines a Textual Static shows for `markup`."""
+    """The lines a Textual Static shows for `markup`, as strips of coloured text."""
     app_module, widgets = pytest.importorskip("textual.app"), pytest.importorskip("textual.widgets")
 
     class Shown(app_module.App):
@@ -470,49 +470,98 @@ async def _painted(markup, width=300):
     async with app.run_test(size=(width, 30)) as pilot:
         await pilot.pause()
         grid = app.query_one("#grid")
-        return [grid.render_line(line).text.rstrip() for line in range(grid.size.height)]
+        return [grid.render_line(line) for line in range(grid.size.height)]
 
 
-LEFT_CELLS = {   # receipt name, model, time, box name -> how the left receipt starts, in full or up to the cut
-    "plain": ("a.md", "", "2026-01-01", "desk", "a.md  "),
-    "plain-cut": ("n" * 80, "", "2026-01-01", "desk", "n" * 39 + "…  0.0KB"),
-    "fits-exactly": ("n" * 40, "", "2026-01-01", "desk", "n" * 40 + "  0.0KB"),
-    "wide": ("\u5831\u544a.md", "\u6a21\u578b", "2026-01-01", "desk", "\u6a21\u578b \u5831\u544a.md  "),
-    "wide-cut": ("\u5831" * 25, "", "2026-01-01", "desk", "\u5831" * 19 + " …  0.0KB"),
-    "wide-time": ("a.md", "", "\u5e74" * 10, "desk", "a.md  "),
-    "combining": ("cafe\u0301.md", "", "2026-01-01", "desk", "cafe\u0301.md  "),
-    "tag": ("[b]x[/b].md", "[red]", "[b]", "desk", "[red] [b]x[/b].md  "),
-    "tag-cut": ("[b]" * 30, "", "2026-01-01", "desk", "[b]" * 13 + "…  0.0KB"),
-    "digit-bracket": ("[1].md", "", "2026-01-01", "desk", "[1].md  "),
-    "capital-bracket": ("[B].md", "[Q4]", "2026-01-01", "desk", "[Q4] [B].md  "),
-    "open-bracket": ("a[", "m[", "[", "desk", "m[ a[  "),
-    "not-a-style": ("[link='", "", "2026-01-01", "desk", "[link='  "),
-    "backslash": ("a\\", "m\\", "2026\\", "desk", "m\\ a\\  "),
-    "backslash-bracket": ("\\[b]", "", "2026-01-01", "desk", "\\[b]  "),
-    "line-break": ("a\nb\tc", "", "2026\n01", "desk", "a b c  "),
-    "long-model": ("a.md", "m" * 80, "2026-01-01", "desk", "m" * 34 + "… a.md  0.0KB"),
-    "long-both": ("n" * 80, "m" * 80, "2026-01-01", "desk", "m" * 30 + "… nnnnnnn…  0.0KB"),
-    "ends-in-joiner": ("a\u200d", "", "2026-01-01", "desk", "a\u200d  "),
-    "joiners": ("\u200d\ufe0f" + "\u5831" * 60, "m\u200d", "2026\u200d", "desk\u200d", "m\u200d " + "\u5831" * 22 + " …  0.0KB"),
-    "line-breaks-and-long-model": ("a\n\n\nb", "m" * 80, "2026-01-01", "desk", "m" * 33 + "… a   b  0.0KB"),
-    "no-time": ("a.md", "", "", "desk", "a.md  "),
-    "wide-box": ("a.md", "", "2026-01-01", "\u673a\u5668", "a.md  "),
-    "long-box": ("a.md", "", "2026-01-01", "d" * 80, "a.md  "),
-    "bracket-box": ("a.md", "", "2026-01-01", "[B] [1] [b]\\", "a.md  "),
+CELLS = {   # receipt name, model, time, box name -> model and name as painted, in full or up to the cut
+    "plain": ("a.md", "", "2026-01-01", "desk", "a.md"),
+    "plain-cut": ("n" * 80, "", "2026-01-01", "desk", "n" * 39 + "…"),
+    "fits-exactly": ("n" * 40, "", "2026-01-01", "desk", "n" * 40),
+    "wide": ("\u5831\u544a.md", "\u6a21\u578b", "2026-01-01", "desk", "\u6a21\u578b \u5831\u544a.md"),
+    "wide-cut": ("\u5831" * 25, "", "2026-01-01", "desk", "\u5831" * 19 + " …"),
+    "wide-time": ("a.md", "", "\u5e74" * 10, "desk", "a.md"),
+    "combining": ("cafe\u0301.md", "", "2026-01-01", "desk", "cafe\u0301.md"),
+    "tag": ("[b]x[/b].md", "[red]", "[b]", "desk", "[red] [b]x[/b].md"),
+    "tag-cut": ("[b]" * 30, "", "2026-01-01", "desk", "[b]" * 13 + "…"),
+    "digit-bracket": ("[1].md", "", "2026-01-01", "desk", "[1].md"),
+    "capital-bracket": ("[B].md", "[Q4]", "2026-01-01", "desk", "[Q4] [B].md"),
+    "open-bracket": ("a[", "m[", "[", "desk", "m[ a["),
+    "not-a-style": ("[link='", "", "2026-01-01", "desk", "[link='"),
+    "backslash": ("a\\", "m\\", "2026\\", "desk", "m\\ a\\"),
+    "backslash-bracket": ("\\[b]", "", "2026-01-01", "desk", "\\[b]"),
+    "backslash-close": ("\\[/]", "", "2026-01-01", "desk", "\\[/]"),
+    "backslash-tag-text": ("\\[b]x", "", "2026-01-01", "desk", "\\[b]x"),
+    "two-backslashes": ("a\\\\[b]", "", "2026-01-01", "desk", "a\\\\[b]"),
+    "line-break": ("a\nb\tc", "", "2026\n01", "desk", "a b c"),
+    "long-model": ("a.md", "m" * 80, "2026-01-01", "desk", "m" * 34 + "… a.md"),
+    "long-both": ("n" * 80, "m" * 80, "2026-01-01", "desk", "m" * 30 + "… nnnnnnn…"),
+    "ends-in-joiner": ("a\u200d", "", "2026-01-01", "desk", "a\u200d"),
+    "joiners": ("\u200d\ufe0f" + "\u5831" * 60, "m\u200d", "2026\u200d", "desk\u200d", "m\u200d " + "\u5831" * 22 + " …"),
+    "line-breaks-and-long-model": ("a\n\n\nb", "m" * 80, "2026-01-01", "desk", "m" * 33 + "… a   b"),
+    "joiner-only": ("\u200d", "m", "2026-01-01", "desk", "m ?"),
+    "selectors-only": ("\ufe0f\ufe0f", "\u200d", "2026-01-01", "desk", "?"),
+    "other-selector-only": ("\ufe0e", "\ufe0e", "2026-01-01", "desk", "?"),
+    "zero-width-only": ("\u200b", "\u200b", "2026-01-01", "desk", "?"),
+    "zero-width-and-blank": ("\u200b \u200b", "\u200b\n\u200b", "2026-01-01", "desk", "?"),
+    "joiner-inside": ("\u200b\u200da", "", "2026-01-01", "desk", "\u200b\u200da"),
+    "blank-only": (" \n", "\t ", "2026-01-01", "desk", "?"),
+    "no-time": ("a.md", "", "", "desk", "a.md"),
+    "wide-box": ("a.md", "", "2026-01-01", "\u673a\u5668", "a.md"),
+    "long-box": ("a.md", "", "2026-01-01", "d" * 80, "a.md"),
+    "bracket-box": ("a.md", "", "2026-01-01", "[B] [1] [b]\\", "a.md"),
 }
 
 
-@pytest.mark.parametrize("cell", LEFT_CELLS)
+@pytest.mark.parametrize("cell", CELLS)
 async def test_the_separator_stands_in_one_cell_on_every_painted_line(cell):
-    name, model, ts, box, starts = LEFT_CELLS[cell]
+    """And each side shows the whole receipt: model, name, size and time."""
+    name, model, ts, box, shown = CELLS[cell]
     boxes = [FleetBox(name=box), FleetBox(name="rack")]
-    rows = [ReceiptRow(name, box, model, "0", 5, ts, "ok"), ReceiptRow("b.md", box, "", "0", 5, "2026-01-01", "ok")]
-    rows += [ReceiptRow(f"r{n}.md", "rack", "", "0", 5, "2026-01-01", "ok") for n in range(4)]
-    lines = await _painted(fmt.format_receipt_grid(rows, boxes))
+    rows = [ReceiptRow(name, box, model, "0", 2048, ts, "ok"), ReceiptRow("b.md", box, "", "0", 5, "2026-01-02", "ok")]
+    rows += [ReceiptRow(name, "rack", model, "0", 3 << 20, ts, "ok"), ReceiptRow("c.md", "rack", "n", "0", 9000, "2026-01-03", "ok")]
+    rows += [ReceiptRow(f"r{n}.md", "rack", "", "0", 5, "2026-01-04", "ok") for n in range(2)]
+    lines = [strip.text for strip in await _painted(fmt.format_receipt_grid(rows, boxes))]
     assert len(lines) == 5   # heading, two receipts on the left, two more on the right
     assert [cell_len(line.partition("│")[0]) if "│" in line else None for line in lines] == [59] * 5
-    assert lines[1].startswith(starts)
-    assert lines[0].partition("│")[0].rstrip() == ("d" * 48 + "…" if cell == "long-box" else box) + " RECEIPTS"
+    left, right = zip(*[line.split(" │ ") for line in lines])
+    assert left[0].rstrip() == ("d" * 48 + "…" if cell == "long-box" else box) + " RECEIPTS"
+    assert right[0].rstrip() == "rack RECEIPTS"
+
+    def parts(line, start):
+        assert line.startswith(start + "  ")   # nothing but space between the name and the size
+        return line[len(start):].strip()
+    when = ts.replace("\n", " ")
+    assert parts(left[1], shown) == f"2.0KB {when}".rstrip() and parts(right[1], shown) == f"3.0MB {when}".rstrip()
+    assert parts(left[2], "b.md") == "0.0KB 2026-01-02" and parts(right[2], "n c.md") == "8.8KB 2026-01-03"
+    assert [parts(right[n + 3], f"r{n}.md") for n in range(2)] == ["0.0KB 2026-01-04"] * 2
+    assert left[3].strip() == left[4].strip() == ""
+
+
+async def test_the_parts_of_a_receipt_keep_their_colours():
+    color = pytest.importorskip("textual.color").Color
+    boxes = [FleetBox(name="desk"), FleetBox(name="rack")]
+    rows = [ReceiptRow("good.md", "desk", "alpha", "0", 2048, "2026-01-01", "ok"),
+            ReceiptRow("bad.md", "rack", "beta", "3", 3 << 20, "2026-01-02", "failed")]
+    heading, line = await _painted(fmt.format_receipt_grid(rows, boxes))
+    found = {segment.text.strip(): tuple(segment.style.color.triplet) for segment in line if segment.text.strip()}
+    plain = found.pop("2026-01-01 │")
+    assert plain == found.pop("2026-01-02")
+    expected = {"alpha": "cyan", "good.md": "green", "2.0KB": "green", "beta": "cyan", "bad.md": "red", "3.0MB": "dodgerblue"}
+    assert found == {text: color.parse(name).rgb for text, name in expected.items()}
+    assert plain not in found.values()
+    assert [segment.text for segment in heading if segment.style.bold] == ["desk RECEIPTS", "rack RECEIPTS"]
+
+
+@pytest.mark.parametrize("name", ["plain", "[B]", "[1]", "[link='", "a[", "a\\", "\\[/]", "\\[b]x", "a\\\\[b]", "[b]x[/b]"])
+def test_a_name_is_not_markup_in_the_rest_of_the_panel(name):
+    """Read as Textual reads it. `escape()` is for Rich and leaves some of these as tags."""
+    def shown(markup):
+        return [line.rstrip() for line in content.Content.from_markup(markup).plain.split("\n")]
+    content = pytest.importorskip("textual.content")
+    assert shown(fmt.format_unusable(1, "receipt ", name)) == [f"⚠ {name}: 1 receipt row could not be used"]
+    assert shown(fmt.format_box_models([FleetBox(name=name)], {})) == [f"{name} MODELS", "n/a"]
+    row = SimpleNamespace(file=name, agent=name, box=name)
+    assert shown(fmt.format_downloads([row, row])) == [f"{name} {name} {name}"] * 2
 
 
 def test_a_long_right_heading_is_cut_and_the_heading_of_a_single_box_is_not():

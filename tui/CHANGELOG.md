@@ -14,6 +14,7 @@
   addresses set, only that half is probed, and the row says `not set` for the other.
 - The digest says `services: could not be read` when the health snapshot fails, instead of `all up`.
 - The `dev` extra now brings PyYAML, which the guard tests import.
+- The stated Textual minimum is now 8.2.8, the only version this TUI has been tested with; it was 0.60. Receipt, box and download names are escaped for Textual's own markup parser. A parser that follows Rich's rules reads some of them differently: Rich raises an error for a file named `\[/]`.
 
 ## v4.0 — 2026-08-22 — Generalized multi-box fleet monitor
 

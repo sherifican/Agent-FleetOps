@@ -7,7 +7,7 @@ name = "fleet_tui"
 version = "4.0"
 description = "Lightweight Textual monitor/inbox/control window over a local/cloud model fleet"
 requires-python = ">=3.11"
-dependencies = ["rich", "textual>=0.60", "pyte>=0.8", "textual-serve>=1.1"]
+dependencies = ["rich", "textual>=8.2.8", "pyte>=0.8", "textual-serve>=1.1"]
 
 [project.optional-dependencies]
 dev = ["pytest>=8.4", "pytest-asyncio>=1", "PyYAML>=6.0"]

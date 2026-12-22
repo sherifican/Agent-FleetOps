@@ -739,9 +739,14 @@ def _receipt_size(size):
 
 
 def _cut(text, width):
-    """`text` on one line and in at most `width` terminal cells; a longer one ends in "…"."""
+    """`text` on one line and in at most `width` terminal cells; a longer one ends in "…".
+
+    A text with nothing to see in it, such as only joiners, gives "".
+    """
     # A joiner or variation selector at the start joins nothing, and set_cell_size counts it one cell short.
     text = re.sub("[\x00-\x1f\x7f-\x9f\u2028\u2029]", " ", text).lstrip("\u200d\ufe0f")
+    if not any(cell_len(char) for char in text if not char.isspace()):
+        return ""
     return text if cell_len(text) <= width else set_cell_size(text, max(0, width - 1)) + "…"
 
 
@@ -755,8 +760,8 @@ def _literal(text):
 
 def _receipt_row(row, width=58):
     """One receipt, `width` cells wide: model reserved before filename and a right-flush size/date tail."""
-    name = str(getattr(row, "name", "?") or "?")
-    model = str(getattr(row, "model", "") or "")
+    name = _cut(str(getattr(row, "name", "") or ""), width) or "?"
+    model = _cut(str(getattr(row, "model", "") or ""), width)
     ts = _cut(str(getattr(row, "ts", "") or "")[:10], 20).rstrip()
     status = str(getattr(row, "status", "unknown") or "unknown")
     color = {"ok": "green", "empty": "yellow", "failed": "red"}.get(status, "gray")
@@ -766,7 +771,7 @@ def _receipt_row(row, width=58):
     # Measured with the space that follows: a joiner (U+200D) at the end of a text takes that space into its cell.
     room = width - cell_len(plain_tail + " ")
     if model:
-        model = _cut(model, room - 1 - cell_len(_cut(name, 8))) + " "
+        model = _cut(model, room - 1 - min(8, cell_len(name))) + " "
     name = _cut(name, room - cell_len(model))
     padding = " " * (room + 1 - cell_len(model + name + " "))
     model_cell = f"[cyan]{_literal(model)}[/]" if model else ""
@@ -777,12 +782,16 @@ def format_unusable(count, what="", box=""):
     """One line for ledger rows a reader had to leave out, after the box's name if given; "" when there are none."""
     if not count:
         return ""
-    lead = f"{escape(screen_text(box))}: " if box else ""
+    lead = f"{_literal(screen_text(box))}: " if box else ""
     return f"[yellow]⚠ {lead}{count} {what}{'row' if count == 1 else 'rows'} could not be used[/]"
 
 
 def format_receipt_grid(rows, boxes, width=58):
-    """Render the first two configured boxes side-by-side; a single box has no phantom right column."""
+    """Render the first two configured boxes side-by-side; a single box has no phantom right column.
+
+    `width` is the terminal cells of one column, 43 or more. In a narrower one the longest size and time leave no
+    room for a name, and that row moves the separator.
+    """
     boxes = list(boxes or [])
     if not boxes:
         return "[dim]receipts: n/a[/]"
@@ -814,7 +823,7 @@ def format_box_models(boxes, models_by_box, throughput=None):
     rates = throughput or {}
     for box in boxes or []:
         rows = list((models_by_box or {}).get(box.name, []) or [])
-        lines.append(f"[b]{escape(screen_text(box.name))} MODELS[/b]")
+        lines.append(f"[b]{_literal(screen_text(box.name))} MODELS[/b]")
         serving = [row for row in rows if getattr(row, "loaded", False) or getattr(row, "state", "") in {"asleep", "down"}]
         if not serving:
             lines.append("[dim]n/a[/]")
@@ -857,6 +866,6 @@ def format_lanes(lanes, boxes):
 
 def format_downloads(rows):
     """Acquisition rows retain their explicit box attribution; no path-based host guess is made."""
-    lines = [f"[gray]{escape(str(row.file))}[/] [cyan]{escape(str(row.agent or '?'))}[/] [gold]{escape(str(row.box))}[/]" for row in rows or []]
+    lines = [f"[gray]{_literal(str(row.file))} [/][cyan]{_literal(str(row.agent or '?'))} [/][gold]{_literal(str(row.box))} [/]" for row in rows or []]
     note = format_unusable(getattr(rows, "unusable", 0), "download ")
     return "\n".join((lines or ["[dim]downloads: n/a[/]"]) + ([note] if note else []))

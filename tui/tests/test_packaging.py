@@ -37,7 +37,7 @@ def test_project_install_metadata_remains_stable():
     assert project["version"] == "4.0"
     assert project["requires-python"] == ">=3.11"
     assert project["dependencies"] == [
-        "rich", "textual>=0.60", "pyte>=0.8", "textual-serve>=1.1",
+        "rich", "textual>=8.2.8", "pyte>=0.8", "textual-serve>=1.1",
     ]
     assert project["optional-dependencies"]["dev"] == [
         "pytest>=8.4", "pytest-asyncio>=1", "PyYAML>=6.0",
