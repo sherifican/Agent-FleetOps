@@ -42,9 +42,13 @@ CORPUS: the INDEX under --root (`git ls-files -s`) supplies the file SET — nam
   This list is written down because a scanner that does not say which of the five it reads gets
   read as covering all five.
   A symlink is scanned as the path it STORES, not as the file it points at. Outside a
-  git tree it walks the directory instead and says so. Bytes that fail to decode are still
-  scanned (UTF-16 in both byte orders, then latin-1): a decode failure is a fact about the
-  decoder, never evidence the bytes are clean. Only the committed plant is exempt, BY NAME.
+  git tree it walks the directory instead and says so. There a directory that cannot be listed, and
+  a link to a directory, which is not followed, is named: what lies in it was not read. The status is
+  then 2, and a finding elsewhere keeps 1. A file that cannot be read gives 2 with or without a
+  finding. An index holds a link and nothing below it, so with one there is nothing to name. Bytes
+  that fail to decode are still scanned (UTF-16 in both byte orders, then latin-1): a decode
+  failure is a fact about the decoder, never evidence the bytes are clean. Only the committed
+  plant is exempt, BY NAME.
 
 ENCODED SPELLINGS: each line and each path is matched as written, and again after every decoder in
   each of two passes. A pass undoes JSON string escapes (all the short ones, and u plus four hex
@@ -75,8 +79,10 @@ SELF-TEST (--selftest): runs the baseline over the committed plant fixture — t
 Exit codes (this subsystem's convention): 0 clean · 1 flagged · 2 CANNOT_CHECK / unmeasured.
 """
 import argparse
+import errno
 import os
 import re
+import stat
 import subprocess
 import sys
 import urllib.parse
@@ -248,12 +254,25 @@ def load_overlay(path):
     return rules
 
 
-def corpus(root):
+def _behind_link(path):
+    """Why a directory behind the link PATH was not read, or None: no link, or none that leads to one."""
+    if not os.path.islink(path):
+        return None
+    try:
+        return "a link to a directory is not followed" if stat.S_ISDIR(os.stat(path).st_mode) else None
+    except OSError as err:              # a target that is not there is no directory; of any other, nobody knows
+        return None if err.errno in (errno.ENOENT, errno.ENOTDIR, errno.ELOOP) else err.strerror or type(err).__name__
+
+
+def corpus(root, unlisted=None):
     """The entries git will publish: (rel, git-mode, blob-id) from the INDEX.
 
     The names and the BYTES must come from the same place. Reading names from the index and
     bytes from the worktree lets a value that is staged for commit ship while the scan reads a
     file that was overwritten afterwards — the scan would be about a version nobody publishes.
+
+    Without an index the directories are walked. A dict passed as UNLISTED then receives
+    {path + "/": reason} for each directory that could not be listed, and for each link to one.
     """
     p = subprocess.run(["git", "-C", root, "ls-files", "-s", "-z"],
                        capture_output=True)
@@ -271,12 +290,20 @@ def corpus(root):
         return sorted(entries), "index entries (git ls-files -s — the bytes git will publish)"
 
     entries = []
-    for dirpath, dirnames, filenames in os.walk(root):
+    unlisted = {} if unlisted is None else unlisted
+
+    def not_listed(err):
+        unlisted[os.path.relpath(err.filename, root).replace(os.sep, "/") + "/"] = err.strerror or type(err).__name__
+
+    for dirpath, dirnames, filenames in os.walk(root, onerror=not_listed):
         dirnames[:] = [d for d in dirnames if d != ".git"]
-        for f in filenames:
+        for f in filenames + [d for d in dirnames if os.path.islink(os.path.join(dirpath, d))]:
             full = os.path.join(dirpath, f)
             rel = os.path.relpath(full, root).replace(os.sep, "/")
             entries.append((rel, "120000" if os.path.islink(full) else "100644", None))
+            why = _behind_link(full)
+            if why:
+                unlisted[rel + "/"] = why
     return sorted(entries), "directory walk (not a git tree — untracked bytes are scanned too)"
 
 
@@ -354,8 +381,8 @@ def display_value(value):
     return (value if value.isprintable() else repr(value)).replace("##[", "##\\x5b")
 
 
-def scan(root, rules):
-    entries, mode = corpus(root)
+def scan(root, rules, unlisted=None):
+    entries, mode = corpus(root, unlisted)
     compiled = _compile(rules)
     blobs = _blob_bytes(root, [b for _, _, b in entries])
     found, unreadable = {}, []
@@ -532,7 +559,8 @@ def main(argv=None):
             return 2
         rules += overlay_rules
 
-    hits, scanned, exempt, unreadable, mode = scan(args.root, rules)
+    unlisted = {}
+    hits, scanned, exempt, unreadable, mode = scan(args.root, rules, unlisted)
     print("scrub arm — profile=%s · %s · %d file(s) scanned, %d exempt by name (committed plant)"
           % (args.profile, mode, scanned, exempt))
     for rel, n, cls, name, surface, frag in hits:
@@ -546,6 +574,8 @@ def main(argv=None):
             print("  ⛔ %s:%d [%s/%s] %s" % (display_value(rel), n, cls, name, frag.replace("##[", "##\\x5b")))
     for rel, err in unreadable:
         print("  ? %s: UNREADABLE — %s" % (display_value(rel), display_value(err)))
+    for rel, why in sorted(unlisted.items()):
+        print("  ? %s: NOT READ — %s" % (display_value(rel), why))
     if unreadable:
         print("2 UNMEASURED — %d file(s) could not be read, so the scan is not a verdict"
               % len(unreadable))
@@ -554,6 +584,10 @@ def main(argv=None):
         print("FLAGGED — %d hit(s). Private material may not ship; generalize a rule, REMOVE a "
               "quoted person." % len(hits))
         return 1
+    if unlisted:
+        print("2 UNMEASURED — what lies in %d director%s was not read, so the scan is not a verdict"
+              % (len(unlisted), "y" if len(unlisted) == 1 else "ies"))
+        return 2
     print("clean for the %s profile's %d rule(s) — a negative only as wide as its patterns"
           % (args.profile, len(rules)))
     return 0

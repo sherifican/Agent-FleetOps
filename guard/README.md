@@ -886,7 +886,9 @@ history is a review gap, not permission to label every file as authored here.
    Status `0` means no wall hit under the configured patterns and declarations. Status `2`
    means the manifest is absent or invalid: it is not decodable as UTF-8, or contains a
    nonempty, non-comment line that is not exactly two tab-separated fields. There is no usable
-   provenance check in these cases. A readable, valid manifest
+   provenance check in these cases. Status `2` without any hit also means that a directory could not be
+   listed, or that a link leads to a directory: a link is not followed, and the run names each one, with
+   a hit as well. A readable, valid manifest
    with an omitted per-file entry instead returns `1`, as do prohibited source origins and
    prohibited content. An empty manifest with inventoried files therefore returns `1`.
    Resolve the reported cause and repeat review after any snapshot or ledger change; neither

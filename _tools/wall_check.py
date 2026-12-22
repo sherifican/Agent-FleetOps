@@ -12,7 +12,9 @@ Preparation: guard/README.md, Instance policy and external archive paths — In-
   - content walls: strings that identify never-publish material even without provenance
     (private repo name, memory-tree paths, auth file names)
 
-Exit 0 = clean. Exit 1 = WALL HIT (listed). Exit 2 = missing/invalid provenance manifest.
+Exit 0 = clean. Exit 1 = WALL HIT (listed). Exit 2 = missing/invalid provenance manifest, or no hit
+and a directory that could not be listed or that is only linked: a link is not followed, and what lies
+behind it was not checked. Each one is named, with a hit as well.
 A staged file with NO provenance line is a wall hit by definition — untracked origin
 is not publishable. This tool is deliberately fail-closed.
 
@@ -62,10 +64,21 @@ def provenance(staging: str):
         m[parts[0]] = parts[1]
     return m
 
-def staged_files(staging: str):
+def staged_files(staging: str, unread=None):
+    """The relative paths of the staged files. A dict passed as UNREAD receives {path + "/": reason} for each
+    directory that could not be listed, and for each link to a directory, which is not followed."""
     skip_dirs = {".git", "_reports", "_tools", "__pycache__", ".pytest_cache", ".venv", "node_modules"}
-    for root, dirs, files in os.walk(staging):
+    unread = {} if unread is None else unread
+
+    def not_listed(err):
+        unread[os.path.relpath(err.filename, staging).replace(os.sep, "/") + "/"] = err.strerror or type(err).__name__
+
+    for root, dirs, files in os.walk(staging, onerror=not_listed):
         dirs[:] = [d for d in dirs if d not in skip_dirs]
+        for d in dirs:
+            if os.path.islink(os.path.join(root, d)):
+                rel = os.path.relpath(os.path.join(root, d), staging).replace(os.sep, "/")
+                unread[rel + "/"] = "a link to a directory is not followed"
         for f in files:
             if f in ("STAGING_README.md",):
                 continue
@@ -78,13 +91,14 @@ def display_value(value):
     that does not print is shown by repr(), and `##[` never as such."""
     return (value if value.isprintable() else repr(value)).replace("##[", "##\\x5b")
 
-def check(staging: str):
+def check(staging: str, unread=None):
+    unread = {} if unread is None else unread
     hits = []
     prov = provenance(staging)
     if prov is None:
         print("wall_check: provenance manifest missing/invalid (_reports/provenance.tsv)")
         return 2, []
-    for rel in staged_files(staging):
+    for rel in staged_files(staging, unread):
         src = prov.get(rel)
         if src is None:
             hits.append((rel, "NO PROVENANCE — untracked origin is not publishable"))
@@ -102,7 +116,7 @@ def check(staging: str):
             if re.search(pat, txt):
                 hits.append((rel, f"content wall: {pat}"))
                 break
-    return (1 if hits else 0), hits
+    return (1 if hits else 2 if unread else 0), hits
 
 def self_test():
     tmp = tempfile.mkdtemp(prefix="wallcheck_selftest_")
@@ -142,9 +156,15 @@ if __name__ == "__main__":
     if "--self-test" in sys.argv:
         sys.exit(self_test())
     staging = sys.argv[1] if len(sys.argv) > 1 else os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    rc, hits = check(staging)
+    unread = {}
+    rc, hits = check(staging, unread)
+    for rel, why in sorted(unread.items()):
+        print(f"NOT READ  {display_value(rel)}  ::  {why}")
     if rc == 0:
         print(f"wall_check: CLEAN ({sum(1 for _ in staged_files(staging))} staged files)")
+    elif rc == 2 and unread:
+        print(f"wall_check: UNMEASURED — no hit in what was read, but {len(unread)} director"
+              f"{'y was' if len(unread) == 1 else 'ies were'} not read")
     elif rc == 2:
         # Nothing was measured, so there is no hit count to report. Printing
         # "0 hit(s)" here read as a measured zero behind an exit that means "could not check".

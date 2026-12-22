@@ -39,10 +39,12 @@ GUARD-CLASS: guard — a documented count that no longer matches its instrument 
 """
 
 import csv
+import errno
 import html
 import json
 import os
 import re
+import stat
 import subprocess
 import sys
 import tempfile
@@ -514,7 +516,19 @@ def _svg_numbered(text):
     return [(line_a, f"{a} {b}") for (line_a, a), (_line_b, b) in zip(found, found[1:])]
 
 
-def _docs(root):
+def _behind_link(path):
+    """Why a directory behind the link PATH was not read, or None: no link, or none that leads to one."""
+    if not os.path.islink(path):
+        return None
+    try:
+        return "a link to a directory is not followed" if stat.S_ISDIR(os.stat(path).st_mode) else None
+    except OSError as err:              # a target that is not there is no directory; of any other, nobody knows
+        return None if err.errno in (errno.ENOENT, errno.ENOTDIR, errno.ELOOP) else err.strerror or type(err).__name__
+
+
+def _docs(root, unlisted=None):
+    """The documents of the index, or without one those of the directories. A dict passed as UNLISTED then
+    receives {path + "/": reason} for each directory that could not be listed, and for each link to one."""
     try:
         out = subprocess.run(["git", "ls-files", "-z", "*.md", "*.svg"], cwd=root,
                              capture_output=True, timeout=60)
@@ -525,11 +539,22 @@ def _docs(root):
     except (OSError, subprocess.SubprocessError):
         pass
     found = []
-    for dirpath, dirnames, filenames in os.walk(root):
+    unlisted = {} if unlisted is None else unlisted
+
+    def not_listed(err):
+        unlisted[os.path.join(os.path.relpath(err.filename, root), "")] = err.strerror or type(err).__name__
+
+    for dirpath, dirnames, filenames in os.walk(root, onerror=not_listed):
         dirnames[:] = [d for d in dirnames if d != ".git"]
-        for fn in filenames:
-            if fn.endswith((".md", ".svg")):
-                found.append(os.path.relpath(os.path.join(dirpath, fn), root))
+        links = [d for d in dirnames if os.path.islink(os.path.join(dirpath, d))]
+        for fn in filenames + links:
+            rel = os.path.relpath(os.path.join(dirpath, fn), root)
+            if fn.endswith((".md", ".svg")) and fn not in links:
+                found.append(rel)                # check() opens it, and names it when it cannot
+                continue
+            why = _behind_link(os.path.join(dirpath, fn))
+            if why:
+                unlisted[os.path.join(rel, "")] = why
     return sorted(found)
 
 
@@ -566,9 +591,13 @@ def check(root=ROOT, measured=None, release=False):
     measures the STAGED/COMMITTED snapshot's file list against WORKING-TREE bytes. Stage
     every intended document before trusting a release-mode verdict; an untracked document
     is outside the inventory and a clean verdict says nothing about it.
+
+    Without git the documents come from the directories. A directory that cannot be listed there, and a
+    link to a directory, which is not followed, is named: a count documented in it was not checked. The
+    status is then 2, and a drift found elsewhere keeps 1.
     """
-    docs, unreadable = [], []
-    for rel in _docs(root):
+    docs, unreadable, unlisted = [], [], {}
+    for rel in _docs(root, unlisted):
         full = os.path.join(root, rel)
         # A document the inventory lists but the run cannot read is NOT silently
         # dropped — its claim sites vanish from the sweep, and a vanished site cannot drift.
@@ -665,6 +694,12 @@ def check(root=ROOT, measured=None, release=False):
         worst = max(worst, 2)
         lines.append("   UNMEASURED  no check verified anything — a sweep that compared "
                      "nothing reports the same green as a real one")
+
+    for rel, why in sorted(unlisted.items()):
+        lines.append(f"   UNMEASURED  directory {display_value(rel)}: {why} — any count documented in it was "
+                     f"not checked")
+    if unlisted and not worst:                   # a drift keeps 1: it is certain, whatever was not read
+        worst = 2
 
     if skipped:
         # Ordinary mode with a skipped instrument: a pass, but SAY the coverage is partial.
