@@ -1134,6 +1134,14 @@ class CurationModal(FleetModal):
 
 # ---------------------------------------------------------------- app
 
+def _posture_attention(posture) -> bool:
+    """Whether POSTURE needs a look: a backup or supply alert, or an upstream CRITICAL that is behind. An alert_pending
+    of None says that the flag file is there and could not be read, which counts; a missing key does not."""
+    posture = posture or {}
+    alerts = [(posture.get(part) or {}).get("alert_pending", False) for part in ("backup", "supply")]
+    return any(alert is None or alert for alert in alerts) or bool((posture.get("upstream") or {}).get("critical"))
+
+
 class FleetTUI(App):
     """Main application for the Fleet TUI."""
 
@@ -1460,12 +1468,8 @@ class FleetTUI(App):
     def _posture_title(self, d, fp) -> str:
         # POSTURE title carries an attention chip when a backup/supply alert is pending or an upstream CRITICAL is behind.
         # The chip breathes (glow) when the posture animation cat is on, and its color is the recolorable 'attn' slot.
-        _pos = d.get("posture", {}) or {}
-        _pos_warn = bool((_pos.get("backup", {}) or {}).get("alert_pending")
-                         or (_pos.get("supply", {}) or {}).get("alert_pending")
-                         or (_pos.get("upstream", {}) or {}).get("critical"))
         _attn_c = anim.color("attn", "red")
-        if _pos_warn:
+        if _posture_attention(d.get("posture")):
             _dot = anim.glow("●", _attn_c, self._frame) if fp is not None else f"[{_attn_c}]●[/]"
             _pos_chip = f" {_dot} [{_attn_c}]attn[/]"
         else:
@@ -1522,10 +1526,7 @@ class FleetTUI(App):
             return True
         # POSTURE attn chip breathes while there's an attention condition + its cat is on
         if (getattr(self, "_cos", None) or {}).get("cats", {}).get("posture", True):
-            _pos = d.get("posture", {}) or {}
-            if ((_pos.get("backup", {}) or {}).get("alert_pending")
-                    or (_pos.get("supply", {}) or {}).get("alert_pending")
-                    or (_pos.get("upstream", {}) or {}).get("critical")):
+            if _posture_attention(d.get("posture")):
                 return True
         return bool(getattr(self, "_alerts", None))      # health alarm pulsing
 

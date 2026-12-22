@@ -341,3 +341,21 @@ def test_the_limit_is_ten_refreshes():
     assert format_last_read(9.9, "10:00:00 AM", 10.0) == "[dim]last good read 10:00:00 AM[/]"
     assert [format_last_read(age, "10:00:00 AM", 10.0) for age in (10, 59.9, 60, 7300, 200_000)] == [
         f"[b red]STALE[/] last good read 10:00:00 AM ({text} ago)" for text in ("10s", "59s", "1m", "2h", "2d")]
+
+
+@pytest.mark.parametrize("part", ["backup", "supply"])
+@pytest.mark.parametrize("state,attention", [({"alert_pending": True}, True), ({"alert_pending": None}, True),
+                                             ({"alert_pending": False}, False), ({}, False)],
+                         ids=["pending", "unreadable", "none", "no-key"])
+async def test_the_posture_title_marks_an_alert_that_could_not_be_read(part, state, attention):
+    """None, a flag file that is there and could not be read, looked as quiet as no alert, also in a collapsed panel."""
+    import fleet_tui.app as app_module
+    app = app_module.FleetTUI()
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        app._cos = {"cats": {"health": False, "posture": True}}   # the HEALTH dot alone would count as activity
+        app._apply({**app_module.gather_data(), "posture": {part: state}})
+        title, active = str(app.query_one("#posture", Static).border_title), app._anything_active()
+        app._toggle_section("posture")
+        collapsed = str(app.query_one("#posture", Static).border_title)
+    assert (("attn" in title), ("attn" in collapsed), active) == (attention,) * 3
