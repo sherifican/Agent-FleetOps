@@ -844,14 +844,13 @@ def main():
     if args.acquire:
         rc, lines, acquired = open_transaction(args.repo, args.owner, args.claim, args.pid)
         if acquired and unnamed:
-            # On the "proceed" line, which is the first; notes on the claims may follow it. A
-            # later line could fail after a reader was told to proceed.
+            # On the "proceed" line, which is the first; notes on the claims may follow it.
             same = "the same --repo, " if args.repo != "." else ""
             lines = ["%s; to release it: %s--release --owner %s"
                      % (lines[0], same, args.owner)] + lines[1:]
         try:
-            for ln in lines:
-                print(ln, flush=True)
+            # All or nothing: a note that cannot be printed must not follow a "proceed" that was.
+            print("\n".join(lines), flush=True)
         except BaseException as exc:    # nobody was told "proceed", so nobody holds the lock
             if acquired:
                 try:

@@ -1207,6 +1207,24 @@ def test_a_proceed_that_cannot_be_printed_gives_the_lock_back():
     assert not left, "a command that failed left its lock behind"
 
 
+def test_nobody_reads_proceed_when_a_note_after_it_cannot_be_printed():
+    """BROKEN LOCK: the lines were printed one by one, so a reader had "proceed" when the note
+    on a claim failed and the lock was given back. The encoding here has the dash of the
+    "proceed" line and not the name in the note."""
+    with tempfile.TemporaryDirectory() as t:
+        d = _repo(t)
+        args = [sys.executable, CLI, "--repo", d, "--acquire", "--claim", "\u65e5/../x"]
+        p = subprocess.run(args, capture_output=True, env=dict(_ENV, PYTHONIOENCODING="cp1252"))
+        left = os.path.exists(_lock_file(d))
+        printed = subprocess.run(args, capture_output=True,
+                                 env=dict(_ENV, PYTHONIOENCODING="utf-8"))
+    assert p.returncode != 0 and b"UnicodeEncodeError" in p.stderr and not left, (p, left)
+    assert p.stdout == b"", "a reader was told to proceed without a lock: %r" % p.stdout
+    lines = printed.stdout.decode("utf-8").splitlines()
+    assert printed.returncode == 0 and len(lines) == 2, printed
+    assert lines[0].startswith("proceed") and lines[1].startswith("NOTE: the claim"), lines
+
+
 def test_a_lock_file_that_cannot_be_created_is_refused_with_the_reason():
     """The refusal said the lock is held by '<lock unusable>' and kept the reason back."""
     with tempfile.TemporaryDirectory() as t:
