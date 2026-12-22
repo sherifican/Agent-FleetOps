@@ -207,7 +207,7 @@ def test_control_a_failed_test_leaves_neither_the_guard_nor_its_program(tmp_path
     try:
         p = subprocess.run([sys.executable, "-B", "-m", "pytest", "-q", "-p", "no:cacheprovider", "-c", os.devnull,
                             "--rootdir", str(tmp_path), "--basetemp", str(tmp_path / "temp"), "test_inner.py"],
-                           cwd=tmp_path, env=dict(env, PYTHONPATH=str(GUARD / "tests")),
+                           cwd=tmp_path, env=dict(env, PYTHONPATH=os.pathsep.join(filter(None, [str(GUARD / "tests"), env.get("PYTHONPATH")]))),
                            capture_output=True, text=True, timeout=120)
         assert p.returncode == 1 and "TimeoutExpired" in p.stdout, p.stdout + p.stderr
         assert "guard: -9 program writes on: True" in p.stdout, p.stdout     # so the box had to stop it
