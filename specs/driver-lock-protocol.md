@@ -25,7 +25,11 @@ winning an exclusive create (`O_CREAT|O_EXCL`) on a lock file that records the O
 like. The winner holds it for the transaction and releases it afterwards; only the owner may
 release it. A lock whose holder process is gone is reported STALE and is **not** broken
 automatically — an auto-breaking lock is a lock with a social off-switch — so clearing one is an
-explicit operator action that refuses while the holder is alive.
+explicit operator action that refuses while the holder is alive. Only the operating system's "no
+such process" answer counts as gone. A permission refusal means the process exists under another
+user, so the lock is live. A record with no usable pid, such as one still being written, or a probe
+that fails in any other way leaves the question open: the lock is not cleared, and the reason names
+the lock file so that a person can inspect it and remove it by hand.
 
 **2. The dirty-tree refusal, evaluated under the lock.** A working tree carrying another job's
 dirty files means someone edited without the lock, and the pass still refuses to start — commit
@@ -36,10 +40,24 @@ status line on ` -> ` fabricated a path that did not exist out of a file literal
 file to go and look at, and a claim given as an absolute path is normalized to the ledger's
 root-relative form instead of being refused as foreign.
 
+What the refusal reads is fixed, so that neither a setting nor the caller can change it:
+
+- **Every new file is listed by its own path.** Git's default shows a new directory as one entry,
+  and a repository setting can turn the listing of new files off; either one hid another job's file.
+  Ignored files stay out of scope.
+- **The repository is the one given.** Git obeys `GIT_DIR` and its relatives before the directory it
+  was told to use, so a gate started with one inherited read, and locked, a different repository.
+  Every git call drops the variables listed by `git rev-parse --local-env-vars`, and
+  `GIT_NAMESPACE`. A repository that is only reachable through those variables is CANNOT CHECK.
+- **A claim names a file, not its spelling.** Symlinks are resolved in the repository root and in the
+  directories leading to the file. The last component is never resolved: git reports a tracked
+  symlink as itself, so a claim on the link must not cover the file it points at.
+
 Enforcement and gate: `guard/one_writer_gate.py` and `guard/tests/test_one_writer_gate.py` (the
 gate races contenders and proves exactly one acquires, proves the refusal fires on a foreign dirty
 file, and checks every named path against the filesystem rather than by re-running the parser
-under test).
+under test). `guard/tests/test_one_writer_gate_inputs.py` covers the listing, the inherited
+environment, claims and holder liveness.
 
 ## The lock file
 

@@ -20,8 +20,12 @@ TWO MECHANISMS, AND THE FIRST ONE IS THE GATE
 
     A lock left behind by a dead process is reported STALE and is NOT broken automatically
     — an auto-breaking lock is a lock with a social off-switch. `--break-stale` clears one,
-    and refuses while the holder's pid is still alive. (Pids are reused; the check is a
-    heuristic, and the record carries the creation time so an operator can judge.)
+    and refuses unless the holder is shown to be GONE: only the kernel's "no such process"
+    counts. A permission refusal means the process exists under another user; a record with
+    no usable pid (one still being written, for example) or any other probe failure means
+    nobody knows. Neither is cleared; the reason names the lock file, for a person to
+    inspect. (Pids are reused; the check is a heuristic, and the record carries the creation
+    time so an operator can judge.)
 
 THE REFUSAL NAMES ONLY REAL PATHS
     Verbatim from the version-control ledger, and never assembled. Blindly splitting every
@@ -33,8 +37,18 @@ THE REFUSAL NAMES ONLY REAL PATHS
     with their status letters, so a path that is dirty-because-absent does not read as a
     file you can go look at.
 
+    Every new file is listed by its own path. Git's default collapses a new directory to
+    one entry, and a repository setting can hide new files altogether; both hid another
+    job's file. Ignored files stay out of scope.
+
     Claims are normalized against the repository root before comparison, so an absolute
     `--claim` matches git's root-relative reporting instead of refusing the job's own file.
+    Symlinks are resolved in the root and in the directories leading to the claimed file,
+    never in the last component: a claim on a symlink is not a claim on its target.
+
+THE REPOSITORY IS THE ONE GIVEN
+    Git obeys variables such as GIT_DIR before it obeys `-C`. Under an inherited one the
+    gate read, and locked, some other repository. Every git call here runs without them.
 
 Usage: one_writer_gate.py [--repo DIR] [--claim FILE ...] [--owner NAME]
                           [--acquire | --release | --status | --break-stale] [--selftest]
@@ -45,7 +59,8 @@ Usage: one_writer_gate.py [--repo DIR] [--claim FILE ...] [--owner NAME]
 Exit codes: 0 proceed · 1 refuse (lock held elsewhere, or foreign dirty files, each
 named) · 2 CANNOT CHECK (not a version-controlled tree — absence of the ledger is never
 a pass).
-Gate: guard/tests/test_one_writer_gate.py. Red demos: OW1 blinds the foreign-file
+Gate: guard/tests/test_one_writer_gate.py, and guard/tests/test_one_writer_gate_inputs.py
+for the listing, the environment, claims and liveness. Red demos: OW1 blinds the foreign-file
 detection; OW2 drops O_EXCL so both contenders acquire; OW3 restores the blind " -> "
 split so a refusal fabricates a path.
 """
@@ -59,15 +74,40 @@ import time
 
 LOCK_NAME = "one-writer.lock"
 
+# Variables that point git at a repository, index, object store or setting other than the
+# ones `-C DIR` finds: `git rev-parse --local-env-vars`, plus GIT_NAMESPACE, which that list
+# leaves out. The gate's tests compare this with the list the installed git prints.
+REPO_LOCAL_ENV = (
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_COMMON_DIR", "GIT_CONFIG", "GIT_CONFIG_COUNT",
+    "GIT_CONFIG_PARAMETERS", "GIT_DIR", "GIT_GRAFT_FILE", "GIT_IMPLICIT_WORK_TREE",
+    "GIT_INDEX_FILE", "GIT_NAMESPACE", "GIT_NO_REPLACE_OBJECTS", "GIT_OBJECT_DIRECTORY",
+    "GIT_PREFIX", "GIT_REPLACE_REF_BASE", "GIT_SHALLOW_FILE", "GIT_WORK_TREE",
+)
+
 
 # ── the version-control ledger ──────────────────────────────────────────────────────────
+def _git_env(**extra):
+    """The caller's environment without the variables that would override `-C DIR`."""
+    env = {k: v for k, v in os.environ.items() if k not in REPO_LOCAL_ENV}
+    env.update(extra)
+    return env
+
+
+def _git(repo, *args):
+    """(returncode, stdout) of a git call about `repo`, whatever the caller inherited.
+
+    Decoded the way Python decodes file names and arguments, so a name that is not valid
+    text still compares equal to the same name given as a claim."""
+    p = subprocess.run(["git", "-C", repo] + list(args), capture_output=True, env=_git_env())
+    return p.returncode, os.fsdecode(p.stdout)
+
+
 def repo_root(repo):
     """The repository root, or None when this is not a version-controlled tree."""
-    p = subprocess.run(["git", "-C", repo, "rev-parse", "--show-toplevel"],
-                       capture_output=True, text=True)
-    if p.returncode != 0:
+    rc, out = _git(repo, "rev-parse", "--show-toplevel")
+    if rc != 0:
         return None
-    return p.stdout.strip() or None
+    return out.strip() or None
 
 
 def _parse_porcelain_z(blob):
@@ -94,11 +134,10 @@ def _parse_porcelain_z(blob):
 
 def dirty_entries(repo):
     """[(xy, path), ...] as version control reports them, or None when not a repo."""
-    p = subprocess.run(["git", "-C", repo, "status", "--porcelain", "-z"],
-                       capture_output=True, text=True)
-    if p.returncode != 0:
+    rc, out = _git(repo, "status", "--porcelain", "-z", "--untracked-files=all")
+    if rc != 0:
         return None
-    return _parse_porcelain_z(p.stdout)
+    return _parse_porcelain_z(out)
 
 
 def dirty_files(repo):
@@ -113,14 +152,16 @@ def normalize_claims(repo, claimed):
     """Claims as the ledger names them: root-relative, forward-slashed, normalized.
 
     An absolute --claim never matched git's root-relative porcelain, so a job's own file
-    was refused as foreign."""
-    root = repo_root(repo) or os.path.abspath(repo)
+    was refused as foreign. Git reports a file under the resolved root and never beyond a
+    symlink, so the directories are resolved. The last component is NOT: git reports a
+    tracked symlink as itself, and resolving it would authorize the file it points at."""
+    root = os.path.realpath(repo_root(repo) or repo)
     out = set()
     for c in claimed:
         if not c:
             continue
-        absolute = c if os.path.isabs(c) else os.path.join(repo, c)
-        rel = os.path.relpath(os.path.normpath(absolute), root)
+        parent, leaf = os.path.split(os.path.join(repo, c).rstrip(os.sep) or os.sep)
+        rel = os.path.relpath(os.path.join(os.path.realpath(parent), leaf), root)
         out.add(rel.replace(os.sep, "/"))
     return out
 
@@ -145,16 +186,16 @@ def describe(repo, paths):
     for p in paths:
         xy = entries.get(p, "??")
         on_disk = os.path.exists(os.path.join(repo, p))
-        out.append("%s  %s%s" % (xy, p, "" if on_disk else "   (deleted — not on disk)"))
+        shown = p.encode("utf-8", "backslashreplace").decode("utf-8")   # always printable
+        out.append("%s  %s%s" % (xy, shown, "" if on_disk else "   (deleted — not on disk)"))
     return out
 
 
 # ── the lock ────────────────────────────────────────────────────────────────────────────
 def lock_path(repo):
     """Inside the git directory, so taking the lock never dirties the working tree."""
-    p = subprocess.run(["git", "-C", repo, "rev-parse", "--absolute-git-dir"],
-                       capture_output=True, text=True)
-    base = p.stdout.strip() if p.returncode == 0 and p.stdout.strip() else os.path.abspath(repo)
+    rc, out = _git(repo, "rev-parse", "--absolute-git-dir")
+    base = out.strip() if rc == 0 and out.strip() else os.path.abspath(repo)
     return os.path.join(base, LOCK_NAME)
 
 
@@ -173,12 +214,25 @@ def held_by(repo):
         return {}
 
 
-def _alive(pid):
+def _liveness(pid):
+    """"running", "gone" or "unknown". Only "no such process" is evidence of "gone"."""
     try:
-        os.kill(int(pid), 0)
-    except (OSError, TypeError, ValueError):
-        return False
-    return True
+        pid = int(pid)
+        if pid <= 0:            # 0 and below address process groups, never one holder
+            return "unknown"
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return "gone"
+    except PermissionError:     # it exists, and belongs to another user
+        return "running"
+    except (OSError, OverflowError, TypeError, ValueError):
+        return "unknown"
+    return "running"
+
+
+def _alive(pid):
+    """False only when the holder is shown to be gone; "unknown" is not dead."""
+    return _liveness(pid) != "gone"
 
 
 def acquire(repo, owner, scope):
@@ -221,13 +275,19 @@ def release(repo, owner):
 
 
 def break_stale(repo):
-    """Clear a lock whose holder is gone. Refuses while the holder is alive."""
+    """Clear a lock whose holder is gone. Refuses while it runs, and when nobody can tell."""
     holder = held_by(repo)
     if holder is None:
         return False, "no lock is held"
-    if _alive(holder.get("pid")):
+    state = _liveness(holder.get("pid"))
+    if state == "running":
         return False, ("the holder (pid %s, owner %r) is still running — this is a live "
                        "lock, not a stale one" % (holder.get("pid"), holder.get("owner")))
+    if state != "gone":
+        return False, ("cannot tell whether the holder (pid %s, owner %r) is gone, so this "
+                       "lock is not known to be stale — inspect %s, and remove it by hand "
+                       "only if nothing is using it"
+                       % (holder.get("pid"), holder.get("owner"), lock_path(repo)))
     try:
         os.unlink(lock_path(repo))
     except OSError as exc:
@@ -291,8 +351,8 @@ def selftest():
     CHECK."""
     failures = []
     with tempfile.TemporaryDirectory() as d:
-        env = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t",
-                   GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t")
+        env = _git_env(GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t",
+                       GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t")
 
         def git(*a):
             return subprocess.run(["git", "-C", d] + list(a), capture_output=True,
@@ -386,7 +446,8 @@ def main():
     mode.add_argument("--release", action="store_true", help="release a lock this owner holds")
     mode.add_argument("--status", action="store_true", help="report who holds the lock")
     mode.add_argument("--break-stale", action="store_true",
-                      help="clear a lock whose holder process is gone (refuses if alive)")
+                      help="clear a lock whose holder process is gone (refuses if it is "
+                           "running, or if that cannot be established)")
     ap.add_argument("--selftest", action="store_true")
     args = ap.parse_args()
     if args.selftest:
@@ -396,9 +457,11 @@ def main():
         if holder is None:
             print("one-writer lock: free")
             return 0
+        note = {"gone": " — holder process is GONE (stale)",
+                "unknown": " — cannot tell whether the holder process is running"}
         print("one-writer lock held by %r (pid %s, scope %r)%s"
               % (holder.get("owner"), holder.get("pid"), holder.get("scope"),
-                 "" if _alive(holder.get("pid")) else " — holder process is GONE (stale)"))
+                 note.get(_liveness(holder.get("pid")), "")))
         return 1
     if args.release:
         ok, why = release(args.repo, args.owner)
