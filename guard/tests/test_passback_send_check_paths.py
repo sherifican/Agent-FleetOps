@@ -84,6 +84,30 @@ class Rig:
 
         self.monkeypatch.setattr(self.psc, "open", guarded, raising=False)
 
+    def fail_on_close(self, path):
+        """Every byte is read, then closing the file reports an I/O error."""
+        real = builtins.open
+
+        class Handle:
+            def __init__(self, fh):
+                self.fh, self.read = fh, fh.read
+
+            def __enter__(self):
+                return self
+
+            def close(self):
+                self.fh.close()
+                raise OSError(5, "Input/output error", str(path))
+
+            def __exit__(self, *_exc):
+                self.close()
+
+        def guarded(target, *args, **kwargs):
+            fh = real(target, *args, **kwargs)
+            return Handle(fh) if str(target) == str(path) else fh
+
+        self.monkeypatch.setattr(self.psc, "open", guarded, raising=False)
+
     def refuse_listing(self, path):
         real = os.scandir
 
@@ -105,6 +129,20 @@ class Rig:
         doc = json.loads(out)
         assert doc["exit"] == rc
         return rc, doc
+
+
+def _rows(out, state):
+    """path -> the rest of its line, for every text row that carries this state."""
+    found = {}
+    for line in out.splitlines():
+        head, _sep, rest = line.partition("  — ")
+        if head.startswith(f"  ⛔ {state}  "):
+            found[head[len(f"  ⛔ {state}  "):]] = rest
+    return found
+
+
+def _states_of(doc, path):
+    return [state for state in (*BUCKETS, "unreadable") if path in doc[state]]
 
 
 @pytest.fixture
@@ -241,6 +279,127 @@ def test_an_outbox_with_nothing_readable_names_what_it_could_not_read(rig):
     rc, _out, err = rig.run()
     assert rc == 2
     assert "only.md" in err
+
+
+def test_a_file_that_fails_on_close_is_unreadable_and_nothing_else(rig):
+    rig.fail_on_close(rig.put("sub/note.md", b"text\n"))
+    rig.put("ok.md", b"fine\n")
+    rig.recipient_holds(("note.md", b"text\n"), ("ok.md", b"fine\n"))
+    rc, doc = rig.report()
+    assert rc == 2, doc
+    assert _states_of(doc, "sub/note.md") == ["unreadable"]
+    assert _states_of(doc, "ok.md") == ["sent"]
+
+
+def test_an_unread_path_is_in_no_other_state(rig, unread):
+    _rc, doc = rig.report()
+    assert _states_of(doc, unread) == ["unreadable"]
+
+
+def test_the_reason_a_path_was_not_read_is_printed(rig):
+    rig.refuse_open(rig.put("sub/locked.md", b"x"))
+    rig.put("shut/inside.md", b"x")
+    rig.refuse_listing(rig.outbox / "shut")
+    (rig.outbox / "sub" / "gone.md").symlink_to(rig.tmp_path / "no-such-file")
+    rig.put("ok.md", b"fine\n")
+    rig.recipient_holds(("ok.md", b"fine\n"))
+    _rc, out, _err = rig.run("--quiet")
+    rows = _rows(out, "UNREADABLE")
+    assert sorted(rows) == ["shut", "sub/gone.md", "sub/locked.md"]
+    assert rows["shut"].startswith("Permission denied;")
+    assert rows["sub/locked.md"].startswith("Permission denied;")
+    assert rows["sub/gone.md"].startswith("No such file or directory;")
+
+
+# ── an unread file that shares its name with a readable one ───────────────────
+
+
+def test_a_readable_file_is_not_called_diverged_when_the_match_may_be_unread(rig):
+    """The recipient may hold the copy that could not be read. DIVERGED would invite overwriting it."""
+    rig.refuse_open(rig.put("a/note.md", b"the one that was sent\n"))
+    rig.put("b/note.md", b"from b\n")
+    rig.put("c/note.md", b"from c\n")
+    rig.recipient_holds(("note.md", b"the one that was sent\n"))
+    rc, doc = rig.report()
+    assert rc == 2, doc
+    assert doc["diverged"] == []
+    assert doc["ambiguous"] == ["b/note.md", "c/note.md"]
+    rc, out, _err = rig.run("--quiet")
+    assert rc == 2
+    rows = _rows(out, "AMBIGUOUS")
+    assert sorted(rows) == ["b/note.md", "c/note.md"]
+    assert all("a/note.md" in rest for rest in rows.values()), out
+
+
+@pytest.mark.parametrize("obstacle", ["other-name", "directory", "directory-of-the-same-name"])
+def test_control_only_an_unread_file_of_the_same_name_makes_a_difference_ambiguous(rig, obstacle):
+    rig.put("b/note.md", b"new\n")
+    if obstacle == "other-name":
+        rig.refuse_open(rig.put("a/else.md", b"x"))
+    else:
+        shut = "a" if obstacle == "directory" else "a/note.md"
+        rig.put(f"{shut}/inside.md", b"x")
+        rig.refuse_listing(rig.outbox / shut)
+    rig.recipient_holds(("note.md", b"old\n"))
+    rc, doc = rig.report()
+    assert rc == 2, doc
+    assert doc["diverged"] == ["b/note.md"]
+    assert doc["ambiguous"] == []
+
+
+def test_control_an_unread_file_of_the_same_name_changes_neither_a_match_nor_an_absence(rig):
+    rig.refuse_open(rig.put("a/note.md", b"x"))
+    rig.put("b/note.md", b"held\n")
+    rig.put("b/gone.md", b"not held\n")
+    (rig.outbox / "a" / "gone.md").symlink_to(rig.tmp_path / "no-such-file")
+    rig.recipient_holds(("note.md", b"held\n"))
+    rc, doc = rig.report()
+    assert rc == 2, doc
+    assert doc["sent"] == ["b/note.md"]
+    assert doc["unsent"] == ["b/gone.md"]
+    assert doc["ambiguous"] == doc["diverged"] == []
+
+
+# ── what the text report says ─────────────────────────────────────────────────
+
+
+def test_an_ambiguous_and_a_diverged_file_are_both_printed_when_quiet(rig):
+    rig.put("a/deep/note.md", b"from a\n")
+    rig.put("b/deep/note.md", b"from b\n")
+    rig.put("c/deep/changed.md", b"new\n")
+    rig.recipient_holds(("note.md", b"from a\n"), ("changed.md", b"old\n"))
+    rc, out, _err = rig.run("--quiet")
+    assert rc == 2
+    assert list(_rows(out, "AMBIGUOUS")) == ["b/deep/note.md"]
+    assert list(_rows(out, "DIVERGED")) == ["c/deep/changed.md"]
+
+
+def test_text_rows_carry_the_exact_path_from_the_outbox(rig):
+    rig.refuse_open(rig.put("c/deep/locked.md", b"x"))
+    rig.put("d/deep/unsent.md", b"x")
+    rig.put("ok.md", b"fine\n")
+    rig.recipient_holds(("ok.md", b"fine\n"))
+    _rc, out, _err = rig.run()
+    assert list(_rows(out, "UNREADABLE")) == ["c/deep/locked.md"]
+    assert "      · d/deep/unsent.md" in out.splitlines()
+
+
+def test_an_empty_outbox_is_unmeasured(rig):
+    rig.recipient_holds(("else.md", b"x"))
+    rc, _out, err = rig.run()
+    assert rc == 2
+    assert "nothing was checked" in err
+
+
+def test_many_not_pushed_files_still_exit_0(rig):
+    """The not-pushed set is a printed scope limit, whatever its size."""
+    for i in range(40):
+        rig.put(f"replies/{i:02d}.md", b"x")
+    rig.put("ok.md", b"fine\n")
+    rig.recipient_holds(("ok.md", b"fine\n"))
+    rc, out, _err = rig.run()
+    assert rc == 0, out
+    assert "NOT-PUSHED 40 file(s)" in out
 
 
 # ── controls ──────────────────────────────────────────────────────────────────

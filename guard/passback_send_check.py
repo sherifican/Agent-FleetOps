@@ -34,9 +34,14 @@ TWO CASES THE COMPARISON CANNOT DECIDE, and both exit 2 with the path named:
   AMBIGUOUS   the recipient lists bare file names, so two local files with one name in two sub-directories
               share one remote hash (the last one listed, if several transfer dirs hold the name). A file
               whose bytes match it is SENT. If another file matches and this one does not, the hash says
-              nothing about this one: it may never have been sent. If NO local file of that name matches,
-              every one is DIVERGED, as a file with a name of its own would be.
+              nothing about this one: it may never have been sent. The same holds if no readable file matches
+              but a local FILE of that name could not be read: they may hold that one, and the line names it.
+              Otherwise, if no local file of that name matches, every one is DIVERGED, as a file with a name
+              of its own would be. An unreadable directory changes no other file's state.
 Local files are keyed and printed by their path relative to the outbox. The remote key is still the bare name.
+
+LIMIT: when the recipient cannot be reached, readable files are not listed. Nothing was compared, so they have
+no state; the exit is 2, and the UNREADABLE paths are still named because that was learned locally.
 
 EXIT CODES — and this script is a DELIBERATE, NARROW EXCEPTION to the subsystem's "2 DOMINATES 1":
   0 = every OBSERVABLE file matches  ·  1 = DIVERGED  ·  2 = the recipient was unreachable (nothing learned),
@@ -79,12 +84,13 @@ def _roll(worst, rc):
 
 
 def local_files():
-    """(files, unread), both keyed by path relative to the outbox.
+    """(files, unread, unread_by_name). The first two are keyed by path relative to the outbox.
 
     files:  key -> (sha256, path, mtime).  unread: key -> why. A bare-name key would keep one of two files
     that share a name, and which one would depend on the walk order.
+    unread_by_name:  file name -> keys of the unread FILES with that name. Directories are not in it.
     """
-    out, unread = {}, {}
+    out, unread, unread_by_name = {}, {}, {}
 
     def failed(path, err):
         unread[os.path.relpath(path, OUTBOX)] = err.strerror or type(err).__name__
@@ -93,13 +99,16 @@ def local_files():
     for root, _dirs, names in os.walk(OUTBOX, onerror=lambda err: failed(err.filename, err)):
         for n in names:
             p = os.path.join(root, n)
+            key = os.path.relpath(p, OUTBOX)
             try:
                 with open(p, "rb") as fh:
-                    out[os.path.relpath(p, OUTBOX)] = (hashlib.sha256(fh.read()).hexdigest(), p,
-                                                       os.path.getmtime(p))
+                    digest = hashlib.sha256(fh.read()).hexdigest()
+                # Recorded only once the file has closed: closing can fail too, and a path has one state.
+                out[key] = (digest, p, os.path.getmtime(p))
             except OSError as err:
                 failed(p, err)
-    return out, unread
+                unread_by_name.setdefault(n, []).append(key)
+    return out, unread, unread_by_name
 
 
 def remote_files():
@@ -139,7 +148,7 @@ def main():
               "   nothing was checked. This check has no default: pointing it at a guessed path\n"
               "   would read as 'outbox empty' and look like a result.", file=sys.stderr)
         return UNMEASURED
-    local, unread = local_files()
+    local, unread, unread_by_name = local_files()
     if not local:
         print("2 UNMEASURED: outbox is empty or unreadable — nothing was checked", file=sys.stderr)
         _print_unread(unread, sys.stderr)
@@ -157,7 +166,8 @@ def main():
     for lh, path, _mt in local.values():
         hashes_by_name.setdefault(os.path.basename(path), set()).add(lh)
 
-    sent, unsent, diverged, ambiguous, unverifiable = [], [], [], [], []
+    sent, unsent, diverged, unverifiable = [], [], [], []
+    ambiguous = {}                           # key -> which local file the remote hash may belong to
     for key, (lh, path, _mt) in sorted(local.items()):
         name = os.path.basename(path)
         pre = name.find(CONVENTION_START) == -1 and _is_pre_convention(name)
@@ -167,7 +177,10 @@ def main():
         elif rh == lh:
             sent.append(key)
         elif rh in hashes_by_name[name]:
-            ambiguous.append(key)            # the remote row is another local file with this name
+            ambiguous[key] = "matches another local file"
+        elif name in unread_by_name:
+            ambiguous[key] = ("matches no local file that could be read; it may be the unread "
+                              + ", ".join(sorted(unread_by_name[name])))
         else:
             diverged.append(key)
 
@@ -181,14 +194,14 @@ def main():
     # is a declared SCOPE LIMIT, not a failure to measure. So:
     #   1  DIVERGED — positive evidence the recipient holds something different (the only real violation)
     #   2  the recipient could not be reached at all — genuinely nothing was learned (handled above), or a
-    #      local file was unreadable or shares its name with the one they hold. Those are exceptional and
+    #      local file was unreadable or shares its name with the one they (may) hold. Those are exceptional and
     #      fixable (restore access, rename the file), and the DIVERGED rows are printed whatever the code
     #   0  every observable file matches, WITH the scope limit stated out loud on every run, never silently
     worst = _roll(VIOLATION if diverged else CLEAN, UNMEASURED if unread or ambiguous else CLEAN)
 
     if as_json:
         print(json.dumps({"sent": sent, "unsent": unsent, "diverged": diverged,
-                          "ambiguous": ambiguous, "unreadable": unread,
+                          "ambiguous": list(ambiguous), "unreadable": unread,
                           "unverifiable_pre_convention": unverifiable, "exit": worst}, indent=2))
         return worst
 
@@ -197,9 +210,9 @@ def main():
         print(f"  ✓ SENT and identical : {len(sent)}")
     for n in diverged:
         print(f"  ⛔ DIVERGED  {n}  — they hold a DIFFERENT version; a 'did it leave?' check passes this")
-    for n in ambiguous:
-        print(f"  ⛔ AMBIGUOUS  {n}  — the recipient's file of this name matches another local file; whether"
-              f" they hold this one is unknown")
+    for n, why in ambiguous.items():
+        print(f"  ⛔ AMBIGUOUS  {n}  — the recipient's file of this name {why}. Whether they hold this one is"
+              f" unknown")
     _print_unread(unread)
     if unsent and not quiet:
         print(f"  ? NOT-PUSHED {len(unsent)} file(s) — absent from the PC transfer dirs. DECLARED SCOPE LIMIT,"
