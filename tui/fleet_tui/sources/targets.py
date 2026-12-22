@@ -54,12 +54,22 @@ DEFAULT = {
 }
 
 
+def _group(number, group):
+    """`group`, or in its place an empty one whose name says which group of the file is left out."""
+    if isinstance(group, dict):
+        return group
+    shown = "a list" if isinstance(group, list) else json.dumps(group)[:60]
+    return {"name": f"⚠ group {number} of the targets file is left out, it is no object: {shown}", "targets": []}
+
+
 def list_groups(path: str = CONFIG_PATH) -> list:
-    """The registry groups — from the override file if present + valid, else the built-in default. Never raises."""
+    """The registry groups — from the override file if present + valid, else the built-in default. Never raises.
+
+    A group that is no object is replaced by an empty one that says so, so that every list of the groups shows it."""
     try:
         d = json.load(open(path))
         if isinstance(d, dict) and isinstance(d.get("groups"), list) and d["groups"]:
-            return d["groups"]
+            return [_group(number, group) for number, group in enumerate(d["groups"], 1)]
     except Exception:
         pass
     return DEFAULT["groups"]

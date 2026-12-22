@@ -26,6 +26,8 @@
 - One unusable line in the automation alerts, or one unusable entry in `jobs.json`, costs only itself: before, a line
   without `job` stopped the panels, and a number of more than 4,300 digits emptied the JOBS panel. The inbox detail
   counts the lines it could not read and quotes the first five, because ✓ ack clears them with the rest.
+- A group in `dispatch_targets.json` that is no object costs only itself, and the dispatch window, its legend and
+  `fleet targets` name it. Before, it stopped all three, and `fleet preflight` let every target pass.
 - `▶ hand off` works again when the action queue holds a line that is no JSON object. Such a line stays where it is,
   unchanged; before, it stopped every later hand-off or was dropped. The queue is replaced in one step, so an interrupted
   write no longer loses it.
