@@ -212,8 +212,8 @@ def _visible_text(content):
     ">" is dropped from all of it. Source code does this: a React file, `List<Object>`, `#include <map>`.
     So does text with an element name before a "/", such as `<i/o>` or `<a/b>`.
     KNOWN LIMIT: a tag is taken to end at the first ">", also inside a quoted attribute value or a comment,
-    so the rest of that value or comment stays in the text. The detector and the model see the same text
-    either way.
+    so the rest of that value or comment can remain in the text (in a script, style or noscript element it
+    is removed with the element). The detector and the model see the same text either way.
     The work is linear in the length of the input.
     """
     import html as _h
