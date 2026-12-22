@@ -48,15 +48,23 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 # document/key refusals from diagnosed repairs, while --check-config rejects both.
 REQUIRED_LISTS = ("claim_patterns", "verification_commands", "subjects")
 
+
+class _BuiltIn(list):
+    """Marks the claim patterns of this file. A list from a configuration is a plain list, also when it says the same."""
+
+
 DEFAULT_CONFIG = {
-    "claim_patterns": [
+    "claim_patterns": _BuiltIn([
         r"still running", r"is running", r"are running", r"currently running",
         r"running in the background", r"in flight", r"now running",
         r"still (?:in progress|pending|working)",
         r"has(?:n'?t| not) (?:been )?started", r"not yet started", r"never started",
         r"(?:has|have|is|are|was|were)\s+(?:completed|finished|(?:complete|done)(?=\s*(?:[.;!?—–·•\n]|$)))",
         r"(?:job|task|build|deploy|service|process)s?\s+(?:are|is)\s+(?:live|running|up)",
-    ],
+    ]),
+    # True: configured claim patterns also find a phrase that is broken by a line end or by more than one blank, as
+    # the built-in ones above always do (_broken_claims). They never lose what they find without it.
+    "fold_claim_whitespace": False,
     # Matches ONLY completion claims (linking verb + done/finished, clause-final for the
     # adjective-shaped words so "is complete garbage" / "is done wrong" do not match).
     "completion_pattern":
@@ -367,6 +375,10 @@ def _normalize_config(cfg):
         refused.append("verify_hint: expected a nonblank string — default kept")
         details.append(dict(key="verify_hint", **{"class": "FIELD_DEFAULT"}, fatal=False))
         cfg["verify_hint"] = DEFAULT_CONFIG["verify_hint"]
+    if not isinstance(cfg.get("fold_claim_whitespace", False), bool):
+        refused.append("fold_claim_whitespace: expected true or false — default kept")
+        details.append(dict(key="fold_claim_whitespace", **{"class": "FIELD_DEFAULT"}, fatal=False))
+        cfg["fold_claim_whitespace"] = DEFAULT_CONFIG["fold_claim_whitespace"]
     for key in ("claim_patterns", "completion_pattern", "verification_commands", "subjects"):
         try:
             _compile_pattern(cfg, key)
@@ -477,16 +489,90 @@ def compile_config(cfg):
     return claim, completion, measurement, subj, set(w.lower() for w in cfg["non_subjects"])
 
 
-def strip_quoted(text):
+def strip_quoted(text, blank=" "):
     """Remove QUOTED material before scanning. A quotation is not an assertion — without
     this, writing ABOUT the gate (quoting its alert, discussing a test case) trips it.
     Strips fenced code, inline code, blockquotes, and double-quoted fragments (bounded by
-    a newline, so a long quotation is still fully removed)."""
-    text = re.sub(r"```.*?```", " ", text, flags=re.S)
-    text = re.sub(r"`[^`\n]*`", " ", text)
-    text = re.sub(r"(?m)^\s*>.*$", " ", text)
-    text = re.sub(r"[“\"][^”\"\n]*[”\"]", " ", text)
+    a newline, so a long quotation is still fully removed). `blank` is what stands in for it."""
+    text = re.sub(r"```.*?```", blank, text, flags=re.S)
+    text = re.sub(r"`[^`\n]*`", blank, text)
+    text = re.sub(r"(?m)^\s*>.*$", blank, text)
+    text = re.sub(r"[“\"][^”\"\n]*[”\"]", blank, text)
     return text
+
+
+# Stands in for a quotation where blanks are folded: `\s` like the usual blank, but the words around it do not join.
+_QUOTED = "\x1f"
+_BLANK = r"[^\S\r\n\v\f\x1c-\x1f\x85\u2028\u2029]"
+_BLANK_LINE = r"(?:\r\n|\n|\r(?!\n))" + _BLANK + r"*[\r\n]"
+# Blanks and line ends that are not one plain space already. In a heredoc that the shell expands, a backslash before
+# the line end belongs to them.
+_SPACES = r"(?:" + _BLANK + r"|[\r\n])"
+_RUN = re.compile(_SPACES + r"{2,}|(?! )" + _SPACES)
+_HEREDOC_RUN = re.compile(r"(?:" + _SPACES + r"|(?<!\\)\\\n){2,}|(?! )" + _SPACES + r"|(?<!\\)\\\n")
+
+
+def _strip_wrapped_quotes(text):
+    """strip_quoted ends a quotation with its line. Where a line end counts as a blank, a quotation goes on to the
+    end of its paragraph. The length and the line ends stay."""
+    for opening, closing in (("`", "`"), ("“\"", "”\"")):
+        out, end, since = [], 0, None
+        for m in re.finditer(f"[{opening}{closing}]|{_BLANK_LINE}", text):
+            if since is not None and m.group() in closing:
+                out += [text[end:since], re.sub(r"[^\r\n]", _QUOTED, text[since:m.end()])]
+                end, since = m.end(), None
+            elif m.group() in opening:
+                since = m.start() if since is None else since
+            elif m.group() not in closing:
+                since = None
+        text = "".join(out) + text[end:]
+    return text
+
+
+def _fold(text, heredoc):
+    """(folded, place): every run of blanks with at most one line end is one space; a blank line and the end of a
+    heading stay. place(i) is where character i of `folded` stands in `text`. None: nothing to fold."""
+    headings = {m.end() for m in re.finditer(r"(?m)^ {0,3}#{1,6}[ \t].*$", text)}
+    out, begins, shifts = [], [0], [0]
+    size = end = 0
+    for run in (_HEREDOC_RUN if heredoc else _RUN).finditer(text):
+        blanks = run.group().replace("\\\n", "") if heredoc else run.group()
+        line_ends = blanks.replace("\r\n", "\n").replace("\r", "\n").count("\n")
+        if line_ends > 1 or (line_ends and run.start() + run.group().find("\n") in headings):
+            continue
+        blank = " " if blanks else ""         # only backslashes and their line ends: the shell joins the words
+        out += [text[end:run.start()], blank]
+        size += run.start() - end + len(blank)
+        end = run.end()
+        begins.append(size)
+        shifts.append(end - size)
+    if not out:
+        return None
+    return "".join(out) + text[end:], lambda i: i + shifts[bisect.bisect_right(begins, i) - 1]
+
+
+def _broken_claims(text, heredoc, claim_re, subj_re, non_subjects):
+    """(claim, as written, clause, subjects) of each claim phrase that is one only when blanks are folded. Clause and
+    subjects come from the text as it was written, where a line end is still a boundary, as for every other claim."""
+    text = _strip_wrapped_quotes(text)
+    folded = _fold(text, heredoc)
+    if folded is None:
+        return
+    folded, place = folded
+    read = None
+    for m in claim_re.finditer(folded):
+        if not m.group():
+            continue
+        start, end = place(m.start()), place(m.end() - 1) + 1
+        written = text[start:end]
+        if written == m.group():
+            continue
+        unfolded = claim_re.match(text, start)
+        if unfolded and unfolded.end() == end:
+            continue                          # the pattern allows for this break itself
+        read = read or claim_clauses(text, subj_re, non_subjects, gap=r"\s+")
+        clause, named = read(start, end)
+        yield m.group(), written, clause.replace("\\\n", "") if heredoc else clause, named
 
 
 def subjects(t, subj_re):
@@ -498,14 +584,14 @@ def subjects(t, subj_re):
     return out
 
 
-def claim_subjects(text, subj_re, non_subjects):
+def claim_subjects(text, subj_re, non_subjects, gap=" "):
     """Subjects named in a claim clause. An unknown noun in a RUNNING-type claim is an
     uncovered subject (the danger: "widgetsvc is still running" must not inherit an
     unrelated check). Completion-type prose is not widened this way."""
     out = subjects(text, subj_re)
     for m in re.finditer(
             r"\b([A-Za-z][\w.-]*?)\.?\s+(?:job\s+|task\s+|service\s+)?"
-            r"(?:is|are|has|have)\s+(?:still\s+)?(?:running|working|in progress|pending)\b",
+            r"(?:is|are|has|have)\s+(?:still\s+)?(?:running|working|in" + gap + r"progress|pending)\b",
             text, re.I):
         candidate = m.group(1).lower()
         if candidate not in non_subjects:
@@ -513,7 +599,7 @@ def claim_subjects(text, subj_re, non_subjects):
     return out
 
 
-def claim_clauses(txt, subj_re, non_subjects):
+def claim_clauses(txt, subj_re, non_subjects, gap=" "):
     """Return read(start, end): the CLAUSE containing the claim there, and its subjects. Not a
     fixed character window: a window binds subjects from ADJACENT sentences; a clause boundary
     (sentence end, semicolon, em-dash aside, bullet, newline) is where a claim's subject stops.
@@ -578,10 +664,10 @@ def claim_clauses(txt, subj_re, non_subjects):
         if seen != place:                     # a clause with many claims is read once
             seen, (begin, stop) = place, place
             clause = txt[begin:stop]
-            named = claim_subjects(clause, subj_re, non_subjects)
+            named = claim_subjects(clause, subj_re, non_subjects, gap)
             if not named:                     # nobody named: the next clause may say who
                 clause = txt[begin:None if stop is None else behind(stop + 1)]
-                named = claim_subjects(clause, subj_re, non_subjects)
+                named = claim_subjects(clause, subj_re, non_subjects, gap)
         return clause, named
 
     return read
@@ -1075,7 +1161,7 @@ _REDIR_RE = re.compile(r"^(?:\d+|&)?(>>|>\||>|<<<|<<-|<<|<)(.*)$")
 def _heredoc_openers(line):
     r"""The `<<TAG` operators on a line as the shell sees them — outside quotes, before an
     unquoted `#`, not a here-string (`<<<`), not the shift inside `$(( ))`/`(( ))`/`let` — as
-    [(strip_tabs, tag)]. Tags: `<<'EOF'`, `<<"END TAG"`, `<<\EOF`, `<<-EOF`, `<<0`, `<<.EOF`."""
+    [(strip_tabs, tag, quoted)]. Tags: `<<'EOF'`, `<<"END TAG"`, `<<\EOF`, `<<-EOF`, `<<0`, `<<.EOF`."""
     out = []
     in_let = bool(re.match(r"^\s*let\b", line))   # `let x=1<<n` — a shift, until the statement ends
     quote = None
@@ -1116,7 +1202,7 @@ def _heredoc_openers(line):
         if line.startswith("<<", i) and not in_let:
             m = _HEREDOC_OPEN.match(line, i)
             if m:
-                out.append((m.group(1) == "-", m.group(3) or m.group(4)))
+                out.append((m.group(1) == "-", m.group(3) or m.group(4), bool(m.group(2)) or "\\" in m.group()))
                 i = m.end()
                 word_start = False
                 continue
@@ -1141,7 +1227,7 @@ def _heredoc_blocks(command):
             i += 1
             continue
         j = i + 1
-        for ordinal, (strip_tabs, tag) in enumerate(opens):
+        for ordinal, (strip_tabs, tag, _quoted) in enumerate(opens):
             body = []
             start = j
             while j < len(lines):
@@ -1250,16 +1336,18 @@ def _sink_paths(head, args, targets, stages, k):
 
 
 def _heredoc_bodies(command, sinks):
-    """[(path, body)] for every heredoc whose own pipeline stage is a sink that lands in a file:
+    """[(path, body, continued)] for every heredoc whose own pipeline stage is a sink that lands in a file:
     `cat > f <<EOF`, `> f cat <<EOF`, `if …; then cat > f <<EOF`, `tee f <<EOF > /dev/null`,
     `sudo tee f <<EOF`, `cat <<EOF | tee f`, `dd of=f <<EOF`, in any statement position.
     Redirects belong to their own stage, so `cat <<EOF | git commit -F - > log.txt` writes a
     commit message, not log.txt. An interpreter's stdin (`python3 - <<PY`) is not a file
-    write and is not extracted; an unterminated body is (the shell still writes it)."""
+    write and is not extracted; an unterminated body is (the shell still writes it).
+    `continued` is the body again if the shell joins lines of it, else None."""
     out = []
     if not sinks:
         return out
-    for _, opener, body, _terminated, ordinal, _start in _heredoc_blocks(command):
+    lines = command.split("\n")
+    for _, opener, body, _terminated, ordinal, start in _heredoc_blocks(command):
         slots = []
         for stmt in split_shell(opener, statements=True):
             stages = split_shell(stmt, statements=False)
@@ -1272,9 +1360,20 @@ def _heredoc_bodies(command, sinks):
         if head not in sinks:
             continue
         text = "\n".join(body)
+        continued = _continued(lines[start:start + len(body)], *_heredoc_openers(opener)[ordinal])
         for path in _sink_paths(head, args, targets, stages, k):
-            out.append((path, text))
+            out.append((path, text, continued))
     return out
+
+
+def _continued(lines, strip_tabs, _tag, quoted):
+    """The body of a heredoc in which the shell joins lines, or None. Behind an unquoted tag a backslash (one that is
+    not itself escaped) goes together with the line end after it; behind a quoted tag both stay. `<<-` strips the
+    tabs of a joined line only at its start, so here the ones further on are still there."""
+    joined = [False] + [(len(line) - len(line.rstrip("\\"))) % 2 == 1 for line in lines]
+    if quoted or not any(joined[:-1]):
+        return None
+    return "\n".join(line.lstrip("\t") if strip_tabs and not after else line for line, after in zip(lines, joined))
 
 
 def _arg_bodies(command, sinks, arg_sinks):
@@ -1316,8 +1415,8 @@ def without_heredoc_bodies(command):
 
 
 def file_bodies(name, tool_input, cfg):
-    """[(path, body, via)] — every file body this tool call writes that the gate must read as a
-    report. Total: never raises (a raising Stop hook is fail-open)."""
+    """[(path, body, via, continued)] — every file body this tool call writes that the gate must read as a
+    report; `continued` as in _heredoc_bodies. Total: never raises (a raising Stop hook is fail-open)."""
     try:
         if not isinstance(tool_input, dict):
             return []
@@ -1329,15 +1428,15 @@ def file_bodies(name, tool_input, cfg):
                 for f in fields:
                     body = tool_input.get(f)
                     if isinstance(body, str):
-                        out.append((path, body, name))
+                        out.append((path, body, name, None))
         command = tool_input.get("command")
         if isinstance(command, str) and any(x in command for x in ("<<", ">", "|")):
             sinks = cfg.get("heredoc_sinks") or []
             if "<<" in command:
-                for path, body in _heredoc_bodies(command, sinks):
-                    out.append((path, body, "heredoc"))
-            out += _arg_bodies(command, sinks, cfg.get("arg_sinks") or [])
-        return [(p, b, v) for p, b, v in out if not _file_skipped(p, cfg, shell=v != name)]
+                for path, body, continued in _heredoc_bodies(command, sinks):
+                    out.append((path, body, "heredoc", continued))
+            out += [(*row, None) for row in _arg_bodies(command, sinks, cfg.get("arg_sinks") or [])]
+        return [row for row in out if not _file_skipped(row[0], cfg, shell=row[2] != name)]
     except Exception:
         return []
 
@@ -1349,22 +1448,34 @@ _MAX_CLAIMS = 64    # claim phrases examined per FILE body (prose is not capped)
                     # backed padding around 7 unbacked claims took 64 s with only the finding bound
 
 
-def scan_body(text, verified, claim_re, completion_re, subj_re, non_subjects, where=None):
+def scan_body(text, verified, claim_re, completion_re, subj_re, non_subjects, where=None, fold=False, continued=None):
     """The claim loop over one body of text (a prose block or a file body). Returns the
-    unbacked claims as (claim, missing, ctx, where) — `where` is None for prose."""
+    unbacked claims as (claim, missing, ctx, where) — `where` is None for prose.
+
+    fold: look again for phrases broken by a line end or by several blanks, in `continued` if there is one. What is
+    found without it is judged first and in the same way, so folding only ever adds a finding."""
     bad = []
-    txt = strip_quoted(text)
-    read = judged = None
-    for n_claim, m in enumerate(claim_re.finditer(txt)):
+    view = strip_quoted(text, _QUOTED) if fold else None
+    txt = strip_quoted(text) if view is None or _QUOTED in text else view.replace(_QUOTED, " ")
+
+    def claims():
+        read = None
+        for m in claim_re.finditer(txt):
+            read = read or claim_clauses(txt, subj_re, non_subjects)
+            yield (m.group(0), m.group(0), *read(m.start(), m.end()))
+        if fold:
+            yield from _broken_claims(view if continued is None else strip_quoted(continued, _QUOTED),
+                                      continued is not None, claim_re, subj_re, non_subjects)
+
+    judged = None
+    for n_claim, (claim, written, ctx, cs) in enumerate(claims()):
         if where is not None and n_claim >= _MAX_CLAIMS:
             bad.append(("CANNOT CHECK", [], f"more than {_MAX_CLAIMS} claim phrases in one body — "
                         "split the write, or keep the claims in prose", where))
             break
-        read = read or claim_clauses(txt, subj_re, non_subjects)
-        ctx, cs = read(m.start(), m.end())
         if cs is not judged:                  # a clause with many claims has one set of subjects
             judged, unbacked = cs, cs - verified
-        completion = bool(completion_re.fullmatch(m.group(0).strip()))
+        completion = any(completion_re.fullmatch(phrase.strip()) for phrase in {claim, written})
         if cs:
             missing = unbacked
             ok = not missing
@@ -1379,7 +1490,7 @@ def scan_body(text, verified, claim_re, completion_re, subj_re, non_subjects, wh
             # exact over-claim this gate exists to stop. Uncovered → block.
             ok, missing = False, set()
         if not ok:
-            bad.append((m.group(0), sorted(missing), " ".join(ctx.split())[:160], where))
+            bad.append((claim, sorted(missing), " ".join(ctx.split())[:160], where))
             if len(bad) >= _MAX_FINDINGS:
                 break   # the verdict is BLOCK already
     return bad
@@ -1718,6 +1829,7 @@ def scan_turn(turn, claim_re, completion_re, measurement_re, subj_re, non_subjec
         v = v if isinstance(v, int) and not isinstance(v, bool) else DEFAULT_CONFIG[key]
         return min(max(v, _WRITE_CAP_FLOOR), _WRITE_CAP_CEILING)
     cap, total_cap = _cap("write_max_bytes"), _cap("write_max_total_bytes")
+    fold = cfg.get("fold_claim_whitespace") is True or isinstance(cfg.get("claim_patterns"), _BuiltIn)
     verified, pending, bad, total = set(), [], [], 0
     withheld = {}
 
@@ -1746,7 +1858,7 @@ def scan_turn(turn, claim_re, completion_re, measurement_re, subj_re, non_subjec
                         pending.append((c.get("id"), (view, candidates)))
                     # A file body is scanned against what was verified BEFORE this call: a
                     # probe in the same call has not returned yet, so it cannot vouch (arm H4).
-                    for path, body, via in file_bodies(c.get("name"), tool_input, cfg):
+                    for path, body, via, continued in file_bodies(c.get("name"), tool_input, cfg):
                         where = f"{path} (via {via})"
                         size = len(body.encode("utf8", "replace"))
                         total += size
@@ -1758,7 +1870,7 @@ def scan_turn(turn, claim_re, completion_re, measurement_re, subj_re, non_subjec
                         bad.extend(scan_background(body, background, contradictions, where))
                         try:
                             found = scan_body(body, verified, claim_re, completion_re, subj_re,
-                                              non_subjects, where=where)
+                                              non_subjects, where=where, fold=fold, continued=continued)
                             if measured:
                                 # A probe in this same call has not returned when the file is written.
                                 found = [(c, m, ctx + " ‖ a probe of " + ", ".join(sorted(measured)) +
@@ -1773,7 +1885,7 @@ def scan_turn(turn, claim_re, completion_re, measurement_re, subj_re, non_subjec
                 elif c.get("type") == "text":
                     bad.extend(scan_background(c.get("text", ""), background, contradictions))
                     append_findings(scan_body(c.get("text", ""), verified, claim_re, completion_re,
-                                         subj_re, non_subjects))
+                                         subj_re, non_subjects, fold=fold))
         elif d.get("type") == "user":
             for c in content if isinstance(content, list) else []:
                 if c.get("type") != "tool_result":

@@ -9,6 +9,8 @@
     "(?:has|have|is|are|was|were)\\s+(?:completed|finished|(?:complete|done)(?=\\s*(?:[.;!?—–·•\\n]|$)))",
     "(?:job|task|build|deploy|service|process)s?\\s+(?:are|is)\\s+(?:live|running|up)"
   ],
+  "//fold_claim_whitespace": "The gate's built-in claim patterns also find a phrase that is broken by a line end or by several blanks. Patterns from a configuration, these copied ones included, do so only with true here. It adds findings and never removes one.",
+  "fold_claim_whitespace": false,
 
   "//completion_pattern": "Matches ONLY completion claims (linking verb + done/finished; the adjective-shaped words must be clause-final so 'is complete garbage' does not match). These, when they name no configured subject, are treated as in-turn prose whose output is already in the transcript. Do not drop the linking-verb requirement, or a bare 'Done,' opening a sentence will fire.",
   "completion_pattern": "(?:has|have|is|are|was|were)\\s+(?:completed|finished|(?:complete|done)(?=\\s*(?:[.;!?—–·•\\n]|$)))",
