@@ -578,6 +578,11 @@ def test_a_line_break_in_a_lane_or_download_name_does_not_start_a_new_row():
     assert len(lines) == 2 and lines[1].startswith("a b  c 1  desk:1"), lines
 
 
+def test_a_line_break_in_a_model_name_does_not_start_a_new_row():
+    assert "\n" not in fmt._model_cell("a\nb\x1b[31m:7b")
+    assert fmt._model_cell("a\nb:7b") == fmt._model_cell("a b:7b")
+
+
 async def _painted_text(markup):
     return [strip.text.rstrip() for strip in await _painted(markup)]
 

@@ -84,7 +84,7 @@ def _color_model(name: str) -> str:
 
 def _model_cell(name: str) -> str:
     """The name as in _color_model, printed unchanged, and the space after it."""
-    return _tagged(_model_slot(_model_color(name)), _clean_model_name(name))
+    return _tagged(_model_slot(_model_color(name)), _one_line(_clean_model_name(name)))
 
 
 # uniform temp thresholds (owner 2026-07-03): above 59°C → yellow, above 85°C → red, for ALL components.
