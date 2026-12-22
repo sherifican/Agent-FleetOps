@@ -69,10 +69,10 @@ def started(cmd, ignore=(), **popen):
     """`cmd` in a session of its own, killed at the end if it still runs; the box stops its program.
 
     An ignored signal is inherited, and the test run may have been started with some, by nohup for
-    example. So SIGTERM and SIGHUP are set here, to the default or to ignored, before `cmd` begins."""
+    example. So SIGTERM, SIGHUP and SIGQUIT are set here, to the default or to ignored, before `cmd` begins."""
     launcher = "import os, signal, sys\n" + "".join(
         "signal.signal(%d, signal.%s)\n" % (number, "SIG_IGN" if number in ignore else "SIG_DFL")
-        for number in (signal.SIGTERM, signal.SIGHUP)) + "os.execv(sys.argv[1], sys.argv[1:])\n"
+        for number in (signal.SIGTERM, signal.SIGHUP, signal.SIGQUIT)) + "os.execv(sys.argv[1], sys.argv[1:])\n"
     proc = subprocess.Popen([sys.executable, "-c", launcher, *cmd], start_new_session=True, **popen)
     try:
         yield proc
@@ -164,7 +164,7 @@ def driver(module, box):
             "module.run_group(%r, 600)\n" % (str(GUARD), module.__name__, program)]
 
 
-@pytest.mark.parametrize("number,status", [(signal.SIGTERM, 143), (signal.SIGHUP, 129)])
+@pytest.mark.parametrize("number,status", [(signal.SIGTERM, 143), (signal.SIGHUP, 129), (signal.SIGQUIT, 131)])
 def test_a_signal_that_ends_the_guard_stops_its_program(module, box, number, status):
     """The program is in another session, so a signal to the guard's own group does not reach it."""
     with started(driver(module, box), cwd=box) as proc:
@@ -174,10 +174,11 @@ def test_a_signal_that_ends_the_guard_stops_its_program(module, box, number, sta
         assert not writes_on(box)
 
 
-def test_a_guard_started_with_sighup_ignored_lives_on_after_it(module, box):
-    with started(driver(module, box), ignore=[signal.SIGHUP], cwd=box) as proc:
+@pytest.mark.parametrize("number", [signal.SIGHUP, signal.SIGQUIT])
+def test_a_guard_started_with_a_signal_ignored_lives_on_after_it(module, box, number):
+    with started(driver(module, box), ignore=[number], cwd=box) as proc:
         wait_for(box / "beat", proc)
-        os.killpg(proc.pid, signal.SIGHUP)
+        os.killpg(proc.pid, number)
         assert writes_on(box) and proc.poll() is None
         os.killpg(proc.pid, signal.SIGTERM)
         assert proc.wait(60) == 143
@@ -235,14 +236,14 @@ def wait_for(path, proc):
 
 
 def test_an_ignored_signal_stays_ignored(module):
-    before = signal.signal(signal.SIGHUP, signal.SIG_IGN)
-    term = signal.getsignal(signal.SIGTERM)
+    numbers = (signal.SIGHUP, signal.SIGTERM, signal.SIGQUIT)
+    before = [signal.signal(number, signal.SIG_IGN) for number in numbers]
     try:
         module.end_through_cleanup()
-        assert signal.getsignal(signal.SIGHUP) is signal.SIG_IGN
+        assert [signal.getsignal(number) for number in numbers] == [signal.SIG_IGN] * 3
     finally:
-        signal.signal(signal.SIGHUP, before)
-        signal.signal(signal.SIGTERM, term)
+        for number, handler in zip(numbers, before):
+            signal.signal(number, handler)
 
 
 @pytest.mark.parametrize("body,status,out,err", [
@@ -355,7 +356,8 @@ def test_control_a_run_whose_clean_ups_all_work_is_judged_as_before(main_run):
     assert "SCOREBOARD  2 mutations · 2 KILLED · 0 SURVIVED\n" in out and "INTEGRITY" not in out
 
 
-def test_the_harness_itself_ends_through_its_clean_up(tmp_path, box):
+@pytest.mark.parametrize("number,status", [(signal.SIGTERM, 143), (signal.SIGQUIT, 131)])
+def test_the_harness_itself_ends_through_its_clean_up(tmp_path, box, number, status):
     """The real entry block, stopped by a signal to its group while its first guard runs."""
     tree, temp = tmp_path / "tree", tmp_path / "temp"
     for rel in harness.FILES:
@@ -370,8 +372,8 @@ def test_the_harness_itself_ends_through_its_clean_up(tmp_path, box):
     with started([sys.executable, "-B", str(tree / "guard/mutation_harness.py")],
                  env=dict(os.environ, TMPDIR=str(temp)), stdout=subprocess.DEVNULL) as proc:
         wait_for(box / "beat", proc)
-        os.killpg(proc.pid, signal.SIGTERM)
-        assert proc.wait(60) == 143
+        os.killpg(proc.pid, number)
+        assert proc.wait(60) == status
         assert not writes_on(box)
     assert list(temp.iterdir()) == []            # the sandbox is gone too
 

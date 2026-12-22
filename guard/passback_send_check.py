@@ -44,6 +44,10 @@ Local files are keyed and printed by their path relative to the outbox. The remo
 The text report shows control characters in a path escaped, so one row is one line, and also the bytes of a
 name that is not valid text, which cannot be printed. --json keeps the exact path.
 
+THE COMMAND THAT ASKS THE RECIPIENT runs in a session of its own. SIGTERM, SIGHUP and SIGQUIT stop it before this
+check ends, with exit status 143, 129 or 131. SIGKILL cannot be caught: the command then runs on. It has no
+terminal, so an ssh that asks for a password or a passphrase on /dev/tty fails; it needs a key that works without one.
+
 LIMIT: when the recipient cannot be reached, or its output is not valid text, readable files are not listed.
 Nothing was compared, so they have no state; the exit is 2, and the UNREADABLE paths are still named because
 that was learned locally.
@@ -183,9 +187,10 @@ def run_group(cmd, timeout, text=False, **popen):
 
 
 def end_through_cleanup():
-    """Let SIGTERM and SIGHUP end this process by SystemExit, so that run_group stops what it started.
-    Its programs have sessions of their own, so a signal to this process's group misses them."""
-    for number in (signal.SIGTERM, signal.SIGHUP):
+    """Let SIGTERM, SIGHUP and SIGQUIT end this process by SystemExit, so that run_group stops what it started.
+    Its programs have sessions of their own, so a signal to this process's group misses them. Nothing can be
+    done at SIGKILL: what was started then runs on."""
+    for number in (signal.SIGTERM, signal.SIGHUP, signal.SIGQUIT):
         if signal.getsignal(number) is signal.SIG_DFL:
             signal.signal(number, lambda n, _frame: sys.exit(128 + n))
 

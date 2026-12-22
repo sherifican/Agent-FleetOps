@@ -24,8 +24,9 @@ EVERY other exit code, and a timeout, is an ERROR, not a flag.
 Each run is a session of its own. When it ends, or reaches the time limit, every process still in its
 group is stopped and waited for before the next file. If that fails, the file is an ERROR as well: what
 still runs could change the files that follow. A process that made a session or a group of its own has
-left the group, so it is neither stopped nor seen. SIGTERM and SIGHUP end this arm the same way, with
-exit status 143 or 129.
+left the group, so it is neither stopped nor seen. SIGTERM, SIGHUP and SIGQUIT end this arm the same way,
+with exit status 143, 129 or 131. SIGKILL cannot be caught: a checker that runs at that moment runs on.
+A session of its own also means no terminal, so a checker that asks for a password on /dev/tty fails.
 
     Counting every nonzero as a successful flag was measured wrong in the direction that
     looks like success: a checker returning 70 only on the labelled positive — a crash on
@@ -245,9 +246,10 @@ def run_group(cmd, timeout, text=False, **popen):
 
 
 def end_through_cleanup():
-    """Let SIGTERM and SIGHUP end this process by SystemExit, so that run_group stops what it started.
-    Its programs have sessions of their own, so a signal to this process's group misses them."""
-    for number in (signal.SIGTERM, signal.SIGHUP):
+    """Let SIGTERM, SIGHUP and SIGQUIT end this process by SystemExit, so that run_group stops what it started.
+    Its programs have sessions of their own, so a signal to this process's group misses them. Nothing can be
+    done at SIGKILL: what was started then runs on."""
+    for number in (signal.SIGTERM, signal.SIGHUP, signal.SIGQUIT):
         if signal.getsignal(number) is signal.SIG_DFL:
             signal.signal(number, lambda n, _frame: sys.exit(128 + n))
 
