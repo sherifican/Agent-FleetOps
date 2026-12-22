@@ -225,8 +225,9 @@ class Ledger:
                 if closure and not closure[0] and stage not in self.declared_stages[:i]:
                     violations.append(closure[1])
                 
-                # Check chain with previous stage if both are recorded
-                if i > 0:
+                # Check chain with previous stage if both are recorded. A later record replaces a stage's
+                # earlier one, so the chain is known only when the file was read to the end.
+                if i > 0 and read_to_the_end:
                     prev_stage = self.declared_stages[i - 1]
                     if prev_stage in stage_to_record and stage in stage_to_record:
                         prev_record = stage_to_record[prev_stage]

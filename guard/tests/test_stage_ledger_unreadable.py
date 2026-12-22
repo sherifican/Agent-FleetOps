@@ -597,6 +597,29 @@ def test_a_ledger_that_cannot_be_read_is_not_opened_again(tmp_path, capsys, monk
     assert len(opened) == 1
 
 
+def test_no_chain_break_is_reported_from_part_of_a_ledger(tmp_path, capsys, monkeypatch):
+    """The record that closes the chain may be in the part that was not read."""
+    path, real = write(tmp_path, rec("a", 10, 10), rec("b", 1, 1), rec("b", 10, 10)), open
+    rc, whole = run(path, "a,b", capsys)
+    assert rc == 1 and "Chain break" not in whole and "Duplicate record" in whole
+
+    def failing(file, *args, **kwargs):
+        f = real(file, *args, **kwargs)
+        return FailsAfter(f, 2, OSError(5, "I/O error")) if str(file) == path else f
+
+    for module in (builtins, io):  # pathlib uses the second name
+        monkeypatch.setattr(module, "open", failing)
+    rc, part = run(path, "a,b", capsys)
+    assert rc == 2 and "cannot be read" in part
+    assert "Chain break" not in part
+
+
+def test_control_a_chain_break_in_a_whole_ledger_is_reported(tmp_path, capsys):
+    """CONTROL: the same two records without the third."""
+    rc, out = run(write(tmp_path, rec("a", 10, 10), rec("b", 1, 1)), "a,b", capsys)
+    assert rc == 1 and "Chain break" in out
+
+
 # --- controls ------------------------------------------------------------------------------------------
 
 def test_control_two_records_for_one_stage_are_a_violation_even_when_the_last_closes(tmp_path, capsys):
