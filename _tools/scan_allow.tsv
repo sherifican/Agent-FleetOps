@@ -4,6 +4,7 @@
 # A two-column row means `content` — that is the whole of its meaning, not a shorthand for
 # both: the scanner reads filenames as well as bytes, and a decision made about a file's TEXT
 # is not a decision about its NAME. To excuse a name, the row has to say `name` out loud.
+# An empty path or pattern cell, or one of blanks only, refuses the scan, as any malformed row does.
 README.md	owner-identity
 LICENSE	owner-identity
 specs/driver-lock-protocol.md	owner-identity

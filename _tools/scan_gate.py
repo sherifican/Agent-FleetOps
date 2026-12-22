@@ -312,13 +312,21 @@ def _allowlist(staging: str, entries=None, from_index=None):
 
 
 def _parse_allow(lines):
-    """Rows to exemptions. A row that is neither blank nor a comment and does not parse REFUSES."""
+    """Rows to exemptions. A row that is neither blank nor a comment and does not parse REFUSES.
+
+    So does a row whose path cell or pattern cell is empty or holds only blanks. No file and no
+    pattern has that name, so such a row exempts nothing while its author believes it does. Blanks
+    AROUND a path or a pattern are kept, not trimmed: a file name may begin or end with one, and the
+    comparison is exact. Around the surface they are trimmed.
+    """
     out = []
     for ln in lines:
         ln = ln.rstrip("\n")
         if not ln or ln.startswith("#"):
             continue
         parts = ln.split("\t")
+        if not all(cell.strip() for cell in parts[:2]):
+            raise ScanRefused("allowlist-malformed-row '_tools/scan_allow.tsv'")
         if len(parts) == 2:
             out.append((parts[0], parts[1], "content"))
         elif len(parts) == 3 and parts[2].strip() in ("content", "name"):
