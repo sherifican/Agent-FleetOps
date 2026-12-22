@@ -130,15 +130,38 @@ def test_the_seen_file_of_an_earlier_version_keeps_its_marks_and_takes_the_conte
 
 
 def test_a_file_that_cannot_be_read_stays_in_the_list_and_can_be_marked(tmp_path, monkeypatch, mark):
-    docs, _, _ = _wire(tmp_path, monkeypatch)
+    docs, _, seen = _wire(tmp_path, monkeypatch)
     path = docs / "PASSBACK_x.md"
     _mk(path, "# X", 1000)
     mark()
     path.chmod(0)
     assert _new() == {"PASSBACK_x.md": True}          # nobody knows whether it is still what was seen
     mark()
+    assert _new() == {"PASSBACK_x.md": False} and json.loads(seen.read_text()) == {str(path): "unread:1000.0"}
+    os.utime(path, (500, 500))
+    assert _new() == {"PASSBACK_x.md": True}
+
+
+@pytest.mark.parametrize("shift", [0, -500, 500], ids=["same-time", "older", "newer"])
+def test_a_file_marked_while_it_could_not_be_read_is_new_once_it_can(tmp_path, monkeypatch, mark, shift):
+    """Its time stood for it, so content that nobody had seen was not new unless its time was later."""
+    docs, _, _ = _wire(tmp_path, monkeypatch)
+    path = docs / "PASSBACK_x.md"
+    _mk(path, "# X", 1000)
+    path.chmod(0)
+    mark()
     assert _new() == {"PASSBACK_x.md": False}
-    os.utime(path, (2000, 2000))
+    path.chmod(0o600)
+    _mk(path, "# Y", 1000 + shift)
+    assert _new() == {"PASSBACK_x.md": True}
+    mark()
+    assert _new() == {"PASSBACK_x.md": False}
+
+
+def test_a_file_that_was_gone_when_it_was_marked_is_new_when_it_comes_back(tmp_path, monkeypatch):
+    docs, _, _ = _wire(tmp_path, monkeypatch)
+    passback.mark_seen(str(docs / "PASSBACK_x.md"))
+    _mk(docs / "PASSBACK_x.md", "# X", 1000)
     assert _new() == {"PASSBACK_x.md": True}
 
 

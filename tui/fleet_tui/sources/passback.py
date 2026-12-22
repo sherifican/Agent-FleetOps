@@ -52,12 +52,16 @@ def _content(path):
         return None
 
 
-def _is_new(was, mtime, sha256):
-    """Whether a file differs from what the seen file has for it: the sha256 of its content, or a time, which is what
-    earlier versions wrote and what stands for a file that could not be read."""
+def _key(path, mtime):
+    """What the seen file has for a file as it is now: the sha256 of its content, or its time if it cannot be read."""
+    return _content(path) or f"unread:{mtime}"
+
+
+def _is_new(was, key, mtime):
+    """Whether a file with this key differs from its entry `was` in the seen file. Earlier versions wrote a time there."""
     if was is None:
         return True
-    return sha256 != was if isinstance(was, str) else mtime > was
+    return key != was if isinstance(was, str) else mtime > was
 
 
 def _title(path):
@@ -115,7 +119,7 @@ def list_passback():
         for path in all_paths:
             try:
                 mtime = os.stat(path).st_mtime
-                sha256 = _content(path)
+                key = _key(path, mtime)
                 
                 item = {
                     "path": path,
@@ -123,8 +127,8 @@ def list_passback():
                     "title": _title(path),
                     "mtime": mtime,
                     "age": _age(mtime),
-                    "sha256": sha256,
-                    "new": _is_new(seen.get(path), mtime, sha256)
+                    "key": key,
+                    "new": _is_new(seen.get(path), key, mtime)
                 }
                 items.append(item)
             except Exception:
@@ -157,7 +161,7 @@ def mark_seen(path):
             # File gone, mark with current time
             mtime = time.time()
         
-        seen[path] = _content(path) or mtime
+        seen[path] = _key(path, mtime)
         _save_seen(seen)
     except Exception:
         pass
@@ -169,7 +173,7 @@ def mark_all_seen():
         items = list_passback()
         seen = _load_seen()
         for item in items:
-            seen[item["path"]] = item["sha256"] or item["mtime"]
+            seen[item["path"]] = item["key"]
         _save_seen(seen)
     except Exception:
         pass
