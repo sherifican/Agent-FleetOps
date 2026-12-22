@@ -3,6 +3,9 @@
 What each observer reports is kept as an effect: a part ("files while it ran", "programs", "sockets"), a label that a
 declaration is compared with, and a detail for the reader. What an observer could not report is kept as a reason, and
 a reason is never an empty list of effects.
+
+Named limits, for hooks of this repository that do neither: an effect on a file whose own name ends in " (deleted)" is
+reported without that ending, and a process number that is used twice in one run counts as one process.
 """
 import ast
 import contextlib
@@ -638,7 +641,10 @@ class AuditReader:
                 argv = [os.fsdecode(a) for a in argv] if isinstance(argv, list) else [str(argv)]
                 if event == "subprocess.Popen" and args[2] is not None:
                     cwd = os.path.join(cwd or "/", os.fsdecode(args[2]))
-                label = program_label(self.arena, cwd or "/", os.fsdecode(path or argv[0]), argv)
+                path = os.fsdecode(path or argv[0])
+                if event == "os.exec" and "/" not in path:      # not looked up in PATH: a file of the directory
+                    path = "./" + path
+                label = program_label(self.arena, cwd or "/", path, argv)
             self.effects.append(Effect(PROGRAMS, label, detail))
         else:
             if event == "open":

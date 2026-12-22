@@ -21,7 +21,8 @@ cat > "$push_input" || block "cannot read the push protocol input."
 
 # The caller's settings must not decide which files tar unpacks or which modules Python runs. The scanner starts
 # Python itself, so an option on the command line is not enough. PYTHONNOUSERSITE: no usercustomize either.
-# Not covered: what changes bash before this line runs (BASH_ENV, SHELLOPTS, an exported function named tar).
+# Not covered: which programs PATH finds, and what changes bash before this line runs (BASH_ENV, SHELLOPTS, an
+# exported function named tar).
 unset TAR_OPTIONS TAPE "${!PYTHON@}"
 export PYTHONNOUSERSITE=1
 

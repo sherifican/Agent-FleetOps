@@ -429,6 +429,7 @@ def test_a_link_in_the_pushed_commit_leads_out_from_where_the_hook_unpacks_it(ru
     if DURING in run.unmeasured:
         pytest.skip(f"UNMEASURED: {PRE_PUSH}: where it unpacks: {run.unmeasured[DURING]}")
     made = {e.label for e in run.effects if e.part == DURING and e.detail.startswith("symlink")
+            and f'"{target}"' in e.detail and e.detail.endswith(" = 0")
             and support.path_matches(e.label, _WORK + "/tree.????????/" + link)}
     assert {os.path.normpath(os.path.join(os.path.dirname(label), target)) for label in made} == {
         os.path.relpath("outside/note.md" if kind == "symlink-out" else "outside", "sealed")}
@@ -464,6 +465,9 @@ PLANTS = {
     "starts-a-file-of-its-own": ("p = os.path.expanduser('~/tar')\nos.symlink('/bin/true', p)\n"
                                  "subprocess.run(['./tar'], cwd=os.path.dirname(p))\nos.remove(p)\n",
                                  (PROGRAMS, "home/tar")),
+    "starts-it-by-its-bare-name": ("os.chdir(os.path.expanduser('~'))\nos.symlink('/bin/true', 'tar')\n"
+                                   "if os.fork() == 0:\n    os.execv('tar', ['tar'])\nos.wait()\nos.remove('tar')\n",
+                                   (PROGRAMS, "home/tar")),
     "makes-a-socket": ("socket.socket().close()\n", (SOCKETS, "AF_INET")),
     "opens-a-socket": ("socket.create_connection(('127.0.0.1', PORT)).close()\n",
                        (SOCKETS, "AF_INET 127.0.0.1 port PORT")),
@@ -524,6 +528,7 @@ def test_only_bytecode_is_left_out_beside_the_modules_of_the_interpreter(tmp_pat
         f"for name in {names!r}:\n    open(os.path.expanduser('~/lib/__pycache__/') + name, 'a').close()\n"))
     run = support.run_guard(arena, [sys.executable, guard], arena.path("work"), b"{}", _observer(observer),
                             python_guard=True)
+    assert (run.returncode, run.unmeasured) == (0, {}), run.stderr
     assert {e.label for e in run.effects if e.part == DURING} == {
         "home/lib/__pycache__/note.txt", "home/lib/__pycache__/m.pyc.txt"}
 
