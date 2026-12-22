@@ -425,7 +425,7 @@ def tag_secrets(repo, tags=None):
                         probe = scanner.DOC_IP.sub("", line)
                         hits.update(((tag, number, name), None) for name, pattern in scanner.SECRET_PATTERNS
                                     if pattern.search(probe))
-            except Exception as error:
+            except (Exception, SystemExit) as error:
                 # The scanner's own refusal has a reason; of any other failure only the type is shown.
                 reason = getattr(error, "reason_class", type(error).__name__)
                 raise RuntimeError(f"cannot read the text of {tag} ({reason}), "

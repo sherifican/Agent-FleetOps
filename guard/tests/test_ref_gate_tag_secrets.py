@@ -265,6 +265,8 @@ SCANNERS = {  # what stands in scan_gate.py
     "no-patterns": "import re\nDOC_IP = re.compile('x')\nScanRefused = ValueError\nSECRET_PATTERNS = []\n"
                    "def _text_views(raw, rel):\n    return [raw.decode()]\n",
     "leaves-with-0": "import sys\nsys.exit(0)\n",
+    "leaves-with-0-at-work": "import re, sys\nDOC_IP = re.compile('x')\nScanRefused = ValueError\n"
+                             "SECRET_PATTERNS = [('a', DOC_IP)]\ndef _text_views(raw, rel):\n    sys.exit(0)\n",
     "fails-at-work": "import re\nDOC_IP = re.compile('x')\nScanRefused = ValueError\nSECRET_PATTERNS = [('a', DOC_IP)]\n"
                      "def _text_views(raw):\n    return [raw.decode()]\n",
 }
