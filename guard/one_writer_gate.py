@@ -27,6 +27,14 @@ TWO MECHANISMS, AND THE FIRST ONE IS THE GATE
     inspect. (Pids are reused; the check is a heuristic, and the record carries the creation
     time so an operator can judge.)
 
+    WHOSE PID. The `--acquire` command exits before the work starts, so its own pid says
+    nothing about the transaction: recording it made every lock read as stale at once, and
+    the next job was told to break it. `--pid PID` names the process that lives as long as
+    the transaction. Without it no pid is recorded and the holder is unknown: the lock is
+    not stale, `--break-stale` will not clear it, and it ends when its owner releases it or
+    a person removes the file. A Python caller of `acquire()` or `open_transaction()` is its
+    own holder by default.
+
 THE REFUSAL NAMES ONLY REAL PATHS
     Verbatim from the version-control ledger, and never assembled. Blindly splitting every
     porcelain line on " -> " fabricated `bar.txt` — a path that did not exist — out of an
@@ -39,21 +47,31 @@ THE REFUSAL NAMES ONLY REAL PATHS
 
     Every new file is listed by its own path. Git's default collapses a new directory to
     one entry, and a repository setting can hide new files altogether; both hid another
-    job's file. Ignored files stay out of scope.
+    job's file. Ignored files stay out of scope: a file hidden by ANY ignore rule git
+    applies, one from the user's own configuration included, is not listed.
+
+    A name that is not printable text is shown as its bytes, one space after the status
+    letters where a printable name has two, so no two names print alike.
 
     Claims are normalized against the repository root before comparison, so an absolute
     `--claim` matches git's root-relative reporting instead of refusing the job's own file.
     Symlinks are resolved in the root and in the directories leading to the claimed file,
     never in the last component: a claim on a symlink is not a claim on its target.
+    A claim containing `.` or `..` can mean one file as written and another to the system
+    (`link/../f`). It counts only when every part before the dots is an existing directory
+    and both readings name the same file. Otherwise it authorizes nothing, and the output
+    names the claim and says why.
 
 THE REPOSITORY IS THE ONE GIVEN
     Git obeys variables such as GIT_DIR before it obeys `-C`. Under an inherited one the
-    gate read, and locked, some other repository. Every git call here runs without them.
+    gate read, and locked, some other repository. Every git call here runs without the
+    variables in REPO_LOCAL_ENV. The user's own git configuration still applies.
 
-Usage: one_writer_gate.py [--repo DIR] [--claim FILE ...] [--owner NAME]
+Usage: one_writer_gate.py [--repo DIR] [--claim FILE ...] [--owner NAME] [--pid PID]
                           [--acquire | --release | --status | --break-stale] [--selftest]
   no mode flag   preflight only: reports what the gate WOULD say and reserves NOTHING.
   --acquire      take the lock and run the dirty-tree check under it; hold until --release.
+                 --pid PID names the process that holds it for the transaction.
   --release      release a lock this owner holds.
 
 Exit codes: 0 proceed · 1 refuse (lock held elsewhere, or foreign dirty files, each
@@ -73,6 +91,7 @@ import tempfile
 import time
 
 LOCK_NAME = "one-writer.lock"
+OWN_PID = object()      # acquire()'s default holder: the calling process
 
 # Variables that point git at a repository, index, object store or setting other than the
 # ones `-C DIR` finds: `git rev-parse --local-env-vars`, plus GIT_NAMESPACE, which that list
@@ -94,8 +113,10 @@ def _git_env(**extra):
 
 
 def _git(repo, *args):
-    """(returncode, stdout) of a git call about `repo`, whatever the caller inherited.
+    """(returncode, stdout) of a git call about `repo`.
 
+    The variables in REPO_LOCAL_ENV are removed first. Everything else the caller inherited
+    is kept, so the user's own git configuration, ignore rules included, still applies.
     Decoded the way Python decodes file names and arguments, so a name that is not valid
     text still compares equal to the same name given as a claim."""
     p = subprocess.run(["git", "-C", repo] + list(args), capture_output=True, env=_git_env())
@@ -148,22 +169,68 @@ def dirty_files(repo):
     return [path for _xy, path in entries]
 
 
-def normalize_claims(repo, claimed):
-    """Claims as the ledger names them: root-relative, forward-slashed, normalized.
+def _resolve_directories(path):
+    """`path` with symlinks resolved in its directories and its last component kept."""
+    parent, leaf = os.path.split(path)
+    return os.path.join(os.path.realpath(parent), leaf)
+
+
+def _read_claim(base, claim):
+    """(path, "") for a claim that names one file, or (None, reason) for one that does not.
+
+    Without `.` or `..` there is one reading. With them, the text can be folded as written
+    or followed the way the system does, and across a symlink, a file or a missing
+    directory the two differ. Choosing either silently authorizes a file the job may not
+    have meant, so they must agree."""
+    claim = claim.rstrip(os.sep) or os.sep
+    path = os.path.join(base, claim)
+    parts = claim.split(os.sep)
+    dots = (os.curdir, os.pardir)
+    if not any(part in dots for part in parts):
+        return _resolve_directories(path), ""
+    for i, part in enumerate(parts):
+        before = os.sep.join(parts[:i])
+        if part in dots and not os.path.isdir(os.path.join(base, before)):
+            return None, "%s before %r is not an existing directory" % (shown(before), part)
+    as_written = _resolve_directories(os.path.normpath(path))
+    followed = (os.path.realpath(path) if parts[-1] in dots else _resolve_directories(path))
+    if as_written != followed:
+        return None, ("as written it names %s, but the system follows it to %s"
+                      % (shown(as_written), shown(followed)))
+    return as_written, ""
+
+
+def read_claims(repo, claimed):
+    """(names, unusable): the claims as the ledger names them, and [(claim, reason)] for
+    each one that authorizes nothing.
 
     An absolute --claim never matched git's root-relative porcelain, so a job's own file
     was refused as foreign. Git reports a file under the resolved root and never beyond a
     symlink, so the directories are resolved. The last component is NOT: git reports a
     tracked symlink as itself, and resolving it would authorize the file it points at."""
     root = os.path.realpath(repo_root(repo) or repo)
-    out = set()
+    base = os.path.realpath(repo)
+    names, unusable = set(), []
     for c in claimed:
         if not c:
             continue
-        parent, leaf = os.path.split(os.path.join(repo, c).rstrip(os.sep) or os.sep)
-        rel = os.path.relpath(os.path.join(os.path.realpath(parent), leaf), root)
-        out.add(rel.replace(os.sep, "/"))
-    return out
+        path, why = _read_claim(base, c)
+        if path is None:
+            unusable.append((c, why))
+        else:
+            names.add(os.path.relpath(path, root).replace(os.sep, "/"))
+    return names, unusable
+
+
+def normalize_claims(repo, claimed):
+    """Claims as the ledger names them: root-relative, forward-slashed, normalized."""
+    return read_claims(repo, claimed)[0]
+
+
+def describe_unusable(repo, claimed):
+    """One line per claim that authorizes nothing, naming it and saying why."""
+    return ["NOTE: the claim %s authorizes nothing: %s" % (shown(c), why)
+            for c, why in read_claims(repo, claimed)[1]]
 
 
 def check(repo, claimed):
@@ -178,16 +245,24 @@ def check(repo, claimed):
     return (1 if foreign else 0), foreign, dirty
 
 
+def shown(name):
+    """A name as printed: itself when it is printable text, otherwise its bytes."""
+    return name if name.isprintable() else repr(os.fsencode(name))
+
+
 def describe(repo, paths):
     """Each path with its status letters and whether it is on disk, so a deletion does not
-    read as a file the operator can go and look at."""
+    read as a file the operator can go and look at.
+
+    The status letters are followed by two spaces for a printable name and by one for a
+    name shown as bytes, so a file literally called `b'x'` cannot pass for the byte form."""
     entries = dict((path, xy) for xy, path in (dirty_entries(repo) or []))
     out = []
     for p in paths:
         xy = entries.get(p, "??")
         on_disk = os.path.exists(os.path.join(repo, p))
-        shown = p.encode("utf-8", "backslashreplace").decode("utf-8")   # always printable
-        out.append("%s  %s%s" % (xy, shown, "" if on_disk else "   (deleted — not on disk)"))
+        out.append("%s %s%s%s" % (xy, " " if p.isprintable() else "", shown(p),
+                                  "" if on_disk else "   (deleted — not on disk)"))
     return out
 
 
@@ -216,16 +291,17 @@ def held_by(repo):
 
 def _liveness(pid):
     """"running", "gone" or "unknown". Only "no such process" is evidence of "gone"."""
+    # Not int(pid): that turns 1.5 and true into pid 1, an unrelated process. 0 and below
+    # address process groups, never one holder.
+    if type(pid) is not int or pid <= 0:
+        return "unknown"
     try:
-        pid = int(pid)
-        if pid <= 0:            # 0 and below address process groups, never one holder
-            return "unknown"
         os.kill(pid, 0)
     except ProcessLookupError:
         return "gone"
     except PermissionError:     # it exists, and belongs to another user
         return "running"
-    except (OSError, OverflowError, TypeError, ValueError):
+    except (OSError, OverflowError):
         return "unknown"
     return "running"
 
@@ -235,13 +311,17 @@ def _alive(pid):
     return _liveness(pid) != "gone"
 
 
-def acquire(repo, owner, scope):
+def acquire(repo, owner, scope, pid=OWN_PID):
     """Atomically take the one-writer lock. Returns (True, record) or (False, holder).
 
     O_CREAT|O_EXCL is the whole mechanism: the kernel serializes the create, so exactly
-    one of any number of simultaneous contenders gets the file."""
+    one of any number of simultaneous contenders gets the file.
+
+    `pid` is the process that lives as long as the transaction: the caller by default, or
+    None when nobody can say, which leaves the holder unknown and the lock never stale."""
     path = lock_path(repo)
-    record = {"owner": owner, "scope": sorted(scope), "pid": os.getpid(),
+    record = {"owner": owner, "scope": sorted(scope),
+              "pid": os.getpid() if pid is OWN_PID else pid,
               "created": time.time()}
     flags = os.O_CREAT | os.O_EXCL | os.O_WRONLY
     try:
@@ -295,14 +375,15 @@ def break_stale(repo):
     return True, ""
 
 
-def open_transaction(repo, owner, claimed):
+def open_transaction(repo, owner, claimed, pid=OWN_PID):
     """The shipped proceed path: take the lock, THEN check the tree under it.
 
-    Returns (rc, lines, acquired). A refusal releases anything it took."""
+    Returns (rc, lines, acquired). A refusal releases anything it took. `pid` as in
+    acquire()."""
     if repo_root(repo) is None:
         return 2, ["CANNOT CHECK — %s is not a version-controlled tree; the one-writer "
                    "rule cannot be established here" % repo], False
-    ok, holder = acquire(repo, owner, normalize_claims(repo, claimed))
+    ok, holder = acquire(repo, owner, normalize_claims(repo, claimed), pid)
     if not ok:
         line = ("REFUSED — the one-writer lock is held by %r (pid %s)"
                 % (holder.get("owner"), holder.get("pid")))
@@ -315,9 +396,9 @@ def open_transaction(repo, owner, claimed):
         lines = ["REFUSED — the tree carries %d dirty file(s) outside this job's claim; "
                  "commit or stash between passes:" % len(foreign)]
         lines += ["  " + d for d in describe(repo, foreign)]
-        return 1, lines, False
+        return 1, lines + describe_unusable(repo, claimed), False
     return 0, ["proceed — lock held by %r; %d dirty file(s), all claimed"
-               % (owner, len(dirty))], True
+               % (owner, len(dirty))] + describe_unusable(repo, claimed), True
 
 
 # ── teeth ───────────────────────────────────────────────────────────────────────────────
@@ -344,6 +425,23 @@ def _race(repo, n=8):
 
 
 def selftest():
+    """The checks below, run without the user's git configuration: a user-wide ignore rule
+    would hide the planted files and report a working gate as broken. XDG_CONFIG_HOME is
+    set as well because git reads `git/ignore` under it with no configuration at all."""
+    names = ("GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM", "XDG_CONFIG_HOME")
+    saved = {n: os.environ.get(n) for n in names}
+    os.environ.update({n: os.devnull for n in names})
+    try:
+        return _selftest()
+    finally:
+        for n, value in saved.items():
+            if value is None:
+                del os.environ[n]
+            else:
+                os.environ[n] = value
+
+
+def _selftest():
     """Teeth in a throwaway repo: exactly one of several contenders acquires; a second
     job is refused while the first holds; release lets the next in; a clean tree proceeds;
     a foreign dirty file refuses and is named; a claim given as an absolute path is this
@@ -440,6 +538,10 @@ def main():
                     help="files this job owns (dirty inside the claim does not refuse)")
     ap.add_argument("--owner", default="one-writer-%d" % os.getpid(),
                     help="who is taking the lock (recorded in it)")
+    ap.add_argument("--pid", type=int, default=None,
+                    help="with --acquire: the process that holds the lock for the whole "
+                         "transaction. Without it no pid is recorded, the holder is "
+                         "unknown, and the lock ends only by --release or by hand")
     mode = ap.add_mutually_exclusive_group()
     mode.add_argument("--acquire", action="store_true",
                       help="take the lock and check under it; hold until --release")
@@ -452,6 +554,14 @@ def main():
     args = ap.parse_args()
     if args.selftest:
         return selftest()
+    if args.pid is not None:
+        if not args.acquire:
+            ap.error("--pid only applies to --acquire")
+        if args.pid <= 0:
+            ap.error("--pid must be the pid of one process, not %d" % args.pid)
+        if _liveness(args.pid) != "running":
+            ap.error("--pid %d is not a running process, so it cannot hold the lock"
+                     % args.pid)
     if args.status:
         holder = held_by(args.repo)
         if holder is None:
@@ -472,7 +582,7 @@ def main():
         print("stale lock cleared" if ok else "NOT cleared — %s" % why)
         return 0 if ok else 1
     if args.acquire:
-        rc, lines, _ = open_transaction(args.repo, args.owner, args.claim)
+        rc, lines, _ = open_transaction(args.repo, args.owner, args.claim, args.pid)
         for ln in lines:
             print(ln)
         return rc
@@ -488,6 +598,9 @@ def main():
     else:
         print("would proceed — no dirty files outside this job's claim (%d dirty, all "
               "claimed)" % len(dirty))
+    if rc != 2:
+        for line in describe_unusable(args.repo, args.claim):
+            print(line)
     print("NOTE: preflight only — this reserved NOTHING. Two jobs can both get this "
           "answer. Use --acquire to take the lock the transaction runs under.")
     return rc

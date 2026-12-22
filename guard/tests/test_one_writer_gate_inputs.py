@@ -8,8 +8,8 @@ Each red case is labelled with the direction the fault pushed the verdict:
     BROKEN LOCK    a lock whose holder was not shown to be gone was reported stale, or cleared
 Tests named `test_control_*` hold behaviour that was already right and must stay right.
 
-Holder liveness is exercised only with `os.kill` patched, or on a child process this file
-started and reaped itself. Nothing here signals another process.
+Holder liveness is exercised only with `os.kill` patched, or on this process and on child
+processes this file started and reaped itself. Nothing here signals another process.
 
 Runs two ways: under pytest and standalone —
 `python3 guard/tests/test_one_writer_gate_inputs.py`.
@@ -29,11 +29,25 @@ from guard import one_writer_gate as gate  # noqa: E402
 CLI = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
                    "one_writer_gate.py")
 
-# The fixture's own git calls start from an environment with no GIT_* variable at all, so
-# a fixture never lands in whatever repository the caller's environment points at.
-_ENV = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
-_ENV.update(GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t",
+# Every git call in this file, the gate's included, starts from an environment with no
+# inherited GIT_* variable, so a fixture never lands in whatever repository the caller's
+# environment points at, and without the user's git configuration, so an ignore rule or a
+# setting on this machine cannot change a result. XDG_CONFIG_HOME is needed as well as the
+# two config files: git reads `git/ignore` under it with no configuration at all.
+_ISOLATED = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+_ISOLATED.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_SYSTEM=os.devnull,
+                 XDG_CONFIG_HOME=os.devnull)
+_ENV = dict(_ISOLATED, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t",
             GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t")
+_PATCH = mock.patch.dict(os.environ, _ISOLATED, clear=True)
+
+
+def setup_function(_fn=None):
+    _PATCH.start()
+
+
+def teardown_function(_fn=None):
+    _PATCH.stop()
 
 
 def _git(d, *a):
@@ -142,8 +156,8 @@ def test_control_an_ignored_file_stays_out_of_scope():
 # ── the inherited environment ───────────────────────────────────────────────────────────
 def test_an_inherited_git_variable_cannot_change_the_verdict():
     """RETARGETED / HIDDEN: the repository given holds another job's new file and a second
-    one is clean. Whatever git variable the caller inherited, the verdict must be about
-    the first. Every variable is tried and every wrong verdict reported."""
+    one is clean. With each of these variables inherited, the verdict must be about the
+    first. Every case is tried and every wrong verdict reported."""
     wrong = []
     with tempfile.TemporaryDirectory() as t:
         d, other = _repo(t, "repo"), _repo(t, "other")
@@ -217,19 +231,58 @@ def test_every_variable_git_calls_repository_local_is_dropped():
     assert all(kept == [] for _, kept in seen), "still inherited: %r" % seen
 
 
-def test_the_selftest_does_not_write_into_an_inherited_repository():
+def _snapshot(root):
+    """Every path under `root`, git directory included, with its bytes. Read as files, so
+    taking it cannot refresh an index."""
+    out = {}
+    for base, dirs, files in os.walk(root):
+        for name in dirs:
+            out[os.path.relpath(os.path.join(base, name), root)] = None
+        for name in files:
+            with open(os.path.join(base, name), "rb") as fh:
+                out[os.path.relpath(os.path.join(base, name), root)] = fh.read()
+    return out
+
+
+def test_the_selftest_does_not_touch_an_inherited_repository():
     """RETARGETED: the selftest builds a throwaway repository and commits to it. Under an
-    inherited GIT_DIR those commits went to the caller's repository."""
+    inherited GIT_DIR those commits went to the caller's repository, and with GIT_WORK_TREE
+    beside it the caller's git directory was reconfigured too."""
+    for names in (("GIT_DIR", "GIT_WORK_TREE"), ("GIT_DIR",), ("GIT_WORK_TREE",)):
+        with tempfile.TemporaryDirectory() as t:
+            other = _repo(t, "other")
+            where = {"GIT_DIR": os.path.join(other, ".git"), "GIT_WORK_TREE": other}
+            before = _snapshot(other)
+            buf = io.StringIO()
+            with mock.patch.dict(os.environ, {n: where[n] for n in names}):
+                with contextlib.redirect_stdout(buf):
+                    rc = gate.selftest()
+            after = _snapshot(other)
+        changed = sorted(k for k in set(before) | set(after)
+                         if before.get(k, "absent") != after.get(k, "absent"))
+        assert not changed, "with %s inherited the selftest changed %r" % (names, changed)
+        assert rc == 0, "with %s inherited:\n%s" % (names, buf.getvalue())
+
+
+def test_the_selftest_ignores_the_users_git_configuration():
+    """A user-wide ignore rule applies to a real run, by contract. It must not turn the
+    selftest red: that would report the gate as broken on a machine with such a rule."""
     with tempfile.TemporaryDirectory() as t:
-        other = _repo(t, "other")
-        before = _git(other, "rev-parse", "HEAD")
-        buf = io.StringIO()
-        with mock.patch.dict(os.environ, {"GIT_DIR": os.path.join(other, ".git")}):
-            with contextlib.redirect_stdout(buf):
-                rc = gate.selftest()
-        after = _git(other, "rev-parse", "HEAD")
-    assert after == before, "the selftest committed to the repository in GIT_DIR"
-    assert rc == 0, buf.getvalue()
+        ignore_all = _write(t, "ignore-all", text="*\n")
+        config = _write(t, "config", text="[core]\n\texcludesFile = %s\n" % ignore_all)
+        _write(t, "xdg", "git", "ignore", text="*\n")
+        red = {}
+        for name, env in (("GIT_CONFIG_GLOBAL", {"GIT_CONFIG_GLOBAL": config}),
+                          ("GIT_CONFIG_SYSTEM", {"GIT_CONFIG_SYSTEM": config}),
+                          ("XDG_CONFIG_HOME", {"XDG_CONFIG_HOME": os.path.join(t, "xdg")})):
+            buf = io.StringIO()
+            with mock.patch.dict(os.environ, env):
+                with contextlib.redirect_stdout(buf):
+                    rc = gate.selftest()
+                kept = {k: os.environ.get(k) for k in env} == env
+            if rc != 0 or not kept:
+                red[name] = (rc, "environment restored: %r" % kept)
+    assert not red, "a user-wide ignore rule changed the selftest: %r" % red
 
 
 # ── the spelling of a claim ─────────────────────────────────────────────────────────────
@@ -283,7 +336,7 @@ def test_control_ordinary_spellings_of_a_claim_still_match():
         _write(d, "mine.txt", text="my own pass\n")
         os.makedirs(os.path.join(d, "sub"))
         got = {c: gate.check(d, [c])[0] for c in (
-            "mine.txt", "mine.txt/", "./mine.txt", "sub/../mine.txt", "absent/../mine.txt",
+            "mine.txt", "mine.txt/", "./mine.txt", "sub/../mine.txt",
             os.path.join(d, "mine.txt"))}
         os.remove(os.path.join(d, "mine.txt"))
         got["deleted"] = gate.check(d, ["mine.txt"])[0]
@@ -292,6 +345,117 @@ def test_control_ordinary_spellings_of_a_claim_still_match():
     assert set(got.values()) == {0}, got
     assert all(c.startswith("..") for c in outside), (
         "a claim outside the repository must stay outside it: %r" % outside)
+
+
+def _claims_fixture(t):
+    """Real directories, a link to a file and a link to a directory, all committed."""
+    d = _repo(t)
+    for path in ("target.txt", "victim", "secret.txt", "sub/target", "sub/victim",
+                 "nested/secret.txt", "nested/dir/x", "a/b"):
+        _write(d, *path.split("/"), text="committed\n")
+    os.symlink("target.txt", os.path.join(d, "link.txt"))
+    os.symlink("sub/target", os.path.join(d, "lnk"))
+    os.symlink("nested/dir", os.path.join(d, "jump"))
+    _git(d, "add", "-A")
+    _git(d, "commit", "-qm", "fixture")
+    return d
+
+
+def test_a_claim_with_two_readings_authorizes_nothing_and_is_named():
+    """HIDDEN: a claim containing `.` or `..` can mean one file as written and another, or
+    none, to the system. Picking a reading let another job's edit pass as this job's own.
+    One dirty file per case, under each file either reading could name."""
+    cases = [("link.txt/.", "target.txt"), ("target.txt/.", "target.txt"),
+             ("link.txt/x/..", "target.txt"), ("lnk/../victim", "sub/victim"),
+             ("lnk/../victim", "victim"), ("nosuch/../victim", "victim"),
+             ("sub/target/../victim", "sub/victim"), ("jump/../secret.txt", "secret.txt"),
+             ("jump/../secret.txt", "nested/secret.txt")]
+    wrong = []
+    for absolute in (False, True):
+        for claim, dirty in cases:
+            with tempfile.TemporaryDirectory() as t:
+                d = _claims_fixture(t)
+                _write(d, *dirty.split("/"), text="another job's edit\n")
+                given = os.path.join(d, claim) if absolute else claim
+                verdict = gate.check(d, [given])[:2]
+                rc, lines, acquired = gate.open_transaction(d, "job-a", [given])
+                p = subprocess.run([sys.executable, CLI, "--repo", d, "--claim", given],
+                                   capture_output=True, text=True)
+                held = gate.held_by(d)
+            if verdict != (1, [dirty]) or rc != 1 or acquired or held is not None:
+                wrong.append("%s with %s dirty -> %r, transaction rc %d"
+                             % (given, dirty, verdict, rc))
+            for shown in ("\n".join(lines), p.stdout):
+                if not any(claim in ln and "authorizes nothing" in ln
+                           for ln in shown.splitlines()):
+                    wrong.append("%s: the refusal must name the claim and say why: %r"
+                                 % (given, shown))
+    assert not wrong, "\n".join(wrong)
+
+
+def test_an_unusable_claim_is_also_named_when_the_tree_is_clean():
+    """The job proceeds, but its lock does not cover the file it named; say so before the
+    edit rather than at the next refusal."""
+    with tempfile.TemporaryDirectory() as t:
+        d = _claims_fixture(t)
+        rc, lines, acquired = gate.open_transaction(d, "job-a", ["link.txt/."])
+        scope = gate.held_by(d)["scope"]
+    assert rc == 0 and acquired and scope == []
+    assert any("link.txt/." in ln and "authorizes nothing" in ln for ln in lines), lines
+
+
+def test_control_a_claim_with_one_reading_still_matches():
+    wrong = []
+    for claim, dirty in (("./victim", "victim"), ("././victim", "victim"),
+                         ("a/./b", "a/b"), ("a/../victim", "victim"),
+                         ("a/../sub/../victim", "victim"), ("nested/dir/../secret.txt",
+                                                            "nested/secret.txt")):
+        for absolute in (False, True):
+            with tempfile.TemporaryDirectory() as t:
+                d = _claims_fixture(t)
+                _write(d, *dirty.split("/"), text="my own pass\n")
+                got = gate.check(d, [os.path.join(d, claim) if absolute else claim])[:2]
+                other = gate.check(d, ["a/b" if dirty != "a/b" else "victim"])[:2]
+            if got != (0, []) or other != (1, [dirty]):
+                wrong.append((claim, absolute, got, other))
+    assert not wrong, wrong
+
+
+def test_control_a_claim_from_a_subdirectory_may_climb_out_of_it():
+    with tempfile.TemporaryDirectory() as t:
+        d = _claims_fixture(t)
+        _write(d, "victim", text="my own pass\n")
+        got = gate.check(os.path.join(d, "a"), ["../victim"])[:2]
+    assert got == (0, []), got
+
+
+def test_control_a_deleted_file_in_a_deleted_directory_is_still_claimed_by_name():
+    with tempfile.TemporaryDirectory() as t:
+        d = _claims_fixture(t)
+        os.remove(os.path.join(d, "a", "b"))
+        os.rmdir(os.path.join(d, "a"))
+        got = gate.check(d, ["a/b"])[:2]
+    assert got == (0, []), got
+
+
+# ── what a refusal prints ───────────────────────────────────────────────────────────────
+def test_two_different_names_never_print_alike():
+    """A name that is not printable text was escaped into something another file can be
+    called, so two files printed as one. A name with a line break printed as two rows."""
+    raw = [b"a\xff", b"a\\udcff", b"a\\xff", b"b'a\\xff'", b"two\n??  rows", "\u00e9 ok".encode()]
+    with tempfile.TemporaryDirectory() as t:
+        d = _repo(t)
+        try:
+            for name in raw:
+                with open(os.path.join(os.fsencode(d), name), "wb"):
+                    pass
+        except OSError:
+            return      # this filesystem only stores UTF-8 names; nothing to exercise
+        rows = gate.describe(d, gate.dirty_files(d))
+    assert len(rows) == len(raw) and len(set(rows)) == len(rows), rows
+    assert all(row.isprintable() for row in rows), rows
+    for name in raw[1:4] + raw[5:]:
+        assert "??  " + name.decode() in rows, "%r must print as it is: %r" % (name, rows)
 
 
 # ── the holder's liveness ───────────────────────────────────────────────────────────────
@@ -321,6 +485,11 @@ def test_a_holder_that_cannot_be_identified_is_not_dead():
         "half-written record": dict(raw='{"owner": "job-a", "pi', exc=esrch),
         "no pid": dict(raw='{"owner": "job-a"}', exc=esrch),
         "pid not a number": dict(pid="abc", exc=esrch),
+        "pid null": dict(pid=None, exc=esrch),
+        "pid a string of digits": dict(pid="4242", exc=esrch),
+        "pid a fraction": dict(pid=4242.5, exc=esrch),
+        "pid a whole float": dict(pid=4242.0, exc=esrch),
+        "pid true": dict(pid=True, exc=esrch),
         "pid zero": dict(pid=0, exc=esrch),
         "pid negative": dict(pid=-7, exc=esrch),
         "pid out of range": dict(pid=2 ** 80, exc=OverflowError("too large")),
@@ -344,6 +513,103 @@ def test_a_holder_that_cannot_be_identified_is_not_dead():
                 wrong.append("%s: the reason must not claim the holder is running, and "
                              "must name the file to inspect: %r" % (name, why))
     assert not wrong, "read as a dead holder: %s" % "; ".join(wrong)
+
+
+def test_only_a_positive_integer_is_probed():
+    """`int()` turned 1.5 and true into pid 1, so a damaged record was answered with the
+    state of an unrelated process."""
+    with mock.patch.object(gate.os, "kill") as kill:
+        got = {repr(p): gate._liveness(p)
+               for p in (1.5, True, False, "12", None, 0, -1, [7], float("nan"))}
+        probed = list(kill.call_args_list)
+        usable = gate._liveness(4242)
+    assert set(got.values()) == {"unknown"} and not probed, (got, probed)
+    assert usable == "running"
+
+
+def _cli(d, *args):
+    p = subprocess.run([sys.executable, CLI, "--repo", d] + list(args),
+                       capture_output=True, text=True)
+    return p.returncode, p.stdout + p.stderr
+
+
+def test_a_lock_taken_by_a_command_that_has_exited_is_not_stale():
+    """BROKEN LOCK: `--acquire` recorded the pid of the command itself, which has exited
+    before the transaction starts. The lock read as GONE, the next job was told to break
+    it, and then both jobs edited one tree."""
+    with tempfile.TemporaryDirectory() as t:
+        d = _repo(t)
+        first = _cli(d, "--acquire", "--owner", "job-a")
+        pid = (gate.held_by(d) or {}).get("pid", "absent")
+        status = _cli(d, "--status")
+        second = _cli(d, "--acquire", "--owner", "job-b")
+        broken = _cli(d, "--break-stale")
+        third = _cli(d, "--acquire", "--owner", "job-b")
+        holder = (gate.held_by(d) or {}).get("owner")
+        wrong_owner = _cli(d, "--release", "--owner", "job-b")
+        released = _cli(d, "--release", "--owner", "job-a")
+        fourth = _cli(d, "--acquire", "--owner", "job-b")
+    assert first[0] == 0 and pid is None, (first, pid)
+    assert status[0] == 1 and "GONE" not in status[1] and "cannot tell" in status[1], status
+    assert second[0] == 1 and "job-a" in second[1] and "--break-stale" not in second[1], second
+    assert broken[0] == 1 and "NOT cleared" in broken[1], broken
+    assert third[0] == 1 and holder == "job-a", (third, holder)
+    assert wrong_owner[0] == 1 and released[0] == 0 and fourth[0] == 0, (
+        wrong_owner, released, fourth)
+
+
+def test_a_named_holder_process_decides_whether_the_lock_is_stale():
+    """BROKEN LOCK: with `--pid`, the process that lives as long as the transaction is the
+    one that is probed: live while it runs, stale and clearable once it is gone."""
+    child = subprocess.Popen([sys.executable, "-c", "import sys; sys.stdin.read()"],
+                             stdin=subprocess.PIPE)
+    try:
+        with tempfile.TemporaryDirectory() as t:
+            d = _repo(t)
+            taken = _cli(d, "--acquire", "--owner", "job-a", "--pid", str(child.pid))
+            pid = (gate.held_by(d) or {}).get("pid")
+            running = _cli(d, "--status")
+            refused = _cli(d, "--break-stale")
+            child.stdin.close()
+            child.wait()
+            gone = _cli(d, "--status")
+            told = _cli(d, "--acquire", "--owner", "job-b")
+            cleared = _cli(d, "--break-stale")
+            free = gate.held_by(d) is None
+            born_stale = _cli(d, "--acquire", "--owner", "job-b", "--pid", str(child.pid))
+            still_free = gate.held_by(d) is None
+    finally:
+        child.stdin.close()
+        child.wait()
+    assert taken[0] == 0 and pid == child.pid, (taken, pid)
+    assert running[0] == 1 and "GONE" not in running[1] and "cannot" not in running[1], running
+    assert refused[0] == 1 and "still running" in refused[1], refused
+    assert "GONE" in gone[1] and "--break-stale" in told[1], (gone, told)
+    assert cleared[0] == 0 and free, cleared
+    assert born_stale[0] == 2 and still_free, (
+        "a lock naming a process that does not exist is stale from birth: %r" % (born_stale,))
+
+
+def test_an_unusable_pid_option_is_a_usage_error_and_takes_no_lock():
+    with tempfile.TemporaryDirectory() as t:
+        d = _repo(t)
+        got = {a: _cli(d, *a) for a in (
+            ("--acquire", "--pid", "0"), ("--acquire", "--pid", "-5"),
+            ("--acquire", "--pid", "abc"), ("--acquire", "--pid", str(2 ** 80)), ("--status", "--pid", str(os.getpid())),
+            ("--pid", str(os.getpid())))}
+        free = gate.held_by(d) is None
+    assert free and all(rc == 2 and "--pid" in out and "unrecognized" not in out
+                        for rc, out in got.values()), got
+
+
+def test_control_a_library_caller_is_its_own_holder():
+    with tempfile.TemporaryDirectory() as t:
+        d = _repo(t)
+        ok, record = gate.acquire(d, "job-a", [])
+        gate.release(d, "job-a")
+        gate.open_transaction(d, "job-b", [])
+        opened = gate.held_by(d)
+    assert ok and record["pid"] == os.getpid() and opened["pid"] == os.getpid()
 
 
 def test_status_says_which_of_the_three_states_it_found():
@@ -396,12 +662,15 @@ ALL = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
 if __name__ == "__main__":
     failures = 0
     for fn in ALL:
+        setup_function()
         try:
             fn()
             print("  ok    %s" % fn.__name__)
         except Exception as exc:  # a crash in one check must not hide the others
             failures += 1
             print("  FAIL  %s: %s: %s" % (fn.__name__, type(exc).__name__, exc))
+        finally:
+            teardown_function()
     if failures:
         print("RESULT: %d check(s) RED" % failures)
         sys.exit(1)

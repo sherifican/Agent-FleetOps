@@ -29,7 +29,16 @@ explicit operator action that refuses while the holder is alive. Only the operat
 such process" answer counts as gone. A permission refusal means the process exists under another
 user, so the lock is live. A record with no usable pid, such as one still being written, or a probe
 that fails in any other way leaves the question open: the lock is not cleared, and the reason names
-the lock file so that a person can inspect it and remove it by hand.
+the lock file so that a person can inspect it and remove it by hand. A usable pid is a positive
+integer; a string, a fraction or `true` in that field is not converted into one.
+
+The pid is that of the process that lives as long as the transaction, and `--acquire` cannot know
+it: the command itself exits before the work starts. Recording the command's own pid made each lock
+read as stale at once, so the next job was told to break it and both then edited one tree. The
+caller names the process with `--acquire --pid PID`. Without `--pid` no pid is recorded, and the
+holder is unknown: the lock is not stale, `--break-stale` does not clear it, and it ends when its
+owner releases it or a person removes the file. A Python caller of `acquire()` or
+`open_transaction()` is its own holder by default.
 
 **2. The dirty-tree refusal, evaluated under the lock.** A working tree carrying another job's
 dirty files means someone edited without the lock, and the pass still refuses to start — commit
@@ -40,18 +49,26 @@ status line on ` -> ` fabricated a path that did not exist out of a file literal
 file to go and look at, and a claim given as an absolute path is normalized to the ledger's
 root-relative form instead of being refused as foreign.
 
-What the refusal reads is fixed, so that neither a setting nor the caller can change it:
+What the refusal reads:
 
 - **Every new file is listed by its own path.** Git's default shows a new directory as one entry,
   and a repository setting can turn the listing of new files off; either one hid another job's file.
-  Ignored files stay out of scope.
+  Ignored files stay out of scope: a file hidden by any ignore rule git applies, one from the user's
+  own configuration included, is not listed.
 - **The repository is the one given.** Git obeys `GIT_DIR` and its relatives before the directory it
   was told to use, so a gate started with one inherited read, and locked, a different repository.
   Every git call drops the variables listed by `git rev-parse --local-env-vars`, and
-  `GIT_NAMESPACE`. A repository that is only reachable through those variables is CANNOT CHECK.
+  `GIT_NAMESPACE`. A repository that is only reachable through those variables is CANNOT CHECK. The
+  user's own git configuration still applies.
 - **A claim names a file, not its spelling.** Symlinks are resolved in the repository root and in the
   directories leading to the file. The last component is never resolved: git reports a tracked
   symlink as itself, so a claim on the link must not cover the file it points at.
+- **A claim with two readings authorizes nothing.** With `.` or `..` in it, a claim can name one file
+  as written and another to the system, which follows a symlink before it climbs. Such a claim counts
+  only when every part before the dots is an existing directory and both readings name the same file.
+  Otherwise the output names the claim and says why.
+- **No two names print alike.** A name that is not printable text is shown as its bytes, one space
+  after the status letters where a printable name has two.
 
 Enforcement and gate: `guard/one_writer_gate.py` and `guard/tests/test_one_writer_gate.py` (the
 gate races contenders and proves exactly one acquires, proves the refusal fires on a foreign dirty
