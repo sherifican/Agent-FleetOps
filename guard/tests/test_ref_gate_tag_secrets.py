@@ -184,6 +184,67 @@ def test_a_secret_in_the_name_is_not_printed_with_a_stray_ref_either(repo, capsy
     assert KEY not in out + err
 
 
+AWS = VALUES["aws-key"]
+DOC = "sk-ant-" + "x1" * 5 + "-192.0.2.7-" + "x1" * 5
+
+
+def _orphan(repo):
+    return _git(repo, "commit-tree", _git(repo, "write-tree"), "-m", "orphan")
+
+
+def _stray(repo, name, header=None, tagger="t"):
+    """A ref on an unpublished commit; with HEADER it is an annotated tag with that name inside. Its short id."""
+    sha = _orphan(repo)
+    if header is not None:
+        body = f"object {sha}\ntype commit\ntag {header}\ntagger {tagger} <t> 1700000000 +0000\n\nbody\n"
+        sha = subprocess.run(["git", "hash-object", "-t", "tag", "-w", "--stdin"], cwd=repo, input=body, text=True,
+                             check=True, capture_output=True).stdout.strip()
+    _git(repo, "update-ref", name, sha)
+    return sha[:9]
+
+
+STRAYS = {
+    "annotated-tag-key-in-the-tagger-too": ("refs/tags/" + AWS, "v1", AWS + " x"),
+    "annotated-tag-clean-header": ("refs/tags/" + AWS, "v1", "t"),
+    "lightweight-tag": ("refs/tags/" + AWS, None, None),
+    "branch": ("refs/heads/" + AWS, None, None),
+    "rewrite-leftover": ("refs/original/refs/heads/" + AWS, None, None),
+    "inside-a-longer-name": ("refs/heads/fix/" + KEY + "/x", None, None),
+    # As in a file: the address is taken out before the search, and what stands around it is one text.
+    "around-a-documentation-address": ("refs/heads/" + DOC, None, None),
+}
+
+
+@pytest.mark.parametrize("case", sorted(STRAYS))
+def test_a_stray_ref_whose_own_name_holds_a_secret_is_shown_without_it(repo, capsys, case):
+    """The header of the tag was all that decided, and a branch or a lightweight tag has none."""
+    sha = _stray(repo, *STRAYS[case])
+    status, out, err = _check(repo, capsys)
+    assert (status, err) == (1, ""), out + err
+    assert f"         (not shown: the name of this ref holds a secret) @ {sha}" in out.split("\n")
+    assert AWS not in out and KEY not in out and DOC not in out
+
+
+def test_control_a_clean_stray_name_is_shown_as_before(repo, capsys):
+    names = ["refs/heads/side", "refs/tags/v9", "refs/heads/sk-ant-short", "refs/original/refs/heads/192.0.2.7"]
+    lines = [f"         {name} @ {_stray(repo, name)}" for name in names]
+    tag = f"         refs/tags/v8 @ {_stray(repo, 'refs/tags/v8', 'v8')}"
+    status, out, err = _check(repo, capsys)
+    assert (status, err) == (1, "") and "[FAIL] 5 ref(s) outside the allow-list" in out
+    assert set([*lines, tag]) <= set(out.split("\n")) and "not shown" not in out
+
+
+def test_a_message_of_git_that_names_a_ref_is_printed_without_a_secret(repo, capsys):
+    """A ref whose object is gone: git names it in its error, and the gate passed that on."""
+    for name, told in ((AWS, "(not shown: the message of git holds a secret)"), ("side", "refs/heads/side")):
+        path = repo / ".git" / "refs" / "heads" / name
+        path.write_text("1" * 40 + "\n", encoding="utf-8")
+        status, out, err = _check(repo, capsys)
+        assert status == 2 and told in err and "refusing to emit a verdict" in err, out + err
+        assert AWS not in out + err
+        path.unlink()
+
+
 @pytest.mark.parametrize("fields", [dict(name=TRAILER.encode()), dict(tagger=TRAILER.encode() + b" 0 +0000")],
                          ids=["name", "tagger"])
 def test_a_trailer_in_the_name_or_the_tagger_line_is_a_finding(repo, capsys, fields):
@@ -343,6 +404,23 @@ def test_a_gate_without_its_scanner_refuses_only_when_there_is_text_to_scan(repo
     status, out, err = _check(repo, capsys, gate)
     assert status == 2, out + err
     assert "the text of the tags was not scanned" in err and "refusing to emit a verdict" in err
+
+
+@pytest.mark.parametrize("broken", sorted(SCANNERS))
+def test_a_gate_without_its_scanner_names_no_stray_ref_and_still_refuses_it(repo, tmp_path, capsys, broken):
+    tools = tmp_path / "tools"
+    tools.mkdir()
+    shutil.copy(ROOT / "_tools" / "ref_gate.py", tools)
+    if SCANNERS[broken] is not None:
+        (tools / "scan_gate.py").write_text(SCANNERS[broken], encoding="utf-8")
+    shas = _stray(repo, "refs/heads/" + AWS), _stray(repo, "refs/tags/side")
+    status, out, err = _check(repo, capsys, _load("ref_gate", tools / "ref_gate.py"))
+    assert (status, err) == (1, ""), out + err
+    lines = out.split("\n")
+    assert [line for line in lines if line.startswith("         no name is shown: ")
+            and line.endswith(", so the names of these refs were not scanned")]
+    assert all(f"         (name not shown) @ {sha}" in lines for sha in shas)
+    assert AWS not in out and "refs/tags/side" not in out
 
 
 TEXTS = {

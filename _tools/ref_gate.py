@@ -43,7 +43,12 @@ Rules enforced:
      included. The text goes through the SECRET patterns of scan_gate.py, line by line and in the
      same decodings as a file there; so do the name and the tagger line, which rule 3 reads too. A
      finding prints the tag, the line number ("name" or "tagger" for those two) and the name of the
-     pattern, never the text. The name of a lightweight tag or of a branch is not scanned. A tag, or a scanner, that cannot be read makes the gate refuse with 2. The PERSONAL
+     pattern, never the text. A tag, or a scanner, that cannot be read makes the gate refuse with 2.
+     The full name of every ref that rule 1 reports (a branch, a lightweight or an annotated tag,
+     refs/original/) goes through the same patterns before it is printed: if one matches, or if the
+     scanner does not work, the report shows a fixed text and the short id in place of the name. The
+     exit status does not depend on that, the ref is a violation anyway. A message of git, which can
+     name a ref, is treated the same way. The name of a ref that rule 1 allows is not scanned. The PERSONAL
      class of scan_gate.py is not applied: its list of terms is private and a CI checkout does
      not have it. Nor is the owner-phrase list. Commit messages are not scanned here; the
      pre-push hook does that. Where it is unclear at which line the header of a tag ends, both
@@ -120,7 +125,7 @@ def git(args, cwd):
         GIT + args, cwd=cwd, capture_output=True, encoding="utf-8", errors="surrogateescape"
     )
     if p.returncode != 0:
-        raise RuntimeError(f"git {' '.join(args)} failed rc={p.returncode}: {p.stderr.strip()}")
+        raise RuntimeError(f"git {' '.join(args)} failed rc={p.returncode}: {git_message(p.stderr)}")
     return p.stdout
 
 
@@ -131,7 +136,7 @@ def git_bytes(args, cwd, input=None):
         stderr = p.stderr.decode(errors='replace') if isinstance(p.stderr, bytes) else p.stderr
         raise RuntimeError(
             f"git {' '.join(args)} failed rc={p.returncode}: "
-            f"{stderr.strip()}")
+            f"{git_message(stderr)}")
     return p.stdout
 
 
@@ -282,7 +287,7 @@ def stray_refs(repo, allowed=None, target=None):
                 elif mb.returncode == 1:
                     pass  # not an ancestor -> stray
                 else:
-                    raise RuntimeError(f"merge-base failed rc={mb.returncode}: {mb.stderr.strip()}")
+                    raise RuntimeError(f"merge-base failed rc={mb.returncode}: {git_message(mb.stderr)}")
         strays.append((name, sha[:9]))
     return strays
 
@@ -395,7 +400,7 @@ def annotated_tags(repo):
     return list(seen.items())
 
 
-def _load_scan_gate():
+def _load_scan_gate(unread="the text of the tags was"):
     """The scanner beside this file, by path: this gate is also loaded by path, without _tools on sys.path."""
     path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "scan_gate.py")
     spec = importlib.util.spec_from_file_location("scan_gate", path)
@@ -406,8 +411,41 @@ def _load_scan_gate():
             raise ValueError("no pattern")
     except (Exception, SystemExit) as error:
         raise RuntimeError(f"cannot load the secret scan of _tools/scan_gate.py ({type(error).__name__}), "
-                           "so the text of the tags was not scanned") from None
+                           f"so {unread} not scanned") from None
     return module
+
+
+def secret_lines(scanner, raw, label):
+    """(line number, pattern name) for every secret in these bytes: THE ONE PLACE THAT SEARCHES. It reads as
+    scan_gate.py reads a file: in the same decodings, line by line, without the documentation addresses."""
+    for view in scanner._text_views(raw, label):
+        for number, line in enumerate(view.split("\n"), 1):
+            probe = scanner.DOC_IP.sub("", line)
+            for name, pattern in scanner.SECRET_PATTERNS:
+                if pattern.search(probe):
+                    yield number, name
+
+
+def texts_with_a_secret(texts, what):
+    """The texts of git that hold a secret. RuntimeError when the scanner cannot tell."""
+    scanner = _load_scan_gate(what)
+    try:
+        return {text for text in texts
+                if any(secret_lines(scanner, text.encode("utf-8", "surrogateescape"), "a text of git"))}
+    except (Exception, SystemExit) as error:
+        raise RuntimeError(f"the secret scan of _tools/scan_gate.py failed ({type(error).__name__}), "
+                           f"so {what} not scanned") from None
+
+
+def git_message(stderr):
+    """An error message of git as it may be printed. It can name a ref, and the name can be a secret."""
+    text = stderr.strip()
+    if not text:
+        return text
+    try:
+        return "(not shown: the message of git holds a secret)" if texts_with_a_secret([text], "it was") else text
+    except RuntimeError as error:
+        return f"(the message of git is not shown: {error})"
 
 
 def tag_secrets(repo, tags=None):
@@ -429,11 +467,8 @@ def tag_secrets(repo, tags=None):
         parts = [(None, raw.count(b"\n", starts[0], start), raw[start:]) for start in starts]
         for part, before, text in [(part, 0, value) for part, value in tag_header_values(raw)] + parts:
             try:
-                for view in scanner._text_views(text, tag):
-                    for number, line in enumerate(view.split("\n"), before + 1):
-                        probe = scanner.DOC_IP.sub("", line)
-                        hits.update(((tag, part or number, name), None) for name, pattern in scanner.SECRET_PATTERNS
-                                    if pattern.search(probe))
+                hits.update(((tag, part or before + number, name), None)
+                            for number, name in secret_lines(scanner, text, tag))
             except (Exception, SystemExit) as error:
                 # The scanner's own refusal has a reason; of any other failure only the type is shown.
                 reason = getattr(error, "reason_class", type(error).__name__)
@@ -541,8 +576,17 @@ def check(repo, quiet=False):
     if strays:
         say(f"  [FAIL] {len(strays)} ref(s) outside the allow-list — pushing them would publish them (push --all sends branches, push --tags sends tags, push --mirror sends every ref):")
         named = {tag for tag, part, _ in secrets if part == "name"}
+        try:
+            secret_refs = texts_with_a_secret([name for name, _ in strays], "the names of these refs were")
+        except RuntimeError as error:
+            secret_refs = None
+            say(f"         no name is shown: {error}")
         for name, sha in strays:
-            say(f"         {'(not shown: the name of this tag holds a secret)' if 'tag ' + sha in named else display_value(name)} @ {sha}")
+            shown = ("(not shown: the name of this tag holds a secret)" if "tag " + sha in named
+                     else "(name not shown)" if secret_refs is None
+                     else "(not shown: the name of this ref holds a secret)" if name in secret_refs
+                     else display_value(name))
+            say(f"         {shown} @ {sha}")
     else:
         say("  [OK]   no stray publishable refs")
 
