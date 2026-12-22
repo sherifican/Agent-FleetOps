@@ -4,7 +4,7 @@ Long dispatch logs are expensive for an orchestrator to read. This condenses one
 into `<base>.summary.md` (a few lines) + `<base>.actions.json` (machine-readable
 status/needs/artifacts) using a small fast local model (gemma4:12b). NEVER raises.
 
-The model gets at most READ_LIMIT characters. The sidecars and the result of a longer output say so, and keep only what
+The model gets at most READ_LIMIT characters. The sidecars and the result of an output with text beyond them say so, and keep only what
 holds for a part: what was found in it, but no "ok", no "nothing needed" and no next step but reading the rest.
 """
 
@@ -39,8 +39,8 @@ def summarize_dispatch(base_name: str, min_words: int = 300) -> dict:
     Reads `<DISPATCH_DIR>/<base_name>.out` (falls back to `.log`). If the text is
     shorter than ``min_words`` it returns without hitting Ollama. Otherwise it posts
     the text to gemma4:12b and writes `<base>.summary.md` + `<base>.actions.json`.
-    Returns a result dict; NEVER raises. For an output longer than READ_LIMIT it has `chars_read` (0 if it was
-    skipped) and `chars_total`.
+    Returns a result dict; NEVER raises. For an output with text beyond READ_LIMIT it has `chars_read` (0 if
+    it was skipped) and `chars_total`; blanks beyond it do not count as text.
     """
     try:
         out_path = _find_output(base_name)
