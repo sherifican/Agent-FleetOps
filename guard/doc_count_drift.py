@@ -328,22 +328,35 @@ def _counts(line, label, before=None):
 
 
 _LINE_START = r"\A\s*"
+# "#12", "§5" and a footnote mark point at something. They state no number, wherever they stand.
+_REFERENCE = re.compile(r"[#§]\d+|\[\^[^\]]*\]")
+
+
+def _none_readable(claims):
+    return all(isinstance(claim, Unreadable) for claim in claims)
 
 
 def _claims_guard_suite(line, rel):
-    """A count of THIS suite: the repo's own term for it, or a line that runs it."""
+    """A count of THIS suite: the repo's own term for it, or a line that runs it.
+
+    A later phrasing is read when the earlier ones gave no number: beside a readable count, "<n> tests"
+    is about something else. An unreadable one is no reason to skip the rest of the line."""
     out = _counts(line, r"\s+hermetic\s+unit\s+gates?")
-    if not out and "guard/tests" in line:
-        out = _counts(line, r"\s+tests?\b")
-    if not out and rel.endswith(".svg"):
-        out = _counts(line, r"\s+guard\b", _LINE_START)
+    if _none_readable(out) and "guard/tests" in line:
+        out += _counts(line, r"\s+tests?\b")
+    if _none_readable(out) and rel.endswith(".svg"):
+        out += _counts(line, r"\s+guard\b", _LINE_START)
     return out
 
 
 def _claims_bench_rows(line, rel):
-    out = _counts(line, r"\s+measure(?:ments|d rows)\b")
+    label = r"\s+measure(?:ments|d rows)\b"
+    out = _counts(line, label)
     for cell in re.findall(r"\|\s*Total measurements\s*\|([^|]*)\|", html.unescape(line), re.I):
-        if re.search(r"\d", cell):                # a cell without a digit states no number
+        if _counts(cell, label):
+            continue                              # "| 67 measurements |" is one claim, read above
+        text = _REFERENCE.sub(" ", cell)          # a cell with no number in it states none
+        if any(_numeral(text[:m.end()]) for m in re.finditer(r"\S*\d", text)):
             out.append(_value(re.fullmatch(r"\s*\*{0,2}(.*?)\*{0,2}\s*", cell, re.S).group(1)))
     return out
 
@@ -363,7 +376,10 @@ def _claims_tui_suite(line, rel):
         out.extend(_counts(line, r" passed`", r"reports `"))
         out.extend(_counts(line, r" cases", r"the same "))
     if rel.endswith(".svg"):
-        out.extend(_counts(line, r"\s+TUI\b", _LINE_START + r"\d[\d\W]*\s+guard\s*\+\s*"))
+        # The first field is one word, or groups of digits, whatever it says: the other check judges it.
+        # Free text would count this claim twice, since _svg_numbered() also pairs the node before with it.
+        out.extend(_counts(line, r"\s+TUI\b",
+                           _LINE_START + r"(?:\S+|\d{1,3}(?:\s\d{3})+)\s+guard\s*\+\s*"))
     return out
 
 

@@ -196,11 +196,54 @@ def test_a_banner_node_with_a_grouped_or_an_unreadable_number_is_read_at_its_lin
     assert rc == 2 and "                  b.svg:3 says '1.2k' — not verified" in lines, lines
 
 
-@pytest.mark.parametrize("guard, value", [("9000", 9000), ("9,000", 9000), ("9.5", "9.5"), ("9 000", "9 000")])
+GATES = "hermetic unit gates"
+
+
+@pytest.mark.parametrize("line, want", [
+    (f"1.2k {GATES}; pytest guard/tests/ collects 1176 tests", ["1.2k", 1176]),
+    (f"1.2k {GATES}; pytest guard/tests/ collects 1.3k tests", ["1.2k", "1.3k"]),
+    (f"1.2k {GATES}", ["1.2k"]),
+    (f"1176 {GATES}; pytest guard/tests/ adds 6 tests", [1176]),
+    (f"1.2k {GATES}, now 1176 {GATES}; pytest guard/tests/ adds 6 tests", ["1.2k", 1176]),
+])
+def test_an_unreadable_count_does_not_hide_the_other_claim_on_its_line(line, want):
+    """A readable count still ends the search: "adds 6 tests" is a true sentence and no claim."""
+    assert CLAIMERS["guard unit suite"](line, PROSE) == want
+
+
+def test_an_unreadable_count_in_a_banner_does_not_hide_the_guard_field():
+    line = f"7 guard + 5 TUI, 1.2k {GATES}"
+    assert CLAIMERS["guard unit suite"](line, SVG) == ["1.2k", 7]
+
+
+@pytest.mark.parametrize("cell, want", [
+    ("pending (see #12)", []), ("pending, §5", []), ("pending [^3]", []), ("since 2026-08-03", []), ("v1.2", []),
+    ("[#12](https://example.org/issues/12)", []), ("67 (see #12)", ["67 (see #12)"]), ("67(see #12)", ["67(see #12)"]),
+    ("67 rows", ["67 rows"]), ("67 measurements", [67]), ("1.2k measurements", ["1.2k"]),
+])
+def test_a_table_cell_states_a_number_once_and_a_reference_states_none(cell, want):
+    assert CLAIMERS["bench measurement rows"](f"| Total measurements | {cell} |", PROSE) == want
+
+
+@pytest.mark.parametrize("guard, value", [("9000", 9000), ("9,000", 9000), ("9.5", "9.5"), ("9 000", "9 000"),
+                                          ("1.2k", "1.2k"), ("1200+", "1200+")])
 def test_the_second_number_of_the_banner_line_does_not_depend_on_the_form_of_the_first(guard, value):
     line = guard + " guard + 1,676 TUI · no live fleet"
     assert CLAIMERS["guard unit suite"](line, SVG) == [value]
     assert _claims("fleet-tui suite", SVG, line) == [(1676, True)]
+
+
+def test_a_first_field_without_a_number_does_not_hide_the_second():
+    assert CLAIMERS["fleet-tui suite"]("many guard + 1,176 TUI", SVG) == [1176]
+
+
+def test_the_banner_line_is_one_claim_although_its_node_is_in_two_pairs(tmp_path):
+    root, measured, _line = _tree(tmp_path)
+    (root / "c.svg").write_text("<svg>\n<text>tests</text>\n<text>1.2k guard + 1,176 TUI</text>\n"
+                                "<text>28</text>\n</svg>\n", encoding="utf-8")
+    rc, lines = mod.check(root, measured=measured)
+    assert rc == 2 and [ln.strip() for ln in lines if "c.svg" in ln] == [
+        "c.svg:3 says '1.2k' — not verified", "c.svg:3 says 1176"], lines
 
 
 def test_no_finder_reads_a_number_by_a_pattern_of_its_own():
