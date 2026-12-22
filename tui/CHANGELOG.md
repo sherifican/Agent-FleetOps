@@ -32,7 +32,9 @@
   `codex settings could not be read`, and nothing is probed. Before, the default port was probed, even if the file
   said `"enabled": false`. This includes an empty file; write `{}` for the defaults.
 - A group in `dispatch_targets.json` that is no object costs only itself, and the dispatch window, its legend and
-  `fleet targets` name it. Before, it stopped all three, and `fleet preflight` let every target pass.
+  `fleet targets` name it. Before, it stopped all three, and `fleet preflight` let every target pass. The same holds for
+  a group whose `targets` are no list or whose `name` is a list or an object, and for a single entry that is no object
+  or has a list or an object as its `id` or `cmd`: the other entries of its group stay.
 - `▶ hand off` works again when the action queue holds a line that is no JSON object. Such a line stays where it is,
   unchanged; before, it stopped every later hand-off or was dropped. The queue is replaced in one step, so an interrupted
   write no longer loses it.

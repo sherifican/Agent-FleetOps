@@ -54,22 +54,47 @@ DEFAULT = {
 }
 
 
-def _group(number, group):
-    """`group`, or in its place an empty one whose name says which group of the file is left out."""
-    if isinstance(group, dict):
-        return group
-    shown = "a list" if isinstance(group, list) else json.dumps(group)[:60]
-    return {"name": f"⚠ group {number} of the targets file is left out, it is no object: {shown}", "targets": []}
+def _left_out(what, why, value):
+    """An empty group whose name says what of the file is left out; the dispatch window and its legend show every group's name."""
+    shown = "a list" if isinstance(value, list) else "an object" if isinstance(value, dict) else json.dumps(value)[:60]
+    return {"name": f"⚠ {what} of the targets file is left out, {why}: {shown}", "targets": []}
+
+
+def _odd(holder, *keys):
+    """The first of `keys` under which `holder` has a list or an object, which its readers cannot look up; else None."""
+    return next((key for key in keys if isinstance(holder.get(key), (list, dict))), None)
+
+
+def _groups(number, group):
+    """`group` without the entries nobody can use, and after it one empty group for each of them; or only such a one in its place."""
+    what = f"group {number}"
+    if not isinstance(group, dict):
+        return [_left_out(what, "it is no object", group)]
+    if not isinstance(group.get("targets", []), list):
+        return [_left_out(what, "its targets are no list", group["targets"])]
+    if _odd(group, "name"):
+        return [_left_out(what, "its name is no text", group["name"])]
+    kept, bad = [], []
+    for position, entry in enumerate(group.get("targets", []), 1):
+        what = f"entry {position} of group {number}"
+        if not isinstance(entry, dict):
+            bad.append(_left_out(what, "it is no object", entry))
+        elif key := _odd(entry, "id", "cmd"):
+            bad.append(_left_out(what, f"its {key} is no text", entry[key]))
+        else:
+            kept.append(entry)
+    return [{**group, "targets": kept}, *bad] if bad else [group]
 
 
 def list_groups(path: str = CONFIG_PATH) -> list:
     """The registry groups — from the override file if present + valid, else the built-in default. Never raises.
 
-    A group that is no object is replaced by an empty one that says so, so that every list of the groups shows it."""
+    A group or an entry that cannot be used is left out, and an empty group in its place or after its group says so, so
+    that every list of the groups shows it."""
     try:
         d = json.load(open(path))
         if isinstance(d, dict) and isinstance(d.get("groups"), list) and d["groups"]:
-            return [_group(number, group) for number, group in enumerate(d["groups"], 1)]
+            return [shown for number, group in enumerate(d["groups"], 1) for shown in _groups(number, group)]
     except Exception:
         pass
     return DEFAULT["groups"]

@@ -139,3 +139,105 @@ async def test_the_dispatch_window_names_the_group_and_the_next_button_works(tmp
         modal.query_one("#tgt-1").press()
         await pilot.pause()
     assert sent == [("cb", "do it", "b")]
+
+
+GROUPS_LEFT_OUT = {   # the group -> what the empty group in its place is called
+    "null": ({"name": "C", "targets": None}, "its targets are no list: null"),
+    "number": ({"name": "C", "targets": 5}, "its targets are no list: 5"),
+    "text": ({"targets": "[b]x"}, 'its targets are no list: "[b]x"'),
+    "object": ({"targets": {"id": "c", "cmd": "cc"}}, "its targets are no list: an object"),
+    "name-list": ({"name": ["C"], "targets": [{"id": "c", "cmd": "cc"}]}, "its name is no text: a list")}
+ENTRIES_LEFT_OUT = {
+    "text": ("[b]x[/y]", 'it is no object: "[b]x[/y]"'), "null": (None, "it is no object: null"),
+    "number": (5, "it is no object: 5"), "list": (["c"], "it is no object: a list"),
+    "cmd-list": ({"id": "c", "cmd": ["cc", "-v"]}, "its cmd is no text: a list"),
+    "cmd-object": ({"id": "c", "cmd": {}}, "its cmd is no text: an object"),
+    "id-list": ({"id": ["c"], "cmd": "cc"}, "its id is no text: a list")}
+
+
+def _named(what, why):
+    return {"name": f"⚠ {what} of the targets file is left out, {why}", "targets": []}
+
+
+def _usable(path):
+    return [target["id"] for target in targets.all_targets(path)], targets.allowed_cmds(path)
+
+
+@pytest.mark.parametrize("odd,why", GROUPS_LEFT_OUT.values(), ids=GROUPS_LEFT_OUT)
+@pytest.mark.parametrize("position", [0, 1, 2])
+def test_a_group_without_usable_targets_costs_only_itself_and_is_named(tmp_path, odd, why, position):
+    groups = list(GOOD)
+    groups.insert(position, odd)
+    path = _file(tmp_path, *groups)
+    found = targets.list_groups(path)
+    assert found.pop(position) == _named(f"group {position + 1}", why) and found == GOOD
+    assert _usable(path) == (["a", "b"], {"ca", "cb"})
+
+
+@pytest.mark.parametrize("odd,why", ENTRIES_LEFT_OUT.values(), ids=ENTRIES_LEFT_OUT)
+@pytest.mark.parametrize("position", [0, 1, 2])
+def test_an_unusable_entry_costs_no_other_and_is_named_after_its_group(tmp_path, odd, why, position):
+    first, second = {"id": "a", "cmd": "ca"}, {"id": "a2", "cmd": "ca2", "note": 1}
+    entries = [first, second]
+    entries.insert(position, odd)
+    path = _file(tmp_path, {"name": "A", "targets": entries, "note": 2}, GOOD[1])
+    assert targets.list_groups(path) == [{"name": "A", "targets": [first, second], "note": 2},
+                                         _named(f"entry {position + 1} of group 1", why), GOOD[1]]
+    assert _usable(path) == (["a", "a2", "b"], {"ca", "ca2", "cb"})
+
+
+def test_several_unusable_entries_are_named_in_order_and_the_groups_keep_their_numbers(tmp_path):
+    path = _file(tmp_path, {"name": "A", "targets": [5, None]}, "x", {"name": "C", "targets": None})
+    assert targets.list_groups(path) == [
+        {"name": "A", "targets": []}, _named("entry 1 of group 1", "it is no object: 5"), _named("entry 2 of group 1", "it is no object: null"),
+        _named("group 2", 'it is no object: "x"'), _named("group 3", "its targets are no list: null")]
+    assert _usable(path) == ([], set())      # and no default command
+
+
+def test_control_odd_values_that_every_reader_can_use_stay(tmp_path):
+    groups = [{"name": 5, "targets": [{"id": 1, "cmd": 2}, {"id": "x", "cmd": None}, {"cmd": "c"}, {}]}, {"targets": []}]
+    assert targets.list_groups(_file(tmp_path, *groups)) == groups
+
+
+@pytest.mark.parametrize("odd", [GROUPS_LEFT_OUT["null"][0], {"targets": ["x"]}, {"targets": [{"id": "x", "cmd": ["cc"]}]},
+                                 {"targets": [{"id": ["x"], "cmd": "cc"}]}], ids=["targets", "entry", "cmd", "id"])
+def test_preflight_and_the_targets_command_work_beside_an_unusable_part(tmp_path, monkeypatch, capsys, odd):
+    """preflight let every target pass and the command ended in an error message."""
+    from types import SimpleNamespace
+    from fleet_tui.fleet_cli import __main__ as cli, preflight
+    _use(monkeypatch, _file(tmp_path, GOOD[0], odd, GOOD[1]))
+    monkeypatch.setattr(preflight.health, "snapshot", lambda: SimpleNamespace(services={}, gpu=[]))
+    (tmp_path / "brief").write_text("b")
+    assert preflight.preflight("b", str(tmp_path / "brief"))["blocks"] == []
+    assert preflight.preflight("rm", str(tmp_path / "brief"))["blocks"] == ["target 'rm' is neither a registered id nor an allowed command"]
+    monkeypatch.setattr(cli.ratings, "summary", lambda: {})
+    cli.fleet_targets(SimpleNamespace(ranked=True, json=False))
+    printed = capsys.readouterr()
+    assert printed.err == "" and "\nB\n  b — d" in printed.out and "of the targets file is left out, " in printed.out
+
+
+async def test_the_dispatch_window_names_unusable_parts_and_the_next_button_works(tmp_path, monkeypatch):
+    app_module = pytest.importorskip("fleet_tui.app")
+    from fleet_tui.fleet_cli import presets
+    bad = [GROUPS_LEFT_OUT["null"], GROUPS_LEFT_OUT["name-list"]]
+    entry, why = ENTRIES_LEFT_OUT["text"]
+    _use(monkeypatch, _file(tmp_path, {"name": "A", "targets": [entry, *GOOD[0]["targets"], ENTRIES_LEFT_OUT["cmd-list"][0]]},
+                            *[group for group, _ in bad], GOOD[1]))
+    monkeypatch.setattr(presets, "load_presets", lambda: {})
+    monkeypatch.setattr(app_module.dispatch, "recent", lambda: [])
+    sent = []
+    monkeypatch.setattr(app_module.dispatch, "submit", lambda cmd, brief, **kw: sent.append((cmd, brief, kw["label"])) or "/x/out")
+    app = app_module.FleetTUI()
+    async with app.run_test(size=(160, 60)) as pilot:
+        modal = app_module.DispatchModal()
+        await app.push_screen(modal)
+        await pilot.pause()
+        names = [_named(what, reason)["name"] for what, reason in (
+            ("entry 1 of group 1", why), ("entry 3 of group 1", ENTRIES_LEFT_OUT["cmd-list"][1]), ("group 2", bad[0][1]), ("group 3", bad[1][1]))]
+        assert [str(widget.render()) for widget in modal.query(".tgtgroup")] == ["A", *names, "B"]
+        assert "\n".join(["A", "  a — ", *names, "B", "  b — d"]) in str(modal.query_one("#dispatch_legend").render())
+        assert [str(button.label) for button in modal.query("#dispatch_targets Button")] == ["a", "b"]
+        modal.query_one("#dispatch_input").text = "do it"
+        modal.query_one("#tgt-1").press()
+        await pilot.pause()
+    assert sent == [("cb", "do it", "b")]
