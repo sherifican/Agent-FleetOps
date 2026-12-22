@@ -575,6 +575,21 @@ def _published_tolerance(text):
     return 0.5
 
 
+def _rounds_to(value, text):
+    """Whether a recomputed value rounds to the published string, half a unit included.
+
+    106.35 rounds to `106.4`, but 106.4 - 106.35 is 0.05000000000001137 in binary
+    floats, so a bare comparison refuses it. The slack is a few thousand float steps of the
+    value itself: it settles that edge and is far below any digit a cell could publish.
+    """
+    return abs(value - float(text)) <= _published_tolerance(text) + 1e-12 * abs(value)
+
+
+# What a retained run must carry for its row to be checked at all.
+RAW_FIELDS = ('t_start', 't_end', 'temp_max', 'eval_count', 'eval_duration', 'prompt_eval_count',
+              'prompt_eval_duration', 'gen_toks_per_s', 'prompt_toks_per_s')
+
+
 def _verify_power_against_raw():
     """Re-derive every published cell from the retained per-run records and telemetry.
 
@@ -622,6 +637,17 @@ def _verify_power_against_raw():
             _power_error(f'no non-warmup runs for {label} in {fname}')
         if len(runs) != r['n']:
             _power_error(f"n disagrees with the raw record for {label}: csv {r['n']}, file {len(runs)}")
+        # A field that is not there is an error, never a check that is skipped. A count, a duration
+        # or a rate that is not a positive number says as little as one that is missing.
+        for i, x in enumerate(runs, 1):
+            for field in RAW_FIELDS:
+                v = x.get(field)
+                if v is None:
+                    _power_error(f'{label}: run {i} of {len(runs)} in {fname} has no {field}, so the '
+                                 f'row cannot be checked')
+                if field in RAW_FIELDS[3:] and (type(v) not in (int, float) or not 0 < v < math.inf):
+                    _power_error(f'{label}: run {i} of {len(runs)} in {fname} has {field}={v!r}, which '
+                                 f'is not a positive number, so the row cannot be checked')
 
         # Identity: the row must describe the runs it points at.
         tags = {x.get('model') for x in runs}
@@ -653,18 +679,17 @@ def _verify_power_against_raw():
         # and nanoseconds it was derived from would have to be edited consistently too.
         for count_k, dur_k, col in (('eval_count', 'eval_duration', 'gen_tok_per_sec'),
                                     ('prompt_eval_count', 'prompt_eval_duration', 'prompt_tok_per_sec')):
-            if all(x.get(count_k) and x.get(dur_k) for x in runs):
-                derived = statistics.median(x[count_k] / (x[dur_k] / 1e9) for x in runs)
-                if abs(derived - r[col]) > max(_published_tolerance(text[col]), derived * 0.005):
-                    _power_error(f'{label}: published {col}={r[col]} but {count_k}/{dur_k} give '
-                                 f'{derived:.3f}')
+            derived = statistics.median(x[count_k] / (x[dur_k] / 1e9) for x in runs)
+            if not _rounds_to(derived, text[col]):
+                _power_error(f'{label}: published {col}={r[col]} but {count_k}/{dur_k} give '
+                             f'{derived:.3f}')
 
         # BOTH rates, not only the one this row plots. A wrong number in the column the
         # chart ignores is still a published wrong number.
         for field, col in (('gen_toks_per_s', 'gen_tok_per_sec'),
                            ('prompt_toks_per_s', 'prompt_tok_per_sec')):
             raw = statistics.median(x[field] for x in runs)
-            if abs(raw - r[col]) > _published_tolerance(text[col]):
+            if not _rounds_to(raw, text[col]):
                 _power_error(f'{label}: published {col}={r[col]} but the raw median is {raw:.3f}')
         plotted = r['gen_tok_per_sec'] if r['tok_source'] == 'gen' else r['prompt_tok_per_sec']
         if abs(plotted - r['tok_per_sec']) > _published_tolerance(text['tok_per_sec']):
