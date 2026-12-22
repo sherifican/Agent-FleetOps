@@ -138,6 +138,8 @@ def _status(up: bool) -> str:
 
 
 def _okfail(ok) -> str:
+    if not isinstance(ok, bool):   # nobody said true or false
+        return "[yellow]unknown[/]"
     return f"[{anim.color('ok', 'green')}]ok[/]" if ok else f"[{anim.color('fail', 'red')}]FAIL[/]"
 
 

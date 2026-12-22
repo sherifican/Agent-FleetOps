@@ -7,7 +7,7 @@ is listening but the app-server isn't ready; OFF = the tunnel isn't up. Subproce
 (~12s) because the TUI refresh loop is ~1s and must never hammer ss/curl (crash-hardening rule).
 Config: ~/.fleet_tui/codex_link.json  {"port": 4500, "host_label": "peer"}. Without that file there
 is no link: state "disabled", nothing probed. A file that is there and cannot be read says nothing about the link:
-state "unreadable", nothing probed either.
+state "unreadable", nothing probed either. The same holds for an "enabled" that is neither true nor false.
 """
 import json
 import os
@@ -27,13 +27,14 @@ def _config_path():
 def _read_config():
     """(port, host_label, enabled) from the config; the defaults (4500, peer, True) if there is no file.
     enabled=False fully disables the bridge (no probing, omitted from the TUI). enabled=None: the file is there and
-    could not be read, or its port is no number, so nothing may be probed because of it. Never raises."""
+    could not be read, its port is no number or its "enabled" no boolean, so nothing may be probed because of it.
+    Never raises."""
     try:
         with open(_config_path()) as f:
             d = json.load(f)
         if isinstance(d, dict) and not isinstance(d.get("port"), bool):   # int(True) is 1
             return (int(d.get("port", 4500)), str(d.get("host_label") or DEFAULT_HOST_LABEL),
-                    bool(d.get("enabled", True)))
+                    d.get("enabled", True) if isinstance(d.get("enabled", True), bool) else None)
     except (FileNotFoundError, NotADirectoryError):
         return 4500, DEFAULT_HOST_LABEL, True
     except Exception:

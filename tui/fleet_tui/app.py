@@ -860,7 +860,8 @@ class FailuresModal(FleetModal):
                     yield Static(notice(missing(("hermes_state_db",))) or "No failed tool calls in the recent window. ✓")
                 else:
                     for f in self._fails:
-                        yield Static(f"{_stamp(f['when'])}  {_line(f['tool'])}  ·  {_color_model(f['model'])}",
+                        unknown = "  ·  [yellow]outcome unknown[/]" if f.get("outcome") == "unknown" else ""
+                        yield Static(f"{_stamp(f['when'])}  {_line(f['tool'])}  ·  {_color_model(f['model'])}{unknown}",
                                      classes="itemtitle")
                         if f.get("task"):
                             yield Static(f"  task:  {_line(f['task'])}", classes="itembody")

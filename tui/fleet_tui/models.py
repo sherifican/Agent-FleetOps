@@ -65,7 +65,7 @@ class HealthSnapshot:
     services: Dict[str, bool] = field(default_factory=dict)      # name -> up?
     loaded: List[LoadedModel] = field(default_factory=list)      # models in VRAM now
     vram_note: str = ""                                          # e.g. "1 big model spans both cards"
-    critical_caps: List[Dict] = field(default_factory=list)      # [{"cap","ok","detail"}]
+    critical_caps: List[Dict] = field(default_factory=list)      # [{"cap","ok","detail"}]; ok None = unknown
     reliability_tail: str = ""                                   # short tail of FLEET_HEALTH_latest.txt
     gpu: List[Dict] = field(default_factory=list)                # per-card [{"used","total","temp"}] (MiB, °C)
     cpu_temp: int = 0                                            # CPU °C (k10temp Tctl); 0 = unknown

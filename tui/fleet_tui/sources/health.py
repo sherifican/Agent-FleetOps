@@ -340,7 +340,8 @@ def build_snapshot(doctor: dict, ps: list, services: dict, reliability_tail: str
     vram_note = f"{big} model(s) span both cards" if big else ""
 
     critical_caps = [
-        {"cap": c.get("capability", ""), "ok": c.get("available"), "detail": c.get("detail", "")}
+        {"cap": c.get("capability", ""), "ok": c.get("available") if isinstance(c.get("available"), bool) else None,
+         "detail": c.get("detail", "")}
         for c in doctor.get("capabilities", [])
         if c.get("kind") == "CRITICAL"
     ]

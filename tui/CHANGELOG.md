@@ -40,6 +40,10 @@
   `fleet targets` name it. Before, it stopped all three, and `fleet preflight` let every target pass. The same holds for
   a group whose `targets` are no list or whose `name` is a list or an object, and for a single entry that is no object
   or has a list or an object as its `id` or `cmd`: the other entries of its group stay.
+- A quoted boolean is no longer taken for true. A tool call whose `success` is neither `true` nor `false` is listed in the
+  failures window as `outcome unknown`; before, `"false"` counted as a success and `null` as a failure. A critical
+  capability whose `available` is neither is shown as `unknown`. A `codex_link.json` whose `enabled` is neither counts as
+  settings that could not be read, and nothing is probed; before, `"enabled": "false"` was probed.
 - `▶ hand off` works again when the action queue holds a line that is no JSON object. Such a line stays where it is,
   unchanged; before, it stopped every later hand-off or was dropped. The queue is replaced in one step, so an interrupted
   write no longer loses it.

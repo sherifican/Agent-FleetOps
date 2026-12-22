@@ -188,3 +188,16 @@ def test_a_settings_file_that_may_not_be_opened_is_not_a_missing_one(monkeypatch
 def test_control_readable_and_missing_settings_are_as_before(monkeypatch, tmp_path, content, state, asked, row):
     status, ports, shown = _status(monkeypatch, tmp_path, content)
     assert (status["state"], ports, shown) == (state, asked, row)
+
+
+@pytest.mark.parametrize("enabled", ['"false"', '"true"', "null", "0", "1", '""'])
+def test_an_enabled_that_is_no_boolean_probes_nothing(monkeypatch, tmp_path, enabled):
+    """"false" counted as enabled, and the port was probed."""
+    status, asked, row = _status(monkeypatch, tmp_path, b'{"port": 4599, "enabled": %s}' % enabled.encode())
+    assert asked == [] and status["state"] == "unreadable"
+    assert row == ["bridges: codex [yellow]settings could not be read[/]"]
+
+
+def test_control_a_json_true_is_enabled(monkeypatch, tmp_path):
+    status, asked, _ = _status(monkeypatch, tmp_path, b'{"port": 4599, "enabled": true}')
+    assert asked == [4599] and status["state"] == "off"

@@ -1,7 +1,8 @@
 """Recent FAILED tool calls from Hermes state.db — WHAT tool, WHO (model), WHEN, and the TASK context.
 
 Read-only query of the configured Hermes database (the same source fleet_monitor.py uses). A tool call is a 'fail'
-only by its JSON success/error KEY (never substring-matched). Safe: returns [] on any error.
+only by its JSON success/error KEY (never substring-matched). A call whose `success` is neither true nor false, such as
+the text "false", did not say how it ended: it is listed too, with the outcome "unknown". Safe: returns [] on any error.
 """
 from fleet_tui.paths import resolve
 import json
@@ -13,7 +14,8 @@ DB = resolve("hermes_state_db")
 
 
 def _classify(content) -> str:
-    """ok / fail / neutral — from the JSON success/error key, matching fleet_monitor.py."""
+    """ok / fail / unknown / neutral — from the JSON success/error key. Only the JSON values true and false are ok and
+    fail; any other `success` is unknown."""
     try:
         j = json.loads(content)
     except Exception:
@@ -21,6 +23,8 @@ def _classify(content) -> str:
     if not isinstance(j, dict):
         return "neutral"
     if "success" in j:
+        if not isinstance(j["success"], bool):
+            return "unknown"
         return "ok" if j["success"] else "fail"
     if "error" in j and j["error"]:
         return "fail"
@@ -41,7 +45,8 @@ def _task_context(c, sid, n=90) -> str:
 
 
 def recent_failures(limit=15, days=2) -> list:
-    """[{tool, model, when, task, error, session}] for recent failed tool calls, newest first."""
+    """[{tool, model, when, task, error, session, outcome}] for recent failed tool calls, newest first. `outcome` is
+    "fail" or "unknown"; at most `limit` of each, so that unknown ones never push a failure out."""
     if DB is None:
         return []
     try:
@@ -56,10 +61,12 @@ def recent_failures(limit=15, days=2) -> list:
         rows = c.execute(
             "select session_id, tool_name, content, timestamp from messages "
             "where role='tool' and timestamp>=? order by timestamp desc", (since,)).fetchall()
-        out = []
+        out, count = [], {"fail": 0, "unknown": 0}
         for sid, tool, content, ts in rows:
-            if _classify(content) != "fail":
+            outcome = _classify(content)
+            if count.get(outcome, limit) >= limit:   # ok and neutral have no count
                 continue
+            count[outcome] += 1
             try:
                 err = str(json.loads(content).get("error", "")) or str(content)
             except Exception:
@@ -71,8 +78,9 @@ def recent_failures(limit=15, days=2) -> list:
                 "task": _task_context(c, sid),
                 "error": " ".join(err.split())[:200],
                 "session": str(sid)[:12],
+                "outcome": outcome,
             })
-            if len(out) >= limit:
+            if count["fail"] >= limit:
                 break
         return out
     except Exception:

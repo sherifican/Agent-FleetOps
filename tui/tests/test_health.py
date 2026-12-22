@@ -249,3 +249,15 @@ def test_read_disk(monkeypatch):
     # snapshot carries the disk fields through
     snap = snapshot()
     assert hasattr(snap, "disk_free_gb") and hasattr(snap, "disk_total_gb")
+
+
+@pytest.mark.parametrize("available,shown", [("true", "[green]ok[/]"), ("false", "[red]FAIL[/]")] + [
+    (value, "[yellow]unknown[/]") for value in ('"true"', '"false"', "null", "0", "1", '""')])
+def test_a_critical_capability_is_ok_only_with_a_json_true(available, shown):
+    from fleet_tui.widgets.format import format_health
+    doctor = json.loads('{"capabilities": [{"capability": "c", "kind": "CRITICAL", "available": %s}]}' % available)
+    snap = build_snapshot(doctor, [], {})
+    assert snap.critical_caps[0]["ok"] is {"true": True, "false": False}.get(available)
+    by_hand = HealthSnapshot(critical_caps=[{"cap": "c", "ok": json.loads(available)}])
+    for one in (snap, by_hand):
+        assert [line for line in format_health(one).splitlines() if line.startswith("critical")] == [f"critical: c {shown}"]
