@@ -237,12 +237,15 @@ def test_every_directory_git_may_not_read_is_named_as_it_is_called():
 def test_a_name_that_reads_like_a_message_of_git_is_not_taken_for_one():
     """NOT MEASURED: git names a tracked file it cannot look at with no words of its own, so
     below a directory called `warning: archive` the line looked like a harmless warning. The
-    same for a line break in a name, which starts a new line there."""
+    same for a line break in a name, which starts a new line there. A path can also be spelled
+    exactly like such a message. Asked from the top and from a directory below it."""
     lost = {}
     cases = [("archive", "old.py"), ("warning: archive", "old.py"), ("error: archive", "old.py"),
              ("fatal: archive", "old.py"), ("warning: archive/sub", "old.py"),
              ("warning: its 'old' archive", "old.py"), ("warning: unable to access 'x", "y'"),
-             ("warning: unable to access 'x/sub", "y'"), ("a\nwarning: archive", "old.py"), ("archive", "old\n")]
+             ("warning: unable to access 'x/sub", "y'"),
+             ("a\nwarning: archive", "old.py"), ("archive", "old\n")]
+    cases += [("a\n%s: cannot exec 'x" % word, "y'") for word in ("warning", "error", "fatal")]
     with tempfile.TemporaryDirectory() as t:
         for n, (parent, name) in enumerate(cases):
             for ignored in (False, True):       # ignored: then git has only this one line
@@ -257,22 +260,71 @@ def test_a_name_that_reads_like_a_message_of_git_is_not_taken_for_one():
                 if ignored:
                     _write(d, ".git", "info", "exclude", text="*\n")
                 with _mode(0o400, os.path.join(d, parent.split("/")[0])):
-                    rc, out = _cli(d)
-                if rc != 2 or "could not be read (Permission denied)" not in out:
-                    lost[(parent, name, ignored)] = (rc, out)
-        d, sub = _repo(t, "above"), _repo(t, "sub")
-        parent = "warning: its 'old' archive"
-        _write(sub, parent, "old.py")
-        _git(sub, "add", "-A")
-        _git(sub, "commit", "-qm", "archive")
-        _git(d, "-c", "protocol.file.allow=always", "submodule", "--quiet", "add", sub, "sub")
-        _git(d, "commit", "-qm", "sub")
-        old = _write(d, "sub", parent, "old.py", text="changed\n")
-        with _mode(0o400, os.path.dirname(old)):
-            rc, out = _cli(d)
-        if rc != 2 or gate.quoted(parent + "/") + " could not be read" not in out:
-            lost["in a submodule"] = (rc, out)
+                    os.mkdir(os.path.join(d, "below"))
+                    for start in (d, os.path.join(d, "below")):
+                        rc, out = _cli(start)
+                        if rc != 2 or "could not be read (Permission denied)" not in out:
+                            lost[(parent, name, ignored, start)] = (rc, out)
+        for n, (parent, name, shown) in enumerate((
+                ("warning: its 'old' archive", "old.py", "warning: its 'old' archive/"),
+                ("warning: unable to access 'x", "y'", "sub/warning: unable to access 'x/"))):
+            d, sub = _repo(t, "above%d" % n), _repo(t, "sub%d" % n)
+            _write(sub, parent, name)
+            _git(sub, "add", "-A")
+            _git(sub, "commit", "-qm", "archive")
+            _git(d, "-c", "protocol.file.allow=always", "submodule", "--quiet", "add", sub, "sub")
+            _git(d, "commit", "-qm", "sub")
+            old = _write(d, "sub", parent, name, text="changed\n")
+            with _mode(0o400, os.path.dirname(old)):
+                rc, out = _cli(d)
+            if rc != 2 or gate.quoted(shown) + " could not be read" not in out:
+                lost[("in a submodule", parent)] = (rc, out)
     assert not lost, lost
+
+
+def test_control_a_message_of_git_is_harmless_where_every_file_can_be_looked_at():
+    """Whatever else is there: a directory whose name begins like the message, a deleted file,
+    and a directory with a file in its place."""
+    with tempfile.TemporaryDirectory() as t:
+        d = _repo(t)
+        for parts in (("gone", "f"), ("replaced", "f")):
+            _write(d, *parts)
+        _git(d, "add", "-A")
+        _git(d, "commit", "-qm", "files")
+        exclude = _write(d, ".git", "info", "exclude")
+        os.mkdir(os.path.join(d, "warning: unable to access '.git"))
+        with _mode(0, exclude):
+            said = subprocess.run(["git", "-C", d, "status"], capture_output=True, text=True,
+                                  env=dict(_ENV, LC_ALL="C")).stderr
+            clean = _cli(d)
+            for name in ("gone", "replaced"):
+                os.remove(os.path.join(d, name, "f"))
+                os.rmdir(os.path.join(d, name))
+            _write(d, "replaced")
+            rc, foreign, _ = gate.check(d, [])
+    assert set(said.splitlines()) == {
+        "warning: unable to access '.git/info/exclude': Permission denied"}, said
+    assert clean[0] == 0 and "would proceed" in clean[1], clean
+    assert (rc, sorted(foreign)) == (1, ["gone/f", "replaced", "replaced/f"]), (rc, foreign)
+
+
+def test_a_message_that_cannot_be_settled_is_cannot_check():
+    """The tracked files are asked for to settle it. That call is a stand-in: an index git
+    cannot read stops the listing before it."""
+    real, got = subprocess.run, {}
+    with tempfile.TemporaryDirectory() as t:
+        d = _repo(t)
+        exclude = _write(d, ".git", "info", "exclude")
+        for call in ("ls-files", "--show-toplevel"):
+            def run(argv, *a, **kw):
+                if call in argv:
+                    return subprocess.CompletedProcess(argv, 128, b"", b"fatal: NO ANSWER\n")
+                return real(argv, *a, **kw)
+
+            with _mode(0, exclude), mock.patch.object(gate.subprocess, "run", side_effect=run):
+                got[call] = gate.check(d, [])[0], gate._list_dirty(d)[1]
+    assert {rc for rc, _ in got.values()} == {2}, got
+    assert "fatal: NO ANSWER" in got["ls-files"][1], got
 
 
 def test_a_failed_listing_without_a_word_from_git_is_cannot_check():
@@ -284,6 +336,9 @@ def test_a_failed_listing_without_a_word_from_git_is_cannot_check():
                     mock.patch.object(gate, "_reason", lambda _err: reason):
                 got = gate.check(d, []), gate.dirty_entries(d)
             assert got == ((2, [], []), None), (reason, got)
+        with _listing_fails(_refused_once)[0]:
+            rc, out = _main(d)
+    assert rc == 2 and "fatal: THE FIRST REASON" in out, "what git did say is lost: %r" % out
 
 
 def test_a_directory_with_too_long_a_path_is_cannot_check():
@@ -1458,9 +1513,9 @@ def _no_git_directory():
 
 
 def test_without_a_git_directory_no_other_place_is_looked_at_for_a_lock():
-    """Every file the gate opens under the name of the lock, through every way in: where git
-    refuses the repository, and where only the call for the git directory fails. The control is
-    the same calls once git names the directory again."""
+    """Every path with the name of the lock that the gate opens, looks at or removes, through
+    every way in: where git refuses the repository, and where only the call for the git
+    directory fails. The control is the same calls once git names the directory again."""
     opened = []
 
     def recorded(real):
@@ -1482,10 +1537,15 @@ def test_without_a_git_directory_no_other_place_is_looked_at_for_a_lock():
 
     with tempfile.TemporaryDirectory() as t:
         d = _repo(t)
-        # A lock another version may have left where the gate once looked.
+        # A lock another version may have left where the gate once looked. It is ignored, so
+        # that no refusal has to look at it as a changed file.
         _write(d, gate.LOCK_NAME, text='{"owner": "job-a", "pid": null}')
-        with mock.patch.object(gate, "open", recorded(open), create=True), \
-                mock.patch.object(gate.os, "open", recorded(os.open)):
+        _write(d, ".git", "info", "exclude", text=gate.LOCK_NAME + "\n")
+        with contextlib.ExitStack() as patches:
+            patches.enter_context(mock.patch.object(gate, "open", recorded(open), create=True))
+            for name in ("open", "stat", "lstat", "access", "unlink"):      # exists() is a stat
+                patches.enter_context(
+                    mock.patch.object(gate.os, name, recorded(getattr(os, name))))
             with mock.patch.dict(os.environ, {"GIT_TEST_ASSUME_DIFFERENT_OWNER": "1"}):
                 refused = every_way_in(d)
             with _no_git_directory():

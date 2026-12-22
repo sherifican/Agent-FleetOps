@@ -96,6 +96,8 @@ Usage: one_writer_gate.py [--repo DIR] [--claim FILE ...] [--owner NAME] [--pid 
   no mode flag   preflight only: reports what the gate WOULD say and reserves NOTHING.
   --acquire      take the lock and run the dirty-tree check under it; hold until --release.
                  --pid PID names the process that holds it for the transaction.
+                 Only exit 0 means that the lock is held. A reader at the other end of a
+                 pipe can get "proceed" from a command that then fails and gives it back.
   --release      release a lock this owner holds.
 
 Exit codes: 0 proceed · 1 refuse (lock held elsewhere, a lock file that could not be
@@ -204,19 +206,44 @@ _SKIPPED_DIRECTORY = re.compile(
 _SKIPPED_FILE = re.compile(r"^(.*): (%s)$" % "|".join(
     sorted(re.escape(os.strerror(n)) for n in errno.errorcode)), re.MULTILINE)
 # What stands before the reason in a message of git's own, about an ignore file for example:
-# words, a quoted name, words. A path can be spelled like that too.
+# words, a quoted name, words. A path can be spelled like that too, so the form settles nothing:
+# _unreachable() does.
 _MESSAGE = re.compile(r"(?:warning|error|fatal): [a-z][a-z ]* '.*'(?: [a-z ]+)?")
+
+
+def _directory(path):
+    """The directory a file is in, as printed, or the file itself at the top."""
+    return os.path.dirname(path) + "/" if os.path.dirname(path) else path
+
+
+def _unreachable(repo):
+    """[(directory, reason)] for the tracked files that cannot be looked at, which is what git
+    skips. A file that is not there was looked at. Without the list of files nothing is known,
+    and that is the answer."""
+    top = repo_root(repo)
+    if top is None:
+        return [("the top of the repository", "")]
+    rc, out, err = _git(top, "ls-files", "-z", "--recurse-submodules")
+    if rc != 0:
+        return [("the index", _reason(err))]
+    found = []
+    for path in filter(None, out.split("\0")):
+        try:
+            os.lstat(os.path.join(top, path))
+        except (FileNotFoundError, NotADirectoryError):
+            pass
+        except OSError as exc:
+            found.append((_directory(path), exc.strerror))
+    return found
 
 
 def _skipped(repo, err):
     """What git could not read while it listed the files, as one printable line, or ""."""
     skipped = _SKIPPED_DIRECTORY.findall(err)
-    for path, why in _SKIPPED_FILE.findall(_SKIPPED_DIRECTORY.sub("", err)):
-        if _MESSAGE.fullmatch(path) and not os.path.lexists(
-                os.path.join(repo_root(repo) or repo, path.split("/")[0])):
-            continue
-        parent = os.path.dirname(path)
-        skipped.append((parent + "/" if parent else path, why))
+    files = _SKIPPED_FILE.findall(_SKIPPED_DIRECTORY.sub("", err))
+    skipped += [(_directory(path), why) for path, why in files if not _MESSAGE.fullmatch(path)]
+    if any(_MESSAGE.fullmatch(path) for path, _ in files):
+        skipped += _unreachable(repo)
     return ", ".join("%s could not be read (%s)" % (quoted(path), why or "git gave no reason")
                      for path, why in dict.fromkeys(skipped))
 
