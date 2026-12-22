@@ -48,6 +48,9 @@ done
 
 worst=0
 n_ok=0; n_violation=0; n_unmeasured=0; n_skipped=0
+# How many steps a run accounts for, whichever options are set: every step ends in exactly one roll
+# or skip. RESULT compares. Adding or removing a step means changing this number.
+planned_steps=31
 unset GUARD_VERDICT_FILE  # only run_guard_step --verdict sets it, for one command
 note() { printf '\n\033[1m== %s ==\033[0m\n' "$1"; }
 # roll <raw child status> <step> — the ONE place a child's exit becomes accounting.
@@ -154,6 +157,29 @@ run_guard_step() {
   fi
 }
 
+# run_pytest_step <target> — pytest's status is the result, except that its exit 0 is not enough: it
+# is also the exit of a run in which every test was skipped, and of a process that something ended
+# with status 0 before the tests were done. So exit 0 needs a receipt, the report that pytest writes at
+# the end of the session. The directory is new for each run, so an old report cannot be read as this one.
+# The option is an argument, not PYTEST_ADDOPTS: a pytest that a test starts would inherit that and
+# write to the same file.
+run_pytest_step() {
+  local step="pytest guard/tests/" report rc
+  if ! report=$(mktemp -d "${TMPDIR:-/tmp}/guard-pytest.XXXXXXXX"); then
+    printf '   UNMEASURED — %s report directory creation failed; child not run\n' "$step"
+    roll 2 "$step"
+    return
+  fi
+  report=$report/report.xml
+  PYTEST_ADDOPTS= python3 -m pytest "$1" -q --junitxml="$report"
+  rc=$?
+  if [ "$rc" = 0 ]; then
+    run_guard_step "$step" python3 guard/pytest_receipt.py "$report"
+  else
+    roll "$rc" "$step"
+  fi
+}
+
 note "1. TEETH-PROVER — can each of the 10 judging checks in research_properties actually fail?"
 echo "   (nothing below this line means anything until this passes)"
 run_guard_step guard/teeth_prover.py python3 guard/teeth_prover.py
@@ -193,9 +219,9 @@ if ! python3 -c 'import pytest' >/dev/null 2>&1; then
   roll 2 "pytest guard/tests/"
 elif [ "${GUARD_RUNNER_NESTED:-}" = 1 ]; then
   echo "   GUARD_RUNNER_NESTED=1: pytest narrowed to guard/tests/test_runner_nested_seam.py"
-  PYTEST_ADDOPTS= python3 -m pytest guard/tests/test_runner_nested_seam.py -q; roll $? "pytest guard/tests/"
+  run_pytest_step guard/tests/test_runner_nested_seam.py
 else
-  PYTEST_ADDOPTS= python3 -m pytest guard/tests/ -q; roll $? "pytest guard/tests/"
+  run_pytest_step guard/tests/
 fi
 
 note "4. GUARD SELF-TESTS — every proof-carrying tool must prove itself"
@@ -212,6 +238,7 @@ run_guard_step guard/reader_record.py python3 guard/reader_record.py --selftest
 run_guard_step guard/doc_count_drift.py python3 guard/doc_count_drift.py --selftest
 run_guard_step guard/banner_render.py python3 guard/banner_render.py --selftest
 run_guard_step guard/voice_check.py python3 guard/voice_check.py --selftest
+run_guard_step guard/pytest_receipt.py python3 guard/pytest_receipt.py --selftest
 # The PID binder's self-test needs a live child process and /proc. Where there is no /proc
 # it returns 2 = UNMEASURED on its own, which is correct: the mechanism was not exercised.
 run_guard_step guard/verify_running_build_pid.py python3 guard/verify_running_build_pid.py --selftest
@@ -295,6 +322,13 @@ echo "   points named in the README; directories. Everything else at the root is
 run_guard_step guard/org_lint.py python3 guard/org_lint.py --root "${ORG_LINT_ROOT:-.}"
 
 note "RESULT"
+# Compared once, before the difference itself is counted. More is as wrong as fewer. Only the sum is
+# compared, so one step counted twice while another is gone still adds up.
+accounted=$((n_ok + n_violation + n_unmeasured + n_skipped))
+if [ "$accounted" != "$planned_steps" ]; then
+  printf '   UNMEASURED — %s steps accounted for, %s planned\n' "$accounted" "$planned_steps"
+  roll 2 "step accounting"
+fi
 # One machine-readable line, so the step accounting can be asserted instead of eyeballed.
 printf 'steps: ok=%d violations=%d unmeasured=%d skipped=%d\n' \
   "$n_ok" "$n_violation" "$n_unmeasured" "$n_skipped"

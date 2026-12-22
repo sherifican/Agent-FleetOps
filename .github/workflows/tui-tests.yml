@@ -54,14 +54,20 @@ jobs:
       - name: Run the hermetic suite
         timeout-minutes: 45
         working-directory: tui
-        run: python -m pytest -q
+        run: |
+          # Exit 0 of pytest is not enough: guard/pytest_receipt.py wants a report with a passed test.
+          report="$(mktemp -d)/report.xml"
+          python -m pytest -q --junitxml="$report"
+          python ../guard/pytest_receipt.py "$report"
       - name: Guard layer — teeth-prover, contract agreement, unit gates
         timeout-minutes: 45
         run: |
           python3 guard/teeth_prover.py
           python3 guard/mutation_harness.py --verify-anchors
           python3 guard/contract_agreement.py
-          python -m pytest guard/tests/ -q
+          report="$(mktemp -d)/report.xml"
+          python -m pytest guard/tests/ -q --junitxml="$report"
+          python3 guard/pytest_receipt.py "$report"
           # The documented-count sweep runs HERE and nowhere else, because this job is the only
           # place both suites can be collected in full. Without the monitor's dependencies the
           # combined check SKIPS — correctly, since a partial collection is a floor, not a total —

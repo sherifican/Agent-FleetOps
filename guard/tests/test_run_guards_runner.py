@@ -208,7 +208,10 @@ if [ -n "${RUNNER_ABNORMAL_STEP:-}" ] && [ "${1:-}" = "$RUNNER_ABNORMAL_STEP" ];
   exit "$RUNNER_ABNORMAL_RC"
 fi
 if [ "${1:-}" = "-m" ] && [ "${2:-}" = "pytest" ] && [ -n "${RUNNER_PYTEST_CRASH_TEST:-}" ]; then
-  PYTEST_ADDOPTS= PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 exec "__REAL_PY__" -B -m pytest "$RUNNER_PYTEST_CRASH_TEST" -q -p no:cacheprovider --color=no --confcutdir="$(dirname "$RUNNER_PYTEST_CRASH_TEST")"
+  PYTEST_ADDOPTS= PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 exec "__REAL_PY__" -B -m pytest "$RUNNER_PYTEST_CRASH_TEST" -q -p no:cacheprovider --color=no --confcutdir="$(dirname "$RUNNER_PYTEST_CRASH_TEST")" "${@:5}"
+fi
+if [ "${1:-}" = "guard/pytest_receipt.py" ] && [ -n "${RUNNER_PYTEST_CRASH_TEST:-}" ]; then
+  exec "__REAL_PY__" "$@"
 fi
 if [ -n "${COUNT_MEASUREMENT_SEAM:-}" ] && [ "${1:-}" = "guard/doc_count_drift.py" ] && [ "${2:-}" != "--selftest" ]; then
   shift
@@ -670,7 +673,7 @@ def test_control_capture_creation_failure(tmp_path):
 
 
 BENIGN_INVOCATIONS = """-c import pytest
--m pytest guard/tests/test_runner_nested_seam.py -q
+-m pytest guard/tests/test_runner_nested_seam.py -q --junitxml=REPORT
 guard/banner_render.py
 guard/banner_render.py --selftest
 guard/brief_scan.py --selftest
@@ -687,6 +690,8 @@ guard/one_writer_gate.py --selftest
 guard/org_lint.py --root .
 guard/org_lint.py --selftest
 guard/population_arm.py --selftest
+guard/pytest_receipt.py --selftest
+guard/pytest_receipt.py REPORT
 guard/reader_record.py --selftest
 guard/reconcile_gate.py --selftest
 guard/scrub_arm.py --profile adopter
@@ -701,8 +706,10 @@ guard/voice_check.py --selftest""".splitlines()
 def _assert_benign_accounting(out, invocations):
     from collections import Counter
 
-    assert "steps: ok=26 violations=0 unmeasured=0 skipped=4" in out.splitlines(), out
-    assert _summary(out) == dict(ok="26", violations="0", unmeasured="0", skipped="4")
+    assert "steps: ok=27 violations=0 unmeasured=0 skipped=4" in out.splitlines(), out
+    assert _summary(out) == dict(ok="27", violations="0", unmeasured="0", skipped="4")
+    # The report's directory is new for each run, so only its name can be compared.
+    invocations = [re.sub(r"/\S*/guard-pytest\.\w{8}/report\.xml$", "REPORT", ln) for ln in invocations]
     assert Counter(invocations) == Counter(BENIGN_INVOCATIONS), invocations
 
 
@@ -749,9 +756,10 @@ def test_accounting_gate_rejects_mutant_runner(tmp_path, pristine_runner_copy, c
     run_dir.mkdir()
     proc, out, inv = _stubbed_runner(run_dir, runner=target)
     assert proc.args[1] == str(target)
-    assert proc.returncode == 0, out
-    assert _summary(out) == dict(ok="27" if case == "duplicate" else "26",
-                                 violations="0", unmeasured="0", skipped="4")
+    # The runner's own comparison sees the sum, so it sees the first case and not the second.
+    assert proc.returncode == (2 if case == "duplicate" else 0), out
+    assert _summary(out) == dict(ok="28" if case == "duplicate" else "27", violations="0",
+                                 unmeasured="1" if case == "duplicate" else "0", skipped="4")
     counts = Counter(inv)
     assert counts["guard/teeth_prover.py"] == 2
     assert counts["guard/reader_record.py --selftest"] == (1 if case == "duplicate" else 0)
@@ -773,7 +781,8 @@ def test_control_c8_zero_skip_summary():
     tail = text[text.index('note "RESULT"'):]
     assert tail.count('case "$worst"') == 1
     assert 'exit "$worst"' in tail
-    script = (_prologue() + "\nworst=0; n_ok=1; n_violation=0; n_unmeasured=0; n_skipped=0\n" + tail)
+    script = (_prologue() + "\nworst=0; n_ok=1; n_violation=0; n_unmeasured=0; n_skipped=0; "
+              "planned_steps=1\n" + tail)
     p = subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=20)
     assert p.returncode == 0, p.stderr
     assert "steps: ok=1 violations=0 unmeasured=0 skipped=0" in p.stdout.splitlines()

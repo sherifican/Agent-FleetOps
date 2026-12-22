@@ -1,0 +1,137 @@
+"""guard/pytest_receipt.py, and the workflow steps that call it.
+
+The runner's own use of the script is in test_run_guards_accounting.py.
+"""
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from test_skill_frontmatter import _require_yaml
+
+REPO = Path(__file__).resolve().parents[2]
+SCRIPT = REPO / "guard" / "pytest_receipt.py"
+WORKFLOW = REPO / ".github" / "workflows" / "tui-tests.yml"
+
+
+def _receipt(*args, **env):
+    p = subprocess.run([sys.executable, str(SCRIPT), *map(os.fspath, args)], env={**os.environ, **env},
+                       capture_output=True, text=True, timeout=60)
+    assert "Traceback" not in p.stderr, p.stderr
+    return p.returncode, p.stdout, p.stderr
+
+
+def _suite(tests="3", failures="0", errors="0", skipped="0"):
+    return ('<testsuites><testsuite tests="%s" failures="%s" errors="%s" skipped="%s"/></testsuites>'
+            % (tests, failures, errors, skipped))
+
+
+def test_a_real_report_is_read(tmp_path):
+    """The format is pytest's, so one arm lets the installed pytest write it."""
+    (tmp_path / "test_x.py").write_text(
+        "import pytest\ndef test_a(): pass\ndef test_b(): pass\ndef test_c(): assert False\n"
+        "@pytest.mark.skip\ndef test_d(): pass\n@pytest.mark.xfail\ndef test_e(): assert False\n"
+        "@pytest.fixture\ndef broken(): raise OSError\ndef test_f(broken): pass\n")
+    env = dict(os.environ, PYTEST_ADDOPTS="", PYTEST_DISABLE_PLUGIN_AUTOLOAD="1")
+    p = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "--junitxml=r.xml",
+                        "test_x.py"], cwd=tmp_path, env=env, capture_output=True, text=True, timeout=60)
+    assert p.returncode == 1, p.stdout + p.stderr
+    code, out, _ = _receipt(tmp_path / "r.xml")
+    assert (code, out) == (0, "pytest receipt: passed=2 tests=6 failures=1 errors=1 skipped=2\n")
+
+
+@pytest.mark.parametrize("content", [
+    b"", b"not xml", b"\x00\xff\xfe", b"<testsuites><testsuite tests='3'",
+    b"<?xml version='1.0' encoding='no-such-encoding'?><testsuites/>",
+    b"<?xml version='1.0' encoding='utf-7'?><testsuites/>",
+    b"<testsuites/>", b"<report tests='3' failures='0' errors='0' skipped='0'/>",
+    b"<testsuites><testsuite tests='3' failures='0' errors='0'/></testsuites>",
+    *(_suite(**{name: value}).encode() for name in ("tests", "failures", "errors", "skipped")
+      for value in ("", "-1", "1.0", "1e1", "+1", " 1", "1_0", "\u0663", "nan", "9" * 5000)),
+    _suite("3", skipped="3").encode(), _suite("3", "1", "1", "1").encode(), _suite("0").encode(),
+    _suite("1", skipped="2").encode(),
+], ids=lambda content: repr(content)[2:90])
+def test_a_file_that_shows_no_passed_test_is_unmeasured_in_one_line(tmp_path, content):
+    path = tmp_path / "r.xml"
+    path.write_bytes(content)
+    code, out, err = _receipt(path)
+    assert code == 2 and err == "", (code, out, err)
+    assert out.startswith("pytest receipt: UNMEASURED, ") and out.count("\n") == 1, out
+
+
+def test_a_path_that_cannot_be_read_is_unmeasured_in_one_line(tmp_path):
+    for path in (tmp_path / "absent.xml", tmp_path, tmp_path / "n\n\u00e9.xml"):
+        code, out, err = _receipt(path, PYTHONIOENCODING="ascii")
+        assert code == 2 and err == "" and out.count("\n") == 1, (code, out, err)
+        assert out.startswith("pytest receipt: UNMEASURED, no usable report: "), out
+
+
+def test_the_script_without_a_file_checked_nothing():
+    for args in ((), ("a.xml", "b.xml")):
+        code, out, err = _receipt(*args)
+        assert code == 2 and out == "" and err.startswith("usage: "), (code, out, err)
+
+
+def test_the_selftest_passes():
+    code, out, _ = _receipt("--selftest")
+    assert code == 0 and "FAIL" not in out, out
+
+
+# --- the workflow --------------------------------------------------------------------------------
+
+STAND_IN = """#!/usr/bin/env bash
+# Answers for python and python3: pytest exits $PYTEST_RC and leaves the planted report, the receipt
+# script is the real one, and every other command succeeds.
+case "$*" in
+  "-m pytest "*)
+    for arg in "$@"; do
+      case "$arg" in --junitxml=*) [ -z "$REPORT" ] || printf '%s' "$REPORT" > "${arg#--junitxml=}" ;; esac
+    done
+    exit "$PYTEST_RC" ;;
+  *pytest_receipt.py*) exec "$REAL_PY" "$@" ;;
+esac
+"""
+
+
+def _pytest_steps():
+    jobs = _require_yaml().safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]
+    return {step["name"]: step for job in jobs.values() for step in job["steps"]
+            if "-m pytest" in step.get("run", "") and "--collect-only" not in step["run"]}
+
+
+def _run_step(tmp_path, step, report, pytest_rc=0):
+    for name in ("python", "python3"):
+        fake = tmp_path / "bin" / name
+        fake.parent.mkdir(exist_ok=True)
+        fake.write_text(STAND_IN)
+        fake.chmod(0o755)
+    scratch = tmp_path / "scratch"
+    scratch.mkdir(exist_ok=True)
+    env = dict(os.environ, PATH=str(tmp_path / "bin") + os.pathsep + os.environ["PATH"], REAL_PY=sys.executable,
+               REPORT=report, PYTEST_RC=str(pytest_rc), TMPDIR=str(scratch), RUNNER_TEMP=str(scratch))
+    # GitHub runs a step without a `shell:` key as `bash -e <file>`.
+    assert "shell" not in step
+    return subprocess.run(["bash", "-e", "-c", step["run"]], cwd=REPO / step.get("working-directory", "."),
+                          env=env, capture_output=True, text=True, timeout=60)
+
+
+def test_the_workflow_runs_pytest_in_two_steps_so_none_escapes_the_arms_below():
+    assert sorted(_pytest_steps()) == ["Guard layer — teeth-prover, contract agreement, unit gates",
+                                       "Run the hermetic suite"]
+
+
+@pytest.mark.parametrize("report", ["", _suite("3", skipped="3")], ids=["no-report", "all-skipped"])
+def test_a_workflow_step_fails_when_pytest_exits_0_and_no_test_passed(tmp_path, report):
+    for name, step in _pytest_steps().items():
+        p = _run_step(tmp_path, step, report)
+        assert p.returncode == 2, "%s ended %d:\n%s" % (name, p.returncode, p.stdout + p.stderr)
+        assert "pytest receipt: UNMEASURED" in p.stdout, name
+
+
+def test_control_a_workflow_step_passes_with_a_passed_test_and_keeps_a_pytest_failure(tmp_path):
+    for name, step in _pytest_steps().items():
+        p = _run_step(tmp_path, step, _suite("3"))
+        assert p.returncode == 0, name + ":\n" + p.stdout + p.stderr
+        assert _run_step(tmp_path, step, _suite("3", "1"), pytest_rc=1).returncode == 1, name

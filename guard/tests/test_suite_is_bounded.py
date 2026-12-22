@@ -127,7 +127,7 @@ def test_a_nested_runner_does_not_rerun_the_whole_guard_tree(tmp_path):
     proc, out, inv = _runner_module()._stubbed_runner(tmp_path)
     lines = _pytest_lines(inv)
     assert lines, "the nested runner started no pytest at all:\n" + out
-    assert FULL_TREE not in lines, (
+    assert not any(ln.startswith(FULL_TREE) for ln in lines), (
         "under %s=1 the runner re-ran the whole guard tree (%r); the live runner tests run it four "
         "times per suite" % (NESTED, FULL_TREE))
     assert any("narrowed" in ln and NESTED in ln for ln in out.splitlines()), (
@@ -138,7 +138,7 @@ def test_a_nested_runner_does_not_rerun_the_whole_guard_tree(tmp_path):
 @pytest.mark.skipif(os.environ.get(NESTED) == "1", reason="inner run of the guard runner")
 def test_control_an_unmarked_runner_still_runs_the_whole_guard_tree(tmp_path):
     proc, out, inv = _runner_module()._stubbed_runner(tmp_path, extra_env={NESTED: ""})
-    assert FULL_TREE in _pytest_lines(inv), (
+    assert any(ln.startswith(FULL_TREE) for ln in _pytest_lines(inv)), (
         "the adopter path (no %s) must run %r:\n%s" % (NESTED, FULL_TREE, out))
     assert not any("narrowed" in ln for ln in out.splitlines()), out
 

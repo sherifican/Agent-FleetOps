@@ -219,7 +219,8 @@ def test_a_failing_narrowed_pytest_step_is_counted_as_a_violation(tmp_path):
         (tmp_path / sub).mkdir()
     control, cout, cinv = runner._stubbed_runner(tmp_path / "control")
     pytest_children = [ln for ln in cinv if ln.startswith("-m")]
-    assert pytest_children == ["-m pytest guard/tests/test_runner_nested_seam.py -q"], pytest_children
+    assert len(pytest_children) == 1 and pytest_children[0].startswith(
+        "-m pytest guard/tests/test_runner_nested_seam.py -q "), pytest_children
     cs = runner._summary(cout)
     assert cs["violations"] == "0", cout
 
@@ -245,7 +246,7 @@ def test_a_marker_other_than_exactly_1_still_runs_the_whole_guard_tree(tmp_path,
     runner = _runner_module()
     _, out, inv = runner._stubbed_runner(tmp_path, extra_env={NESTED: value})
     pytest_children = [ln for ln in inv if ln.startswith("-m pytest")]
-    assert "-m pytest guard/tests/ -q" in pytest_children, (
+    assert any(ln.startswith("-m pytest guard/tests/ -q ") for ln in pytest_children), (
         "GUARD_RUNNER_NESTED=%r narrowed the pytest step:\n%s" % (value, out))
     assert not any("narrowed" in ln for ln in out.splitlines()), (value, out)
 

@@ -26,7 +26,7 @@ each test failing by name with TIMEOUT, and the step would still end red.
 
 I run wrapped guard commands with `PYTHONUNBUFFERED=1` and merge their stderr into stdout through plain `tee`. Ordinary Python producers and their Python children inherit the setting; Python started with `-I` or `-E` ignores it. This does not promise unbuffered output from non-Python programs. The assignment is scoped to the wrapped command, not exported to the runner shell or added to either direct pytest branch.
 
-After capture creation succeeds, I print one `capture: step=<Bash-%q-word> path=<Bash-%q-word>` record before the child runs. Each field uses Bash shell quoting, including escaped spaces. Captures stay under the caller's `TMPDIR` (or `/tmp` when unset), including partial captures after tee or inspection failure. The runner does not delete or rotate them; the caller owns their retention lifecycle, which is at most one capture file per wrapped step per run, plus one small `<capture>.verdict` directory for each step called with `--verdict`. Capture-creation failure emits no locator and does not run the child. This locator describes the runner capture; it does not change the count collector's separate receipt lifecycle.
+After capture creation succeeds, I print one `capture: step=<Bash-%q-word> path=<Bash-%q-word>` record before the child runs. Each field uses Bash shell quoting, including escaped spaces. Captures stay under the caller's `TMPDIR` (or `/tmp` when unset), including partial captures after tee or inspection failure. The runner does not delete or rotate them; the caller owns their retention lifecycle, which is at most one capture file per wrapped step per run, plus one small `<capture>.verdict` directory for each step called with `--verdict` and one `guard-pytest.XXXXXXXX` directory with the report of the pytest step. Capture-creation failure emits no locator and does not run the child. This locator describes the runner capture; it does not change the count collector's separate receipt lifecycle.
 
 For a wrapped guard step that is not enrolled (next paragraphs), at exit 1 any `Traceback (most recent call last)` substring in the capture makes the result UNMEASURED before accounting, even when the text came from evidence echoed by the guard. The substring does not prove the guard itself crashed. Capture or inspection failures also produce UNMEASURED. At exit 0, the substring alone does not change the runner's successful status.
 
@@ -41,7 +41,11 @@ Limits I know of:
 - A failure in a thread or an `atexit` callback after the statement is not seen.
 - The variable is removed when the guard's own code starts. A Python startup hook (`sitecustomize` or a `.pth` file) runs before that, so a child that the hook starts inherits the path and can write the file first. The guard's own statement then fails, which reads as UNMEASURED, or as a violation if the child wrote `1`.
 
-Neither pytest branch is enrolled, and both keep raw status: pytest exit 1 is a test violation even when its output has a traceback. The next sentence is about guard steps that are not enrolled. An rc-1 exit without the traceback string, including SystemExit(1) and some usage errors, still rolls as a violation until a shared rule exists that separates a real rejection from any other exit 1.
+Neither pytest branch is enrolled, and every status except 0 is kept raw: pytest exit 1 is a test violation even when its output has a traceback. Exit 0 needs a receipt, because it is also the exit of a run in which every test was skipped, and of a process that something ended with status 0 before the tests were done. So the runner has pytest write its own report with `--junitxml`, in a new directory for each run, and after exit 0 `guard/pytest_receipt.py <file>` prints the counts. The step is ok if at least one test passed, and UNMEASURED if the report is missing, damaged or shows no passed test; expected failures count as skipped. The receipt does not see a session that a test ended early in order, with `pytest.exit` and status 0: pytest still writes the report then, with the tests that ran. The workflow checks the monitor's tests and the guard tests with the same script.
+
+Every step ends in exactly one of the four counts of the `steps:` line, whichever options are set, and `planned_steps` near the top of the runner says how many there are. Before that line the runner compares the sum with the number. If they differ, in either direction, it prints one line with both, `UNMEASURED — N steps accounted for, M planned`, and counts that as one more UNMEASURED, so the run ends 2. Whoever adds or removes a step changes the number with it. Only the sum is compared: one step counted twice while another is missing is not seen here.
+
+The next sentence is about guard steps that are not enrolled. An rc-1 exit without the traceback string, including SystemExit(1) and some usage errors, still rolls as a violation until a shared rule exists that separates a real rejection from any other exit 1.
 
 The zero-status summary says `clean — executed steps returned success; optional steps skipped=N`, where N is the skipped-optional-step count. It does not certify mutation coverage or live liveness. The real default canary dry run still exits 2 (UNMEASURED). In the stubbed runner tests, the runner prints that banner when the python3 shim makes every child exit 0.
 
@@ -355,7 +359,8 @@ plugins that suppress or replace the terminal reporter can still make the
 preflight reading UNMEASURED; the count collector does not require that reporter.
 
 Launch inventory also includes `run_guards.sh`'s direct pytest command; it consumes
-exit status only and now also clears `PYTEST_ADDOPTS` (no summary is parsed).
+the exit status and, after exit 0, the counts of the `--junitxml` report, and also clears
+`PYTEST_ADDOPTS` (no summary is parsed).
 The standalone entry points in `tests/test_artifact_txn.py`,
 `test_contract_agreement.py`, `test_leg_canary.py`, `test_properties.py`,
 `test_stage_ledger.py` and `test_teeth_prover.py` call `pytest.main` in-process,
