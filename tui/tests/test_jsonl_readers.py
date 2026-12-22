@@ -14,7 +14,7 @@ from rich.text import Text
 
 from fleet_tui.models import (DeviceLabel, FleetBox, FocusState, HealthSnapshot, LaneState, ModelState, ReceiptRow,
                               ThroughputRow)
-from fleet_tui.sources import bg_agents, downloads, receipts
+from fleet_tui.sources import bg_agents, boxes as box_config, downloads, receipts
 from fleet_tui.widgets import format as fmt
 
 try:
@@ -619,6 +619,70 @@ async def test_the_model_and_lane_rows_keep_their_text_and_colours():
     assert {text: found[text] for text in ("▶", "qwen-x", "D")} == {
         "▶": parse("yellow").rgb, "qwen-x": parse("cyan").rgb, "D": parse("purple").rgb}
     assert coloured(strips[5]) == {}
+
+
+# Written value -> as shown on its one line.
+MARKUP_VALUES = {"[link='": "[link='", "[B]": "[B]", "\\[/]": "\\[/]", "a\\": "a\\", "\\[b]x": "\\[b]x", "a\n\x1bb": "a  b"}
+
+
+def _badge_row(tmp_path, **label):
+    """The markup of one model row whose device label was read from boxes.json."""
+    path = tmp_path / "boxes.json"
+    path.write_text(json.dumps([{"name": "desk", "kind": "local", "device_labels": {"gpu": label}}]), encoding="utf-8")
+    row = ModelState("m", loaded=True, device="gpu")
+    return fmt.format_box_models(box_config.read_boxes(path), {"desk": [row]}).split("\n", 1)[1]
+
+
+@pytest.mark.parametrize("color", ["cyan", "nosuch", "red]"])
+@pytest.mark.parametrize("badge,shown", [*MARKUP_VALUES.items(), ("1234567[b]", "1234567[")])
+async def test_a_device_badge_is_not_markup(tmp_path, badge, shown, color):
+    assert await _painted_text(_badge_row(tmp_path, badge=badge, color=color)) == [f"◍ m {shown} idle"]
+
+
+@pytest.mark.parametrize("color", ["nosuch", "bold nosuch", "red]", "red]x[b", "red][green", "red][/][green", "[/", "[link='",
+                                   "red\\", "\x1b", "", "  ", None, 5, True, 1.5, ["red"], {"red": 1}], ids=repr)
+async def test_a_badge_without_a_usable_colour_is_printed_plain(tmp_path, color):
+    row, after = await _painted(_badge_row(tmp_path, badge="D", color=color) + "\nafter")
+    assert row.text.rstrip() == "◍ m D idle"
+    styles = {segment.text.strip(): segment.style for segment in (*row, *after) if segment.text.strip()}
+    badge, plain = next(style for text, style in styles.items() if text == "D"), styles["after"]
+    assert (badge.color, badge.bgcolor, bool(badge.bold)) == (plain.color, plain.bgcolor, False)
+
+
+@pytest.mark.parametrize("color,painted,bold", [
+    ("purple", "purple", False), ("#f00", "red", False), ("rgb(1,2,3)", "rgb(1,2,3)", False), (" red ", "red", False),
+    ("bold red", "red", True), ("red on blue", "red", False), ("$primary", "#0178d4", False), ("red\x07", "red", False)])
+async def test_a_colour_or_style_that_textual_knows_stays_the_tag(tmp_path, color, painted, bold):
+    parse = pytest.importorskip("textual.color").Color.parse
+    markup = _badge_row(tmp_path, badge="D", color=color)
+    assert f" [{color}]D[/] [dim]idle[/]" in markup
+    row, = await _painted(markup)
+    badge, = [segment.style for segment in row if segment.text.strip() == "D"]
+    assert (tuple(badge.color.triplet), bool(badge.bold)) == (parse(painted).rgb, bold)
+
+
+@pytest.mark.parametrize("value,shown", MARKUP_VALUES.items())
+async def test_a_cloud_leg_is_not_markup(value, shown):
+    started = time.time() - 2 * 3600 - 60
+    legs = [{"name": value}, {"name": value, "activity": "work"}, {"name": value, "started": started}, {"name": "codex", "activity": value},
+            {"name": value, "activity": value, "started": started}, {"name": "codex", "activity": "n" * 59 + value, "started": started}]
+    lines = ["☁ CLOUD", f"☁ {shown}", f"☁ {shown} · work", f"☁ {shown} · 2h", f"☁ codex · {shown}", f"☁ {shown} · {shown} · 2h",
+             "☁ codex · " + "n" * 59 + shown[0] + " · 2h"]   # an activity is cut to 60 characters
+    assert await _painted_text(fmt.format_cloud_legs(legs)) == lines
+    assert [line[1:] for line in (await _painted_text(fmt.format_cloud_legs(legs, 3)))[1:]] == [line[1:] for line in lines[1:]]
+
+
+@pytest.mark.parametrize("value,shown", MARKUP_VALUES.items())
+async def test_a_background_agent_from_the_ledger_is_not_markup(tmp_path, value, shown):
+    path = tmp_path / "agents.jsonl"
+    path.write_text(json.dumps(dict(_agent("a"), model=value, label=value)) + "\n", encoding="utf-8")
+    assert await _painted_text(fmt.format_cloud_legs(bg_agents.read_bg_agents(path))) == ["☁ CLOUD", f"☁ {shown} · {shown}"]
+
+
+def test_ordinary_cloud_rows_keep_their_markup():
+    legs = [{"name": "codex", "activity": "fleet dispatch", "started": time.time() - 2 * 3600 - 60}, {"name": "grok", "activity": "b"}, {"name": "kimi"}]
+    assert fmt.format_cloud_legs(legs).split("\n") == [
+        "[b]☁ CLOUD[/b]", "[cyan]☁[/] [cyan]codex[/] · fleet dispatch · [dim]2h[/]", "[cyan]☁[/] [cyan]grok[/] · b", "[cyan]☁[/] [cyan]kimi[/]"]
 
 
 def test_a_long_right_heading_is_cut_and_the_heading_of_a_single_box_is_not():

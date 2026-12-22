@@ -1,6 +1,6 @@
 """Pure display formatters for fleet_tui fleet TUI.
 
-These are PURE functions with no framework dependencies.
+These are PURE functions with no framework dependencies, except that _is_style asks Textual's markup parser.
 They convert dataclass records into plain display strings.
 """
 import datetime
@@ -83,9 +83,8 @@ def _color_model(name: str) -> str:
 
 
 def _model_cell(name: str) -> str:
-    """The name as in _color_model, printed unchanged, and the space after it (see _literal for its place)."""
-    disp = _literal(_clean_model_name(name))
-    return f"[{_model_slot(_model_color(name))}]{disp}" + (" [/]" if disp.endswith("\\") else "[/] ")
+    """The name as in _color_model, printed unchanged, and the space after it."""
+    return _tagged(_model_slot(_model_color(name)), _clean_model_name(name))
 
 
 # uniform temp thresholds (owner 2026-07-03): above 59°C → yellow, above 85°C → red, for ALL components.
@@ -595,13 +594,12 @@ def format_cloud_legs(cloud, frame=None) -> str:
     for c in cloud:
         try:
             c = c or {}
-            name = escape(str(c.get("name", "?") or "?"))
-            act = escape(str(c.get("activity", "") or "")[:60])
+            name = _tagged("cyan", _one_line(str(c.get("name", "?") or "?")))
+            act = _literal(_one_line(str(c.get("activity", "") or "")[:60]))
             dur = _ops_dur(c.get("started"))
             lead = f"[cyan]{anim.spin(frame)}[/] " if frame is not None else "[cyan]☁[/] "
-            body = f" · {act}" if act else ""
-            tail = f" · [dim]{dur}[/]" if dur else ""
-            lines.append(f"{lead}[cyan]{name}[/]{body}{tail}")
+            rest = " ".join(([f"· {act}"] if act else []) + ([f"· [dim]{dur}[/]"] if dur else []))
+            lines.append(lead + (name + rest if rest else name.rstrip()))
         except Exception:
             continue
     return "\n".join(lines)
@@ -746,13 +744,18 @@ def _receipt_size(size):
     return f"[{color}]{kb:.1f}KB[/]"
 
 
+def _one_line(text):
+    """`text` with a space for every control character and line separator."""
+    return re.sub("[\x00-\x1f\x7f-\x9f\u2028\u2029]", " ", text)
+
+
 def _cut(text, width):
     """`text` on one line and in at most `width` terminal cells; a longer one ends in "…".
 
     A text with nothing to see in it, such as only joiners, gives "".
     """
     # A joiner or variation selector at the start joins nothing, and set_cell_size counts it one cell short.
-    text = re.sub("[\x00-\x1f\x7f-\x9f\u2028\u2029]", " ", text).lstrip("\u200d\ufe0f")
+    text = _one_line(text).lstrip("\u200d\ufe0f")
     if not any(cell_len(char) for char in text if not char.isspace()):
         return ""
     return text if cell_len(text) <= width else set_cell_size(text, max(0, width - 1)) + "…"
@@ -764,6 +767,25 @@ def _literal(text):
     A "\\" at the end would escape the tag after it, so put a space before that tag.
     """
     return text.replace("[", r"\[")
+
+
+def _tagged(style, text):
+    """`text` printed unchanged in `style`, and the space after it, which stands inside the tag if `text` ends in "\\"."""
+    return f"[{style}]{_literal(text)}" + (" [/]" if text.endswith("\\") else "[/] ")
+
+
+def _is_style(text):
+    """Whether Textual reads `[text]` as one tag: a colour, or any other style such as "bold red" or "$primary".
+
+    Color.parse alone would refuse the styles. A name Textual does not know is a tag too; it is painted without colour.
+    """
+    try:
+        from textual.content import Content
+        spans = Content.from_markup(f"[{text}]x[/]").spans
+        # Textual drops some control characters from all markup, so compare with what is left of `text`.
+        return [span.style for span in spans] == [Content.from_markup(_literal(text)).plain]
+    except Exception:
+        return False
 
 
 def _receipt_row(row, width=58):
@@ -839,7 +861,9 @@ def format_box_models(boxes, models_by_box, throughput=None):
         for row in serving:
             device = str(getattr(row, "device", "") or "")
             label = getattr(box, "device_labels", {}).get(device)
-            badge = f"[{label.color}]{label.badge}[/] " if label and label.badge and label.color else ""
+            badge = _one_line(str(label.badge)) if label and label.badge else ""
+            if badge:
+                badge = _tagged(label.color, badge) if _is_style(label.color) else _literal(badge) + " "
             state = str(getattr(row, "state", "") or "")
             if state == "busy":
                 mark, state_text = "[yellow]▶[/]", "busy"
