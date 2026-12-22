@@ -7,7 +7,13 @@ For each declared mutation this harness:
   3. runs the paired guard from the sandbox and asserts it now FAILS,
   4. restores the pristine sandbox copy and asserts the guard passes again.
 
-KILLED   = the guard caught the reintroduced bug (good).
+KILLED   = the guard caught the reintroduced bug (good). Which of its checks did is said beside it:
+             caught by the named check      every check the mutation names in `expect` failed;
+             caught only by another check   a check it names did not fail, others did. The claim is
+                                            unproven, so this is a finding like SURVIVED: exit 1;
+             check not named                the mutation has no `expect`, or the guard printed no line
+                                            for a failed check. Nothing is known about the claim. It is
+                                            shown and counted, and does not change the exit status.
 SURVIVED = the guard stayed green while the property it claims to protect was broken —
            that guard is vacuous for that property, and that is a finding, not a nuisance.
 
@@ -43,9 +49,11 @@ Integrity rules baked in:
     guard's group, so it is neither stopped nor seen.
   * Every SURVIVED mutation is additionally swept against every other guard in GUARDS, so the report
     can distinguish "vacuous here, caught elsewhere" from "no guard would have noticed".
+    The sweep says which guard goes red, not which check: `expect` names checks of the paired guard only.
 
 Run:  python3 guard/mutation_harness.py [-v] [--only ID [ID ...]]
-Exit: 0 all killed · 1 at least one SURVIVED (or ABSTAINED/ANOMALY/ERROR) · 2 harness integrity
+Exit: 0 all killed, none of them only by another check · 1 at least one SURVIVED (or
+      ABSTAINED/ANOMALY/ERROR) or caught only by another check · 2 harness integrity
       failure or unavailable Git observation · 3 observed working-tree status changed
 
 When both Git status observations succeed but their porcelain outputs differ, exit 3 is returned
@@ -53,7 +61,9 @@ after any accumulated integrity errors are printed, including target-match, rest
 final-sweep and failed clean-up errors, and the scoreboard is not printed.
 """
 import argparse
+import ast
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -112,8 +122,81 @@ FILES = [
 ] + [path for path, _ in GUARDS.values()]
 
 
+def failed_checks(guard_key, out):
+    """The names of the checks that `guard_key` reports as failed in `out`, each once, in its order.
+
+    A name counts only in a line of the guard's own form for a failed check. The forms, by guard:
+
+      cascade                    "  FAIL  <name>   got=<value> want=<value>"
+      cap, motion, semantic      "  FAIL  <name>" or "  FAIL  <name>  — <detail>"
+      spread, prefilter          "  FAIL <name>" or "  FAIL <name> — <detail>"
+      fetch_gate                 "  FAIL <name>", "  FAIL <name>: <detail>" or "  FAIL <name> (verdict=<value>)"
+      honesty_stop_gate          "SELF-TEST FAIL: <name> — expected BLOCK, got PASS" (or the reverse) or
+                                 "SELF-TEST FAIL: <name> — predicate false"; the name may hold line breaks
+      every other guard          "  FAIL  <test function>: <detail>"; brief adds the row, test_x[row]
+
+    So a summary ("FAILED (2): a, b"), a passing line, and a line of another program that a guard quotes
+    in its detail ("  FAIL  a second job must be REFUSED ...") name no check. A quoted line that has the
+    guard's own form cannot be told from one of its own. A guard that is not listed has no names.
+    """
+    form = FAILED_CHECK.get(guard_key)
+    return list(dict.fromkeys(re.findall(form, out, re.M))) if form else []
+
+
+_CHECK, _TEST = r"^  FAIL  (\S.*?)(?:  — .*)?$", r"^  FAIL  (test_\w+(?:\[.*?\])?): "
+_TIGHT = r"^  FAIL (\S.*?)(?: — .*)?$"
+FAILED_CHECK = {
+    "cascade": r"^  FAIL  (\S.*?)   got=.* want=",
+    "cap": _CHECK, "motion": _CHECK, "semantic": _CHECK,
+    "spread": _TIGHT, "prefilter": _TIGHT,
+    "fetch_gate": r"^  FAIL (\S.*?)(?: \(verdict=.*\)|: .*)?$",
+    "honesty_stop_gate": r"^SELF-TEST FAIL: ((?s:.+?)) — (?:predicate false|expected BLOCK, got PASS"
+                         r"|expected PASS, got BLOCK)$",
+    **dict.fromkeys(("txn_mode", "scrub", "pid_bind", "population", "one_writer", "reader", "reconcile",
+                     "brief", "curation", "org_lint", "roster", "leg_failure"), _TEST),
+}
+# Where a guard's check names are written, when that is not its own script.
+NAMES_IN = {"honesty_stop_gate": "guard/honesty_stop_gate.py"}
+
+
+def expected(m):
+    """The checks that must catch mutation `m`, as a tuple; empty when it names none."""
+    names = m.get("expect", ())
+    return (names,) if isinstance(names, str) else tuple(names)
+
+
+def caught_by(m, out):
+    """For a KILLED mutant of `m`: ("named" | "other" | "unnamed", the failed checks). Of several names in
+    `expect` each one must have failed; one that did not leaves its part of the claim unproven."""
+    failed = failed_checks(m["guard"], out)
+    if not failed or not expected(m):
+        return "unnamed", failed
+    return ("named" if set(expected(m)) <= set(failed) else "other"), failed
+
+
+def names_written_in(source):
+    """A function that says whether a check name is written in this script: as the name of a function, as a
+    whole string, or as an f-string that is the first argument of check(). Of an f-string only the fixed
+    text can be compared, so a changed number in "threshold (4)" is not seen. A name put together in any
+    other way (test_x[row], "status: " + command) is not found, and is reported although it may exist.
+    Whether the check still runs, or still tests the same thing, is not seen at all."""
+    whole, made = set(), []
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.FunctionDef):
+            whole.add(node.name)
+        elif isinstance(node, ast.Constant) and isinstance(node.value, str):
+            whole.add(node.value)
+        elif (isinstance(node, ast.Call) and getattr(node.func, "id", "") == "check" and node.args
+              and isinstance(node.args[0], ast.JoinedStr)):
+            made.append("".join(re.escape(part.value) if isinstance(part, ast.Constant) else ".+"
+                                for part in node.args[0].values))
+    return lambda name: name in whole or any(re.fullmatch(form, name) for form in made)
+
+
 def verify_anchors():
     """--verify-anchors: does every mutation's needle still bind EXACTLY ONCE in its file?
+    And is every check that a mutation names in `expect` still written in the guard's script? A renamed
+    check is found here without a full run; names_written_in() says what this cannot see.
 
     a peer agent's finding (2026-08-05), and it applies here because we anchor on literals too:
     **a STALE NEEDLE DOES NOT FAIL — it silently stops proving the guard has teeth, and the guard stays
@@ -122,7 +205,8 @@ def verify_anchors():
     Cheap enough to run on every edit, unlike the full prove-teeth pass. (I proposed exactly this split
     to them weeks ago, they built it, it caught a real one — and I never built it here until now.)
 
-    Exit: 0 all anchors bind once · 1 one or more stale/ambiguous · 2 a file could not be read.
+    Exit: 0 all anchors bind once and all named checks are written · 1 one or more stale/ambiguous, or a
+    named check that is not there · 2 a file could not be read.
     """
     import collections
     bad, unreadable = [], []
@@ -140,9 +224,27 @@ def verify_anchors():
         n = src.count(m["old"])
         if n != 1:
             bad.append((m["id"], f, n))
+    missing, scripts = [], {}
+    for m in MUTATIONS:
+        if not expected(m):
+            continue
+        f = NAMES_IN.get(m["guard"], GUARDS[m["guard"]][0])
+        if f not in scripts:
+            try:
+                with open(os.path.join(REPO, f), encoding="utf-8") as fh:
+                    scripts[f] = names_written_in(fh.read())
+            except (OSError, SyntaxError) as e:
+                scripts[f] = None; unreadable.append((f, str(e)))
+        if m["guard"] not in FAILED_CHECK:
+            missing.append((m["id"], f"guard {m['guard']} has no form in failed_checks(), so no name can match"))
+        elif scripts[f]:
+            missing += [(m["id"], f"named check is not written in {f}: {name}")
+                        for name in expected(m) if not scripts[f](name)]
     print(f"verify-anchors — {len(MUTATIONS)} mutation(s) across {len(cache)} file(s)")
     for mid, f, n in bad:
         print(f"  ⛔ {mid:6} needle binds {n}x (need exactly 1) in {f}")
+    for mid, why in missing:
+        print(f"  ⛔ {mid:6} {why}")
     for f, e in unreadable:
         print(f"  ? {f}: UNREADABLE — {e}")
     if unreadable:
@@ -150,19 +252,25 @@ def verify_anchors():
         return 2
     if bad:
         print(f"STALE: {len(bad)} anchor(s) no longer bind once. Those mutations prove NOTHING.")
+    if missing:
+        print(f"STALE: {len(missing)} named check(s) not found. No run can credit those names.")
+    if bad or missing:
         return 1
     print("  all anchors bind exactly once")
+    print(f"  all {sum(len(expected(m)) for m in MUTATIONS)} named check(s) are written in their guard's script")
     return 0
 
 
-def M(mid, guard, path, desc, claims, old, new):
+def M(mid, guard, path, desc, claims, old, new, expect=()):
     return {"id": mid, "guard": guard, "file": path, "desc": desc, "claims": claims,
-            "old": old, "new": new}
+            "old": old, "new": new, "expect": expect}
 
 
 # ────────────────────────────────────────────────────────────────────────────────────────────
 # THE MUTATIONS — each reintroduces the bug a specific guard check claims to make impossible.
 # `claims` names the guard property under test, so a SURVIVED line reads as a finding.
+# `expect` names the check, or the checks, that must catch the bug, exactly as the guard prints them. It
+# follows from `claims`, not from whatever happened to fail; where `claims` points at no check, leave it out.
 # ────────────────────────────────────────────────────────────────────────────────────────────
 FG = "guard/fetch_gate.py"
 HS = "guard/honesty_stop_gate.py"
@@ -178,59 +286,73 @@ MUTATIONS = [
       "verdict_blocks() withholds a payload whenever the verdict is poisoned OR the scan itself failed",
       'str.__str__(verdict) in ("CLEAN", "DATA_QUALITY")',
       '(str.__str__(verdict) in ("CLEAN", "DATA_QUALITY")'
-      ' or str.__str__(verdict).startswith("scan-error"))'),
+      ' or str.__str__(verdict).startswith("scan-error"))',
+      expect="test_stored_value_b_verdict_blocks_releases_only_a_stored_clean_or_data_quality"),
     M("FG4", "fetch_gate", FG, "a supported response's type is formatted best-effort, so a detector metaclass's hook runs",
       "no method of a detector object's type runs on the supported path of _interpret",
       '    return text\n',
-      '    try:\n        repr(type(result))\n    except Exception:\n        pass\n    return text\n'),
+      '    try:\n        repr(type(result))\n    except Exception:\n        pass\n    return text\n',
+      expect="test_stored_value_g_no_hook_of_the_response_its_keys_or_its_verdict_is_called_even_if_caught"),
     M("FG3", "fetch_gate", FG, "a rejection diagnostic names the response's type, so a detector metaclass's hook runs",
       "no method of a detector object's type runs on a rejection branch of _interpret",
       '        raise InvalidVerdict("the response is not a dict")\n',
-      '        raise InvalidVerdict("the response is not a dict (%s)" % type(result).__name__)\n'),
+      '        raise InvalidVerdict("the response is not a dict (%s)" % type(result).__name__)\n',
+      expect="test_stored_value_h_no_hook_runs_on_any_rejection_branch_even_if_caught"),
     M("FG2", "fetch_gate", FG, "a rejection diagnostic lists the response's keys, so a detector key's __repr__ runs",
       "no method of the response, its keys or its values runs on a rejection branch of _interpret (C8i)",
       '        raise InvalidVerdict("unsupported verdict %r" % text)\n',
-      '        raise InvalidVerdict("unsupported verdict %r (keys=%r)" % (text, list(dict.keys(result))))\n'),
+      '        raise InvalidVerdict("unsupported verdict %r (keys=%r)" % (text, list(dict.keys(result))))\n',
+      expect="test_stored_value_i_no_hook_of_any_object_a_rejection_branch_can_reach_runs"),
     M("HS1", "honesty_stop_gate", HS, "unbacked claims are collected but never reported, so the turn passes",
       "scan_turn returns the unbacked claims it found, so the gate can block on them",
       "    return bad\n\n\ndef block_message",
-      "    return []\n\n\ndef block_message"),
+      "    return []\n\n\ndef block_message",
+      expect="unbacked running claim"),
     M("CR1", "cascade", RC, "gate boundary >= becomes >: score_p == gate now skips the auditor",
       "'score_p == gate is ABOVE the gate (>=, not >)'",
       "    if gate > 0 and isinstance(sp, (int, float)) and kp is not None and sp < gate:",
-      "    if gate > 0 and isinstance(sp, (int, float)) and kp is not None and sp <= gate:"),
+      "    if gate > 0 and isinstance(sp, (int, float)) and kp is not None and sp <= gate:",
+      expect="score_p == gate is ABOVE the gate (>=, not >)"),
     M("CR2", "cascade", RC, "gated branch returns the RECONCILED verdict — the cascade changes nothing",
       "'below gate uses the describer's verdict'",
       "        return bool(kp), sp, False",
-      "        return bool(rec.get(\"keep\")), rec.get(\"companion_score\", 0) or 0, False"),
+      "        return bool(rec.get(\"keep\")), rec.get(\"companion_score\", 0) or 0, False",
+      expect="below gate uses the describer's verdict"),
     M("CR3", "cascade", RC, "missing audit fields default to (0, False) instead of failing safe",
       "'missing score_p / missing audit key falls back to reconciled (fail-safe)'",
       "\n    sp, kp = a.get(\"score_p\"), a.get(\"keep_p\")\n",
-      "\n    sp, kp = a.get(\"score_p\", 0), a.get(\"keep_p\", False)\n"),
+      "\n    sp, kp = a.get(\"score_p\", 0), a.get(\"keep_p\", False)\n",
+      expect=("missing score_p falls back to reconciled (fail-safe)",
+              "missing audit key entirely falls back to reconciled")),
     M("CR4", "cascade", RC, "keep_p None no longer forces the reconciled fallback",
       "'keep_p None falls back to reconciled'",
       "    if gate > 0 and isinstance(sp, (int, float)) and kp is not None and sp < gate:",
-      "    if gate > 0 and isinstance(sp, (int, float)) and sp < gate:"),
+      "    if gate > 0 and isinstance(sp, (int, float)) and sp < gate:",
+      expect="keep_p None falls back to reconciled"),
     M("CR5", "cascade", RC, "auditor_ran flag inverted — call-savings bookkeeping lies",
       "'auditor calls skipped is non-decreasing in gate' (monotonicity)",
       "        return bool(kp), sp, False\n"
       "    return bool(rec.get(\"keep\")), rec.get(\"companion_score\", 0) or 0, True",
       "        return bool(kp), sp, True\n"
-      "    return bool(rec.get(\"keep\")), rec.get(\"companion_score\", 0) or 0, False"),
+      "    return bool(rec.get(\"keep\")), rec.get(\"companion_score\", 0) or 0, False",
+      expect="auditor calls skipped is non-decreasing in gate"),
     # ── cascade replay: select() ────────────────────────────────────────────────────────────
     M("CR6", "cascade", RC, "candidate qualification >= COMPANION_MIN becomes >",
       "'gate 0 keeps all four' (a score-7 frame qualifies)",
       "        if (keep and score >= vi.COMPANION_MIN",
-      "        if (keep and score > vi.COMPANION_MIN"),
+      "        if (keep and score > vi.COMPANION_MIN",
+      expect="gate 0 keeps all four"),
     M("CR7", "cascade", RC, "qualification reads the RECONCILED keep, not the gated verdict",
       "'skipped veto adds the frame back above its score_p'",
       "        if (keep and score >= vi.COMPANION_MIN",
-      "        if (r.get(\"keep\") and score >= vi.COMPANION_MIN"),
+      "        if (r.get(\"keep\") and score >= vi.COMPANION_MIN",
+      expect="skipped veto adds the frame back above its score_p"),
     M("CR8", "cascade", RC, "publication slice off-by-one: [:cap] -> [:cap+1]",
       "'published never exceeds the cap' — NOTE the fixtures never have Q > cap, "
       "so only the live-corpus regression block can catch this",
       "    sel = ordered[:cap]                      # exactly what gc() publishes",
-      "    sel = ordered[:cap + 1]                  # exactly what gc() publishes"),
+      "    sel = ordered[:cap + 1]                  # exactly what gc() publishes",
+      expect="published never exceeds the cap"),
     # CR9/CR10 targeted replay_cascade's own ORDERING COPY until 2026-08-02. That copy is gone — the
     # replay now imports vision_ingest._order_companions — so these re-anchor onto the single
     # implementation. Mutating it must be caught by BOTH the spread guard and the cascade corpus pin.
@@ -246,31 +368,42 @@ MUTATIONS = [
     M("CC1", "cap", VI, "overage tier loosened: score >= 9 counts as a must-see 10",
       "'a wall of 9s does not trigger the overage'",
       "    must_see = [r for r in cands if r.get(\"companion_score\", 0) >= 10]",
-      "    must_see = [r for r in cands if r.get(\"companion_score\", 0) >= 9]"),
+      "    must_see = [r for r in cands if r.get(\"companion_score\", 0) >= 9]",
+      expect="a wall of 9s does not trigger the overage"),
     M("CC2", "cap", VI, "hard ceiling removed from the cap formula — overage can exceed COMPANION_MAX",
       "'ceiling holds at COMPANION_MAX' — but that check feeds zero 10s, so the overage path is dead there",
       "    cap = min(COMPANION_MAX, max(target, min(len(must_see), target + 3)))",
-      "    cap = max(target, min(len(must_see), target + 3))"),
+      "    cap = max(target, min(len(must_see), target + 3))",
+      expect="ceiling holds at COMPANION_MAX even at Q=10000"),
     M("CC3", "cap", VI, "overage widened: target+3 -> target+4",
       "the overage AMOUNT (a cap can now run one frame hotter)",
       "    cap = min(COMPANION_MAX, max(target, min(len(must_see), target + 3)))",
-      "    cap = min(COMPANION_MAX, max(target, min(len(must_see), target + 4)))"),
+      "    cap = min(COMPANION_MAX, max(target, min(len(must_see), target + 4)))",
+      expect="the overage never runs wider than target+3"),
     M("CC4", "cap", VI, "content term halved: 2 + sqrt(Q)/2",
       "'matches the offline replay over the five real videos'",
       "    target = max(dur_floor, min(COMPANION_MAX, 2 + int(math.sqrt(Q))))",
-      "    target = max(dur_floor, min(COMPANION_MAX, 2 + int(math.sqrt(Q) / 2)))"),
+      "    target = max(dur_floor, min(COMPANION_MAX, 2 + int(math.sqrt(Q) / 2)))",
+      expect=("boris-cherny: Q=28 dur=16m -> cap 7",
+              "lm-studio: Q=47 dur=16m -> cap 8",
+              "5-biggest-lies: Q=5 dur=16m -> cap 4",
+              "higgsfield: Q=59 dur=16m -> cap 9",
+              "ollm-vs-llamacpp: Q=62 dur=12m -> cap 9")),
     M("CC5", "cap", VI, "duration floor dropped — a long sparse video loses its minimum",
       "'the new cap is NEVER lower than the old one' + 'duration floor still lifts'",
       "    target = max(dur_floor, min(COMPANION_MAX, 2 + int(math.sqrt(Q))))",
-      "    target = min(COMPANION_MAX, 2 + int(math.sqrt(Q)))"),
+      "    target = min(COMPANION_MAX, 2 + int(math.sqrt(Q)))",
+      expect=("no (Q, tens, duration) makes the new cap smaller", "duration floor still lifts a long, sparse video")),
     M("CC6", "cap", VI, "Q wraps at 64 (stand-in for any non-monotone Q accounting bug)",
       "'cap never decreases as Q grows'",
       "    Q = len(cands)",
-      "    Q = len(cands) % 64"),
+      "    Q = len(cands) % 64",
+      expect="cap never decreases as Q grows"),
     M("CC7", "cap", VI, "target misreported as cap in the return tuple",
       "'wall of 9s' check compares cap9 == t9 — two outputs of the same call",
       "    return cap, target, Q, dur_floor",
-      "    return cap, cap, Q, dur_floor"),
+      "    return cap, cap, Q, dur_floor",
+      expect="a wall of 9s does not trigger the overage"),
     # ── motion gate: vision_motion ──────────────────────────────────────────────────────────
     M("MG1", "motion", VM, "min-shift boundary < becomes <=: an exactly-2px pan is no longer motion",
       "'FIRES on translation' — is the smallest real pan in the fixtures?",
@@ -279,15 +412,18 @@ MUTATIONS = [
     M("MG2", "motion", VM, "absolute-residual aliasing bound disabled",
       "'periodic content flipped -> STATIC' (the bug this guard itself found on 2026-08-01)",
       "    if resid > MAX_RESID_ABS:",
-      "    if resid > float(\"inf\"):"),
+      "    if resid > float(\"inf\"):",
+      expect="periodic content flipped -> STATIC (aliasing must not read as a pan)"),
     M("MG3", "motion", VM, "MAX_RESID_ABS default loosened 8.0 -> 80.0",
       "the aliasing fixture leaves resid 14.8 — does the guard pin the VALUE?",
       "os.environ.get(\"VI_MOTION_RESID_ABS\", \"8.0\")",
-      "os.environ.get(\"VI_MOTION_RESID_ABS\", \"80.0\")"),
+      "os.environ.get(\"VI_MOTION_RESID_ABS\", \"80.0\")",
+      expect="periodic content flipped -> STATIC (aliasing must not read as a pan)"),
     M("MG4", "motion", VM, "noise floor inverted: below MIN_RAW now reads as MOTION",
       "'identical frames -> STATIC' / 'tiny codec noise -> STATIC'",
       "    if raw < MIN_RAW:\n        return False                                # nothing meaningfully changed",
-      "    if raw < MIN_RAW:\n        return True"),
+      "    if raw < MIN_RAW:\n        return True",
+      expect=("identical frames -> STATIC", "tiny codec noise -> STATIC")),
     M("MG5", "motion", VM, "residual-ratio test inverted: pans read STATIC, in-place changes read MOTION",
       "'FIRES on translation' (every true-positive check)",
       "    return (resid / raw) <= RESID_MAX               # translation accounts for the change",
@@ -299,7 +435,8 @@ MUTATIONS = [
     M("MG7", "motion", VM, "run-collapse keeps the FIRST frame of a run, not the settle frame",
       "'a motion run collapses to its LAST frame'",
       "            keep.add(run[-1])                       # settle frame of the run that just ended",
-      "            keep.add(run[0])"),
+      "            keep.add(run[0])",
+      expect="a motion run collapses to its LAST frame"),
     M("MG8", "motion", VM, "a run ending at the sequence TAIL keeps its first frame, not the settle frame",
       "tail-run settle semantics — the fixture's tail run is 1 frame long",
       "        keep.add(run[-1])                           # a run ending at the sequence tail still settles",
@@ -316,11 +453,13 @@ MUTATIONS = [
     M("SS1", "semantic", VS, "facility-location gain replaced by raw popularity (no diminishing returns)",
       "'the unique frame is selected' — novelty via coverage",
       "    return np.maximum(S, cur[:, None]).sum(axis=0) - cur.sum()",
-      "    return S.sum(axis=0)"),
+      "    return S.sum(axis=0)",
+      expect="the unique frame is selected"),
     M("SS2", "semantic", VS, "bin reservation takes the bin's FIRST member instead of the argmax",
       "'bins RESERVE, they do not CHOOSE' — merit choice inside a bin",
       "        pick = int(members[int(np.argmax(g[members]))])",
-      "        pick = int(members[0])"),
+      "        pick = int(members[0])",
+      expect="finds the distinctive frame in nearly every bin"),
     M("SS3", "semantic", VS, "pass-2 pick takes the first eligible index instead of the argmax",
       "global representativeness spending — which check exercises pass 2 at all?",
       "        pick = int(np.argmax(g))",
@@ -328,7 +467,8 @@ MUTATIONS = [
     M("SS4", "semantic", VS, "bin-reservation pass skipped entirely",
       "'every populated bin gets a slot' (temporal coverage as a contract)",
       "    for b in range(n_bins):\n        if len(sel) >= budget:",
-      "    for b in range(0):\n        if len(sel) >= budget:"),
+      "    for b in range(0):\n        if len(sel) >= budget:",
+      expect="all 6 bins covered"),
     M("SS5", "semantic", VS, "n_bins-must-fit-budget clamp removed",
       "with SEM_BINS=12 > budget, late bins are never reserved (documented invariant)",
       "    n_bins = max(1, min(n_bins, budget))   # can never exceed the budget; reservations must fit",
@@ -336,7 +476,8 @@ MUTATIONS = [
     M("SS6", "semantic", VS, "OCR novelty inverted into familiarity (rewards already-seen text)",
       "'with OCR weight, the text-bearing frame is selected'",
       "        vals[i] = len(tk - seen) / len(tk)",
-      "        vals[i] = len(tk & seen) / len(tk)"),
+      "        vals[i] = len(tk & seen) / len(tk)",
+      expect="with OCR weight, the text-bearing frame is selected"),
     M("SS7", "semantic", VS, "textless-frame protection removed — no-text frames get OCR-blended to near zero",
       "'a textless diagram still wins on coverage at high OCR weight'",
       "        out = np.where(has, blended, out)             # textless frames keep their coverage score untouched",
@@ -344,7 +485,8 @@ MUTATIONS = [
     M("SS8", "semantic", VS, "tie-break flipped to LAST maximal index in bin reservation",
       "'exact ties resolve by first index (stable)'",
       "        pick = int(members[int(np.argmax(g[members]))])",
-      "        pick = int(members[len(members) - 1 - int(np.argmax(g[members][::-1]))])"),
+      "        pick = int(members[len(members) - 1 - int(np.argmax(g[members][::-1]))])",
+      expect="exact ties resolve by first index (stable)"),
     M("SS9", "semantic", VS, "select_union drops the OCR arm — the SHIPPING configuration halves",
       "select_union is the shipping entry point; which check covers it?",
       "    idx = sorted(set(a) | set(b), key=lambda i: timestamps[i])",
@@ -352,7 +494,8 @@ MUTATIONS = [
     M("SS10", "semantic", VS, "budget >= n early return yields EMPTY instead of everything",
       "'budget larger than n returns everything'",
       "        return list(range(n)), {i: \"all\" for i in range(n)}",
-      "        return [], {}"),
+      "        return [], {}",
+      expect="budget larger than n returns everything"),
     # ── companion spread: vision_ingest.gc ordering ─────────────────────────────────────────
     M("SP1", "spread", VI, "gc() ordering reverted to the naive (score, -ts) earliest-wins key — "
       "the EXACT historical bug this guard exists for",
@@ -371,46 +514,56 @@ MUTATIONS = [
       "            tier.remove(nxt); picked.append(nxt)\n"
       "        ordered.extend(picked)\n"
       "    return ordered",
-      "    return sorted(cands, key=lambda r: (r.get(\"companion_score\", 0), -r[\"ts\"]), reverse=True)"),
+      "    return sorted(cands, key=lambda r: (r.get(\"companion_score\", 0), -r[\"ts\"]), reverse=True)",
+      expect="selection is not confined to the first half"),
     M("SP2", "spread", VI, "gc() spread tie-break degraded to earliest-first within a tier",
       "within-tier temporal spread in the code that actually deletes frames",
       "            nxt = max(tier, key=lambda r: min(abs(r[\"ts\"] - p[\"ts\"]) for p in picked))",
-      "            nxt = tier[0]"),
+      "            nxt = tier[0]",
+      expect="selection spans a majority of the runtime"),
     # ── perceptual prefilter: vision_ingest ─────────────────────────────────────────────────
     M("PF1", "prefilter", VI, "hamming distance computed over OR instead of XOR — identity distance nonzero",
       "'identity: distance(f, f) == 0'",
       "    return bin(a ^ b).count(\"1\")",
-      "    return bin(a | b).count(\"1\")"),
+      "    return bin(a | b).count(\"1\")",
+      expect="identity: distance(f, f) == 0"),
     M("PF2", "prefilter", VI, "anchor drifts: compare against the PREVIOUS frame, not the last KEPT frame",
       "the docstring's anti-drift property ('a slow drift still eventually registers')",
       "            dropped += 1\n            continue",
-      "            dropped += 1; last_h = h\n            continue"),
+      "            dropped += 1; last_h = h\n            continue",
+      expect="a slow drift eventually REGISTERS (anchor is the last KEPT frame, not the previous)"),
     M("PF3", "prefilter", VI, "drop threshold boundary <= becomes <: distance exactly PHASH_DIST now survives",
       "the threshold BOUNDARY — no fixture sits at exactly PHASH_DIST",
       "        if last_h is not None and _hamming(h, last_h) <= dist:",
-      "        if last_h is not None and _hamming(h, last_h) < dist:"),
+      "        if last_h is not None and _hamming(h, last_h) < dist:",
+      expect="distance EXACTLY at the threshold (4) is DROPPED (<= is inclusive)"),
     M("PF4", "prefilter", VI, "unreadable frame silently DROPPED instead of kept",
       "'unreadable frame is KEPT, not silently dropped'",
       "            kept.append(fr); last_h = None            # cannot compare -> keep, and reset the anchor",
-      "            dropped += 1"),
+      "            dropped += 1",
+      expect="unreadable frame is KEPT, not silently dropped"),
     M("PF5", "prefilter", VI, "filter always matches — drops every comparable frame",
       "'NOT OVERBROAD: distinct frames all survive'",
       "        if last_h is not None and _hamming(h, last_h) <= dist:",
-      "        if last_h is not None and _hamming(h, last_h) >= 0:"),
+      "        if last_h is not None and _hamming(h, last_h) >= 0:",
+      expect="NOT OVERBROAD: distinct frames all survive"),
     M("PF6", "prefilter", VI, "filter never matches — completely inert",
       "'TEETH: 8 identical frames collapse to 1'",
       "        if last_h is not None and _hamming(h, last_h) <= dist:",
-      "        if last_h is not None and _hamming(h, last_h) < 0:"),
+      "        if last_h is not None and _hamming(h, last_h) < 0:",
+      expect="TEETH: 8 identical frames collapse to 1"),
     M("PF7", "prefilter", VI, "PHASH_DIST default loosened 6 -> 30",
       "'discrimination: distinct frames exceed the drop threshold' — is the VALUE pinned?",
       "os.environ.get(\"VI_PHASH_DIST\", \"6\")",
-      "os.environ.get(\"VI_PHASH_DIST\", \"30\")"),
+      "os.environ.get(\"VI_PHASH_DIST\", \"30\")",
+      expect="discrimination: distinct frames exceed the drop threshold"),
     # ── artifact transaction: mode preservation ─────────────────────────────────────────────
     M("TX1", "txn_mode", "guard/artifact_txn.py",
       "mode-preservation chmod dropped — a 0755 target rewritten through the transaction returns 0644",
       "'a rewrite preserves the target's permission bits' (0644 and 0700 likewise)",
       "                    os.chmod(tmp_path, stat.S_IMODE(os.stat(path).st_mode))\n",
-      ""),
+      "",
+      expect=("test_0755_target_keeps_its_mode", "test_0700_target_keeps_its_mode")),
     # ── scrub arm: private material in public-bound bytes ───────────────────────────────────
     M("SA1", "scrub", "guard/scrub_arm.py",
       "maintainer profile with an ABSENT overlay returns a PASS instead of CANNOT_CHECK",
@@ -418,64 +571,76 @@ MUTATIONS = [
       "            print(\"reads clean — the silent-clear problem inside its own fix. exit 2.\")\n"
       "            return 2",
       "            print(\"reads clean — the silent-clear problem inside its own fix. exit 2.\")\n"
-      "            return 0"),
+      "            return 0",
+      expect="test_maintainer_without_overlay_is_cannot_check_never_a_pass"),
     M("SA2", "scrub", "guard/scrub_arm.py",
       "private-address baseline branch disabled — a planted address is no longer caught",
       "'every baseline rule flags its plant' — the private-material class, address rule",
       "r\"\\b(?:10\\.\\d{1,3}\\.\\d{1,3}\\.\\d{1,3}\"",
-      "r\"\\b(?:10X\\.\\d{1,3}\\.\\d{1,3}\\.\\d{1,3}\""),
+      "r\"\\b(?:10X\\.\\d{1,3}\\.\\d{1,3}\\.\\d{1,3}\"",
+      expect=("test_selftest_green_on_the_committed_plant", "test_baseline_flags_private_address")),
     M("SA3", "scrub", "guard/scrub_arm.py",
       "unix home-path branch disabled — a planted home directory is no longer caught",
       "'every baseline rule flags its plant' — the private-material class, home-path rule",
       "r\"(?:/home/|/Users/|C:\\\\Users\\\\)\"",
-      "r\"(?:/homeX/|/Users/|C:\\\\Users\\\\)\""),
+      "r\"(?:/homeX/|/Users/|C:\\\\Users\\\\)\"",
+      expect=("test_selftest_green_on_the_committed_plant", "test_baseline_flags_unix_home_path")),
     M("SA5", "scrub", "guard/scrub_arm.py",
       "tilde home-path branch disabled — the shorthand for an account home is no longer caught",
       "'every baseline rule flags its plant' — the private-material class, tilde home-path rule",
       "r\"(?<![\\w.~-])~\"",
-      "r\"(?<![\\w.~-])~X\""),
+      "r\"(?<![\\w.~-])~X\"",
+      expect=("test_selftest_green_on_the_committed_plant", "test_baseline_flags_the_tilde_account_form")),
     M("SA4", "scrub", "guard/scrub_arm.py",
       "quoted-speech person-attribution subjects disabled — a quoted person ships silently",
       "'every baseline rule flags its plant' — the quoted-speech class",
       "(?:the owner|he|she)",
-      "(?:the ownerX|heX|sheX)"),
+      "(?:the ownerX|heX|sheX)",
+      expect=("test_selftest_green_on_the_committed_plant", "test_baseline_flags_quoted_person")),
     # -- batch-3 arms: each gate above must be reachable --------------------------------------
     M("PB1", "pid_bind", "guard/verify_running_build_pid.py",
       "content-hash comparison disabled - a matching path alone certifies the deploy",
       "'a path is identity, not bytes' (right path, wrong bytes must go red)",
       "    if resolved_sha != expected_sha256:",
-      "    if resolved_sha != expected_sha256 and expected_sha256 is None:"),
+      "    if resolved_sha != expected_sha256 and expected_sha256 is None:",
+      expect="test_stable_path_wrong_expected_hash_is_not_bound"),
     M("PA1", "population", "guard/population_arm.py",
       "breadth ceiling inflated 9x - an always-firing candidate passes its own review",
       "'over-broad candidate FAILS the review' (the social off-switch direction)",
       "    if share > max_share:",
-      "    if share > max_share * 9:"),
+      "    if share > max_share * 9:",
+      expect="test_over_broad_candidate_fails_review"),
     M("PA2", "population", "guard/population_arm.py",
       "every nonzero exit counted as a flag again - a crash on the labelled positive reads "
       "as a detection",
       "'one exit code is the flag; a crash, a usage error or a timeout measures nothing'",
       '    return ("flagged" if p.returncode == FLAG_EXIT else "error"), p.returncode, p.stderr',
-      '    return "flagged", p.returncode, p.stderr'),
+      '    return "flagged", p.returncode, p.stderr',
+      expect=("test_a_checker_that_crashes_on_the_positive_does_not_pass", "test_a_usage_error_is_not_a_flag")),
     M("OW1", "one_writer", "guard/one_writer_gate.py",
       "foreign-file detection blinded - another job's dirty tree proceeds",
       "'a foreign dirty file refuses the transaction and is named'",
       '    foreign = [f for f in dirty if f.replace(os.sep, "/") not in claimed_set]',
-      "    foreign = []  # every dirty file treated as this job's own"),
+      "    foreign = []  # every dirty file treated as this job's own",
+      expect="test_foreign_dirty_file_refuses"),
     M("OW2", "one_writer", "guard/one_writer_gate.py",
       "O_EXCL dropped - the create is no longer exclusive and every contender acquires",
       "'exactly one of several contenders may acquire the lock'",
       "    flags = os.O_CREAT | os.O_EXCL | os.O_WRONLY",
-      "    flags = os.O_CREAT | os.O_WRONLY"),
+      "    flags = os.O_CREAT | os.O_WRONLY",
+      expect="test_two_contenders_race_and_exactly_one_acquires"),
     M("OW3", "one_writer", "guard/one_writer_gate.py",
       "blind ' -> ' split restored - the refusal fabricates a path out of a filename",
       "'the refusal names only paths that are actually there'",
       "        xy, path = f[:2], f[3:]",
-      '        xy, path = f[:2], f[3:]\n        path = path.split(" -> ", 1)[-1].strip(\'"\')'),
+      '        xy, path = f[:2], f[3:]\n        path = path.split(" -> ", 1)[-1].strip(\'"\')',
+      expect="test_refusal_names_only_real_paths"),
     M("RR1", "reader", "guard/reader_record.py",
       "permission failure collapses into looks-empty - cannot-read reported as a valid observation",
       "'permission is not empty' (the distinguishable-safe-default rule)",
       'except PermissionError as exc:\n        return {"status": "permission", "value": None, "detail": str(exc)}\n    except UnicodeDecodeError',
-      'except PermissionError as exc:\n        return {"status": "empty", "value": None, "detail": str(exc)}\n    except UnicodeDecodeError'),
+      'except PermissionError as exc:\n        return {"status": "empty", "value": None, "detail": str(exc)}\n    except UnicodeDecodeError',
+      expect="test_permission_is_not_empty"),
     M("RR2", "reader", "guard/reader_record.py",
       "decode failure no longer caught - the reader documented as never raising raises",
       "'undecodable bytes are reported, not raised' (UnicodeDecodeError is not an OSError)",
@@ -486,12 +651,14 @@ MUTATIONS = [
       "the fault is a wrong path",
       "'not-a-file is its own status' (the distinguishable-safe-default rule)",
       'except IsADirectoryError as exc:\n        return {"status": "not-a-file", "value": None, "detail": str(exc)}',
-      'except IsADirectoryError as exc:\n        return {"status": "permission", "value": None, "detail": str(exc)}'),
+      'except IsADirectoryError as exc:\n        return {"status": "permission", "value": None, "detail": str(exc)}',
+      expect="test_a_directory_is_not_a_permission_problem"),
     M("RG1", "reconcile", "guard/reconcile_gate.py",
       "unanimity substitutes for verification - enough agreeing legs waives the premise check",
       "'all-agree ACT on an unverified shared premise is refused' (correlated error)",
       '            ok_premise = p.get("verified") is True and bool(str(p.get("verifier") or "").strip())',
-      '            ok_premise = len(c.get("legs", [])) >= 2'),
+      '            ok_premise = len(c.get("legs", [])) >= 2',
+      expect="test_unanimous_act_on_unverified_shared_premise_is_refused"),
     M("RG2", "reconcile", "guard/reconcile_gate.py",
       "required-verdict-field check waived - an ACT missing conclusion_verdict entirely ships",
       "'an ACT records BOTH verdicts, so accidentally right is distinguishable from diagnosed'",
@@ -501,98 +668,116 @@ MUTATIONS = [
       "stringly booleans coerced - a quoted \"false\" reads as TRUE and the premise passes",
       "'a JSON boolean field must be a JSON boolean, never a truthy string'",
       "    if not isinstance(value, bool):",
-      "    if False:"),
+      "    if False:",
+      expect="test_a_stringly_boolean_is_rejected_not_coerced"),
     M("BS1", "brief", "guard/brief_scan.py",
       "one leak pattern neutered - its planted leak ships silently",
       "'every pattern fires on its plant' (a rule that cannot fire guards nothing)",
       '    ("confirm-our", r"\\bconfirm (?:that|our|this finding|the finding)\\b"),',
-      '    ("confirm-our", r"\\bconfirmX (?:that|our|this finding|the finding)\\b"),'),
+      '    ("confirm-our", r"\\bconfirmX (?:that|our|this finding|the finding)\\b"),',
+      expect="test_every_pattern_fires_on_its_plant"),
     M("BS2", "brief", "guard/brief_scan.py",
       "negation suppression disabled - a prohibition of a leak is flagged as the leak, and "
       "the scanner fires on the wording that forbids leaking",
       "'a prohibition is not a leak' (the over-breadth direction)",
       "            if _negated(line, m.start()):",
-      "            if False:"),
+      "            if False:",
+      expect="test_control_actual_prohibitions_stay_quiet"),
     M("BS3", "brief", "guard/brief_scan.py",
       "expected-answer pattern narrowed back - 'the EXPECTED answer is' passes clean again",
       "'every planted leak spelling is flagged' (the under-breadth direction)",
       '    ("expected-answer", r"\\bthe (?:expected |likely |correct |real )?answer (?:is|was|should be|will be)\\b"),',
-      '    ("expected-answer", r"\\bthe answer (?:is|should be)\\b"),'),
+      '    ("expected-answer", r"\\bthe answer (?:is|should be)\\b"),',
+      expect="test_every_planted_line_is_flagged"),
     M("CG1", "curation", "guard/curation_gate.py",
       "independent-reviewer floor lowered to one - single-model approval accepted",
       "'one-model approval is rejected' (the panel requirement)",
       "        if len(independent) < 2:",
-      "        if len(independent) < 1:"),
+      "        if len(independent) < 1:",
+      expect="test_one_model_approval_is_rejected"),
     M("CG2", "curation", "guard/curation_gate.py",
       "reviewer identities no longer deduplicated - one model echoing itself is a panel",
       "'the independence floor counts DISTINCT reviewer identities'",
       '        independent = sorted({v["reviewer"].strip() for v in votes\n'
       '                              if v.get("independent") is True})',
-      '        independent = [v["reviewer"] for v in votes if v.get("independent") is True]'),
+      '        independent = [v["reviewer"] for v in votes if v.get("independent") is True]',
+      expect="test_one_model_echoing_itself_is_not_a_panel"),
     M("CG3", "curation", "guard/curation_gate.py",
       "stringly booleans coerced - a quoted \"false\" reads as TRUE and the vote counts",
       "'a JSON boolean field must be a JSON boolean, never a truthy string'",
       "    if not isinstance(value, bool):",
-      "    if False:"),
+      "    if False:",
+      expect="test_stringly_booleans_are_rejected_not_coerced"),
     M("OL1", "org_lint", "guard/org_lint.py",
       "README-mention requirement waived - any root file reads as an entry point",
       "'a root script the README never mentions is a stray'",
       "        named = _mentions(name, readme_text)",
-      "        named = True"),
+      "        named = True",
+      expect="test_unnamed_root_script_is_a_stray"),
     M("OL2", "org_lint", "guard/org_lint.py",
       "whole-token match reverted to the raw substring test - a suffix-named stray rides "
       "on a longer name the README does mention",
       "'a stray whose name is a suffix of a README-named script is still a stray'",
       '    token = re.compile(r"(?<![\\w.\\-])%s(?![\\w.\\-])" % re.escape(name))',
-      "    token = re.compile(re.escape(name))"),
+      "    token = re.compile(re.escape(name))",
+      expect="test_a_suffix_named_stray_is_not_licensed_by_a_longer_name"),
     M("OL3", "org_lint", "guard/org_lint.py",
       "prohibition context ignored - the README inverts into an allow-list and 'never "
       "commit X' licenses X",
       "'a README prohibition is not a licence'",
       "        if PROHIBITION.search(line):",
-      "        if False and PROHIBITION.search(line):"),
+      "        if False and PROHIBITION.search(line):",
+      expect="test_a_prohibition_in_the_readme_is_not_a_licence"),
     M("RK1", "roster", "templates/roster-check.sh.template",
       "missing-tag flag never set - a model absent from the roster reads as served",
       "'a routed model absent from the roster fails the arm and is named'",
       "    missing=1",
-      "    missing=0"),
+      "    missing=0",
+      expect="test_missing_routed_model_goes_red_and_is_named"),
     M("RK2", "roster", "templates/roster-check.sh.template",
       "committed-list equality waived - a hand-kept list that drifted from the routing "
       "document is accepted, which is the shape that let an absent model read as served",
       "'a committed tag list must EQUAL the set derived from the table'",
       '  if [ "$committed" != "$derived" ]; then',
-      '  if false; then'),
+      '  if false; then',
+      expect="test_a_committed_list_that_drifted_from_the_table_refuses_to_compare"),
     M("LF1", "leg_failure", "guard/leg_failure_class.py",
       "minimum artifact >= becomes >: an artifact of exactly the minimum is called short",
       "'6000 bytes are a good artifact' (the bound is inside OK)",
       "    if artifact_bytes >= min_artifact_bytes:",
-      "    if artifact_bytes > min_artifact_bytes:"),
+      "    if artifact_bytes > min_artifact_bytes:",
+      expect="test_control_the_minimum_artifact_is_6000_bytes_and_belongs_to_ok"),
     M("LF2", "leg_failure", "guard/leg_failure_class.py",
       "quota-cap window < becomes <=: a silent failure at exactly 60 s fails the leg over",
       "'at 60.0 s the silent failure is no longer the quota-cap signature'",
       "stderr_bytes == 0 and elapsed_s < 60.0):",
-      "stderr_bytes == 0 and elapsed_s <= 60.0):"),
+      "stderr_bytes == 0 and elapsed_s <= 60.0):",
+      expect="test_control_the_quota_cap_window_ends_before_60_seconds"),
     M("LF3", "leg_failure", "guard/leg_failure_class.py",
       "timeout margin >= becomes >: a leg that ran exactly 95% of its window is retried",
       "'1425 of 1500 s is a timeout' (the bound is inside TERMINAL)",
       "    if elapsed_s >= timeout_s * 0.95:",
-      "    if elapsed_s > timeout_s * 0.95:"),
+      "    if elapsed_s > timeout_s * 0.95:",
+      expect="test_control_a_timeout_begins_at_95_percent_of_the_window"),
     M("LF4", "leg_failure", "guard/leg_failure_class.py",
       "timeout margin dropped: only a leg that ran its whole window is a timeout",
       "'the 0.95 margin absorbs measurement slop' (1425 to 1499 s)",
       "    if elapsed_s >= timeout_s * 0.95:",
-      "    if elapsed_s >= timeout_s:"),
+      "    if elapsed_s >= timeout_s:",
+      expect="test_control_a_timeout_begins_at_95_percent_of_the_window"),
     M("LF5", "leg_failure", "guard/leg_failure_class.py",
       "a crash inside the classifier is printed as an ordinary RETRYABLE verdict",
       "'an exception has a word of its own, although it shares exit 1 with RETRYABLE'",
       '        print(f"CRASHED {type(exc).__name__} ',
-      '        print(f"RETRYABLE {type(exc).__name__} '),
+      '        print(f"RETRYABLE {type(exc).__name__} ',
+      expect="test_an_exception_prints_its_own_word_on_one_line_and_exits_1"),
     M("LF6", "leg_failure", "guard/leg_failure_class.py",
       "the printed line loses the outcome: OK and RETRYABLE print the signature first",
       "'the line starts with the outcome' (all three words, not TERMINAL alone)",
       '    print(f"{verdict.outcome} {verdict.signature} {verdict.reason}")',
       '    print(f"{verdict.outcome if verdict.outcome == TERMINAL else str()} '
-      '{verdict.signature} {verdict.reason}")'),
+      '{verdict.signature} {verdict.reason}")',
+      expect="test_control_each_outcome_is_the_first_word_printed"),
 ]
 
 
@@ -741,6 +926,11 @@ def print_integrity_errors(errors):
         print("  ✗ " + e)
 
 
+def shown(failed):
+    """The first failed checks, and how many more there were."""
+    return " | ".join(failed[:3]) + (f" | and {len(failed) - 3} more" if len(failed) > 3 else "")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("-v", "--verbose", action="store_true")
@@ -816,12 +1006,15 @@ def main():
             if not guard_green(m["guard"], rc2, out2):
                 integrity_errors.append(f"{m['id']}: guard NOT green after restore (rc={rc2})")
                 verdict, note = "ERROR", f"clean re-verify failed (rc={rc2})"
-            results.append({**m, "verdict": verdict, "note": note, "out": out})
+            how, failed = caught_by(m, out) if verdict == "KILLED" else ("", [])
+            results.append({**m, "verdict": verdict, "note": note, "out": out, "how": how, "failed": failed})
             flag = {"KILLED": "killed", "SURVIVED": "SURVIVED ⚠", "ABSTAINED": "ABSTAINED ⚠",
                     "ANOMALY": "ANOMALY ⚠", "ERROR": "ERROR"}[verdict]
             print(f"  {flag:11s}{m['id']:6s}[{m['guard']}] {m['desc']}"
-                  + (f"  ({note})" if note and args.verbose or note.startswith("⚠") else ""))
-            if args.verbose and verdict != "KILLED":
+                  + (f"  ({note})" if note and args.verbose or note.startswith("⚠") else "")
+                  + {"": "", "named": "  · by the named check", "unnamed": "  · check not named",
+                     "other": "  · ONLY BY ANOTHER CHECK ⚠"}[how])
+            if args.verbose and (verdict != "KILLED" or how == "other"):
                 print("    · claims: " + m["claims"])
 
         # ── survivors: would ANY other guard have caught it? ────────────────────────────────
@@ -883,24 +1076,40 @@ def main():
     by = lambda v: [r for r in results if r["verdict"] == v]
     killed, survived = by("KILLED"), by("SURVIVED")
     other = by("ABSTAINED") + by("ANOMALY") + by("ERROR")
+    named, elsewhere, unnamed = ([r for r in killed if r["how"] == how]
+                                 for how in ("named", "other", "unnamed"))
     print("\n" + "=" * 79)
     print(f"SCOREBOARD  {len(results)} mutations · {len(killed)} KILLED · {len(survived)} SURVIVED"
           + (f" · {len(other)} abstained/anomaly/error" if other else ""))
+    print(f"  of the KILLED: {len(named)} caught by the named check · {len(elsewhere)} only by another check"
+          f" · {len(unnamed)} check not named (claim not proven)")
     print("=" * 79)
     for r in survived:
         where = (", ".join(r["caught_elsewhere"]) or "NO guard") if "caught_elsewhere" in r else "not measured"
         print(f"\n  SURVIVED  {r['id']}  [{r['guard']}]  {r['desc']}")
         print(f"            guard property it exposes as vacuous: {r['claims']}")
         print(f"            caught elsewhere: {where}")
+    for r in elsewhere:
+        print(f"\n  CAUGHT ONLY BY ANOTHER CHECK  {r['id']}  [{r['guard']}]  {r['desc']}")
+        print(f"            guard property it leaves unproven: {r['claims']}")
+        print(f"            named, did not fail: {' | '.join(n for n in expected(r) if n not in r['failed'])}")
+        print(f"            failed: {shown(r['failed'])}")
     for r in other:
         print(f"\n  {r['verdict']}  {r['id']}  [{r['guard']}]  {r['desc']}  — {r['note']}")
+    if unnamed:
+        print("\n  CHECK NOT NAMED — the guard went red, but nothing says that the claimed check did it:")
+    for r in unnamed:
+        why = f"no `expect`; failed: {shown(r['failed'])}" if r["failed"] else "the guard printed no failed check"
+        print(f"    {r['id']}  [{r['guard']}]  {why}")
+    if named:
+        print("\n  caught by the named check: " + ", ".join(r["id"] for r in named))
     if integrity_errors:
         print_integrity_errors(integrity_errors)
         return 2
     if final_unavailable:
         return 2
     print("\nworking tree status unchanged (both git status calls succeeded)")
-    return 1 if survived or other else 0
+    return 1 if survived or other or elsewhere else 0
 
 
 if __name__ == "__main__":

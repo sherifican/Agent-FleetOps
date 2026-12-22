@@ -703,7 +703,26 @@ anything did not catch the bug). KILLED requires exit 1, no traceback substring,
 all-pass marker. Any traceback is ERROR before status/marker classification; other nonzero
 statuses are ERROR except prefilter exit 2 (ABSTAINED). Exit 0 with its marker is SURVIVED,
 and without it ANOMALY. Silent exit 1 and exception-to-FAIL laundering remain limitations
-until a shared rule exists that separates a real rejection from any other exit 1. Its baseline check pins measured corpus sizes; without the private
+until a shared rule exists that separates a real rejection from any other exit 1.
+
+KILLED alone says that some check went red, not which one. A mutation may name the check, or checks,
+that must catch it (`expect`, the exact name as the guard prints it), and the scoreboard says one of
+three things about each KILLED mutation:
+
+- **caught by the named check**: every check in `expect` failed.
+- **caught only by another check**: a check in `expect` did not fail, although others did. This is a
+  finding like SURVIVED: it is listed with the claim it leaves unproven, and the run exits 1.
+- **check not named**: the mutation has no `expect`, or the guard printed no line for a failed check.
+  This is shown and counted, and does not change the exit status. It is not evidence for the claim.
+
+A name counts only in a line of the guard's own form for a failed check; `failed_checks()` lists the
+forms. A check that failed because it crashed, and printed that as its failure, counts as failed. When a
+survivor is run against the other guards, the report still says only which guard went red.
+`--verify-anchors` also reports a named check that is not written in the guard's script (for the honesty
+stop gate: in its module) and then exits 1. For a name with values filled in at run time it compares only
+the fixed text, and it does not see whether the check still runs or still tests the same thing.
+
+The baseline check pins measured corpus sizes; without the private
 measurement corpus it **aborts before mutating anything** — a harness that cannot reproduce the
 clean baseline refuses to certify mutations against it. That refusal is the integrity rule, not a
 missing feature. A synthetic public corpus is planned.

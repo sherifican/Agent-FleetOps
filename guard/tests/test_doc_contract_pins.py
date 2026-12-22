@@ -55,7 +55,7 @@ def test_p2_exit3_contract_text(destination):
     region = p2_region(destination)
     assert "When both Git status observations succeed but their porcelain outputs differ, exit 3 is returned after any accumulated integrity errors are printed, including target-match, restored-control, final-sweep and failed clean-up errors, and the scoreboard is not printed." in region
     if destination == "module":
-        assert "Exit: 0 all killed · 1 at least one SURVIVED (or ABSTAINED/ANOMALY/ERROR) · 2 harness integrity failure or unavailable Git observation · 3 observed working-tree status changed" in region
+        assert "Exit: 0 all killed, none of them only by another check · 1 at least one SURVIVED (or ABSTAINED/ANOMALY/ERROR) or caught only by another check · 2 harness integrity failure or unavailable Git observation · 3 observed working-tree status changed" in region
         assert "working tree modified (should be impossible)" not in region
     else:
         assert "A failed baseline aborts before mutations; a failed restored or final control is an integrity error (exit 2 unless the successful Git status observations differ)." in region
