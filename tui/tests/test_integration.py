@@ -117,3 +117,127 @@ async def test_theme_persists_across_reopen(tmp_path, monkeypatch):
     async with app2.run_test() as pilot:
         await pilot.pause()
         assert app2.theme == target
+
+
+# ---- one refresh at a time, and one panel at a time ----
+
+def _filled(app_module):
+    """The empty snapshot of conftest.py with one name in every panel."""
+    from fleet_tui.models import HealthSnapshot, InboxItem, Job, LoadedModel, ModelState, Playlist
+    return {**app_module.gather_data(), "research_playlists": [Playlist("a-playlist")], "jobs": [Job("1", "a-job")],
+            "health": HealthSnapshot(loaded=[LoadedModel("a-loaded")]), "models": [ModelState("a-model", loaded=True)],
+            "posture": {"backup": {"last": {"ts": "a-backup", "ok": True}}}, "inbox": [InboxItem("dep", "an-item")]}
+
+
+SHOWN = {"research_playlists": "a-playlist", "health": "a-loaded", "models": "a-model", "jobs": "a-job",
+         "posture": "a-backup", "inbox": "an-item"}
+
+
+def _panels(app):
+    return {pid: str(app.query_one("#" + pid, Static).render()) for pid in SHOWN}
+
+
+async def _until(pilot, true, seconds=5.0):
+    import asyncio
+    import time
+    end = time.monotonic() + seconds
+    while not true() and time.monotonic() < end:
+        await asyncio.sleep(0.02)
+        await pilot.pause()
+    return true()
+
+
+async def test_a_slow_refresh_has_no_second_one_beside_it(monkeypatch):
+    """The timer started one every second; the slow one then put its old data over the newer data."""
+    import threading
+    import fleet_tui.app as app_module
+    from fleet_tui.models import Job
+    empty, release, running, most, calls = app_module.gather_data(), threading.Event(), [], [], []
+
+    def slow_first():
+        number = len(calls) + 1
+        calls.append(number)
+        running.append(number)
+        most.append(len(running))
+        if number == 1:
+            release.wait(10)
+        running.remove(number)
+        return {**empty, "jobs": [Job("1", f"read-{number}")]}
+
+    monkeypatch.setattr(app_module, "gather_data", slow_first)
+    seen = []
+    apply = app_module.FleetTUI._apply
+    monkeypatch.setattr(app_module.FleetTUI, "_apply", lambda self, data: (seen.append(data["jobs"][0].name), apply(self, data)))
+    app = app_module.FleetTUI()
+    try:
+        async with app.run_test() as pilot:
+            assert await _until(pilot, lambda: calls)
+            for _ in range(3):
+                app.refresh_panels()
+                await pilot.pause()
+            await _until(pilot, lambda: len(calls) > 1, 0.5)
+            beside = list(calls)
+            release.set()
+            assert await _until(pilot, lambda: "read-1" in seen)
+            app.refresh_panels()   # control: the next one runs
+            assert await _until(pilot, lambda: len(seen) > 1)
+    finally:
+        release.set()
+    assert beside == [1] and max(most) == 1
+    assert seen == [f"read-{number + 1}" for number in range(len(seen))]
+
+
+@pytest.mark.parametrize("broken,formatter", [
+    ("research_playlists", "format_research_playlists"), ("health", "format_health"), ("models", "format_downloads"),
+    ("jobs", "format_jobs"), ("posture", "format_posture"), ("inbox", "format_inbox")])
+async def test_a_panel_that_cannot_be_drawn_says_so_and_the_others_are_drawn(monkeypatch, broken, formatter):
+    """Everything after the panel that raised kept its old text, and nothing said why."""
+    import fleet_tui.app as app_module
+    filled = _filled(app_module)
+
+    def fails(*args, **kwargs):
+        raise ValueError("odd [/x] value")
+
+    app = app_module.FleetTUI()
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        app._apply(filled)
+        whole = _panels(app)   # control: nothing raises
+        app._apply({**filled, **{key: [] for key in ("jobs", "inbox", "models", "research_playlists")}})
+        monkeypatch.setattr(app_module.fmt, formatter, fails)
+        app._apply(filled)
+        text, title = _panels(app), str(app.query_one("#" + broken, Static).border_title)
+        app._toggle_section(broken)
+        hidden, hidden_title = _panels(app)[broken], str(app.query_one("#" + broken, Static).border_title)
+    assert all(SHOWN[pid] in whole[pid] for pid in SHOWN)
+    assert text.pop(broken) == "could not be drawn (ValueError: odd [/x] value)"
+    assert all(SHOWN[pid] in text[pid] for pid in text), text
+    name = broken.replace("_", " ").upper()
+    assert title == f"▼ {name} · could not be drawn"
+    assert hidden == "" and hidden_title == f"▶ {name} · could not be drawn"
+
+
+async def test_a_title_that_cannot_be_drawn_costs_only_its_panel():
+    """It ended the refresh, and with it the monitor."""
+    import fleet_tui.app as app_module
+    filled = _filled(app_module)
+    app = app_module.FleetTUI()
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        app._apply({**filled, "jobs": iter(filled["jobs"])})   # has rows and no length
+        text = _panels(app)
+        app._data = filled   # the animation timer draws what is here
+    assert text["jobs"].startswith("could not be drawn (TypeError: ")
+    assert SHOWN["posture"] in text["posture"] and SHOWN["inbox"] in text["inbox"]
+
+
+async def test_a_tick_while_the_app_closes_ends_quietly():
+    """The panels go before the timers do."""
+    import fleet_tui.app as app_module
+    app = app_module.FleetTUI()
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        app._apply(_filled(app_module))
+        await app.query("TabbedContent").remove()
+        app._paint()
+        assert not app.query("#jobs")

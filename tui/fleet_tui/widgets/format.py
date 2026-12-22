@@ -174,6 +174,11 @@ def _sched(job) -> str:
     return f"[gray]{s}[/]" if job.kind == "systemcron" else f"[{anim.color('schedule', 'cyan')}]{s}[/]"
 
 
+def format_undrawn(error) -> str:
+    """What stands in a panel whose data could not be drawn."""
+    return f"[red]could not be drawn[/] ({_line(f'{type(error).__name__}: {error}')})"
+
+
 def format_jobs(jobs: list, frame=None) -> str:
     """Format a list of jobs into a display string. Status marks are colored (green OK / red !! / a
     yellow ▶ when firing / » queued / × cancelled / ?? with the word for a status this monitor does not know /

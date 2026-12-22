@@ -59,6 +59,9 @@
   (`»`, `×`), a status the monitor does not know is shown as `??` with its word, and a job without a recorded status
   stays blank.
 - The `dev` extra now brings PyYAML, which the guard tests import.
+- One refresh runs at a time. Before, a slow one got a second one beside it every second, and could put its older data
+  over the newer. A panel whose data cannot be drawn says so and names the reason, and the others are updated; before, it
+  and every panel below it kept the old text without a word.
 - The port of the `codex` bridge is compared whole: port 80 is no longer found in 8080.
 - The stated Textual minimum is now 8.2.8, the only version this TUI has been tested with; it was 0.60.
 - The passback list marks a file as new when its content has changed since it was last seen, whatever its time says.

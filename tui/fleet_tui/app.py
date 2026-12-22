@@ -8,6 +8,7 @@ from textual.screen import ModalScreen
 from textual.widgets import Static, Footer, Header, Input, Button, TabbedContent, TabPane, TextArea
 from textual.containers import Vertical, VerticalScroll, Horizontal
 from textual.command import Provider, Hit, Hits, DiscoveryHit
+from textual.css.query import NoMatches
 from textual import work
 from fleet_tui.sources import jobs, inbox, health, focus, modelstate, joboutput, failures, dispatch, cosmetics, targets, ratings, network, ops, cloud_legs, posture, passback, curation, actions, inflight, research_playlists, codex_link, boxes, receipts, throughput, lanes, downloads, bg_agents
 from fleet_tui.widgets import format as fmt
@@ -1296,10 +1297,22 @@ class FleetTUI(App):
             except Exception:
                 pass
 
-    @work(thread=True, exclusive=True)
+    _refreshing = False   # a refresh is running
+
     def refresh_panels(self) -> None:
-        data = gather_data()
-        self.call_from_thread(self._apply, data)
+        """Start a refresh, unless one is still running: a slow read must not have a second one beside it, whose newer
+        data the first would then replace with its older. The timer asks again within a second."""
+        if not self._refreshing:
+            self._refreshing = True
+            self._read_and_apply()
+
+    @work(thread=True)
+    def _read_and_apply(self) -> None:
+        try:
+            data = gather_data()
+            self.call_from_thread(self._apply, data)
+        finally:
+            self._refreshing = False
 
     def _apply(self, data: dict) -> None:
         """Called on each 3s DATA refresh: cache the raw data, run the once-per-refresh side effects
@@ -1352,61 +1365,76 @@ class FleetTUI(App):
         """Format the cached raw data (with the current animation frame) → update panels + titles.
         Called by _apply (3s data refresh) AND _cosmetic_tick (~8fps). PURE string work, no I/O —
         so animating never spawns a subprocess (holds the crash-hardening rule). Collapsed panels get
-        empty bodies (just their titled bar shows)."""
+        empty bodies (just their titled bar shows). A panel that raises says so itself, and the others are drawn."""
         d = getattr(self, "_data", None)
         if not d:
             return
         f = self._frame if getattr(self, "_fx", True) else None
         cats = (getattr(self, "_cos", None) or {}).get("cats", {})
         fj = f if cats.get("jobs", True) else None       # per-panel animation gate (cosmetics menu)
-        fc = f if cats.get("coding", True) else None
         fh = f if cats.get("health", True) else None
         fp = f if cats.get("posture", True) else None
 
-        def put(pid, text):
-            gap = d.get("path_notices", {}).get(pid, "")
-            if gap:
-                text = gap + "\n" + text
-            self.query_one(f"#{pid}", Static).update("" if self._is_collapsed(pid) else text)
+        def draw(pid, body, title):
+            try:
+                panel, hidden = self.query_one(f"#{pid}", Static), self._is_collapsed(pid)
+            except NoMatches:   # the app is closing
+                return
+            try:
+                text = body()
+                gap = d.get("path_notices", {}).get(pid, "")
+                if gap:
+                    text = gap + "\n" + text
+                panel.update("" if hidden else text)
+                panel.border_title = title()
+            except Exception as error:
+                panel.update("" if hidden else fmt.format_undrawn(error))
+                name = self.PANEL_TITLES[pid].split("  (")[0]
+                panel.border_title = self._title(pid, f"{name} · could not be drawn", False)
 
-        try:
-            put("research_playlists", fmt.format_research_playlists(d.get("research_playlists", [])))
-            put("health", fmt.format_health(d["health"], fh, net=d.get("network")))
+        def models_body():
             cloud = list(d.get("cloud", [])) + list(d.get("bg_agents", []))
             agent_note = fmt.format_unusable(getattr(d.get("bg_agents"), "unusable", 0), "background-agent ")
-            put("models", "\n".join((fmt.format_models(d["models"], f),
-                                      fmt.format_box_models(d.get("boxes", []), d.get("models_by_box", {}), d.get("throughput", {})),
-                                      fmt.format_cloud_legs(cloud, f) + ("\n" + agent_note if agent_note else ""),
-                                      fmt.format_receipt_grid(d.get("receipts", []), d.get("boxes", [])),
-                                      fmt.format_lanes(d.get("lanes", []), d.get("boxes", [])),
-                                      fmt.format_downloads(d.get("downloads", [])))))
-            put("jobs", fmt.format_jobs(d["jobs"], fj))
-            put("posture", fmt.format_posture(d.get("posture")))
-            put("inbox", fmt.format_inbox(d["inbox"]))
-            # Ops tab (master-detail) — auto-(re)select a valid item so the detail pane is never stale/blank.
-            # The list is FILTERED by the active Ops filter (F); the summary keeps FULL-fleet totals.
-            ops_list = d.get("ops", [])
-            visible = ops.filter_ops(ops_list, getattr(self, "_ops_filter", "all"), getattr(self, "_ops_text", ""))
-            ops_ids = [o.id for o in visible]
-            if getattr(self, "_ops_selected", None) not in ops_ids:
-                self._ops_selected = ops_ids[0] if ops_ids else None
-            ops_sel = next((o for o in visible if o.id == self._ops_selected), None)
-        except Exception:
-            return
+            return "\n".join((fmt.format_models(d["models"], f),
+                              fmt.format_box_models(d.get("boxes", []), d.get("models_by_box", {}), d.get("throughput", {})),
+                              fmt.format_cloud_legs(cloud, f) + ("\n" + agent_note if agent_note else ""),
+                              fmt.format_receipt_grid(d.get("receipts", []), d.get("boxes", [])),
+                              fmt.format_lanes(d.get("lanes", []), d.get("boxes", [])),
+                              fmt.format_downloads(d.get("downloads", []))))
+
         # titles: collapse chevron + live count + an active spinner (respecting the per-panel anim gate)
-        jobs_active = any(getattr(j, "running", False) for j in d["jobs"]) and fj is not None
-        coding_active = any(x.get("running") for x in d["dispatches"]) or \
-            any(getattr(m, "busy", False) and getattr(m, "loaded", False) for m in d["models"])
-        # HEALTH heartbeat: a breathing ● — palegreen when calm, red on alarm — so the panel always reads "live"
-        h_collapsed = self._is_collapsed("health")
-        _hb_color = "red" if bool(getattr(self, "_alerts", None)) else "palegreen"
-        _hb = f" {anim.glow('●', _hb_color, self._frame)}" if (fh is not None and not h_collapsed) else ""
-        _rp_n = len(d.get("research_playlists", []))
-        self.query_one("#research_playlists", Static).border_title = self._title("research_playlists", f"RESEARCH PLAYLISTS ({_rp_n})", False)
-        self.query_one("#health", Static).border_title = f"{'▶' if h_collapsed else '▼'}{_hb} HEALTH  (body / x = failures)"
-        cloud_n = len(d.get("cloud", [])) + len(d.get("bg_agents", []))
-        self.query_one("#models", Static).border_title = self._title("models", "MODELS" + (f" · ☁ {cloud_n}" if cloud_n else ""), bool(cloud_n) and f is not None)
-        self.query_one("#jobs", Static).border_title = self._title("jobs", f"JOBS ({len(d['jobs'])}) · body / o = output", jobs_active)
+        def health_title():
+            # HEALTH heartbeat: a breathing ● — palegreen when calm, red on alarm — so the panel always reads "live"
+            h_collapsed = self._is_collapsed("health")
+            _hb_color = "red" if bool(getattr(self, "_alerts", None)) else "palegreen"
+            _hb = f" {anim.glow('●', _hb_color, self._frame)}" if (fh is not None and not h_collapsed) else ""
+            return f"{'▶' if h_collapsed else '▼'}{_hb} HEALTH  (body / x = failures)"
+
+        def models_title():
+            cloud_n = len(d.get("cloud", [])) + len(d.get("bg_agents", []))
+            return self._title("models", "MODELS" + (f" · ☁ {cloud_n}" if cloud_n else ""), bool(cloud_n) and f is not None)
+
+        def jobs_title():
+            jobs_active = any(getattr(j, "running", False) for j in d["jobs"]) and fj is not None
+            return self._title("jobs", f"JOBS ({len(d['jobs'])}) · body / o = output", jobs_active)
+
+        draw("research_playlists", lambda: fmt.format_research_playlists(d.get("research_playlists", [])),
+             lambda: self._title("research_playlists", f"RESEARCH PLAYLISTS ({len(d.get('research_playlists', []))})", False))
+        draw("health", lambda: fmt.format_health(d["health"], fh, net=d.get("network")), health_title)
+        draw("models", models_body, models_title)
+        draw("jobs", lambda: fmt.format_jobs(d["jobs"], fj), jobs_title)
+        draw("posture", lambda: fmt.format_posture(d.get("posture")), lambda: self._posture_title(d, fp))
+        draw("inbox", lambda: fmt.format_inbox(d["inbox"]),
+             lambda: self._title("inbox", f"INBOX ({len(d['inbox'])}) · body / i = detail", False))
+        # Ops tab (master-detail) — auto-(re)select a valid item so the detail pane is never stale/blank.
+        # The list is FILTERED by the active Ops filter (F); the summary keeps FULL-fleet totals.
+        ops_list = d.get("ops", [])
+        visible = ops.filter_ops(ops_list, getattr(self, "_ops_filter", "all"), getattr(self, "_ops_text", ""))
+        ops_ids = [o.id for o in visible]
+        if getattr(self, "_ops_selected", None) not in ops_ids:
+            self._ops_selected = ops_ids[0] if ops_ids else None
+
+    def _posture_title(self, d, fp) -> str:
         # POSTURE title carries an attention chip when a backup/supply alert is pending or an upstream CRITICAL is behind.
         # The chip breathes (glow) when the posture animation cat is on, and its color is the recolorable 'attn' slot.
         _pos = d.get("posture", {}) or {}
@@ -1419,17 +1447,7 @@ class FleetTUI(App):
             _pos_chip = f" {_dot} [{_attn_c}]attn[/]"
         else:
             _pos_chip = ""
-        self.query_one("#posture", Static).border_title = self._title("posture", f"POSTURE{_pos_chip} · body = alerts", False)
-        self.query_one("#inbox", Static).border_title = self._title("inbox", f"INBOX ({len(d['inbox'])}) · body / i = detail", False)
-        cpre = f"{anim.spin(self._frame)} " if (coding_active and fc is not None) else ""
-        ops_list = d.get("ops", [])
-        ops_active = any(getattr(o, "status", "") == "running" for o in ops_list) and f is not None
-        filt = getattr(self, "_ops_filter", "all")
-        ftag = "" if filt == "all" else f" ({filt})"              # parens, NOT [brackets] — [x] parses as Rich markup in a border title
-        txt = getattr(self, "_ops_text", "")
-        ttag = f" [cyan]/{_line(txt)}[/]" if txt else ""         # active free-text filter (press / to edit, cyan so it stands out)
-        n_stale = len(ops.filter_ops(ops_list, "stale"))          # full-fleet stale count (independent of the active filter)
-        stale_tag = f" [red]⚠{n_stale}[/]" if n_stale else ""     # early in the title so a narrow border never truncates the warning
+        return self._title("posture", f"POSTURE{_pos_chip} · body = alerts", False)
 
     def _sample_trends(self, data: dict) -> None:
         """Append one sample to each trend buffer (GPU0/1 + CPU util & temp) and redraw the two Trends
