@@ -1,4 +1,5 @@
 """Thin verdict contract: crashes and marker contradictions are not kills."""
+import re
 import sys
 from pathlib import Path
 import pytest
@@ -138,6 +139,19 @@ def test_the_report_of_a_failed_baseline_is_no_ci_command_wherever_the_cut_falls
     rc, out, _calls, _statuses = tiny_main(1, baseline_result=(1, "a.py" + report))
     assert rc == 2 and "BASELINE FAILED" in out
     assert "\n\\x3a:error::cut\n  \\x3a:warning::line\nx ##\\x5bgroup]y\nstd::error::type\nxxx" in out
+
+
+def test_a_carriage_return_in_the_output_of_a_guard_starts_no_ci_command_either(tiny_main, tmp_path):
+    """Through the real run_guard: it reads text, so a carriage return is a line end when the report is made."""
+    (tmp_path / "cr/guard").mkdir(parents=True)
+    (tmp_path / "cr/guard/tiny.py").write_text(
+        "import os\nos.write(1, b'one\\r::add-mask::x\\r\\n  ::warning::y\\r')\nraise SystemExit(1)\n")
+    result = m.run_guard(str(tmp_path / "cr"), "tiny")
+    assert result[0] == 1 and "::add-mask::x" in result[1]
+    rc, out, _calls, _statuses = tiny_main(1, baseline_result=result)
+    assert rc == 2 and "BASELINE FAILED" in out
+    assert [ln for ln in re.split(r"\r\n|\r|\n", out) if re.match(r"\s*::", ln)] == [], ascii(out)
+    assert "\\x3a:add-mask::x" in out and "  \\x3a:warning::y" in out
 
 
 def test_red_main_restore_traceback(tiny_main):
