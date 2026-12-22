@@ -46,7 +46,7 @@ def _task_context(c, sid, n=90) -> str:
 
 def recent_failures(limit=15, days=2) -> list:
     """[{tool, model, when, task, error, session, outcome}] for recent failed tool calls, newest first. `outcome` is
-    "fail" or "unknown"; at most `limit` of each, so that unknown ones never push a failure out."""
+    "fail" or "unknown"; at most `limit` of each, so that neither kind pushes the other out."""
     if DB is None:
         return []
     try:
@@ -80,7 +80,7 @@ def recent_failures(limit=15, days=2) -> list:
                 "session": str(sid)[:12],
                 "outcome": outcome,
             })
-            if count["fail"] >= limit:
+            if min(count.values()) >= limit:
                 break
         return out
     except Exception:

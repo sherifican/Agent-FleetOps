@@ -53,6 +53,22 @@ def test_an_unknown_outcome_is_listed_as_unknown(monkeypatch, tmp_path):
         ("t1", "unknown", '{"success": "false"}'), ("t2", "fail", "boom")]
 
 
+def test_newer_failures_push_no_unknown_outcome_out(monkeypatch, tmp_path):
+    """The search ended with the last failure there was room for."""
+    from fleet_tui.sources import failures
+    calls = ['{"success": false}'] * 16 + ['{"success": true}', '{"success": "false"}', '{"success": false}']
+    monkeypatch.setattr(failures, "DB", _database(tmp_path / "state.db", calls))
+    found = recent_failures()
+    assert [(row["tool"], row["outcome"]) for row in found] == [(f"t{i}", "fail") for i in range(15)] + [("t17", "unknown")]
+
+
+def test_a_full_list_keeps_the_newest_of_each_in_order(monkeypatch, tmp_path):
+    from fleet_tui.sources import failures
+    calls = ['{"success": false}', '{"success": null}'] * 4
+    monkeypatch.setattr(failures, "DB", _database(tmp_path / "state.db", calls))
+    assert [row["tool"] for row in recent_failures(limit=2)] == ["t0", "t1", "t2", "t3"]
+
+
 def test_unknown_outcomes_push_no_failure_out(monkeypatch, tmp_path):
     from fleet_tui.sources import failures
     calls = ['{"success": "false"}'] * 20 + ['{"success": false}'] * 5
