@@ -656,7 +656,7 @@ def _stop_group(proc):
 def run_group(cmd, timeout, text=False, **popen):
     """Run `cmd` in a session of its own. Returns (CompletedProcess, trouble).
 
-    returncode is None when the time limit passed. At the limit, and also after a program that ended
+    returncode is None when the time limit passed, and there is no output then. At the limit, and also after a program that ended
     in time, whatever is still in its process group is stopped and waited for. trouble is "" or says
     that this failed; it says nothing about the program. The output goes to files, not pipes, so a
     child that keeps it open delays nothing. Not covered: a child that made a session or a group of
@@ -670,6 +670,8 @@ def run_group(cmd, timeout, text=False, **popen):
             status = None
         finally:
             trouble = _stop_group(proc)
+        if status is None:                       # half an output can end within a character
+            return subprocess.CompletedProcess(cmd, None), trouble
         out.seek(0)
         err.seek(0)
         return subprocess.CompletedProcess(cmd, status, out.read(), err.read()), trouble

@@ -84,6 +84,20 @@ def test_a_program_that_ended_in_time_keeps_its_status_and_its_children_are_stop
     assert not writes_on(box)
 
 
+BAD_BYTE = "import sys, time\nsys.stdout.buffer.write(b'\\xff')\nsys.stdout.flush()\n"
+
+
+def test_the_time_limit_wins_over_output_that_is_not_text(module, box):
+    p, trouble = module.run_group(write_program(box, BAD_BYTE + "time.sleep(600)\n"), 2, text=True, cwd=box)
+    assert (p.returncode, p.stdout, p.stderr, trouble) == (None, None, None, "")
+
+
+def test_control_output_that_is_not_text_is_no_answer_of_a_program_that_ended_in_time(module, box):
+    """As with subprocess.run(text=True): it raises, so the harness ends without a verdict on the mutation."""
+    with pytest.raises(UnicodeDecodeError):
+        module.run_group(write_program(box, BAD_BYTE + "sys.exit(1)\n"), NO_LIMIT, text=True, cwd=box)
+
+
 def test_a_clean_up_that_fails_is_told_apart_from_the_status(module, box, monkeypatch):
     def refused(_pgid, _signal):
         raise PermissionError("planted")
@@ -180,6 +194,11 @@ def test_run_guard_stops_what_a_guard_started_before_the_limit(monkeypatch, box)
     tiny(monkeypatch, box, START % "" + "time.sleep(600)\n")
     assert harness.run_guard(str(box), "tiny", timeout=3) == (-1, "<TIMEOUT>")
     assert not writes_on(box)
+
+
+def test_run_guard_reports_the_limit_when_the_output_is_not_text(monkeypatch, box):
+    tiny(monkeypatch, box, BAD_BYTE + "time.sleep(600)\n")
+    assert harness.run_guard(str(box), "tiny", timeout=2) == (-1, "<TIMEOUT>")
 
 
 def test_run_guard_judges_a_guard_by_its_own_status_when_a_child_keeps_the_output(monkeypatch, box):
@@ -321,6 +340,12 @@ def test_the_passback_check_stops_what_the_recipient_shell_started(monkeypatch, 
     monkeypatch.setattr(check, "TIMEOUT_S", 3)
     assert check.remote_files() is None
     assert not writes_on(box)
+
+
+def test_the_passback_check_reports_no_answer_at_the_limit_when_the_output_is_not_text(monkeypatch, box):
+    check = recipient(monkeypatch, box, BAD_BYTE + "time.sleep(600)\n")
+    monkeypatch.setattr(check, "TIMEOUT_S", 2)
+    assert check.remote_files() is None
 
 
 def test_a_failed_clean_up_does_not_change_what_the_recipient_answered(monkeypatch, box, capsys):
