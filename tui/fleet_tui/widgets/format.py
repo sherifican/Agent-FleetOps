@@ -174,6 +174,18 @@ def _sched(job) -> str:
     return f"[gray]{s}[/]" if job.kind == "systemcron" else f"[{anim.color('schedule', 'cyan')}]{s}[/]"
 
 
+def format_last_read(age, clock, limit, error="") -> str:
+    """When the last good read was and, from `limit` seconds on, that the panels are old. `clock` is "" before the first
+    one; `age` is then the time since the start. `error` is why the last refresh failed."""
+    text = f"last good read {clock}" if clock else "no read has finished yet"
+    if age >= limit:
+        unit, size = next(((unit, size) for unit, size in (("d", 86400), ("h", 3600), ("m", 60)) if age >= size), ("s", 1))
+        text = f"[b red]STALE[/] {text} ({int(age // size)}{unit} {'ago' if clock else 'since the start'})"
+    else:
+        text = f"[dim]{text}[/]"
+    return text + (f" · [red]refresh failed[/] ({_line(error)})" if error else "")
+
+
 def format_undrawn(error) -> str:
     """What stands in a panel whose data could not be drawn."""
     return f"[red]could not be drawn[/] ({_line(f'{type(error).__name__}: {error}')})"

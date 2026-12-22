@@ -73,6 +73,7 @@ A character that cannot be encoded, such as part of a file name that is not UTF-
 - **Never crash on a missing/malformed state file** — a source returns a safe default; the panel degrades to a muted cell. Degrade panel-by-panel, never die.
 - **Sources are pure + headless** (no `textual`, unit-testable).
 - **No model calls / no auto-actions in the monitor loop** — it's deterministic status reads only, never an LLM. Controls = the focus semaphore + thin runners over EXISTING gated scripts. It is not a 2nd orchestrator.
+- **Old values say so** — the line above the panels has a timer of its own and says `STALE` when no read has come for 10s.
 - **Light + cached** — refresh ≥ 1s; every subprocess reader cached (`fleet-doctor` ≥ 30s, `/api/ps` 5s, network ~20s).
 
 ## Build loop + testing

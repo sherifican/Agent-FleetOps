@@ -81,6 +81,9 @@
   first line of the summary, and as `chars_read` and `chars_total` in the `.actions.json` file and the `--json` result.
   Its status is then `partial` or `blocked`, never `ok`; `needs_owner` and `needs_feedback` are `true` or `null` (not
   known), and the suggested next step is to read the rest. Before, such a summary looked complete.
+- A line above the panels gives the time of the last good read. When none has come for ten seconds, which is ten refreshes,
+  it says `STALE` and how old the values are; before, the panels kept them without a word. A refresh that fails is named
+  there with its reason and no longer ends the monitor.
 - `~` in the paths of `boxes.json` stands for the home directory.
 - HEALTH says `critical: could not be read (fleet-doctor --json)` when that program is missing, fails, takes too long or
   gives no list of capabilities. Before, there was no line at all, as after an answer without a critical capability, and

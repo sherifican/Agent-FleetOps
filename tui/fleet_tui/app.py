@@ -20,6 +20,10 @@ from fleet_tui.widgets.terminal import TerminalPane
 PEER_BOX_LABEL = "peer orchestrator"
 
 THEME_FILE = os.path.expanduser("~/.config/fleet_tui/theme")   # persists the chosen theme across reopen
+REFRESH_SECONDS = 1.0   # how often the data is read
+# Ten reads in a row that did not come. One slow probe (fleet-doctor, a ping) can cost a few of them; the panels are then
+# a few seconds old, which the line at the top shows as its time. Later than this, it says so.
+STALE_SECONDS = 10 * REFRESH_SECONDS
 VERSION = "4.0"  # bump per shipped feature wave; shown in the Header sub-title (next to the clock)
 
 
@@ -1173,6 +1177,7 @@ class FleetTUI(App):
         height: 1fr;            /* panels SHARE the vertical space (fr) → collapsing one grows the rest */
         overflow-y: auto;       /* tall content scrolls within the panel's share instead of clipping */
     }
+    #last_read { height: 1; border: none; }
     /* content-weighted shares so a 1-line FOCUS doesn't eat as much as the 16-line JOBS */
     #research_playlists { margin-top: 1; height: 2fr; }
     #health { height: 3fr; }
@@ -1223,6 +1228,7 @@ class FleetTUI(App):
         with TabbedContent(initial="tab-fleet"):
             with TabPane("Fleet", id="tab-fleet"):
                 with Vertical():
+                    yield Static(id="last_read")
                     yield ResearchPlaylistsStatic(id="research_playlists")
                     yield HealthStatic(id="health")
                     yield ModelsStatic(id="models")
@@ -1260,7 +1266,10 @@ class FleetTUI(App):
         self._update_subtitle()   # Header sub-title: version + attention counter + theme (always visible)
         self._cos = cosmetics.load()               # restore saved cosmetics prefs (style/glow/speed/cats)
         self.apply_cosmetics()                     # sets _fx + anim style + the speed-driven cosmetic timer
-        self.set_interval(1.0, self.refresh_panels)   # 1s data refresh (heavy probes stay cache-throttled)
+        self._started = time.monotonic()
+        self._show_last_read()
+        self.set_interval(REFRESH_SECONDS, self._show_last_read)   # a timer of its own: it also says that the reads stopped
+        self.set_interval(REFRESH_SECONDS, self.refresh_panels)   # 1s data refresh (heavy probes stay cache-throttled)
         self.refresh_panels()
 
     def watch_theme(self, theme: str) -> None:
@@ -1298,6 +1307,8 @@ class FleetTUI(App):
                 pass
 
     _refreshing = False   # a refresh is running
+    _last_read = None     # when the last good read began: (monotonic seconds, clock time)
+    _read_error = ""      # why the last refresh failed; "" if it did not
 
     def refresh_panels(self) -> None:
         """Start a refresh, unless one is still running: a slow read must not have a second one beside it, whose newer
@@ -1308,11 +1319,21 @@ class FleetTUI(App):
 
     @work(thread=True)
     def _read_and_apply(self) -> None:
+        began = time.monotonic(), time.strftime("%I:%M:%S %p")   # the oldest value in the panels can be from here
         try:
             data = gather_data()
             self.call_from_thread(self._apply, data)
+            self._last_read, self._read_error = began, ""
+        except Exception as error:   # the panels keep their values, and _show_last_read says why
+            self._read_error = f"{type(error).__name__}: {error}"
         finally:
             self._refreshing = False
+
+    def _show_last_read(self) -> None:
+        """The line above the panels: how old they are, and why if the last refresh failed."""
+        began, clock = self._last_read or (self._started, "")
+        for line in self.query("#last_read"):   # none while the app closes
+            line.update(fmt.format_last_read(time.monotonic() - began, clock, STALE_SECONDS, self._read_error))
 
     def _apply(self, data: dict) -> None:
         """Called on each 3s DATA refresh: cache the raw data, run the once-per-refresh side effects

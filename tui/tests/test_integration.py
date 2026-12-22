@@ -240,4 +240,104 @@ async def test_a_tick_while_the_app_closes_ends_quietly():
         app._apply(_filled(app_module))
         await app.query("TabbedContent").remove()
         app._paint()
+        getattr(app, "_show_last_read", app._paint)()
         assert not app.query("#jobs")
+
+
+# ---- how old the panels are ----
+
+def _lines_with(app, *words):
+    texts = [str(widget.render()) for widget in app.query(Static)]
+    return [text for text in texts if any(word in text for word in words)]
+
+
+@pytest.mark.parametrize("how", ["the read hangs", "the timer is gone", "the read raises"])
+async def test_panels_that_get_no_new_data_say_so(monkeypatch, how):
+    """They kept the last values without a word; a read that raised ended the monitor."""
+    import threading
+    import fleet_tui.app as app_module
+    filled, release, calls = _filled(app_module), threading.Event(), []
+
+    def once():
+        calls.append(1)
+        if len(calls) > 1:
+            if how == "the read raises":
+                raise OSError("disk [/x] gone")
+            release.wait(10)
+        return filled
+
+    monkeypatch.setattr(app_module, "gather_data", once)
+    monkeypatch.setattr(app_module, "STALE_SECONDS", 1.5, raising=False)
+    if how == "the timer is gone":
+        refresh = app_module.FleetTUI.refresh_panels
+        monkeypatch.setattr(app_module.FleetTUI, "refresh_panels", lambda self: None if calls else refresh(self))
+    app = app_module.FleetTUI()
+    try:
+        async with app.run_test() as pilot:
+            assert await _until(pilot, lambda: SHOWN["jobs"] in _panels(app)["jobs"])
+            fresh = _lines_with(app, "STALE")
+            await _until(pilot, lambda: _lines_with(app, "STALE"), 4)
+            stale, kept = _lines_with(app, "STALE"), _panels(app)
+    finally:
+        release.set()
+    assert fresh == [] and SHOWN["jobs"] in kept["jobs"]
+    assert len(stale) == 1 and stale[0].startswith("STALE last good read ") and "s ago)" in stale[0]
+    assert ("refresh failed (OSError: disk [/x] gone)" in stale[0]) is (how == "the read raises")
+
+
+async def test_control_panels_that_are_read_are_not_stale():
+    import asyncio
+    import fleet_tui.app as app_module
+    app = app_module.FleetTUI()
+    async with app.run_test(size=(120, 50)) as pilot:
+        assert await _until(pilot, lambda: _lines_with(app, "last good read"))
+        first = _lines_with(app, "last good read")
+        await asyncio.sleep(2.2)
+        await pilot.pause()
+        later, stale = _lines_with(app, "last good read"), _lines_with(app, "STALE", "failed")
+        line, below = app.query_one("#last_read"), app.query_one("#research_playlists")
+        assert line.region.height == 1 and line.region.y < below.region.y
+    assert stale == [] and first != later
+
+
+async def test_before_the_first_read_the_line_says_that_there_was_none(monkeypatch):
+    import threading
+    import fleet_tui.app as app_module
+    release, empty = threading.Event(), app_module.gather_data()
+    monkeypatch.setattr(app_module, "gather_data", lambda: release.wait(10) and empty)
+    monkeypatch.setattr(app_module, "STALE_SECONDS", 0.5, raising=False)
+    app = app_module.FleetTUI()
+    try:
+        async with app.run_test() as pilot:
+            await _until(pilot, lambda: _lines_with(app, "STALE"), 3)
+            lines = _lines_with(app, "no read has finished yet")
+    finally:
+        release.set()
+    assert len(lines) == 1 and lines[0].startswith("STALE no read has finished yet (") and "since the start" in lines[0]
+
+
+async def test_a_refresh_that_works_again_takes_the_reason_away(monkeypatch):
+    import fleet_tui.app as app_module
+    empty, fails = app_module.gather_data(), [True]
+
+    def read():
+        if fails:
+            raise OSError("gone")
+        return empty
+
+    monkeypatch.setattr(app_module, "gather_data", read)
+    app = app_module.FleetTUI()
+    async with app.run_test() as pilot:
+        assert await _until(pilot, lambda: _lines_with(app, "refresh failed (OSError: gone)"))
+        fails.clear()
+        assert await _until(pilot, lambda: _lines_with(app, "last good read"))
+        assert not _lines_with(app, "refresh failed", "no read")
+
+
+def test_the_limit_is_ten_refreshes():
+    import fleet_tui.app as app_module
+    from fleet_tui.widgets.format import format_last_read
+    assert (app_module.REFRESH_SECONDS, app_module.STALE_SECONDS) == (1.0, 10.0)
+    assert format_last_read(9.9, "10:00:00 AM", 10.0) == "[dim]last good read 10:00:00 AM[/]"
+    assert [format_last_read(age, "10:00:00 AM", 10.0) for age in (10, 59.9, 60, 7300, 200_000)] == [
+        f"[b red]STALE[/] last good read 10:00:00 AM ({text} ago)" for text in ("10s", "59s", "1m", "2h", "2d")]
