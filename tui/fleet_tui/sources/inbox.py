@@ -369,8 +369,19 @@ def list_inbox() -> list[InboxItem]:
     )
 
 
-def _replace(path, text: str) -> None:
-    """Put a new file with `text` in the place of the one at `path`. Raises if it cannot; the old file is whole then."""
+def _bytes(path) -> bytes | None:
+    """What is in the file at `path`; None if it cannot be read."""
+    try:
+        with open(path, "rb") as f:
+            return f.read()
+    except Exception:
+        return None
+
+
+def _replace(path, text: str, before: bytes | None) -> None:
+    """Put a new file with `text` in the place of the one at `path`, unless that no longer holds the bytes `before`.
+
+    Raises if it cannot; the old file is whole then. An alert written between the comparison and the replace is still lost."""
     path = os.path.realpath(path)       # a link stays a link
     open(path, "r+").close()            # a file that may not be written is refused
     mode = os.stat(path).st_mode & 0o777
@@ -383,6 +394,8 @@ def _replace(path, text: str) -> None:
             f.write(text)
             f.flush()
             os.fsync(f.fileno())
+        if _bytes(path) != before:
+            raise OSError("a newer alert was written")
         os.replace(new, path)
     except BaseException:
         if os.path.exists(new):
@@ -393,13 +406,14 @@ def _replace(path, text: str) -> None:
 def ack(source: str) -> bool:
     """Owner GATE action — acknowledge/clear a pending inbox item by source (via the existing gated path:
     truncate the alert / set the trigger's pending=false). Returns True if it cleared something. A file that could not be read stays as it is,
-    and so does a trigger whose new text could not be written."""
+    and so does a trigger that changed meanwhile or whose new text could not be written."""
     configured = {"github": GITHUB_ALERT, "dep": DEP_TRIGGER,
                   "curation": CURATION_TRIGGER, "automation": AUTOMATION_ALERT,
                   "hive": HIVE_ALERT, "backup": BACKUP_ALERT, "supply": SUPPLY_ALERT}
     if configured.get(source) is None:
         return False
     read = read_text if source in ("github", "automation", "hive") else read_json
+    before = _bytes(configured[source])              # first, so that a text newer than `found` counts as a change
     found = read(configured[source])
     if getattr(found, "reason", ""):
         return False                                 # nobody could read what is in it
@@ -411,7 +425,7 @@ def ack(source: str) -> bool:
             if not found:
                 return not os.path.exists(configured[source])   # an empty file has nothing to clear
             found["pending"] = False
-            _replace(configured[source], json.dumps(found, indent=2))
+            _replace(configured[source], json.dumps(found, indent=2), before)
             return True
         if source == "automation":
             open(AUTOMATION_ALERT, "w").close()      # truncate the alert file

@@ -19,7 +19,8 @@
   is not reported as down.
 - ✓ ack on a dependency, curation, backup or supply-chain flag replaces the file in one step. If that fails, for
   example because the file is nested too deeply for Python to write, the file and the inbox item stay as they were; before,
-  a cut file was left.
+  a cut file was left. A newer alert that is written meanwhile is kept, and ack clears nothing then; only one written in
+  the moment between the last comparison and the replace is lost.
 - **Default changed:** the `bridges:` row probes and shows only bridges that are set up: `PC` with
   `FLEET_PC_IP` or `FLEET_LINK_IP`, `telegram` with `hermes-gateway` in `FLEET_TUI_SERVICES`, `codex`
   with a `codex_link.json` file. Before, a fresh monitor called the first two down and pinged a

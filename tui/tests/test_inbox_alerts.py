@@ -367,17 +367,26 @@ def test_ack_leaves_the_old_flag_if_the_write_fails(tmp_path, monkeypatch, name,
     assert called == [step] and path.read_text() == FLAG and os.listdir(path.parent) == [name]
 
 
-def test_ack_writes_what_it_read(tmp_path, monkeypatch):
-    """It read the file twice, so an unreadable text could come in between."""
-    path = _flag_file(tmp_path, monkeypatch, "BACKUP_ALERT")
-    read = inbox.read_json
+NEWER = '{"pending": true, "detail": "newer"}'
 
-    def then_cut(name):
-        found = read(name)
-        path.write_text('{"pend')
+
+@acked
+@pytest.mark.parametrize("when", ["after-the-read", "during-the-write"])
+def test_ack_keeps_an_alert_that_is_written_meanwhile(tmp_path, monkeypatch, name, when):
+    """It put the older alert, acknowledged, in the place of the newer one, and nobody saw that."""
+    path = _flag_file(tmp_path, monkeypatch, name)
+    where, step = (inbox, "read_json") if when == "after-the-read" else (inbox.os, "fsync")
+    real = getattr(where, step)
+
+    def then_newer(*args):
+        found = real(*args)
+        path.write_text(NEWER)
         return found
-    monkeypatch.setattr(inbox, "read_json", then_cut)
-    assert inbox.ack("backup") is True and json.loads(path.read_text()) == {**json.loads(FLAG), "pending": False}
+    with monkeypatch.context() as patch:
+        patch.setattr(where, step, then_newer)
+        assert inbox.ack(ACKED[name]) is False
+    assert path.read_text() == NEWER and os.listdir(path.parent) == [name]
+    assert inbox.ack(ACKED[name]) is True       # once it was read, it can be acknowledged
 
 
 def test_two_acks_that_overlap_both_work(tmp_path, monkeypatch):
