@@ -4,6 +4,7 @@ from fleet_tui.models import InboxItem
 import json
 import os
 import re
+import unicodedata
 
 DEP_TRIGGER   = resolve("curation_dir", ".dep_update_trigger")
 CURATION_TRIGGER = resolve("curation_dir", ".trigger")
@@ -16,29 +17,87 @@ SUPPLY_ALERT     = resolve("curation_dir", ".supply_chain_alert")
 HIVE_ALERT       = resolve("hive_alert")
 TELEGRAM_TRIGGER = resolve("curation_dir", ".telegram_trigger")
 UNUSABLE_SHOWN = 5   # lines of AUTOMATION_ALERT that automation_item() could not use and quotes
+BLANK = " \t\r\n"     # JSON's whitespace; a line or file of nothing else is empty
+
+
+class DamagedJson(dict):
+    """The empty dict read_json() returns for a file that is there and could not be read."""
+    path = reason = quote = ""
+
+
+class DamagedText(str):
+    """The empty string read_text() returns for a file that is there and could not be read."""
+    path = reason = quote = ""
+
+
+def _damaged(found, path, reason, quote=""):
+    """`found` with what damaged_item() says about it. `reason` is a text or the exception."""
+    if isinstance(reason, Exception):
+        reason = getattr(reason, "strerror", None) or type(reason).__name__
+    found.path, found.reason, found.quote = str(path), reason, quote
+    return found
+
+
+def _quoted(text: str, limit: int = 200) -> str:
+    """`text` without the whitespace around it, cut to `limit` characters; its ascii() form if none of them is visible."""
+    text = text.strip(BLANK)
+    shown = text.strip()
+    if all(unicodedata.category(char)[0] in "CMZ" for char in shown[:limit - 1]):
+        shown = ascii(text[:limit])
+    return shown if len(shown) <= limit else shown[:limit - 1] + "…"
 
 
 def read_json(path) -> dict:
-    """Read a JSON file, return empty dict on any error and for a document that is no object."""
+    """Read a JSON file. Never raises.
+
+    A file that is missing or empty gives {}. One that is there and holds no JSON object Python can read, or may not
+    be opened, gives an empty DamagedJson.
+    """
     if path is None:
         return {}
     try:
-        with open(path, 'r') as f:
-            obj = json.load(f)
-        return obj if isinstance(obj, dict) else {}
-    except:
+        with open(path, 'r', errors='surrogateescape') as f:
+            text = f.read()
+    except (FileNotFoundError, NotADirectoryError):
         return {}
+    except Exception as error:
+        return _damaged(DamagedJson(), path, error)
+    if not text.strip(BLANK):
+        return {}
+    try:
+        text.encode()   # raises on a byte that is no text
+        obj = json.loads(text)
+        if isinstance(obj, dict):
+            return obj
+    except Exception:
+        pass
+    return _damaged(DamagedJson(), path, "no readable JSON object", _quoted(re.sub("[\udc80-\udcff]", "\ufffd", text)))
 
 
 def read_text(path) -> str:
-    """Read a text file, return empty string on any error. A byte that is no text becomes U+FFFD."""
+    """Read a text file. Never raises. A byte that is no text becomes U+FFFD.
+
+    A missing file gives "", and one that is there and may not be opened an empty DamagedText.
+    """
     if path is None:
         return ""
     try:
         with open(path, 'r', errors='replace') as f:
             return f.read()
-    except:
+    except (FileNotFoundError, NotADirectoryError):
         return ""
+    except Exception as error:
+        return _damaged(DamagedText(), path, error)
+
+
+def damaged_item(found, source: str, name: str, priority: str) -> InboxItem | None:
+    """Build an inbox item for a file read_json() or read_text() found damaged; None for any other."""
+    if not getattr(found, "reason", ""):
+        return None
+    body = [f"{found.path} could not be read: {found.reason}", found.quote, "ack does not clear it; repair or remove the file"]
+    return InboxItem(source=source, title=f"{name}: unreadable file", priority=priority, pending=True,
+                     detail=f"{os.path.basename(found.path)} could not be read: {found.reason}",
+                     body="\n".join(filter(None, body)))
 
 
 def _entries(d: dict, key: str) -> list:
@@ -61,7 +120,7 @@ def dep_item(d: dict) -> InboxItem | None:
             body="\n".join(f"• {u.get('name','?')}: {u.get('local','?')} → {u.get('latest','?')}"
                            f"  ({u.get('crit','')})" for u in updates)
         )
-    return None
+    return damaged_item(d, "dep", "Dependency updates", "normal")
 
 
 def curation_item(d: dict) -> InboxItem | None:
@@ -77,7 +136,7 @@ def curation_item(d: dict) -> InboxItem | None:
             detail="; ".join(map(str, reasons)),
             body="Reasons:\n" + "\n".join(f"• {r}" for r in reasons) + f"\n\n(pass {d.get('pass_n','?')})"
         )
-    return None
+    return damaged_item(d, "curation", "Curation pass", "normal")
 
 
 def github_item(text: str) -> InboxItem | None:
@@ -149,36 +208,36 @@ def automation_item(text: str) -> InboxItem | None:
     """Build an inbox item for automation alerts.
 
     A line is unusable if it is no JSON object with a `ts`, a `job` and a `detail`, or holds a number too long
-    for Python. The body ends with the count of these lines and the first of them as written, because ack()
-    clears the whole file.
+    for Python. The body ends with the count of these lines and the first of them as written, without the spaces
+    around them, because ack() clears the whole file. A line with nothing but JSON whitespace is no line.
     """
     parsed, unusable = [], []
     for line in text.split("\n"):   # not splitlines(): a JSON text may hold U+2028 as it is
-        if not line.strip():
+        if not line.strip(BLANK):
             continue
         try:
             e = json.loads(line)
             parsed.append((e["ts"], e["job"], e["detail"]))
         except Exception:
             unusable.append(line)
-    if not parsed:
-        return None
+    if not parsed and not unusable:
+        return damaged_item(text, "automation", "Automation alerts", "crit")
     n = len(parsed)
-    first_ts = parsed[0][0]
+    first_ts = parsed[0][0] if parsed else ""
     jobs = list(dict.fromkeys(str(job) for _, job, _ in parsed))  # deduped, preserve order
     body = [f"• [{ts}] {job}: {detail}" for ts, job, detail in parsed]
     if unusable:
-        body.append(f"{len(unusable)} line(s) could not be read; ack clears them too:")
-        body += [line if len(line) <= 200 else line[:199] + "…" for line in unusable[:UNUSABLE_SHOWN]]
+        body.append(f"{len(unusable)} line(s) could not be read; ack clears them{' too' if parsed else ''}:")
+        body += [_quoted(line) for line in unusable[:UNUSABLE_SHOWN]]
         if len(unusable) > UNUSABLE_SHOWN:
             body.append(f"… and {len(unusable) - UNUSABLE_SHOWN} more")
     return InboxItem(
         source="automation",
-        title=f"{n} automation failure(s)",
+        title=f"{n} automation failure(s)" if parsed else f"Automation alerts: {len(unusable)} unreadable line(s)",
         age=first_ts,
         priority="crit",
         pending=True,
-        detail=", ".join(jobs),
+        detail=", ".join(jobs) if parsed else _quoted(unusable[0], 120),
         body="\n".join(body)
     )
 
@@ -194,7 +253,7 @@ def backup_item(d: dict) -> InboxItem | None:
             detail=str(d.get("detail",""))[:120],
             body=str(d.get("detail",""))
         )
-    return None
+    return damaged_item(d, "backup", "Off-box backup ALERT", "crit")
 
 
 def supply_item(d: dict) -> InboxItem | None:
@@ -208,7 +267,7 @@ def supply_item(d: dict) -> InboxItem | None:
             detail=str(d.get("detail",""))[:120],
             body=str(d.get("detail",""))
         )
-    return None
+    return damaged_item(d, "supply", "Supply-chain scan", "crit")
 
 
 def hive_item(text: str) -> InboxItem | None:
@@ -237,7 +296,7 @@ def telegram_item(d: dict) -> InboxItem | None:
             detail=f"{d.get('count',0)} message(s), {d.get('directed',0)} directed",
             body="Owner message(s) pending in .telegram_context.md — the orchestrator answers on next turn or headless cron."
         )
-    return None
+    return damaged_item(d, "telegram", "Telegram trigger", "fyi")
 
 
 def build_inbox(automation_text, backup, supply, dep, curation, github_text,
@@ -307,12 +366,15 @@ def list_inbox() -> list[InboxItem]:
 
 def ack(source: str) -> bool:
     """Owner GATE action — acknowledge/clear a pending inbox item by source (via the existing gated path:
-    truncate the alert / set the trigger's pending=false). Returns True if it cleared something."""
+    truncate the alert / set the trigger's pending=false). Returns True if it cleared something. A file that could not be read stays as it is."""
     configured = {"github": GITHUB_ALERT, "dep": DEP_TRIGGER,
                   "curation": CURATION_TRIGGER, "automation": AUTOMATION_ALERT,
                   "hive": HIVE_ALERT, "backup": BACKUP_ALERT, "supply": SUPPLY_ALERT}
     if configured.get(source) is None:
         return False
+    read = read_text if source in ("github", "automation", "hive") else read_json
+    if getattr(read(configured[source]), "reason", ""):
+        return False                                 # nobody could read what is in it
     try:
         if source == "github":
             open(GITHUB_ALERT, "w").close()          # truncate the alert file

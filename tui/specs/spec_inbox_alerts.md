@@ -2,7 +2,7 @@
 
 Rewrite tui/fleet_tui/sources/inbox.py COMPLETELY, preserving every existing function,
 constant, behavior and docstring EXACTLY as-is, and ADDING the following. Do not change models.py.
-Do not import textual. Every reader must never raise (missing/corrupt file -> None / skip).
+Do not import textual. Every reader must never raise (missing file -> None / skip; a damaged one: see DAMAGED FILES).
 
 NEW path constants (add below the existing ones):
     AUTOMATION_ALERT = resolve("curation_dir", ".automation_alert")
@@ -18,7 +18,8 @@ automation_item(text: str) -> InboxItem | None
         {"ts": "2026-07-07 00:41", "job": "supply-chain-scan", "detail": "scanner FAILED rc=1 ..."}
     Parse each non-blank line with json.loads inside try/except. A line that is not JSON, holds a number too
     long for Python, or is not an object with `ts`, `job` and `detail` is unusable; it costs no other line.
-    If zero parsed entries -> None.
+    A line that is empty or holds nothing but JSON whitespace (space, tab, CR, LF) is blank; any other counts.
+    If zero parsed entries and zero unusable lines -> None.
     Else return InboxItem(source="automation",
         title=f"{n} automation failure(s)",       # n = number of parsed entries
         age=<ts of the FIRST entry, or "">,
@@ -26,7 +27,9 @@ automation_item(text: str) -> InboxItem | None
         detail=", ".join(job names, deduped, in order),
         body=one line per entry: f"• [{ts}] {job}: {detail}")
     If there are unusable lines, the body goes on with their count and the note that ack clears them too, then
-    the first five as written, each cut to 200 characters. Title and detail do not mention them.
+    the first five as written, without the whitespace around them, each cut to 200 characters; one with nothing visible
+    in it is quoted in its ascii() form. Title and detail do not mention them, unless there is no parsed entry: then the
+    title is f"Automation alerts: {count} unreadable line(s)", the detail is the first of them, and the age is "".
 
 backup_item(d: dict) -> InboxItem | None
     Input = parsed JSON of BACKUP_ALERT (may be {}). If d.get("pending") is truthy ->
@@ -58,6 +61,12 @@ CHANGE build_inbox to this exact new signature and ordering (crit-class first):
                       curation_item, hive_item, rejects_item, hf_item, telegram_item.
     (Same append-if-not-None pattern as now.)
 
+DAMAGED FILES. The builders of BACKUP_ALERT, SUPPLY_ALERT, DEP_TRIGGER, CURATION_TRIGGER and TELEGRAM_TRIGGER return an
+item under their usual source and priority for a file with content that is no JSON object Python can read, and for one
+that may not be opened; automation_item does the latter. It names the file and the reason and quotes at most 200
+characters. A missing file, one that is empty or holds only JSON whitespace, and an object whose `pending` is false or
+missing give no item.
+
 CHANGE list_inbox() to read all ten inputs with the existing read_json/read_text helpers and pass them
 in the new order.
 
@@ -66,6 +75,7 @@ EXTEND ack(source) with these cases (same gated-path semantics as the existing o
     "hive"       -> truncate HIVE_ALERT; return True
     "backup"     -> set pending=False in BACKUP_ALERT json (same pattern as dep/curation); return True
     "supply"     -> set pending=False in SUPPLY_ALERT json; return True
+    A file that could not be read is never changed: ack returns False.
     ("telegram" gets NO ack case — the orchestrator owns clearing that trigger; ack("telegram") must return False.)
 
 The orchestrator-authored gate is tui/tests/test_inbox_alerts.py — your file must pass it

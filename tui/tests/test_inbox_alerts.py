@@ -150,7 +150,7 @@ def test_a_line_ends_only_where_the_file_has_a_line_end():
     odd = '{"ts": "t", "job": "j", "detail": "a\u2028b\x85c"}'
     item = inbox.automation_item("\n".join([odd, ONE, "  \tnot JSON  ", ""]))
     assert item.title == "2 automation failure(s)" and item.body.startswith("• [t] j: a\u2028b\x85c\n")
-    assert item.body.endswith("\n1 line(s) could not be read; ack clears them too:\n  \tnot JSON  ")
+    assert item.body.endswith("\n1 line(s) could not be read; ack clears them too:\nnot JSON")
 
 
 def test_a_long_unusable_line_is_quoted_up_to_200_characters():
@@ -171,9 +171,142 @@ def test_control_only_usable_lines_say_nothing_more():
         "• [2026-07-07 00:41] supply-chain-scan: scanner FAILED rc=1\n• [2026-07-07 00:44] hermes-gateway: GATEWAY DOWN")
 
 
-def test_a_file_without_a_usable_line_gives_no_item():
-    """As specs/spec_inbox_alerts.md says."""
-    assert inbox.automation_item("\n".join(UNUSABLE.values())) is None
+def test_a_file_without_a_usable_line_gives_one_item(tmp_path, monkeypatch, digit_limit):
+    """It gave none, which looks like no alert at all."""
+    path = tmp_path / "auto"
+    path.write_text("\n".join(UNUSABLE.values()) + "\n")
+    monkeypatch.setattr(inbox, "AUTOMATION_ALERT", str(path))
+    item, = inbox.list_inbox()
+    first = list(UNUSABLE.values())[:5]
+    assert (item.source, item.title, item.age) == ("automation", "Automation alerts: 11 unreadable line(s)", "")
+    assert (item.priority, item.pending, item.detail) == ("crit", True, first[0])
+    assert item.body.split("\n") == ["11 line(s) could not be read; ack clears them:", *first, "… and 6 more"]
+
+
+@pytest.mark.parametrize("space", [" ", "\t", "\u3000"], ids=["blank", "tab", "wide-blank"])
+@pytest.mark.parametrize("before", [[], [ONE]], ids=["alone", "after-a-usable-line"])
+def test_a_quote_starts_with_the_first_character_that_is_no_space(before, space):
+    """The spaces filled the quote, so nothing showed what ack would clear."""
+    item = inbox.automation_item("\n".join([*before, space * 200 + "bad JSON" + space * 200]))
+    assert item.body.split("\n")[len(before) + 1:] == ["bad JSON"]
+
+
+@pytest.mark.parametrize("line,quote", [("\x85", r"'\x85'"), (" \u2028\t", r"'\u2028'"), ("\u3000" * 300, r"'\u3000"),
+                                        ("\x00" * 300, r"'\x00\x00"), ("\u200b\ufe0f", r"'\u200b\ufe0f'")],
+                         ids=["next-line", "line-separator", "wide-blanks", "zeros", "zero-width"])
+def test_a_line_with_nothing_to_see_is_counted_and_quoted_in_ascii(line, quote):
+    """str.strip() takes U+0085 and others away, so such a line counted as a blank one."""
+    item = inbox.automation_item(ONE + "\n" + line)
+    count, shown = item.body.split("\n")[1:]
+    assert count == "1 line(s) could not be read; ack clears them too:"
+    assert shown.startswith(quote) and shown.isascii() is (len(line) < 200) and len(shown) <= 200
+    assert inbox.automation_item(line).detail.startswith(quote)
+
+
+@pytest.mark.parametrize("text", ["", "\n", " \t\r\n \n"], ids=ascii)
+def test_control_only_json_whitespace_is_blank(text):
+    assert inbox.automation_item(text) is None
+    assert inbox.automation_item(ONE + "\n" + text).body == inbox.automation_item(ONE).body
+
+
+FLAGS = {"BACKUP_ALERT": ("backup", "crit"), "SUPPLY_ALERT": ("supply", "crit"), "DEP_TRIGGER": ("dep", "normal"),
+         "CURATION_TRIGGER": ("curation", "normal"), "TELEGRAM_TRIGGER": ("telegram", "fyi")}
+flags = pytest.mark.parametrize("name", FLAGS)
+DAMAGED = {   # content -> what is quoted
+    "no-json": (b"{ not json", "{ not json"), "cut-off": (b'{"pending": true, "det', '{"pending": true, "det'),
+    "list": (b'[{"pending": true}]', '[{"pending": true}]'), "null": (b"null", "null"),
+    "long-number": (b'{"pending": true, "n": ' + b"9" * 5000 + b"}", '{"pending": true, "n": ' + "9" * 176 + "…"),
+    "nested": (b"[" * 100_000, "[" * 199 + "…"), "no-text": (b"\xff\xfe\x00", "\ufffd\ufffd\x00"),
+    "200": (b"x" * 200, "x" * 200), "201": (b"x" * 201, "x" * 199 + "…"),
+    "after-spaces": (b"\n" + b" " * 300 + b"oops\n", "oops"), "zeros": (b"\x00\x00", r"'\x00\x00'"),
+    "next-line": (b"\xc2\x85", r"'\x85'"),
+    "one-odd-byte": (b'{"pending": true, "detail": "caf\xe9"}', '{"pending": true, "detail": "caf\ufffd"}')}
+
+
+@flags
+@pytest.mark.parametrize("content,quote", DAMAGED.values(), ids=DAMAGED)
+def test_a_damaged_flag_file_gives_one_item_that_quotes_it(tmp_path, monkeypatch, digit_limit, name, content, quote):
+    """It gave none, so a damaged alert looked like no alert."""
+    path = tmp_path / name
+    path.write_bytes(content)
+    monkeypatch.setattr(inbox, name, str(path))
+    item, = inbox.list_inbox()
+    assert (item.source, item.priority, item.pending) == (*FLAGS[name], True)
+    assert item.title.endswith(": unreadable file") and item.detail == f"{name} could not be read: no readable JSON object"
+    assert item.body.split("\n") == [f"{path} could not be read: no readable JSON object", quote,
+                                     "ack does not clear it; repair or remove the file"]
+    assert inbox.ack(item.source) is False and path.read_bytes() == content     # ack leaves it
+
+
+@flags
+@pytest.mark.parametrize("content", [None, b"", b"\n", b"{}", b'{"pending": false, "detail": "d"}', b'{"detail": "d"}'], ids=str)
+def test_control_a_missing_an_empty_and_a_settled_flag_file_stay_silent(tmp_path, monkeypatch, name, content):
+    if content is not None:
+        (tmp_path / name).write_bytes(content)
+    monkeypatch.setattr(inbox, name, str(tmp_path / name))
+    assert inbox.list_inbox() == []
+
+
+@pytest.mark.parametrize("name", ["AUTOMATION_ALERT", *FLAGS])
+@pytest.mark.parametrize("how", ["no-permission", "directory", "loop"])
+def test_a_file_that_may_not_be_opened_is_damaged_and_not_missing(tmp_path, monkeypatch, name, how):
+    path = tmp_path / name
+    if how == "no-permission":      # it may be written, so ack could have emptied it unread
+        path.write_text(ONE)
+        path.chmod(0o200)
+    elif how == "directory":
+        path.mkdir()
+    else:
+        path.symlink_to(path)
+    monkeypatch.setattr(inbox, name, str(path))
+    source, priority = {**FLAGS, "AUTOMATION_ALERT": ("automation", "crit")}[name]
+    item, = inbox.list_inbox()
+    reason = {"no-permission": "Permission denied", "directory": "Is a directory", "loop": "Too many levels of symbolic links"}[how]
+    assert (item.source, item.priority, item.detail) == (source, priority, f"{name} could not be read: {reason}")
+    assert inbox.ack(source) is False
+    if how == "no-permission":
+        path.chmod(0o600)
+        assert path.read_text() == ONE
+
+
+def test_control_ack_still_clears_an_alert_file_nobody_can_parse(tmp_path, monkeypatch):
+    """Its lines were counted and quoted; a missing file is created empty, as before."""
+    path = tmp_path / "auto"
+    monkeypatch.setattr(inbox, "AUTOMATION_ALERT", str(path))
+    assert inbox.ack("automation") is True and path.read_bytes() == b""
+    path.write_text("bad JSON")
+    assert inbox.ack("automation") is True and path.read_bytes() == b""
+
+
+async def test_the_inbox_panel_shows_damaged_alerts_and_ack_says_what_it_did(tmp_path, monkeypatch):
+    app_module = pytest.importorskip("fleet_tui.app")
+    for name, content in (("AUTOMATION_ALERT", "[b]bad[/x]\n"), ("BACKUP_ALERT", '{"pending": tr')):
+        (tmp_path / name).write_text(content)
+        monkeypatch.setattr(inbox, name, str(tmp_path / name))
+    snapshot = {**app_module.gather_data(), "inbox": inbox.list_inbox()}
+    monkeypatch.setattr(app_module, "gather_data", lambda: snapshot)
+    app, said = app_module.FleetTUI(), []
+    monkeypatch.setattr(app, "notify", lambda message, **kw: said.append(message))
+    async with app.run_test(size=(160, 60)) as pilot:
+        await pilot.pause()
+        app._data = snapshot
+        app._paint()
+        await pilot.pause()
+        assert str(app.query_one("#inbox").render()).split("\n") == [
+            "[!] Automation alerts: 1 unreadable line(s) - [b]bad[/x]",
+            "[!] Off-box backup ALERT: unreadable file - BACKUP_ALERT could not be read: no readable JSON object"]
+        for index in (1, 0):
+            modal = app_module.DetailModal(snapshot["inbox"])
+            await app.push_screen(modal)
+            await pilot.pause()
+            text = "\n".join(str(widget.render()) for widget in modal.query(".itembody"))
+            assert "1 line(s) could not be read; ack clears them:\n[b]bad[/x]" in text
+            assert f"{tmp_path / 'BACKUP_ALERT'} could not be read: no readable JSON object\n" + '{"pending": tr\n' in text
+            modal.query_one(f"#ack-{index}").press()
+            await pilot.pause()
+    assert said[-2:] == ["nothing to clear for backup", "✓ acknowledged: automation (cleared)"]
+    assert (tmp_path / "BACKUP_ALERT").read_text() == '{"pending": tr' and (tmp_path / "AUTOMATION_ALERT").read_text() == ""
+    assert [item.source for item in inbox.list_inbox()] == ["backup"]
 
 
 def test_a_job_that_is_a_list_is_shown_as_written():

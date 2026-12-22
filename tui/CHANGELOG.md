@@ -26,6 +26,10 @@
 - One unusable line in the automation alerts, or one unusable entry in `jobs.json`, costs only itself: before, a line
   without `job` stopped the panels, and a number of more than 4,300 digits emptied the JOBS panel. The inbox detail
   counts the lines it could not read and quotes the first five, because ✓ ack clears them with the rest.
+- A damaged alert no longer looks like no alert. An automation alert file without one usable line gives an inbox item that
+  counts and quotes its lines. A backup, supply-chain, dependency, curation or Telegram flag file that holds no readable
+  JSON object, and any of the six that may not be opened, gives an item that names the file and the reason; ✓ ack leaves
+  such a file as it is. Missing and empty files stay silent. Quotes leave out the spaces around a line.
 - The `dev` extra now brings PyYAML, which the guard tests import.
 - The port of the `codex` bridge is compared whole: port 80 is no longer found in 8080.
 - The stated Textual minimum is now 8.2.8, the only version this TUI has been tested with; it was 0.60.

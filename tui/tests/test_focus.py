@@ -166,7 +166,8 @@ def _inbox_flags(tmp_path, monkeypatch, content):
         (tmp_path / name).write_text(content)
         monkeypatch.setattr(inbox, name, str(tmp_path / name))
         found.append([item.source for item in inbox.list_inbox()])
-    return found, [["github"]] * 5
+        (tmp_path / name).unlink()
+    return found, [["github", source] for source in ("backup", "supply", "dep", "curation", "telegram")]
 
 
 def _dispatches(tmp_path, monkeypatch, content):
