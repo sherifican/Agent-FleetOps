@@ -36,9 +36,21 @@ that errored on any corpus file, or an invalid ceiling: not a finite number in [
 Exit 2 also covers every other input review() cannot use: an unusable checker
 command (not a string, or one that cannot be split into arguments, or that splits into none);
 an unusable corpus or positives input (not an exact list or tuple, or a path that is not a
-string); and a corpus path that cannot be passed to a process (a NUL, or a character the file
-system encoding cannot encode), which is an error for that file.
-Gate: guard/tests/test_population_arm.py. Red demos: PA1 disables the breadth ceiling;
+string); a corpus that names one file more than once; and a corpus path that cannot be passed to a
+process (a NUL, or a character the file system encoding cannot encode), which is an error for that
+file.
+
+ONE FILE COUNTS ONCE. The share is flagged/scanned, so a file listed again changes it: one flagged
+file and one clean file listed nine times gave 0.10 and passed a ceiling of 0.4, where the share is
+0.50. A repeat is refused, not dropped, because the pinned manifest is the reviewed denominator and
+this arm does not rewrite it. Two entries are the same file when they reach the same file on disk,
+whatever the spelling: "..", a relative path, a symlink or a hard link. Two SEPARATE files with
+identical bytes are two members of the corpus and both count, because the guard will meet both. So
+the arm does not notice a corpus padded with copies; choosing the files stays the reviewer's job.
+A positive listed twice is not refused: the positives form no ratio, and a repeat cannot turn a
+missed positive into a caught one. It is reported once per entry.
+Gates: guard/tests/test_population_arm.py, and guard/tests/test_population_arm_repeated_path.py for
+the repeated file. Red demos: PA1 disables the breadth ceiling;
 PA2 counts every nonzero exit as a flag again.
 """
 import argparse
@@ -361,6 +373,35 @@ def _path_texts(values, what, each):
     return texts, None
 
 
+def _file_key(path):
+    """What makes two corpus entries the same file. Never raises for a str.
+
+    The file system's own identity (device, inode) when the file can be looked up, as
+    os.path.samefile() uses. Otherwise the resolved path, so that a missing file under two
+    spellings still matches. A path that cannot be looked up at all (a NUL, or a character the
+    file system encoding cannot encode) is its own text; run_checker() reports it as an error."""
+    try:
+        st = os.stat(path)
+        return st.st_dev, st.st_ino
+    except (OSError, ValueError):
+        pass
+    try:
+        return os.path.realpath(path)
+    except (OSError, ValueError):
+        return path
+
+
+def _repeated_paths(corpus):
+    """One report line for each corpus entry that names a file an earlier entry already named."""
+    first, lines = {}, []
+    for i, path in enumerate(corpus):
+        j = first.setdefault(_file_key(path), i)
+        if j != i:
+            lines.append("  corpus path #%d %s is the same file as corpus path #%d %s"
+                         % (i + 1, _shown(path), j + 1, _shown(corpus[j])))
+    return lines
+
+
 def review(corpus, checker, max_share, positives):
     """Returns (rc, lines). rc: 0 pass · 1 fail · 2 cannot check. It never raises.
 
@@ -376,8 +417,10 @@ def review(corpus, checker, max_share, positives):
         judged by the text it stores (see _path_texts). None or an empty one is the empty corpus;
       - positives: the same, except that None is not accepted.
     Anything unusable is rc 2, "CANNOT CHECK — invalid configuration: ...", before the candidate
-    runs on any file. A corpus path that cannot be passed to a process (a NUL, or a character the
-    file system encoding cannot encode) is an error for that file, so the review is CANNOT CHECK.
+    runs on any file. A corpus that names one file more than once is also rc 2 before the candidate
+    runs, with one line per repeat (see _file_key). A corpus path that cannot be passed to a
+    process (a NUL, or a character the file system encoding cannot encode) is an error for that
+    file, so the review is CANNOT CHECK.
 
     An errored file's line is "  <path> -> exit <rc>  <stderr>". The stderr is shown by _shown()
     without its final line ending: at most 200 shown characters (STDERR_LIMIT), cut only between
@@ -404,6 +447,11 @@ def review(corpus, checker, max_share, positives):
                    "corpus file." % bad]
     if not corpus:
         return 2, ["CANNOT CHECK — the pinned corpus is empty; a ratio over nothing proves nothing"]
+    repeats = _repeated_paths(corpus)
+    if repeats:
+        return 2, ["CANNOT CHECK — %d of %d corpus entries repeat a file that is already listed. A "
+                   "file counted twice changes the breadth ratio. The candidate was not run; list "
+                   "each file once." % (len(repeats), len(corpus))] + repeats
     outcomes = {p: run_checker(checker, p) for p in corpus}
     errored = [(p, rc, err) for p, (o, rc, err) in outcomes.items() if o == "error"]
     if errored:
@@ -468,6 +516,9 @@ def selftest():
         rc, _ = review([], exact, 0.5, [])
         if rc != 2:
             failures.append("an empty corpus must be CANNOT CHECK, never a pass (got rc=%d)" % rc)
+        rc, _ = review(corpus[:2] + [corpus[1]] * 8, exact, 0.4, positives)
+        if rc != 2:
+            failures.append("a corpus that lists one file again must be CANNOT CHECK (got rc=%d)" % rc)
         crash_on_positive = (sys.executable + " -c \"import sys;"
                              "sys.exit(70 if 'PLANTED-DEFECT' in open(sys.argv[1]).read() "
                              "else 0)\" {}")
@@ -483,7 +534,7 @@ def selftest():
         print("population arm selftest: %d check(s) RED" % len(failures))
         return 1
     print("population arm selftest: over-broad FAILS, missed-positive FAILS, exact passes, "
-          "empty corpus and a crashing checker are CANNOT CHECK")
+          "empty corpus, a repeated corpus file and a crashing checker are CANNOT CHECK")
     return 0
 
 
