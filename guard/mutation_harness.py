@@ -13,9 +13,11 @@ KILLED   = the guard caught the reintroduced bug (good). Which of its checks did
                                             unproven, so this is a finding like SURVIVED: exit 1.
                                             Counted here too when some of several named checks failed;
                                             the row then says which did and which did not;
-             check not named                the mutation has no `expect`, or the guard printed no line
-                                            for a failed check. Nothing is known about the claim. It is
-                                            shown and counted, and does not change the exit status.
+             check not named                the mutation has no `expect`, the guard has no form in
+                                            failed_checks(), or it printed no line for a failed check.
+                                            Nothing is known about the claim. It is shown and counted. If
+                                            the mutation has an `expect`, it claims a check that the run
+                                            could not see: exit 1. Without one the status stays.
 SURVIVED = the guard stayed green while the property it claims to protect was broken —
            that guard is vacuous for that property, and that is a finding, not a nuisance.
 
@@ -55,7 +57,8 @@ Integrity rules baked in:
 
 Run:  python3 guard/mutation_harness.py [-v] [--only ID [ID ...]]
 Exit: 0 all killed, none of them only by another check · 1 at least one SURVIVED (or
-      ABSTAINED/ANOMALY/ERROR) or caught only by another check · 2 harness integrity
+      ABSTAINED/ANOMALY/ERROR), caught only by another check, or with an `expect` and no failed
+      check to compare it with · 2 harness integrity
       failure, a file that cannot be read or unavailable Git observation · 3 observed working-tree status changed
 
 When both Git status observations succeed but their porcelain outputs differ, exit 3 is returned
@@ -1140,7 +1143,9 @@ def main():
     if unnamed:
         print("\n  CHECK NOT NAMED — the guard went red, but nothing says that the claimed check did it:")
     for r in unnamed:
-        why = f"no `expect`; failed: {shown(r['failed'])}" if r["failed"] else "the guard printed no failed check"
+        why = (f"no `expect`; failed: {shown(r['failed'])}" if r["failed"]
+               else "the guard printed no failed check" if r["guard"] in FAILED_CHECK
+               else f"guard {r['guard']} has no form in failed_checks(), so no name can match")
         print(f"    {r['id']}  [{r['guard']}]  {why}")
     if named:
         print("\n  caught by the named check: " + ", ".join(r["id"] for r in named))
@@ -1150,7 +1155,7 @@ def main():
     if final_unavailable:
         return 2
     print("\nworking tree status unchanged (both git status calls succeeded)")
-    return 1 if survived or other or elsewhere else 0
+    return 1 if survived or other or elsewhere or any(expected(r) for r in unnamed) else 0
 
 
 if __name__ == "__main__":

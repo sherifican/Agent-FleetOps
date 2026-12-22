@@ -714,8 +714,9 @@ three things about each KILLED mutation:
   finding like SURVIVED: it is listed with the claim it leaves unproven, and the run exits 1. A mutation
   that names several checks counts here when only some of them failed; its row is labelled "caught by only
   some of the named checks" and says which failed and which did not.
-- **check not named**: the mutation has no `expect`, or the guard printed no line for a failed check.
-  This is shown and counted, and does not change the exit status. It is not evidence for the claim.
+- **check not named**: the mutation has no `expect`, the harness knows no form for this guard's failed
+  checks, or the guard printed no line for one. This is shown and counted, with the reason. It is not
+  evidence for the claim, so with an `expect` the run exits 1. Without one the exit status does not change.
 
 A name counts only in a line of the guard's own form for a failed check; `failed_checks()` lists the
 forms. A check that failed because it crashed, and printed that as its failure, counts as failed. When a

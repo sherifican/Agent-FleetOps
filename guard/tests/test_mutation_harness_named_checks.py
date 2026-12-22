@@ -26,7 +26,7 @@ FORM = m.FAILED_CHECK["cap"]                     # "  FAIL  <name>" with or with
 def run(monkeypatch, tmp_path, capsys):
     """The real main() over guards of its own. Each mutation is (id, guard, expect); guards is
     {name: (what it prints when it fails, its exit status)}."""
-    def execute(guards, mutations, looks=("", "")):
+    def execute(guards, mutations, looks=("", ""), forms=None):
         (tmp_path / "guard").mkdir()
         for name, (says, status) in guards.items():
             (tmp_path / ("guard/%s.py" % name)).write_text(GUARD % (says, status))
@@ -35,7 +35,7 @@ def run(monkeypatch, tmp_path, capsys):
         monkeypatch.setattr(m, "REPO", str(tmp_path))
         monkeypatch.setattr(m, "GUARDS", {name: ("guard/%s.py" % name, "TINY OK") for name in guards})
         monkeypatch.setattr(m, "FILES", ["guard/%s.py" % name for name in guards])
-        monkeypatch.setattr(m, "FAILED_CHECK", dict.fromkeys(guards, FORM))
+        monkeypatch.setattr(m, "FAILED_CHECK", dict.fromkeys(guards, FORM) if forms is None else forms)
         monkeypatch.setattr(m, "MUTATIONS", [
             m.M(mid, guard, "guard/%s.py" % guard, "d", "the claim of " + mid, "value = 1\n", "value = 2\n", expect)
             for mid, guard, expect in mutations])
@@ -101,19 +101,29 @@ def test_some_of_the_named_checks_is_the_same_finding_with_a_label_of_its_own(ru
     assert "ONLY BY ANOTHER CHECK" not in out and "caught by the named check: " not in out
 
 
-@pytest.mark.parametrize("says,expect,why", [
-    ("  FAIL  alpha", (), "no `expect`; failed: alpha"),
-    ("  FAIL  a\n  FAIL  b\n  FAIL  c\n  FAIL  d\n  FAIL  e", (), "no `expect`; failed: a | b | c | and 2 more"),
-    ("FAIL", "alpha", "the guard printed no failed check"),
-    ("FAILED (1): alpha", "alpha", "the guard printed no failed check"),
-    ("", "alpha", "the guard printed no failed check"),
-], ids=["no-expect", "no-expect-many", "other-form", "summary-only", "silent"])
-def test_check_not_named_is_shown_and_leaves_the_status(run, says, expect, why):
+@pytest.mark.parametrize("says,expect,why,status", [
+    ("  FAIL  alpha", (), "no `expect`; failed: alpha", 0),
+    ("  FAIL  a\n  FAIL  b\n  FAIL  c\n  FAIL  d\n  FAIL  e", (), "no `expect`; failed: a | b | c | and 2 more", 0),
+    ("FAIL", (), "the guard printed no failed check", 0),
+    ("FAIL", "alpha", "the guard printed no failed check", 1),
+    ("FAILED (1): alpha", "alpha", "the guard printed no failed check", 1),
+    ("", "alpha", "the guard printed no failed check", 1),
+], ids=["no-expect", "no-expect-many", "no-expect-other-form", "other-form", "summary-only", "silent"])
+def test_check_not_named_is_shown_and_is_a_finding_for_a_named_check(run, says, expect, why, status):
+    """A mutation that names no check claims none. One that names a check has not shown that it failed."""
     rc, out = run({"tiny": (says, 1)}, [("T1", "tiny", expect)])
-    assert rc == 0 and "1 KILLED · 0 SURVIVED\n" + counts(0, 0, 1) in out, out
+    assert rc == status and "1 KILLED · 0 SURVIVED\n" + counts(0, 0, 1) in out, out
     assert "killed     T1    [tiny] d  · check not named\n" in out
     assert "    T1  [tiny]  %s\n" % why in out
     assert "caught by the named check: " not in out
+
+
+@pytest.mark.parametrize("expect,status", [("alpha", 1), ((), 0)], ids=["expect", "no-expect"])
+def test_a_guard_without_a_form_is_the_reason_that_is_given(run, expect, status):
+    """The line said that the guard printed no failed check, and it had printed one. --verify-anchors knew."""
+    rc, out = run({"tiny": ("  FAIL  alpha", 1)}, [("T1", "tiny", expect)], forms={})
+    assert rc == status and counts(0, 0, 1) in out, out
+    assert "    T1  [tiny]  guard tiny has no form in failed_checks(), so no name can match\n" in out, out
 
 
 @pytest.mark.parametrize("says,status", [
