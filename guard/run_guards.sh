@@ -94,7 +94,8 @@ run_guard_step() {
   local -a statuses
   shift
   if ! capture=$(mktemp "${TMPDIR:-/tmp}/guard-step.XXXXXXXX") ||
-     { [ -z "$verdict" ] && ! errors=$(mktemp "${TMPDIR:-/tmp}/guard-stderr.XXXXXXXX"); }; then
+     { errors=$capture.stderr
+       [ -z "$verdict" ] && ! { mkdir -m 700 "$errors" && { mkfifo "$errors/pipe" || ! rmdir "$errors"; }; }; }; then
     printf '   UNMEASURED — %s capture creation failed; child not run\n' "$step"
     roll 2 "$step"
     return
@@ -111,17 +112,53 @@ run_guard_step() {
     GUARD_VERDICT_FILE=$verdict PYTHONUNBUFFERED=1 "$@" 2>&1 | tee "$capture"
     statuses=("${PIPESTATUS[@]}")
   else
-    # Everything goes to the capture; stderr passes through a file of its own on the way, which is
-    # searched for a crash and then removed. If that tee fails, no file is left and the search fails.
-    { PYTHONUNBUFFERED=1 "$@" 2>&1 >&3 3>&- | tee "$errors" >&3 3>&-
-      statuses=("${PIPESTATUS[@]}")
-      [ "${statuses[1]}" = 0 ] || rm -f "$errors"
-      exit "${statuses[0]}"
-    } 3>&1 | tee "$capture"
+    # One process reads both streams and passes them on by whole lines, because two writers would break
+    # into each other's lines. stderr comes through a named pipe, so that it can be told from stdout; a
+    # copy of it is searched for a crash and then removed. An unfinished last line waits for the end of
+    # both streams. If this process fails, no copy is left and the search fails.
+    PYTHONUNBUFFERED=1 "$@" 2>"$errors/pipe" | python3 -I -S -c '
+import os, signal, sys, threading
+signal.signal(signal.SIGINT, signal.SIG_DFL)      # ends without a traceback, as tee does
+turn, tails, bad = threading.Lock(), {0: [], 3: []}, []
+def send(fd, data):
+    data = memoryview(data)
+    while data:
+        data = data[os.write(fd, data):]
+def copy(fd, keep=None):
+    try:
+        kept = keep and os.open(keep, os.O_WRONLY | os.O_CREAT, 0o600)
+        while True:
+            data = os.read(fd, 65536)
+            if not data:
+                return
+            if keep and not bad:
+                try:
+                    send(kept, data)
+                except OSError:                   # the guard goes on; its result is UNMEASURED
+                    bad.append(1)
+            lines, end, tail = data.rpartition(b"\n")
+            if end:
+                with turn:
+                    send(1, b"".join(tails[fd]) + lines + end)
+                tails[fd].clear()
+            tails[fd].append(tail)
+    except BaseException:                         # nobody reads any more: do not keep the guard waiting
+        os._exit(1)
+stderr = threading.Thread(target=copy, args=(3, sys.argv[1]))
+stderr.start()
+copy(0)
+stderr.join()
+send(1, b"".join(tails[0] + tails[3]))
+sys.exit(len(bad))
+' "$errors/text" 3<"$errors/pipe" | tee "$capture"
     statuses=("${PIPESTATUS[@]}")
-    LC_ALL=C grep -Eq "$crash" "$errors"
+    [ "${statuses[1]}" = 0 ] || rm -f "$errors/text"
+    LC_ALL=C grep -Eq "$crash" "$errors/text"
     scan_rc=$?
-    rm -f "$errors"
+    rm -rf "$errors"
+    statuses[1]=${statuses[2]}
+    # Every line the runner prints itself starts a line, also after an unfinished one.
+    [ -z "$(tail -c 1 "$capture")" ] || echo
   fi
   rc=${statuses[0]}; tee_rc=${statuses[1]}
   if [ "$tee_rc" != 0 ]; then

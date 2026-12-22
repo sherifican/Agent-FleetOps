@@ -300,6 +300,8 @@ def test_the_runner_enrolls_exactly_the_four_steps_that_quote_outside_text():
 
 SHIM = """#!/usr/bin/env bash
 # python3 stand-in: logs its arguments and whether the variable is set, states 0, runs nothing.
+# The runner's own reader of the two output streams is no guard: it runs, and it is not logged.
+if [ "${1:-} ${2:-} ${3:-}" = "-I -S -c" ]; then exec "__REAL_PY__" "$@"; fi
 printf '%s|%s\\n' "$*" "${GUARD_VERDICT_FILE+set}" >> "$VERDICT_SHIM_LOG"
 if [ -n "${GUARD_VERDICT_FILE:-}" ]; then printf '0\\n' > "$GUARD_VERDICT_FILE"; fi
 exit 0
@@ -326,7 +328,7 @@ def test_the_runner_dispatches_each_optional_form_with_the_right_enrollment(
     spec.loader.exec_module(runner_tests)
     shim, log = tmp_path / "bin" / "python3", tmp_path / "shim.log"
     shim.parent.mkdir()
-    shim.write_text(SHIM)
+    shim.write_text(SHIM.replace("__REAL_PY__", sys.executable))
     shim.chmod(0o755)
     env = {k: v for k, v in os.environ.items() if k not in runner_tests.OPTIONAL}
     env.update(settings, GUARD_RUNNER_NESTED="1", VERDICT_SHIM_LOG=str(log),
@@ -512,8 +514,9 @@ def test_not_enrolled_a_quoted_traceback_is_told_from_a_crash(tmp_path, case, fl
     assert diagnostics(out) == ([crashed] if expected is UNMEASURED else []), out
 
 
+@pytest.mark.skipif(not os.path.exists("/dev/full"), reason="needs a file that cannot be written")
 def test_not_enrolled_a_crash_whose_stderr_could_not_be_kept_is_unmeasured(tmp_path):
-    prefix = ('tee() { case "$1" in *guard-stderr*) cat >/dev/null; return 1 ;; esac; command tee "$@"; }')
+    prefix = 'mkdir() { command mkdir "$@" && ln -s /dev/full "${!#}/text"; }'
     counts, out = step([sys.executable, guard_file(tmp_path, RAISES)], False, prefix=prefix)
     assert counts == UNMEASURED, out
     assert "capture inspection failed" in diagnostics(out)[0], out

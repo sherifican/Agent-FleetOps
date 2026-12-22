@@ -196,6 +196,8 @@ ABNORMAL_STEP = "guard/contract_agreement.py"
 
 SHIM = """#!/usr/bin/env bash
 # python3 shim for guard/tests/test_run_guards_runner.py. Logs, stubs, injects.
+# The runner's own reader of the two output streams is no guard: it runs, and it is not logged.
+if [ "${1:-} ${2:-} ${3:-}" = "-I -S -c" ]; then exec "__REAL_PY__" "$@"; fi
 printf '%s\\n' "$*" >> "$RUNNER_SHIM_LOG"
 if [ -n "${RUNNER_ENV_LOG:-}" ]; then
   printf '%s|%s\\n' "$*" "${PYTHONUNBUFFERED-unset}" >> "$RUNNER_ENV_LOG"
