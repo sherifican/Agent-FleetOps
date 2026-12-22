@@ -711,7 +711,9 @@ three things about each KILLED mutation:
 
 - **caught by the named check**: every check in `expect` failed.
 - **caught only by another check**: a check in `expect` did not fail, although others did. This is a
-  finding like SURVIVED: it is listed with the claim it leaves unproven, and the run exits 1.
+  finding like SURVIVED: it is listed with the claim it leaves unproven, and the run exits 1. A mutation
+  that names several checks counts here when only some of them failed; its row is labelled "caught by only
+  some of the named checks" and says which failed and which did not.
 - **check not named**: the mutation has no `expect`, or the guard printed no line for a failed check.
   This is shown and counted, and does not change the exit status. It is not evidence for the claim.
 

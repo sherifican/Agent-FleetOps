@@ -2,6 +2,7 @@
 import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -69,17 +70,34 @@ def test_caught_by_the_named_check(run, says, expect):
     ("  FAIL  alpha and more", "alpha", "alpha", "alpha and more"),
     ("  FAIL  not alpha", "alpha", "alpha", "not alpha"),
     ("  FAIL  alpha", "alpha and more", "alpha and more", "alpha"),
-    ("  FAIL  alpha", ("alpha", "beta"), "beta", "alpha"),
 ], ids=["another", "in-the-detail", "it-passed", "in-other-lines", "longer-name", "longer-name-at-its-end",
-        "shorter-name", "one-of-two-named"])
+        "shorter-name"])
 def test_caught_only_by_another_check_is_a_finding(run, says, expect, missed, failed):
     rc, out = run({"tiny": (says, 1)}, [("T1", "tiny", expect)])
     assert rc == 1 and "1 KILLED · 0 SURVIVED\n" + counts(0, 1, 0) in out, out
     assert ("\n  CAUGHT ONLY BY ANOTHER CHECK  T1  [tiny]  d\n"
             "            guard property it leaves unproven: the claim of T1\n"
+            "            named, failed: none\n"
             "            named, did not fail: %s\n"
-            "            failed: %s\n" % (missed, failed)) in out, out
+            "            other checks that failed: %s\n" % (missed, failed)) in out, out
+    assert "killed     T1    [tiny] d  · ONLY BY ANOTHER CHECK ⚠\n" in out
     assert "caught by the named check: " not in out
+
+
+@pytest.mark.parametrize("says,expect,hit,missed,others", [
+    ("  FAIL  alpha", ("alpha", "beta"), "alpha", "beta", "none"),
+    ("  FAIL  gamma\n  FAIL  beta", ("alpha", "beta", "delta"), "beta", "alpha | delta", "gamma"),
+], ids=["one-of-two", "one-of-three-and-another"])
+def test_some_of_the_named_checks_is_the_same_finding_with_a_label_of_its_own(run, says, expect, hit, missed, others):
+    rc, out = run({"tiny": (says, 1)}, [("T1", "tiny", expect)])
+    assert rc == 1 and "1 KILLED · 0 SURVIVED\n" + counts(0, 1, 0) in out, out
+    assert ("\n  CAUGHT BY ONLY SOME OF THE NAMED CHECKS  T1  [tiny]  d\n"
+            "            guard property it leaves unproven: the claim of T1\n"
+            "            named, failed: %s\n"
+            "            named, did not fail: %s\n"
+            "            other checks that failed: %s\n" % (hit, missed, others)) in out, out
+    assert "killed     T1    [tiny] d  · BY ONLY SOME OF THE NAMED CHECKS ⚠\n" in out
+    assert "ONLY BY ANOTHER CHECK" not in out and "caught by the named check: " not in out
 
 
 @pytest.mark.parametrize("says,expect,why", [
@@ -139,28 +157,48 @@ def test_a_changed_working_tree_still_wins(run):
 
 # --- the forms -----------------------------------------------------------------------------------
 
+# Guards that print failed checks in the same form share their examples: (output, the names in it).
+EXAMPLES = [
+    (["cascade"], [
+        ("  FAIL  score_p == gate (>=, not >)   got=(False, 5) want=(True, 9)\n\nFAILED 1: x", ["score_p == gate (>=, not >)"])]),
+    (["cap", "motion", "semantic"], [
+        ("[3] FAIL-OPEN — zoom\n  FAIL  zoom -> STATIC (fail-open)\n  PASS  b  — c", ["zoom -> STATIC (fail-open)"]),
+        ("  FAIL  a, b — c  — got [1]\n  FAIL  d  — e  — f\n", ["a, b — c", "d"])]),
+    (["spread", "prefilter"], [
+        ("  FAIL a (10 outranks 9s) — span 25%\n  OK   b\n\nFAIL: c, d", ["a (10 outranks 9s)"]),
+        ("  FAIL TEETH: a == 0 — kept=8\n  ✗ TEETH: b — kept=8", ["TEETH: a == 0"])]),
+    (["fetch_gate"], [
+        ("  FAIL test_a: AssertionError: x\n  branch 1: test_b: y\n  FAIL fails CLOSED (verdict=scan-error:X)\n"
+         "  FAIL a payload\n  ok   test_c", ["test_a", "fails CLOSED", "a payload"])]),
+    (["honesty_stop_gate"], [
+        ("SELF-TEST FAIL: a — BLOCK — expected BLOCK, got PASS\nSELF-TEST FAIL: b: # <<EOF\nc — expected PASS, "
+         "got BLOCK\nSELF-TEST FAIL: d — predicate false\nSELF-TEST PASS: 3/3 cases", ["a — BLOCK", "b: # <<EOF\nc", "d"]),
+        ("SELF-TEST FAIL: incomplete diagnostic\nSELF-TEST FAIL: a — expected BLOCK, got PASS", ["a"]),
+        ("SELF-TEST FAIL: incomplete — BLOCK\nmore\nSELF-TEST FAIL: b: # <<EOF\nc — BLOCK — expected BLOCK, got PASS\n"
+         "SELF-TEST FAIL: cut off", ["b: # <<EOF\nc — BLOCK"])]),
+    (["txn_mode", "scrub", "pid_bind", "population", "one_writer", "reader", "reconcile", "brief", "curation",
+      "org_lint", "roster", "leg_failure"], [
+        ("  FAIL  test_a: selftest red:\n  FAIL  a stray must be named (rc=0)\n  ok    test_b\nRESULT: 1 check(s) RED", ["test_a"]),
+        ("  FAIL  test_a:   FAIL  [x/y] did not flag its plant\n  FAIL  [x/z] test_b: c\n  FAIL  test_a_longer: ",
+         ["test_a", "test_a_longer"]),
+        ("  FAIL  test_a[square bracket]: x\n  FAIL  test_a: y\n  FAIL  test_a: z", ["test_a[square bracket]", "test_a"])]),
+]
+
+
 @pytest.mark.parametrize("guard,out,names", [
-    ("cascade", "  FAIL  score_p == gate (>=, not >)   got=(False, 5) want=(True, 9)\n\nFAILED 1: x", ["score_p == gate (>=, not >)"]),
-    ("motion", "[3] FAIL-OPEN — zoom\n  FAIL  zoom -> STATIC (fail-open)\n  PASS  b  — c", ["zoom -> STATIC (fail-open)"]),
-    ("semantic", "  FAIL  a, b  — got [1]\n  FAIL  c  — d  — e\n", ["a, b", "c"]),
-    ("spread", "  FAIL a (10 outranks 9s) — span 25%\n  OK   b\n\nFAIL: c, d", ["a (10 outranks 9s)"]),
-    ("prefilter", "  FAIL TEETH: a == 0 — kept=8\n  ✗ TEETH: b — kept=8", ["TEETH: a == 0"]),
-    ("fetch_gate", "  FAIL test_a: AssertionError: x\n  branch 1: test_b: y\n  FAIL fails CLOSED (verdict=scan-error:X)\n"
-                   "  FAIL a payload\n  ok   test_c", ["test_a", "fails CLOSED", "a payload"]),
-    ("honesty_stop_gate", "SELF-TEST FAIL: a — BLOCK — expected BLOCK, got PASS\nSELF-TEST FAIL: b: # <<EOF\nc — expected PASS, "
-                          "got BLOCK\nSELF-TEST FAIL: d — predicate false\nSELF-TEST PASS: 3/3 cases",
-     ["a — BLOCK", "b: # <<EOF\nc", "d"]),
-    ("org_lint", "  FAIL  test_a: selftest red:\n  FAIL  a stray must be named (rc=0)\n  ok    test_b\nRESULT: 1 check(s) RED", ["test_a"]),
-    ("scrub", "  FAIL  test_a:   FAIL  [x/y] did not flag its plant\n  FAIL  [x/z] test_b: c\n  FAIL  test_a_longer: ", ["test_a", "test_a_longer"]),
-    ("brief", "  FAIL  test_a[square bracket]: x\n  FAIL  test_a: y\n  FAIL  test_a: z", ["test_a[square bracket]", "test_a"]),
-    ("a guard without a form", "  FAIL  test_a: x", []),
-], ids=lambda v: v if isinstance(v, str) and len(v) < 23 else "")
+    pytest.param(guard, out, names, id="%s-%d" % (guard, number))
+    for guards, examples in EXAMPLES for guard in guards for number, (out, names) in enumerate(examples, 1)])
 def test_each_guards_own_form(guard, out, names):
     assert m.failed_checks(guard, out) == names
 
 
-def test_every_guard_of_the_harness_has_a_form():
-    assert set(m.FAILED_CHECK) == set(m.GUARDS)
+def test_every_guard_of_the_harness_has_a_form_and_an_example():
+    shown = [guard for guards, _examples in EXAMPLES for guard in guards]
+    assert sorted(shown) == sorted(m.GUARDS) and set(m.FAILED_CHECK) == set(m.GUARDS)
+
+
+def test_a_guard_without_a_form_has_no_names():
+    assert m.failed_checks("a guard without a form", "  FAIL  test_a: x") == []
 
 
 # --- --verify-anchors ----------------------------------------------------------------------------
@@ -172,15 +210,17 @@ check("in two "
       "pieces", True)
 check(f"at the limit ({3 + 1}) is dropped", True)
 print(f"{1} — {2}")
+check(f"{3}items", True)
+print(f"{4}boxes {'full' if 5 else 'empty'} {6:>width}")
 '''
 
 
 @pytest.fixture
 def anchors(monkeypatch, tmp_path, capsys):
-    def execute(expect, script=SCRIPT, form=True):
-        (tmp_path / "code.py").write_text("value = 1\n")
+    def execute(expect, script=SCRIPT, form=True, code=b"value = 1\n"):
+        (tmp_path / "code.py").write_bytes(code)
         if script is not None:
-            (tmp_path / "tiny.py").write_text(script)
+            (tmp_path / "tiny.py").write_bytes(script if isinstance(script, bytes) else script.encode())
         monkeypatch.setattr(m, "REPO", str(tmp_path))
         monkeypatch.setattr(m, "GUARDS", {"tiny": ("tiny.py", "TINY OK")})
         monkeypatch.setattr(m, "FAILED_CHECK", {"tiny": FORM} if form else {})
@@ -190,18 +230,25 @@ def anchors(monkeypatch, tmp_path, capsys):
 
 
 @pytest.mark.parametrize("name", ["test_function", "in one piece", "in two pieces", "at the limit (4) is dropped",
-                                  "at the limit (5) is dropped"])     # the last: a value is not compared
+                                  "at the limit (5) is dropped", "3items"])     # a value is not compared
 def test_a_name_that_is_written_in_the_script(anchors, name):
     rc, out = anchors(name)
     assert rc == 0 and "all anchors bind exactly once\n  all 1 named check(s) are written" in out, out
 
 
 @pytest.mark.parametrize("name", ["gone", "test_func", "one piece", "in one piece or two", "at the limit (4) is kept",
-                                  "at the limit (4) is dropped twice", "3 — 4"])
+                                  "at the limit (4) is dropped twice", "3 — 4", "items", "boxes ", "full", ">width",
+                                  ") is dropped"])
 def test_a_name_that_is_not_there_is_reported(anchors, name):
     rc, out = anchors(("in one piece", name))
     assert rc == 1 and "T1     named check is not written in tiny.py: %s\n" % name in out, out
     assert "1 named check(s) not found" in out and "all anchors bind" not in out
+
+
+@pytest.mark.parametrize("call", ['check(f"{7}", True)', 'check(f"{8} {9}", True)', 'check(f"", True)'])
+def test_an_f_string_without_fixed_text_is_no_name(anchors, call):
+    rc, out = anchors("any name", script=call + "\n")
+    assert rc == 1 and "named check is not written in tiny.py: any name\n" in out, out
 
 
 def test_a_name_for_a_guard_without_a_form_is_reported(anchors):
@@ -209,10 +256,26 @@ def test_a_name_for_a_guard_without_a_form_is_reported(anchors):
     assert rc == 1 and "guard tiny has no form in failed_checks()" in out, out
 
 
-@pytest.mark.parametrize("script", [None, "def broken(:\n"], ids=["missing", "not-python"])
+@pytest.mark.parametrize("script", [None, "def broken(:\n", b"check('in one piece \xe9', True)\n", b"x = 1\0\n"],
+                         ids=["missing", "not-python", "not-utf-8", "nul-byte"])
 def test_a_script_that_cannot_be_read_is_unmeasured(anchors, script):
     rc, out = anchors("in one piece", script=script)
     assert rc == 2 and "tiny.py: UNREADABLE" in out and "UNMEASURED" in out, out
+
+
+def test_a_script_that_python_refuses_with_a_value_error_is_unmeasured(anchors, monkeypatch):
+    """What some versions of ast.parse raise for a NUL byte; others raise SyntaxError."""
+    def refuse(_source):
+        raise ValueError("source code string cannot contain null bytes")
+    monkeypatch.setattr(m, "ast", SimpleNamespace(parse=refuse, walk=None))
+    rc, out = anchors("in one piece")
+    assert rc == 2 and "tiny.py: UNREADABLE — source code string cannot contain null bytes\n" in out, out
+
+
+@pytest.mark.parametrize("expect", [(), "in one piece"], ids=["no-expect", "expect"])
+def test_a_mutated_file_that_is_not_utf_8_is_unmeasured(anchors, expect):
+    rc, out = anchors(expect, code=b"value = 1  # \xe9\n")
+    assert rc == 2 and "code.py: UNREADABLE" in out and "2 UNMEASURED" in out, out
 
 
 def test_control_without_expect_the_script_is_not_read(anchors):

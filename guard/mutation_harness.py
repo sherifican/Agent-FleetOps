@@ -9,8 +9,10 @@ For each declared mutation this harness:
 
 KILLED   = the guard caught the reintroduced bug (good). Which of its checks did is said beside it:
              caught by the named check      every check the mutation names in `expect` failed;
-             caught only by another check   a check it names did not fail, others did. The claim is
-                                            unproven, so this is a finding like SURVIVED: exit 1;
+             caught only by another check   a check it names did not fail, others did. Its claim is
+                                            unproven, so this is a finding like SURVIVED: exit 1.
+                                            Counted here too when some of several named checks failed;
+                                            the row then says which did and which did not;
              check not named                the mutation has no `expect`, or the guard printed no line
                                             for a failed check. Nothing is known about the claim. It is
                                             shown and counted, and does not change the exit status.
@@ -151,8 +153,9 @@ FAILED_CHECK = {
     "cap": _CHECK, "motion": _CHECK, "semantic": _CHECK,
     "spread": _TIGHT, "prefilter": _TIGHT,
     "fetch_gate": r"^  FAIL (\S.*?)(?: \(verdict=.*\)|: .*)?$",
-    "honesty_stop_gate": r"^SELF-TEST FAIL: ((?s:.+?)) — (?:predicate false|expected BLOCK, got PASS"
-                         r"|expected PASS, got BLOCK)$",
+    # The name stops before the next record, so a line that is cut off does not take that record with it.
+    "honesty_stop_gate": r"^SELF-TEST FAIL: ((?s:(?:(?!^SELF-TEST FAIL: ).)+?)) — "
+                         r"(?:predicate false|expected BLOCK, got PASS|expected PASS, got BLOCK)$",
     **dict.fromkeys(("txn_mode", "scrub", "pid_bind", "population", "one_writer", "reader", "reconcile",
                      "brief", "curation", "org_lint", "roster", "leg_failure"), _TEST),
 }
@@ -178,17 +181,21 @@ def caught_by(m, out):
 def names_written_in(source):
     """A function that says whether a check name is written in this script: as the name of a function, as a
     whole string, or as an f-string that is the first argument of check(). Of an f-string only the fixed
-    text can be compared, so a changed number in "threshold (4)" is not seen. A name put together in any
-    other way (test_x[row], "status: " + command) is not found, and is reported although it may exist.
-    Whether the check still runs, or still tests the same thing, is not seen at all."""
+    text can be compared, so a changed number in "threshold (4)" is not seen; one without any fixed text
+    is no name. A string inside an f-string is a piece, not a name. A name put together in any other way
+    (test_x[row], "status: " + command) is not found, and is reported although it may exist; a piece of it
+    counts as a whole string. Whether the check still runs, or still tests the same thing, is not seen."""
+    nodes = list(ast.walk(ast.parse(source)))
+    pieces = {id(part) for node in nodes if isinstance(node, ast.JoinedStr) for part in ast.walk(node)}
     whole, made = set(), []
-    for node in ast.walk(ast.parse(source)):
+    for node in nodes:
         if isinstance(node, ast.FunctionDef):
             whole.add(node.name)
-        elif isinstance(node, ast.Constant) and isinstance(node.value, str):
+        elif isinstance(node, ast.Constant) and isinstance(node.value, str) and id(node) not in pieces:
             whole.add(node.value)
         elif (isinstance(node, ast.Call) and getattr(node.func, "id", "") == "check" and node.args
-              and isinstance(node.args[0], ast.JoinedStr)):
+              and isinstance(node.args[0], ast.JoinedStr)
+              and any(isinstance(part, ast.Constant) and part.value.strip() for part in node.args[0].values)):
             made.append("".join(re.escape(part.value) if isinstance(part, ast.Constant) else ".+"
                                 for part in node.args[0].values))
     return lambda name: name in whole or any(re.fullmatch(form, name) for form in made)
@@ -217,7 +224,7 @@ def verify_anchors():
         if f not in cache:
             try:
                 cache[f] = open(os.path.join(REPO, f), encoding="utf-8").read()
-            except OSError as e:
+            except (OSError, ValueError) as e:             # ValueError: the file is not UTF-8
                 cache[f] = None; unreadable.append((f, str(e)))
         src = cache[f]
         if src is None:
@@ -234,7 +241,7 @@ def verify_anchors():
             try:
                 with open(os.path.join(REPO, f), encoding="utf-8") as fh:
                     scripts[f] = names_written_in(fh.read())
-            except (OSError, SyntaxError) as e:
+            except (OSError, SyntaxError, ValueError) as e:    # not UTF-8, or a NUL byte
                 scripts[f] = None; unreadable.append((f, str(e)))
         if m["guard"] not in FAILED_CHECK:
             missing.append((m["id"], f"guard {m['guard']} has no form in failed_checks(), so no name can match"))
@@ -926,6 +933,12 @@ def print_integrity_errors(errors):
         print("  ✗ " + e)
 
 
+def finding(r):
+    """The label of a KILLED mutation whose named checks did not all fail."""
+    return ("BY ONLY SOME OF THE NAMED CHECKS" if set(expected(r)) & set(r["failed"])
+            else "ONLY BY ANOTHER CHECK")
+
+
 def shown(failed):
     """The first failed checks, and how many more there were."""
     return " | ".join(failed[:3]) + (f" | and {len(failed) - 3} more" if len(failed) > 3 else "")
@@ -1013,7 +1026,7 @@ def main():
             print(f"  {flag:11s}{m['id']:6s}[{m['guard']}] {m['desc']}"
                   + (f"  ({note})" if note and args.verbose or note.startswith("⚠") else "")
                   + {"": "", "named": "  · by the named check", "unnamed": "  · check not named",
-                     "other": "  · ONLY BY ANOTHER CHECK ⚠"}[how])
+                     "other": f"  · {finding(results[-1])} ⚠"}[how])
             if args.verbose and (verdict != "KILLED" or how == "other"):
                 print("    · claims: " + m["claims"])
 
@@ -1090,10 +1103,12 @@ def main():
         print(f"            guard property it exposes as vacuous: {r['claims']}")
         print(f"            caught elsewhere: {where}")
     for r in elsewhere:
-        print(f"\n  CAUGHT ONLY BY ANOTHER CHECK  {r['id']}  [{r['guard']}]  {r['desc']}")
+        print(f"\n  CAUGHT {finding(r)}  {r['id']}  [{r['guard']}]  {r['desc']}")
         print(f"            guard property it leaves unproven: {r['claims']}")
+        print(f"            named, failed: {' | '.join(n for n in expected(r) if n in r['failed']) or 'none'}")
         print(f"            named, did not fail: {' | '.join(n for n in expected(r) if n not in r['failed'])}")
-        print(f"            failed: {shown(r['failed'])}")
+        print("            other checks that failed: "
+              + (shown([n for n in r["failed"] if n not in expected(r)]) or "none"))
     for r in other:
         print(f"\n  {r['verdict']}  {r['id']}  [{r['guard']}]  {r['desc']}  — {r['note']}")
     if unnamed:
