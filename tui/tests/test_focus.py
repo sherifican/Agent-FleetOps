@@ -137,7 +137,8 @@ def digit_limit():
 
 LONG = "9" * 5000
 # Valid JSON that is no object, and a number Python refuses to read; "%s" is where the object has it.
-NO_OBJECT = {"empty-list": "[]", "list": '[{"by": "me"}]', "number": "5", "text": '"on"', "null": "null", "long-number": LONG}
+NO_OBJECT = {"empty-list": "[]", "list": '[{"by": "me"}]', "number": "5", "text": '"on"', "null": "null", "long-number": LONG,
+             "nested-list": "[" * 100_000 + "]" * 100_000}
 UNUSABLE = {**NO_OBJECT, "long-number-inside": '{"since": %s, "by": "me", "scope": "all"}' % LONG,
             "deeply-nested": "[" * 100_000, "no-text": b"\xff\xfe\x00"}
 

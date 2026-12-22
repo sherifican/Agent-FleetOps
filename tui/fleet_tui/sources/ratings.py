@@ -34,7 +34,7 @@ def _read(path: str = RATINGS_PATH) -> list:
                 if ln:
                     try:
                         row = json.loads(ln)
-                        hash(row.get("target"))   # raises for a row that is no object, or whose target is no name
+                        hash(row.get("target"))   # raises for a row that is no object, or whose target is a list or an object
                         out.append(row)
                     except Exception:
                         pass

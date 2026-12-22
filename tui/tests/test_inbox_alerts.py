@@ -153,6 +153,11 @@ def test_a_line_ends_only_where_the_file_has_a_line_end():
     assert item.body.endswith("\n1 line(s) could not be read; ack clears them too:\n  \tnot JSON  ")
 
 
+def test_a_long_unusable_line_is_quoted_up_to_200_characters():
+    assert inbox.automation_item(ONE + "\n" + "x" * 200).body.endswith(":\n" + "x" * 200)
+    assert inbox.automation_item(ONE + "\n" + "x" * 201).body.endswith(":\n" + "x" * 199 + "…")
+
+
 def test_many_unusable_lines_are_counted_and_the_first_are_quoted():
     item = inbox.automation_item("\n".join([ONE] + [f"note {n}" for n in range(7)]))
     assert item.body.split("\n")[1:] == ["7 line(s) could not be read; ack clears them too:",

@@ -437,7 +437,8 @@ def test_no_reader_takes_a_cell_that_names_two_actions_as_one_of_them(tmp_path, 
 @pytest.mark.parametrize("cell, action, reason", [
     ("GET / GET", "GET", None), ("GET the latest", "GET", None), ("WATCH: retry later", "WATCH", None),
     ("TRY or MONITOR", "", "not one of the seven actions"), ("TRY", "", "not one of the seven actions")])
-def test_control_a_cell_that_names_one_action_is_read_as_before(cell, action, reason):
+def test_control_a_cell_that_names_one_action_is_read_as_before(tmp_path, cell, action, reason):
+    assert len(check(tmp_path, HEAD + f"| uv | {cell} | r |\n")[1]) == 1   # the contract wants the bare word
     left_out = []
     rows = rollup.parse_tables(HEAD + f"| uv | {cell} | r |\n", "RESULT", "v", left_out=left_out)
     assert [r["action"] for r in rows] == [action] * bool(action)
