@@ -29,8 +29,19 @@ The first run flagged 17 files this way; that number is a QUESTION, not a verdic
 **To make absence meaningful, the SEND side has to change** — if every outbound file goes via `topc`, then
 absence becomes evidence. That is a process decision, not something this script can assume.
 
+TWO CASES THE COMPARISON CANNOT DECIDE, and both exit 2 with the path named:
+  UNREADABLE  a local file or sub-directory that could not be read. It was not compared with anything.
+  AMBIGUOUS   the recipient lists bare file names, so two local files with one name in two sub-directories
+              share one remote hash (the last one listed, if several transfer dirs hold the name). A file
+              whose bytes match it is SENT. If another file matches and this one does not, the hash says
+              nothing about this one: it may never have been sent. If NO local file of that name matches,
+              every one is DIVERGED, as a file with a name of its own would be.
+Local files are keyed and printed by their path relative to the outbox. The remote key is still the bare name.
+
 EXIT CODES — and this script is a DELIBERATE, NARROW EXCEPTION to the subsystem's "2 DOMINATES 1":
-  0 = every OBSERVABLE file matches  ·  1 = DIVERGED  ·  2 = the recipient was unreachable (nothing learned)
+  0 = every OBSERVABLE file matches  ·  1 = DIVERGED  ·  2 = the recipient was unreachable (nothing learned),
+  or a file was UNREADABLE or AMBIGUOUS. The exception covers the NOT-PUSHED set and nothing else: 2 still
+  dominates 1 here, and the DIVERGED rows are printed either way.
 ★ Why the exception, found by this script's OWN teeth test (2026-08-03): the first cut rolled the
 not-pushed set in as UNMEASURED. That set is PERMANENTLY non-empty, so the exit code was permanently 2 and a
 real DIVERGED violation could never surface in it — the check detected the defect and returned an unusable
@@ -68,16 +79,27 @@ def _roll(worst, rc):
 
 
 def local_files():
-    out = {}
-    for root, _dirs, names in os.walk(OUTBOX):
+    """(files, unread), both keyed by path relative to the outbox.
+
+    files:  key -> (sha256, path, mtime).  unread: key -> why. A bare-name key would keep one of two files
+    that share a name, and which one would depend on the walk order.
+    """
+    out, unread = {}, {}
+
+    def failed(path, err):
+        unread[os.path.relpath(path, OUTBOX)] = err.strerror or type(err).__name__
+
+    # Without onerror, os.walk skips a directory it cannot list and says nothing.
+    for root, _dirs, names in os.walk(OUTBOX, onerror=lambda err: failed(err.filename, err)):
         for n in names:
             p = os.path.join(root, n)
             try:
                 with open(p, "rb") as fh:
-                    out[n] = (hashlib.sha256(fh.read()).hexdigest(), p, os.path.getmtime(p))
-            except OSError:
-                continue
-    return out
+                    out[os.path.relpath(p, OUTBOX)] = (hashlib.sha256(fh.read()).hexdigest(), p,
+                                                       os.path.getmtime(p))
+            except OSError as err:
+                failed(p, err)
+    return out, unread
 
 
 def remote_files():
@@ -104,6 +126,11 @@ def remote_files():
     return got
 
 
+def _print_unread(unread, stream=None):
+    for key, why in sorted(unread.items()):
+        print(f"  ⛔ UNREADABLE  {key}  — {why}; it was not compared with anything", file=stream or sys.stdout)
+
+
 def main():
     as_json = "--json" in sys.argv
     quiet = "--quiet" in sys.argv
@@ -112,9 +139,10 @@ def main():
               "   nothing was checked. This check has no default: pointing it at a guessed path\n"
               "   would read as 'outbox empty' and look like a result.", file=sys.stderr)
         return UNMEASURED
-    local = local_files()
+    local, unread = local_files()
     if not local:
         print("2 UNMEASURED: outbox is empty or unreadable — nothing was checked", file=sys.stderr)
+        _print_unread(unread, sys.stderr)
         return UNMEASURED
 
     remote = remote_files()
@@ -122,18 +150,26 @@ def main():
         print("2 UNMEASURED: the PC could not be reached, so NOTHING about delivery was verified.\n"
               "   An unreachable recipient is exactly when we know least — this is not 'clean'.",
               file=sys.stderr)
+        _print_unread(unread, sys.stderr)
         return UNMEASURED
 
-    sent, unsent, diverged, unverifiable = [], [], [], []
-    for name, (lh, path, _mt) in sorted(local.items()):
-        pre = os.path.basename(path).find(CONVENTION_START) == -1 and _is_pre_convention(name)
+    hashes_by_name = {}
+    for lh, path, _mt in local.values():
+        hashes_by_name.setdefault(os.path.basename(path), set()).add(lh)
+
+    sent, unsent, diverged, ambiguous, unverifiable = [], [], [], [], []
+    for key, (lh, path, _mt) in sorted(local.items()):
+        name = os.path.basename(path)
+        pre = name.find(CONVENTION_START) == -1 and _is_pre_convention(name)
         rh = remote.get(name)
         if rh is None:
-            (unverifiable if pre else unsent).append(name)
-        elif rh != lh:
-            diverged.append(name)
+            (unverifiable if pre else unsent).append(key)
+        elif rh == lh:
+            sent.append(key)
+        elif rh in hashes_by_name[name]:
+            ambiguous.append(key)            # the remote row is another local file with this name
         else:
-            sent.append(name)
+            diverged.append(key)
 
     # ★ SCOPE LIMIT is not the same as UNMEASURED — corrected 2026-08-03 by this script's own teeth test.
     # First cut rolled the not-pushed set in as UNMEASURED. Because that set is PERMANENTLY non-empty, the
@@ -144,12 +180,15 @@ def main():
     # Here the check ran, and the unobservable population is known, enumerated and printed every time. That
     # is a declared SCOPE LIMIT, not a failure to measure. So:
     #   1  DIVERGED — positive evidence the recipient holds something different (the only real violation)
-    #   2  the recipient could not be reached at all — genuinely nothing was learned (handled above)
+    #   2  the recipient could not be reached at all — genuinely nothing was learned (handled above), or a
+    #      local file was unreadable or shares its name with the one they hold. Those are exceptional and
+    #      fixable (restore access, rename the file), and the DIVERGED rows are printed whatever the code
     #   0  every observable file matches, WITH the scope limit stated out loud on every run, never silently
-    worst = VIOLATION if diverged else CLEAN
+    worst = _roll(VIOLATION if diverged else CLEAN, UNMEASURED if unread or ambiguous else CLEAN)
 
     if as_json:
         print(json.dumps({"sent": sent, "unsent": unsent, "diverged": diverged,
+                          "ambiguous": ambiguous, "unreadable": unread,
                           "unverifiable_pre_convention": unverifiable, "exit": worst}, indent=2))
         return worst
 
@@ -158,6 +197,10 @@ def main():
         print(f"  ✓ SENT and identical : {len(sent)}")
     for n in diverged:
         print(f"  ⛔ DIVERGED  {n}  — they hold a DIFFERENT version; a 'did it leave?' check passes this")
+    for n in ambiguous:
+        print(f"  ⛔ AMBIGUOUS  {n}  — the recipient's file of this name matches another local file; whether"
+              f" they hold this one is unknown")
+    _print_unread(unread)
     if unsent and not quiet:
         print(f"  ? NOT-PUSHED {len(unsent)} file(s) — absent from the PC transfer dirs. DECLARED SCOPE LIMIT,"
               f" not a violation and not a pass:\n"
