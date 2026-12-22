@@ -37,9 +37,10 @@
 - The POSTURE panel shows a pending supply-chain alert without a scan log too; before, it said only `no scan log`.
 - A backup, supply-chain or upstream log that is there and cannot be read, or that is no UTF-8 text, is named in POSTURE
   as such; before, it looked like none, or like `upstream: all current`. The curation window says the same of the pass log
-  and the trigger file, and HEALTH of the GPU log behind `Xid:`, which was `none`.
-  A log in a folder that may not be searched counts as one that cannot be read. A line of the GPU log with nothing after
-  `KERR` is shown whole, and as an alert; before, `Xid:` was empty.
+  and the trigger file.
+- HEALTH says `Xid: could not be read` for a GPU log that is there and cannot be read, or that lies in a folder that may not
+  be searched; before, it said `none`. A byte that is no UTF-8 does not make the GPU log unreadable. A line that names its
+  error before `KERR` is shown with both, cut in between if it is long; before, only what follows `KERR` was shown.
 - A pipe or a device in the place of any file that a refresh reads no longer holds the refresh: the logs, `jobs.json`, the
   dispatch files, `boxes.json` and its relay files, `paths.json` and the others count as files that cannot be read. An
   output of a dispatch that cannot be read costs its row only the last lines; before, it cut the list off there.
@@ -116,7 +117,7 @@
 - The MODELS panel counts the receipt, download and agent rows it could not use. A receipt with a
   negative or fractional size, or with `true` as its exit code, is one of them; before, it was shown
   with a changed value. One undecodable byte no longer empties a whole file.
-- `fleet summarize` says how much it read of an output that is longer than the 16,000 characters the model gets: in the
+- `fleet summarize` says how much it read of an output with text beyond the first 16,000 characters, which are all the model gets: in the
   first line of the summary, and as `chars_read` and `chars_total` in the `.actions.json` file and the `--json` result.
   Its status is then `partial` or `blocked`, never `ok`; `needs_owner` and `needs_feedback` are `true` or `null` (not
   known), and the suggested next step is to read the rest. Before, such a summary looked complete. The command prints how
