@@ -12,6 +12,7 @@ import signal
 import subprocess
 import sys
 import time
+from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
@@ -22,31 +23,60 @@ import mutation_harness as harness  # noqa: E402
 
 MODULES = ["mutation_harness", "population_arm", "passback_send_check"]
 
-# Writes one byte after another to `beat` until something stops it, with its pid in `pid`.
+# Writes one byte after another to `beat` until something stops it. The child and the program that
+# starts it each leave their process id and group in a file, for stop_what_is_left().
 CHILD = ("import os, time\n"
-         "open('pid', 'w').write(str(os.getpid()))\n"
+         "print(os.getpid(), os.getpgrp(), file=open('child-id', 'w'))\n"
          "while True:\n"
          "    open('beat', 'a').write('x')\n"
          "    time.sleep(0.02)\n")
 START = ("import os, subprocess, sys, time\n"
+         "print(os.getpid(), os.getpgrp(), file=open('program-id', 'w'))\n"
          "subprocess.Popen([sys.executable, '-c', %r]%%s)\n"
          "while not os.path.exists('beat'):\n"
          "    time.sleep(0.01)\n" % CHILD)
 SILENT = ", stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL"
 NO_LIMIT = 60       # longer than any program here needs
+KILLPG = os.killpg  # one test replaces os.killpg until after its box is cleaned
 
 
 @pytest.fixture
 def box(tmp_path):
-    """A working directory for one program. Whatever is left of its child is stopped at the end."""
+    """A working directory for one program. Whatever is left of it or its child is stopped at the end."""
     path = tmp_path / "box"
     path.mkdir()
     yield path
-    if (path / "pid").exists():
-        try:
-            os.kill(int((path / "pid").read_text()), signal.SIGKILL)
-        except ProcessLookupError:
-            pass
+    stop_what_is_left(path)
+
+
+def stop_what_is_left(box):
+    """Kill the group of the program and of its child. An id whose process is now in another group was reused."""
+    for name in ("program-id", "child-id"):
+        ids = (box / name).read_text().split() if (box / name).exists() else []
+        if len(ids) == 2:
+            pid, group = map(int, ids)
+            try:
+                if os.getpgid(pid) == group:
+                    KILLPG(group, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+
+
+@contextmanager
+def started(cmd, ignore=(), **popen):
+    """`cmd` in a session of its own, killed at the end if it still runs; the box stops its program.
+
+    An ignored signal is inherited, and the test run may have been started with some, by nohup for
+    example. So SIGTERM and SIGHUP are set here, to the default or to ignored, before `cmd` begins."""
+    launcher = "import os, signal, sys\n" + "".join(
+        "signal.signal(%d, signal.%s)\n" % (number, "SIG_IGN" if number in ignore else "SIG_DFL")
+        for number in (signal.SIGTERM, signal.SIGHUP)) + "os.execv(sys.argv[1], sys.argv[1:])\n"
+    proc = subprocess.Popen([sys.executable, "-c", launcher, *cmd], start_new_session=True, **popen)
+    try:
+        yield proc
+    finally:
+        proc.kill()
+        proc.wait()
 
 
 def writes_on(box):
@@ -124,17 +154,56 @@ def test_a_dead_process_that_nobody_reaped_is_not_waited_for(module):
         proc.wait()
 
 
+def driver(module, box):
+    """A process that does what the entry blocks do, with a program that has a child and does not end."""
+    program = write_program(box, START % "" + "time.sleep(600)\n")
+    return [sys.executable, "-c",
+            "import sys\nsys.path.insert(0, %r)\nimport %s as module\nmodule.end_through_cleanup()\n"
+            "module.run_group(%r, 600)\n" % (str(GUARD), module.__name__, program)]
+
+
 @pytest.mark.parametrize("number,status", [(signal.SIGTERM, 143), (signal.SIGHUP, 129)])
 def test_a_signal_that_ends_the_guard_stops_its_program(module, box, number, status):
     """The program is in another session, so a signal to the guard's own group does not reach it."""
-    cmd = write_program(box, START % "" + "time.sleep(600)\n")
-    driver = ("import sys\nsys.path.insert(0, %r)\nimport %s as module\nmodule.end_through_cleanup()\n"
-              "module.run_group(%r, 600)\n" % (str(GUARD), module.__name__, cmd))
-    proc = subprocess.Popen([sys.executable, "-c", driver], cwd=box, start_new_session=True)
-    wait_for(box / "beat", proc)
-    os.killpg(proc.pid, number)
-    assert proc.wait(60) == status
-    assert not writes_on(box)
+    with started(driver(module, box), cwd=box) as proc:
+        wait_for(box / "beat", proc)
+        os.killpg(proc.pid, number)
+        assert proc.wait(60) == status
+        assert not writes_on(box)
+
+
+def test_a_guard_started_with_sighup_ignored_lives_on_after_it(module, box):
+    with started(driver(module, box), ignore=[signal.SIGHUP], cwd=box) as proc:
+        wait_for(box / "beat", proc)
+        os.killpg(proc.pid, signal.SIGHUP)
+        assert writes_on(box) and proc.poll() is None
+        os.killpg(proc.pid, signal.SIGTERM)
+        assert proc.wait(60) == 143
+        assert not writes_on(box)
+
+
+def test_control_a_failed_test_leaves_neither_the_guard_nor_its_program(box):
+    with pytest.raises(subprocess.TimeoutExpired):
+        with started(driver(harness, box), ignore=[signal.SIGHUP], cwd=box) as proc:
+            wait_for(box / "beat", proc)
+            os.killpg(proc.pid, signal.SIGHUP)
+            proc.wait(1)
+    assert proc.returncode == -signal.SIGKILL
+    group = int((box / "program-id").read_text().split()[1])
+    assert can_run(group) and writes_on(box)     # the guard could not stop it any more
+    stop_what_is_left(box)
+    deadline = time.monotonic() + 30
+    while can_run(group) and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert not can_run(group)
+
+
+def can_run(group):
+    try:
+        os.killpg(group, 0)
+    except ProcessLookupError:
+        return False
+    return harness._group_can_run(group)         # False when only dead ones that nobody reaped are left
 
 
 def wait_for(path, proc):
@@ -277,12 +346,12 @@ def test_the_harness_itself_ends_through_its_clean_up(tmp_path, box):
     (tree / first).write_text("import os\nos.chdir(%r)\n" % str(box) + START % "" + "time.sleep(600)\n")
     subprocess.run(["git", "init", "-q", str(tree)], check=True)
     temp.mkdir()
-    proc = subprocess.Popen([sys.executable, "-B", str(tree / "guard/mutation_harness.py")],
-                            env=dict(os.environ, TMPDIR=str(temp)), stdout=subprocess.DEVNULL, start_new_session=True)
-    wait_for(box / "beat", proc)
-    os.killpg(proc.pid, signal.SIGTERM)
-    assert proc.wait(60) == 143
-    assert not writes_on(box)
+    with started([sys.executable, "-B", str(tree / "guard/mutation_harness.py")],
+                 env=dict(os.environ, TMPDIR=str(temp)), stdout=subprocess.DEVNULL) as proc:
+        wait_for(box / "beat", proc)
+        os.killpg(proc.pid, signal.SIGTERM)
+        assert proc.wait(60) == 143
+        assert not writes_on(box)
     assert list(temp.iterdir()) == []            # the sandbox is gone too
 
 
@@ -377,9 +446,9 @@ def test_the_entry_block_ends_through_the_clean_up(name, box):
         (box / "shell").write_text("#!/bin/sh\n'%s' '%s'\n" % tuple(program))
         (box / "shell").chmod(0o755)
         env.update(PASSBACK_OUTBOX=str(box / "outbox"), PASSBACK_RECIPIENT_SHELL=str(box / "shell"))
-    proc = subprocess.Popen([sys.executable, "-B", str(GUARD / name), *args], cwd=box, env=env,
-                            stdout=subprocess.DEVNULL, start_new_session=True)
-    wait_for(box / "beat", proc)
-    os.killpg(proc.pid, signal.SIGTERM)
-    assert proc.wait(60) == 143
-    assert not writes_on(box)
+    with started([sys.executable, "-B", str(GUARD / name), *args], cwd=box, env=env,
+                 stdout=subprocess.DEVNULL) as proc:
+        wait_for(box / "beat", proc)
+        os.killpg(proc.pid, signal.SIGTERM)
+        assert proc.wait(60) == 143
+        assert not writes_on(box)
