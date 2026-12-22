@@ -376,6 +376,7 @@ def test_a_model_name_stays_in_its_cell(name, shown, busy):
 
 @pytest.mark.parametrize("odd", ["[B]", "[/x]", "[link='", "\\"])
 def test_a_long_ops_title_is_cut_and_shown_as_it_is(odd):
+    Content = pytest.importorskip("textual.content").Content
     from fleet_tui.models import OpsItem
     from fleet_tui.widgets.format import format_ops_list
     title = f"nightly {odd} sweep of the whole tree"
@@ -387,7 +388,8 @@ def test_a_long_ops_title_is_cut_and_shown_as_it_is(odd):
     # 26 characters are not cut, and keep the colour of the selected row.
     items[0].title = "n" * (26 - len(odd)) + odd
     assert _shown(format_ops_list(items, "a")) == f"▸ ↻ OK  {items[0].title}{'':11}[hourly]"
-    assert f"[b green]{'n' * (26 - len(odd))}" in format_ops_list(items, "a")
+    row = Content.from_markup(format_ops_list(items, "a"))
+    assert items[0].title in [row.plain[span.start:span.end].strip() for span in row.spans if str(span.style) == "b green"]
     # A lone surrogate is replaced before the cut, not lost to it.
     items[0].title = f"caf\udce9 {odd} sweep of the whole tree"
     assert _shown(format_ops_list(items)) == f"  ↻ OK  {f'caf? {odd} sweep of the whole tree'[:26]}{'':11}[hourly]"

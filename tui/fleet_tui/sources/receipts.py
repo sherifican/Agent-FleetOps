@@ -79,7 +79,7 @@ def amount(value):
     """A recorded number; 0, which every reader takes as "none recorded", if it cannot be an amount.
 
     That is a boolean, NaN, infinity, a negative number, a text that is no number, or 10**19 and more, as in _size.
-    A whole number, also one written as text, stays an int: a float is exact only up to 2**53.
+    A whole number written in digits, also as text, stays an int. "3.0" and "3e2" are floats, exact only up to 2**53.
     """
     if isinstance(value, bool):
         return 0

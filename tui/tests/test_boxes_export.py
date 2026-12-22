@@ -1,4 +1,5 @@
 import json
+import sys
 import time
 from pathlib import Path
 
@@ -171,8 +172,17 @@ def test_an_odd_number_in_a_relay_file_costs_only_itself(tmp_path, number):
     assert panel(gb=number) == panel(port=number) == panel(rate=number) == panel(admits=number) == without
 
 
+@pytest.fixture
+def digit_limit():
+    """Python's own limit. With PYTHONINTMAXSTRDIGITS=0 a plain json.loads() would read 5000 digits too."""
+    before = sys.get_int_max_str_digits()
+    sys.set_int_max_str_digits(4300)
+    yield
+    sys.set_int_max_str_digits(before)
+
+
 @odd_number
-def test_an_odd_number_in_an_answer_of_a_model_server_costs_only_itself(monkeypatch, number):
+def test_an_odd_number_in_an_answer_of_a_model_server_costs_only_itself(monkeypatch, digit_limit, number):
     import io
     from fleet_tui.sources import health, modelstate
     answers = {"/api/ps": '{"models":[{"name":"one","size":%s},{"name":"two","size":5000000000}]}',
