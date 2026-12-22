@@ -27,6 +27,15 @@ class _Written(float):
         return number
 
 
+class _Time(str):
+    """A recorded time as it is shown; `order` is the text it is sorted by."""
+
+    def __new__(cls, text, order=""):   # a copy calls it with the text alone
+        time = super().__new__(cls, text)
+        time.order = order
+        return time
+
+
 def screen_text(value):
     """`value` as text that can be encoded: an escaped lone surrogate, legal in JSON, becomes "?".
 
@@ -95,10 +104,14 @@ def _size(raw):
 
 
 def _recorded(raw):
-    """The recorded time as text. 0 is a time; false and an empty list or object are not."""
+    """The recorded time. 0 is a time; false and an empty list or object are not.
+
+    A number is shown as it was written. It is not sorted by that text: "1e9" would come above "1700000000".
+    """
     ts = _first(raw, "ts", "timestamp")
     is_number = isinstance(ts, (int, float)) and not isinstance(ts, bool)
-    return screen_text(ts) if ts or is_number else ""
+    order = screen_text(ts) if ts or is_number else ""
+    return _Time(ts.text if isinstance(ts, _Written) else order, order)
 
 
 def _status(rc, size):
@@ -123,12 +136,13 @@ def read_receipts(path, box="local", limit=8):
                 if not name:
                     raise ValueError("no artifact name")
                 size, rc = _size(raw), _exit_code(raw)
-                rows.append(ReceiptRow(screen_text(name), box=screen_text(raw.get("box") or box),
+                # `box` picks the column, so it stays as recorded; the grid makes it safe where it is printed.
+                rows.append(ReceiptRow(screen_text(name), box=str(raw.get("box") or box),
                                        model=screen_text(raw.get("model") or ""), rc=rc, bytes=size,
                                        ts=_recorded(raw), status=_status(rc, size)))
             except Exception:
                 unusable += 1
-        return Rows(sorted(rows, key=lambda row: row.ts, reverse=True)[:limit], unusable, {box: unusable})
+        return Rows(sorted(rows, key=lambda row: row.ts.order, reverse=True)[:limit], unusable, {box: unusable})
     except Exception:
         return Rows()
 
@@ -140,4 +154,4 @@ def from_boxes(boxes, limit=8):
             found = read_receipts(box.receipts_path, box.name, limit)
             rows.extend(found)
             by_box[box.name] = by_box.get(box.name, 0) + found.unusable
-    return Rows(sorted(rows, key=lambda row: row.ts, reverse=True)[:limit], sum(by_box.values()), by_box)
+    return Rows(sorted(rows, key=lambda row: row.ts.order, reverse=True)[:limit], sum(by_box.values()), by_box)

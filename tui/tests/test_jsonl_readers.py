@@ -9,8 +9,9 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from rich.text import Text
 
-from fleet_tui.models import FleetBox, FocusState, HealthSnapshot
+from fleet_tui.models import FleetBox, FocusState, HealthSnapshot, LaneState, ReceiptRow
 from fleet_tui.sources import bg_agents, downloads, receipts
 from fleet_tui.widgets import format as fmt
 
@@ -130,22 +131,31 @@ def test_a_missing_or_unreadable_file_is_an_empty_plain_result(tmp_path):
             assert rows.unusable == 0
 
 
-@pytest.mark.parametrize("read,row,shown", [
+def _receipt_grid(rows):
+    return fmt.format_receipt_grid(rows, [FleetBox(name=rows[0].box)])
+
+
+@pytest.mark.parametrize("read,row,shown,show", [
+    # The recorded box stays as it is, because it picks the column. It is made safe where it is printed.
     (receipts.read_receipts, dict.fromkeys(("name", "box", "model", "rc", "ts"), "x\udc80"),
-     ("name", "box", "model", "rc", "ts")),
+     ("name", "model", "rc", "ts"), _receipt_grid),
     (receipts.read_receipts, dict.fromkeys(("artifact_path", "exit_status", "timestamp"), "x\udc80"),
-     ("name", "rc", "ts")),
+     ("name", "rc", "ts"), _receipt_grid),
     (downloads.read_downloads, dict.fromkeys(("file", "box", "source", "agent", "kind"), "x\udc80"),
-     ("file", "box", "source", "agent", "kind")),
-    (bg_agents.read_bg_agents, {**_agent("a"), "model": "x\udc80", "label": "x\udc80"}, ("name", "activity")),
+     ("file", "box", "source", "agent", "kind"), fmt.format_downloads),
+    (bg_agents.read_bg_agents, {**_agent("a"), "model": "x\udc80", "label": "x\udc80"}, ("name", "activity"),
+     lambda rows: fmt.format_cloud_legs(rows, 0)),
 ], ids=["receipts", "wrapper", "downloads", "bg_agents"])
-def test_every_shown_text_field_is_encodable(tmp_path, read, row, shown):
+def test_every_shown_text_field_is_encodable(tmp_path, read, row, shown, show):
     path = tmp_path / "rows.jsonl"
     path.write_text(json.dumps(row), encoding="utf-8")
-    result, = read(path)
+    rows = read(path)
+    result, = rows
     result = result if isinstance(result, dict) else vars(result)
     assert {key: result[key] for key in shown} == dict.fromkeys(shown, "x?")
-    str(result).encode("utf-8")
+    printed = show(rows)
+    assert "x?" in printed
+    printed.encode("utf-8")
 
 
 # --- receipts: exit codes ---
@@ -215,6 +225,27 @@ def test_a_value_that_is_not_a_size_is_counted_not_shown(tmp_path, key, size):
 def test_a_time_of_zero_is_a_value(tmp_path, ts, shown):
     row, = _read_receipt(tmp_path, name="a", rc=0, ts=ts, timestamp="later")
     assert row.ts == shown
+
+
+@pytest.mark.parametrize("key", ["bytes", "size"])
+def test_a_size_is_decided_from_the_number_as_written(tmp_path, key):
+    rows = _read_raw_receipt(tmp_path, '{"name":"a","rc":0,"%s":1e-400}' % key)
+    assert rows == [] and _unusable(rows) == 1
+
+
+@pytest.mark.parametrize("written", ["1e-400", "0.0", "-0.0", "1.50", "1.7e9", "1E400", "5"])
+def test_a_numeric_time_is_shown_as_written(tmp_path, written):
+    row, = _read_raw_receipt(tmp_path, '{"name":"a","rc":0,"bytes":5,"ts":%s}' % written)
+    assert row.ts == written
+
+
+def test_a_time_written_with_an_exponent_is_sorted_by_its_value(tmp_path):
+    written = ["1e-400", "1800000000", "1.7e9", "1e9", "1600000000"]
+    path = tmp_path / "receipts.jsonl"
+    path.write_text("".join('{"name":"a","rc":0,"bytes":5,"ts":%s}\n' % ts for ts in written), encoding="utf-8")
+    newest_first = ["1800000000", "1.7e9", "1600000000", "1e9", "1e-400"]
+    assert [row.ts for row in receipts.read_receipts(path)] == newest_first
+    assert [row.ts for row in receipts.from_boxes([FleetBox(receipts_path=str(path))])] == newest_first
 
 
 # --- receipts: the keys templates/dispatch-wrapper.sh.template writes ---
@@ -321,8 +352,27 @@ def test_a_single_bad_agent_row_is_not_taken_for_a_lane_ledger(tmp_path, bad):
     assert rows == [] and _unusable(rows) == 1
 
 
-@pytest.mark.parametrize("ledger", [{"lanes": [{"lane": "coder", "admits": 2}]}, [{"lane": "coder"}], []],
-                         ids=["object", "list", "empty"])
+@pytest.mark.parametrize("extra", [[42], [None], [{"key": "a"}], [{"state": "running"}], [_agent("a")]],
+                         ids=["number", "null", "key", "state", "agent"])
+@pytest.mark.parametrize("lane", [{"lane": "coder"}, None], ids=["lane", "no-lane"])
+@pytest.mark.parametrize("between", [" ", "\n"], ids=["one-line", "a-line-each"])
+def test_an_array_that_is_not_a_lane_ledger_is_one_bad_row(tmp_path, extra, lane, between):
+    path = tmp_path / "agents.jsonl"
+    elements = f",{between}".join(json.dumps(row) for row in ([lane] if lane else []) + extra)
+    path.write_text(f"[{between}{elements}{between}]\n", encoding="utf-8")
+    rows = bg_agents.read_bg_agents(path)
+    assert rows == [] and _unusable(rows) == 1
+
+
+@pytest.mark.parametrize("array", [[dict(_agent("a"), lane="coder")], [{"note": "no lane"}]], ids=["agent-with-lane", "no-lane"])
+def test_an_array_of_objects_that_are_not_lanes_is_one_bad_row(tmp_path, array):
+    rows = _read_agents(tmp_path, array)
+    assert rows == [] and _unusable(rows) == 1
+
+
+@pytest.mark.parametrize("ledger", [{"lanes": [{"lane": "coder", "admits": 2}]}, [{"lane": "coder"}],
+                                    [{"lane": "coder"}, {"note": "no lane"}], []],
+                         ids=["object", "list", "list-with-another-object", "empty"])
 @pytest.mark.parametrize("indent", [None, 2])
 def test_a_lane_ledger_is_not_an_agent_ledger(tmp_path, ledger, indent):
     """`ledger_path` also feeds the lanes reader; its JSON document must not look like bad agent rows."""
@@ -356,6 +406,55 @@ def test_receipt_counts_are_named_under_the_grid(tmp_path):
         assert [note in line and "│" not in line for note, line in zip(notes, below)] == [True] * len(notes)
         if len(shown) > 1:
             assert "left.md" in grid[1] and "right.md" in grid[1]
+
+
+def _columns(rows, boxes):
+    """The grid as printed text: the cells left and right of the separator, and its position in every line."""
+    lines = [Text.from_markup(line).plain for line in fmt.format_receipt_grid(rows, boxes).split("\n")]
+    grid = [line for line in lines if "│" in line]
+    return ([line.split("│")[0] for line in grid], [line.split("│")[1] for line in grid],
+            {line.index("│") for line in grid})
+
+
+def test_a_box_name_is_compared_as_written_and_made_safe_where_printed(tmp_path):
+    """Two boxes whose names print alike stay two boxes, each with its own receipts and count."""
+    def row(name, **box):
+        return json.dumps({**_receipt(name), **box}).encode()
+    one = FleetBox(name="edge\udc80", receipts_path=_write(tmp_path / "one", row("one.md"), b"nope"))
+    two = FleetBox(name="edge?", receipts_path=_write(
+        tmp_path / "two", row("two.md"), row("sent.md", box="edge\udc80"), b"nope", b"nope"))
+    rows = receipts.from_boxes([one, two])
+    left, right, _ = _columns(rows, [one, two])
+    left, right = "\n".join(left), "\n".join(right)
+    assert "one.md" in left and "sent.md" in left and "two.md" not in left
+    assert "two.md" in right and "one.md" not in right and "sent.md" not in right
+    text = fmt.format_receipt_grid(rows, [one, two])
+    assert text.count("edge? RECEIPTS") == 2
+    assert "edge?: 1 receipt row could" in text and "edge?: 2 receipt rows could" in text
+    # The same name in the panel's other headings.
+    text += fmt.format_box_models([one], {}) + fmt.format_lanes([LaneState("coder", 1, {one.name: 1})], [one])
+    assert "edge? MODELS" in text and "edge?:1 +1E" in text
+    text.encode("utf-8")
+
+
+def test_the_second_box_has_its_count_shown(tmp_path):
+    desk = FleetBox(name="desk", receipts_path=_write(tmp_path / "one", json.dumps(_receipt("a")).encode()))
+    rack = FleetBox(name="rack", receipts_path=_write(tmp_path / "two", b"nope"))
+    lines = fmt.format_receipt_grid(receipts.from_boxes([desk, rack]), [desk, rack]).split("\n")
+    assert "rack: 1 receipt row could not be used" in lines[-1]
+    assert sum("could not be used" in line for line in lines) == 1
+
+
+@pytest.mark.parametrize("left,right", [(["a", "a-much-longer-name.md"], ["b"]), (["a"], ["b", "c", "d"]), ([], ["b"])],
+                         ids=["left-longer", "right-longer", "left-empty"])
+def test_the_separator_keeps_its_position(left, right):
+    boxes = [FleetBox(name="desk"), FleetBox(name="rack")]
+    rows = [ReceiptRow(name, box, "", "0", 5, "2026-01-01", "ok")
+            for box, names in (("desk", left), ("rack", right)) for name in names]
+    cells, _, positions = _columns(rows, boxes)
+    assert len(cells) == 1 + max(len(left), len(right))
+    # A left cell is 58 characters. On a receipt line the separator stands one further right than on the others.
+    assert positions <= {59, 60}
 
 
 def test_the_downloads_list_shows_the_count(tmp_path):

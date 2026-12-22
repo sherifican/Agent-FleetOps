@@ -9,16 +9,23 @@ from fleet_tui.sources.receipts import Rows, json_rows, screen_text
 DEFAULT_LEDGER = Path.home() / ".fleet_tui" / "bg_agents.jsonl"
 
 
-def _is_lane_ledger(data):
-    """True for the JSON document sources/lanes.py reads: a box's one `ledger_path` feeds both readers."""
+def _not_agent_rows(data):
+    """The count for a file that is one JSON document and not agent rows; None for any other file.
+
+    A box's one `ledger_path` also feeds sources/lanes.py. The lane document that module reads counts 0. Any
+    other array counts as one unusable row, however many lines it takes, and its elements are not agents.
+    """
     try:
         doc = json.loads(data)
     except Exception:
-        return False
+        return None
     if isinstance(doc, dict):
         # An agent row may carry a `lanes` field of its own.
-        return isinstance(doc.get("lanes"), list) and "key" not in doc and "state" not in doc
-    return isinstance(doc, list) and (not doc or any(isinstance(row, dict) and row.get("lane") for row in doc))
+        return 0 if isinstance(doc.get("lanes"), list) and "key" not in doc and "state" not in doc else None
+    if isinstance(doc, list):
+        objects = all(isinstance(row, dict) and "key" not in row and "state" not in row for row in doc)
+        return 0 if objects and (not doc or any(row.get("lane") for row in doc)) else 1
+    return None
 
 
 def _seconds(value):
@@ -39,8 +46,9 @@ def read_bg_agents(path=None, ttl_s=3600):
         data = Path(path or DEFAULT_LEDGER).read_bytes()
     except Exception:
         return Rows()
-    if _is_lane_ledger(data):
-        return Rows()
+    count = _not_agent_rows(data)
+    if count is not None:
+        return Rows((), count)
     now = time.time()   # after the read, or a row written just before it would lie in the future
     for row in json_rows(data):
         try:

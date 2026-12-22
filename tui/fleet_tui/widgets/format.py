@@ -11,6 +11,7 @@ from rich.markup import escape
 from fleet_tui.models import Job, InboxItem, HealthSnapshot, LoadedModel, FocusState, ModelState, Playlist
 from fleet_tui.widgets import anim
 from fleet_tui.sources import codex_link
+from fleet_tui.sources.receipts import screen_text
 
 
 # log-line coloring for the job-output view — matched by priority (first hit wins), word-boundaried so
@@ -752,7 +753,7 @@ def format_unusable(count, what="", box=""):
     """One line for ledger rows a reader had to leave out, after the box's name if given; "" when there are none."""
     if not count:
         return ""
-    lead = f"{escape(box)}: " if box else ""
+    lead = f"{escape(screen_text(box))}: " if box else ""
     return f"[yellow]⚠ {lead}{count} {what}{'row' if count == 1 else 'rows'} could not be used[/]"
 
 
@@ -764,7 +765,7 @@ def format_receipt_grid(rows, boxes, width=58):
     columns = []
     for box in boxes[:2]:
         records = [row for row in (rows or []) if getattr(row, "box", "local") == box.name]
-        columns.append([f"[b]{escape(box.name)} RECEIPTS[/b]"] + [_receipt_row(row, width) for row in records[:6]] or ["[dim]n/a[/]"])
+        columns.append([f"[b]{escape(screen_text(box.name))} RECEIPTS[/b]"] + [_receipt_row(row, width) for row in records[:6]] or ["[dim]n/a[/]"])
     # Under the grid, so a note never shifts one column and a box without a column is named too.
     notes = [format_unusable(count, "receipt ", name) for name, count in getattr(rows, "by_box", {}).items() if count]
     if len(columns) == 1:
@@ -785,7 +786,7 @@ def format_box_models(boxes, models_by_box, throughput=None):
     rates = throughput or {}
     for box in boxes or []:
         rows = list((models_by_box or {}).get(box.name, []) or [])
-        lines.append(f"[b]{escape(box.name)} MODELS[/b]")
+        lines.append(f"[b]{escape(screen_text(box.name))} MODELS[/b]")
         serving = [row for row in rows if getattr(row, "loaded", False) or getattr(row, "state", "") in {"asleep", "down"}]
         if not serving:
             lines.append("[dim]n/a[/]")
@@ -819,8 +820,9 @@ def format_lanes(lanes, boxes):
         cells = []
         for box in boxes or []:
             count = int((getattr(lane, "admits_by_box", {}) or {}).get(box.name, 0) or 0)
-            suffix = f" +{count}{box.name[:1].upper()}" if count else ""
-            cells.append(f"{box.name}:{count}{suffix}")
+            name = screen_text(box.name)
+            suffix = f" +{count}{name[:1].upper()}" if count else ""
+            cells.append(f"{name}:{count}{suffix}")
         lines.append(f"{escape(str(getattr(lane, 'lane', '?')))} {getattr(lane, 'live', 0)}  " + "  ".join(cells))
     return "\n".join(lines) if len(lines) > 1 else "[b]LANES[/b]\n[dim]n/a[/]"
 
