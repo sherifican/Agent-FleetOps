@@ -44,7 +44,11 @@ SECRET_PATTERNS = [
     # A kebab identifier starting with sk- and containing a digit (sk-learn-v2-...) can still
     # fire. Reword that text: SECRET hits cannot be allow-listed.
     ("openai-style-key",     re.compile(r"sk-[A-Za-z0-9]{20,}")),
-    ("openai-segmented-key", re.compile(r"(?<![A-Za-z0-9])sk-(?!ant-)[A-Za-z0-9]+-(?=[A-Za-z0-9_-]*[0-9])[A-Za-z0-9_-]{20,}")),
+    # The segmented arm looks once in each run of its characters, at the first prefix with a word and a hyphen
+    # after it. What follows a later prefix is the end of what follows the first, so where the first is no
+    # key, no later one is. Tried from every prefix, a long run without a digit took quadratic time. The group
+    # and \1 hold on to the first prefix: a look-ahead is not tried a second time. A match starts with its run.
+    ("openai-segmented-key", re.compile(r"(?<![A-Za-z0-9_-])(?=([A-Za-z0-9_-]*?(?<![A-Za-z0-9])sk-(?!ant-)[A-Za-z0-9]+-))\1(?=[A-Za-z0-9_-]*[0-9])[A-Za-z0-9_-]{20,}")),
     ("github-token",       re.compile(r"gh[pousr]_[A-Za-z0-9]{20,}")),
     # the closing-quote option matters: JSON-style {"api_key": "..."} has a quote between the
     # name and the colon — the first version of this pattern missed exactly that, and the
