@@ -129,6 +129,14 @@ def test_leaves_a_damaged_report():
             fh.write(b'<testsuites><testsuite tests="3" failures="0" errors="0" skipped="0"\\xff')
     os._exit(0)
 """
+HIDDEN_FAILURE = """import pytest
+def test_passes(): pass
+def test_fails(): assert False
+@pytest.fixture(scope="session", autouse=True)
+def exit_status_0(request):
+    yield
+    request.session.testsfailed = 0
+"""
 NOTHING_PASSED = {
     "all-skipped": "import pytest\n@pytest.mark.skip\ndef test_a(): pass\n@pytest.mark.skip\ndef test_b(): pass\n",
     "expected-failures-only": "import pytest\n@pytest.mark.xfail\ndef test_a(): assert False\n",
@@ -166,6 +174,13 @@ def test_pytest_exit_0_with_a_passed_test_is_ok_and_prints_its_counts(tmp_path, 
     assert out.splitlines().count(
         "pytest receipt: passed=1 tests=2 failures=0 errors=0 skipped=1") == 1, out
     assert len(_receipt_calls(calls)) == 1, calls
+
+
+def test_pytest_exit_0_with_a_failed_test_in_the_report_is_unmeasured(tmp_path):
+    proc, out, _ = _pytest_run(tmp_path, HIDDEN_FAILURE)
+    assert "pytest guard/tests/ exited" not in out, "this case must reach exit 0:\n" + out
+    assert proc.returncode == 2 and _summary(out)["unmeasured"] == "1", out
+    assert "its report holds failed tests: passed=1 tests=2 failures=1 errors=0 skipped=0" in out, out
 
 
 def test_the_report_of_an_earlier_run_is_not_read_as_this_one(tmp_path):

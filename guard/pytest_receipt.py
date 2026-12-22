@@ -11,8 +11,9 @@ write its counts at the end of the session, so a run that was cut off leaves no 
 passed = tests - failures - errors - skipped, from the `testsuite` elements. pytest counts an
 expected failure as skipped.
 
-  0  at least one test passed
-  2  UNMEASURED: the file is missing, unreadable or not such a report, or no test passed
+  0  at least one test passed, and none failed or ended with an error
+  2  UNMEASURED: the file is missing, unreadable or not such a report, no test passed, or the report
+     holds a failure or an error, which contradicts the exit 0 this is called after
 
 There is no exit 1. Failed tests are pytest's own exit status, so call this only after its exit 0.
 
@@ -54,6 +55,8 @@ def check(path):
         return 2, "UNMEASURED, no usable report: %s %s" % (type(exc).__name__, ascii(str(exc)))
     passed = totals["tests"] - totals["failures"] - totals["errors"] - totals["skipped"]
     line = "passed=%d " % passed + " ".join("%s=%d" % item for item in totals.items())
+    if totals["failures"] or totals["errors"]:
+        return 2, "UNMEASURED, pytest exited 0 but its report holds failed tests: " + line
     return (0, line) if passed > 0 else (2, "UNMEASURED, no test passed: " + line)
 
 
@@ -81,7 +84,8 @@ def _selftest():
         case("every suite is counted", 0,
              "<testsuites>%s%s</testsuites>" % (suite(1, 0, 0, 1), suite(1, 0, 0, 0)))
         case("all skipped is unmeasured", 2, "<testsuites>%s</testsuites>" % suite(3, 0, 0, 3))
-        case("failures and errors are not passed tests", 2, suite(2, 1, 1, 0))
+        case("a failure beside a passed test is unmeasured", 2, suite(2, 1, 0, 0))
+        case("an error beside a passed test is unmeasured", 2, suite(2, 0, 1, 0))
         case("no test at all is unmeasured", 2, suite(0, 0, 0, 0))
         case("an empty file is unmeasured", 2, "")
         case("a cut-off file is unmeasured", 2, "<testsuites>" + suite(3, 0, 0, 0))
@@ -94,8 +98,8 @@ def _selftest():
     if failures:
         print(f"SELFTEST FAILED ({len(failures)}): " + ", ".join(failures))
         return 1
-    print("pytest_receipt selftest: a report with a passed test is ok; no report, a damaged one and "
-          "one without a passed test are UNMEASURED")
+    print("pytest_receipt selftest: a report with a passed test and no failure is ok; no report, a "
+          "damaged one, one without a passed test and one with a failure are UNMEASURED")
     return 0
 
 

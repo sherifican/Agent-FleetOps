@@ -39,7 +39,17 @@ def test_a_real_report_is_read(tmp_path):
                         "test_x.py"], cwd=tmp_path, env=env, capture_output=True, text=True, timeout=60)
     assert p.returncode == 1, p.stdout + p.stderr
     code, out, _ = _receipt(tmp_path / "r.xml")
-    assert (code, out) == (0, "pytest receipt: passed=2 tests=6 failures=1 errors=1 skipped=2\n")
+    # Its counts are right, and a report with failed tests does not go with exit 0.
+    assert (code, out) == (2, "pytest receipt: UNMEASURED, pytest exited 0 but its report holds failed "
+                              "tests: passed=2 tests=6 failures=1 errors=1 skipped=2\n")
+
+
+@pytest.mark.parametrize("failures,errors,want", [("0", "0", 0), ("1", "0", 2), ("0", "1", 2)])
+def test_a_failure_or_an_error_beside_passed_tests_is_unmeasured(tmp_path, failures, errors, want):
+    path = tmp_path / "r.xml"
+    path.write_text(_suite("9", failures, errors))
+    code, out, err = _receipt(path)
+    assert code == want and err == "" and ("holds failed tests" in out) == (want == 2), (code, out, err)
 
 
 @pytest.mark.parametrize("content", [

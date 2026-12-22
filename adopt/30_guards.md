@@ -61,7 +61,7 @@ NO guard unit test ran` with the install command, and the last line of the run r
 checks need pytest as well. The exit status is 2 in both cases, so read the lines, not only the
 status.
 Two more lines mean that something did not run. `pytest receipt: UNMEASURED` says that pytest exited 0
-but no test passed, or that it left no usable report. `UNMEASURED — N steps accounted for, M planned`
+but no test passed, that its report holds failed tests, or that it left no usable report. `UNMEASURED — N steps accounted for, M planned`
 says that a step of the runner was not counted, or was counted twice; after adding or removing a step,
 change `planned_steps` in `guard/run_guards.sh`.
 
