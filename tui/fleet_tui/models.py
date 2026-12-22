@@ -18,7 +18,7 @@ class Job:
     schedule: str = ""          # human display, e.g. "every 180m" or "0 */4 * * *"
     next_run: str = ""          # iso or ""
     last_run: str = ""          # iso or ""
-    last_status: str = "unknown"  # ok | fail | unknown
+    last_status: str = "unknown"  # as recorded, "unknown" if nothing was; sources/ops.py job_outcome() reads it
     last_line: str = ""         # tail of last output/log (ANSI-stripped, one line)
     running: bool = False       # actively firing right now (Hermes state/fire_claim)
     command: str = ""           # full crontab command (systemcron only) — enables manual run-now of a raw cron
@@ -42,7 +42,7 @@ class OpsItem:
     id: str
     kind: str            # 'loop' | 'dispatch' | 'research' | 'job'
     title: str
-    status: str           # 'running' | 'idle' | 'ok' | 'fail' | 'scheduled'
+    status: str           # 'running' | 'idle' | 'ok' | 'fail' | 'queued' | 'cancelled' | 'unrecognised' | 'scheduled'
     last_run: float = None    # epoch seconds, or None if unknown/never run
     detail: str = ""
     source_ref: object = None

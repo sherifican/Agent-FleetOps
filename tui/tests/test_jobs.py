@@ -152,3 +152,60 @@ def test_a_jobs_file_without_a_list_of_jobs_has_no_jobs(tmp_path, digit_limit, c
     path = tmp_path / "jobs.json"
     path.write_text(content)
     assert build_jobs(read_hermes_jobs(str(path)), "") == []
+
+
+# status as recorded -> outcome, status in the ops list, start of the JOBS line
+OUTCOMES = {
+    "ok": ("ok", "ok", "[green]OK[/] "), "OK": ("ok", "ok", "[green]OK[/] "),
+    "fail": ("fail", "fail", "[red]!![/] "), " Fail ": ("fail", "fail", "[red]!![/] "),
+    "failed": ("fail", "fail", "[red]!![/] "), "error": ("fail", "fail", "[red]!![/] "),
+    "delivery_failed": ("fail", "fail", "[red]!![/] "), "blocked_config": ("fail", "fail", "[red]!![/] "),
+    "delivery_queued": ("queued", "queued", "[cyan]»[/]  "), "queued": ("queued", "queued", "[cyan]»[/]  "),
+    "cancelled": ("cancelled", "cancelled", "[gray]×[/]  "),
+    "errors": ("unrecognised", "unrecognised", "[yellow]??[/] "), "not ok": ("unrecognised", "unrecognised", "[yellow]??[/] "),
+    True: ("unrecognised", "unrecognised", "[yellow]??[/] "),
+    None: ("none", "idle", "   "), "": ("none", "idle", "   "), "unknown": ("none", "idle", "   "),
+}
+
+
+@pytest.mark.parametrize("recorded,expected", OUTCOMES.items(), ids=[repr(key) for key in OUTCOMES])
+def test_every_view_reads_a_job_status_the_same_way(monkeypatch, recorded, expected):
+    """Four places compared it with four lists: a job that ended in "error" was a failure in none of them."""
+    app = pytest.importorskip("fleet_tui.app")
+    from fleet_tui.fleet_cli import digest
+    from fleet_tui.models import HealthSnapshot
+    from fleet_tui.sources import ops
+    from fleet_tui.widgets.format import format_jobs
+    outcome, status, line = expected
+    found = build_jobs([{"id": "1", "name": "nightly", "last_status": recorded}], "")
+    monkeypatch.setattr(digest.jobs, "list_jobs", lambda: found)
+    monkeypatch.setattr(digest.health, "snapshot", HealthSnapshot)
+    assert app._compute_alerts(found, HealthSnapshot()) == (["⚠ job failed: nightly"] if outcome == "fail" else [])
+    raw = digest.build_digest()["raw"].splitlines()
+    assert raw[1] == (f"jobs: ok={int(outcome == 'ok')} fail={int(outcome == 'fail')} running=0"
+                      + (f" {outcome}=1" if outcome in ("queued", "cancelled", "unrecognised") else ""))
+    assert ("failed jobs: nightly" in raw) is (outcome == "fail")
+    assert [item.status for item in ops.build_ops(found)] == [status]
+    shown = format_jobs(found)
+    assert shown.startswith(line + "nightly")
+    assert ("status: " in shown) is (outcome == "unrecognised")
+
+
+def test_the_one_reading_of_a_status():
+    from fleet_tui.sources.ops import job_outcome
+    assert {recorded: job_outcome(recorded) for recorded in OUTCOMES} == {key: row[0] for key, row in OUTCOMES.items()}
+
+
+def test_a_job_that_never_ran_is_not_one_with_an_unrecognised_status():
+    from fleet_tui.sources import ops
+    from fleet_tui.widgets.format import format_jobs, format_ops_detail, format_ops_list, format_ops_summary
+    found = build_jobs([{"id": "1", "name": "new", "next_run_at": "2999-01-01T00:00:00+00:00"},
+                        {"id": "2", "name": "odd", "next_run_at": "2999-01-01T00:00:00+00:00", "last_status": "[weird]"}], "")
+    new, odd = found
+    assert format_jobs([new]) == "   new  [cyan][/]"
+    assert format_jobs([odd]) == "[yellow]??[/] odd  [cyan][/]  [yellow]status: \\[weird][/]"
+    items = {item.title: item for item in ops.build_ops(found)}
+    assert (items["new"].status, items["odd"].status) == ("scheduled", "unrecognised")
+    assert "[yellow]??[/]" in format_ops_list([items["odd"]]) and "??" not in format_ops_list([items["new"]])
+    assert "last exit: \\[weird]" in format_ops_detail(items["odd"]) and "last exit" not in format_ops_detail(items["new"])
+    assert "1 unrecognised" in format_ops_summary(list(items.values()))

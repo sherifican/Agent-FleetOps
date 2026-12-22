@@ -126,7 +126,7 @@ def _compute_alerts(jobs_list, snap) -> list:
     """Attention conditions worth a proactive notification (job failed / service down / running hot)."""
     a = []
     for j in jobs_list:
-        if j.last_status == "fail":
+        if ops.job_outcome(j.last_status) == "fail":
             a.append(f"⚠ job failed: {j.name}")
     for name, up in (snap.services or {}).items():
         if not up:

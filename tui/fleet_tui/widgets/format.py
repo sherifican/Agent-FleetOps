@@ -12,6 +12,7 @@ from fleet_tui.models import (Job, InboxItem, HealthSnapshot, LoadedModel, Focus
                               NO_SERVICES)
 from fleet_tui.widgets import anim
 from fleet_tui.sources import codex_link
+from fleet_tui.sources.ops import job_outcome
 from fleet_tui.sources.receipts import screen_text
 
 
@@ -173,26 +174,29 @@ def _sched(job) -> str:
 
 def format_jobs(jobs: list, frame=None) -> str:
     """Format a list of jobs into a display string. Status marks are colored (green OK / red !! / a
-    yellow ▶ when firing), schedules colored by kind. `frame` (int) animates actively-firing jobs
+    yellow ▶ when firing / » queued / × cancelled / ?? with the word for a status this monitor does not know /
+    blank if none was recorded), schedules colored by kind. `frame` (int) animates actively-firing jobs
     (pulsing spinner + 'running…' + glowing name); frame=None renders static (no animation)."""
     if not jobs:
         return "(no jobs)"
 
     lines = []
     for job in jobs:
+        outcome, note = job_outcome(job.last_status), ""
         if job.running:
             if frame is not None:
                 rc = anim.color("running", "yellow")
                 lines.append(f"{anim.active('running', rc, frame)}  {anim.glow(_line(job.name), rc, frame)}  {_sched(job)}")
                 continue
             mark = "[yellow]▶ [/]"  # actively firing right now
-        elif job.last_status == "ok":
-            mark = f"[{anim.color('ok', 'green')}]OK[/]"
-        elif job.last_status == "fail":
-            mark = f"[{anim.color('fail', 'red')}]!![/]"
+        elif outcome == "none":
+            mark = "  "  # no status recorded: blank (no noisy marker)
         else:
-            mark = "  "  # unknown status: blank (no noisy marker)
-        lines.append(f"{mark} {_line(job.name)}  {_sched(job)}")
+            markup, plain = _ops_mark(outcome, None)
+            mark = markup + " " * (2 - len(plain))
+            if outcome == "unrecognised":
+                note = f"  [yellow]status: {_line(screen_text(job.last_status)[:40])}[/]"
+        lines.append(f"{mark} {_line(job.name)}  {_sched(job)}{note}")
 
     return "\n".join(lines)
 
@@ -421,11 +425,14 @@ def _ops_status_color(status):
         "fail": anim.color("fail", "red"),
         "running": anim.color("running", "yellow"),
         "scheduled": anim.color("schedule", "cyan"),
+        "queued": anim.color("schedule", "cyan"),
+        "cancelled": "gray",
+        "unrecognised": "yellow",
     }.get(status or "", None)
 
 
 def _ops_mark(status, frame):
-    """Status mark as (markup, plain) — colored via anim.color (OK / !! / ~ / ▶ / spinner / blank)."""
+    """Status mark as (markup, plain) — colored via anim.color (OK / !! / ~ / » / × / ?? / ▶ / spinner / blank)."""
     if status == "running":
         rc = anim.color("running", "yellow")
         g = anim.spin(frame) if frame is not None else "▶"
@@ -436,7 +443,8 @@ def _ops_mark(status, frame):
         return (f"[{anim.color('fail', 'red')}]!![/]", "!!")
     if status == "scheduled":
         return (f"[{anim.color('schedule', 'cyan')}]~[/]", "~")
-    return ("", "")  # idle / unknown
+    plain = {"queued": "»", "cancelled": "×", "unrecognised": "??"}.get(status, "")
+    return (f"[{_ops_status_color(status)}]{plain}[/]", plain) if plain else ("", "")  # idle: blank
 
 
 def _ops_ago(ts):
@@ -549,7 +557,7 @@ def format_ops_detail(item) -> str:
                 if v:
                     lines.append(f"{label}: {_line(v)}")
             ls = getattr(ref, "last_status", "")
-            if ls and str(ls) != "unknown":
+            if job_outcome(ls) != "none":
                 lines.append(f"last exit: {_line(ls)}")
             cmd = getattr(ref, "command", "")
             if cmd:
@@ -582,6 +590,7 @@ def format_ops_summary(ops) -> str:
         ]
         if c("fail"):
             parts.append(f"[{anim.color('fail', 'red')}]{c('fail')} fail[/]")
+        parts.extend(f"[{_ops_status_color(st)}]{c(st)} {st}[/]" for st in ("queued", "cancelled", "unrecognised") if c(st))
         parts.append(f"[dim]{k('loop')} loops · {k('dispatch')} dispatch[/]")
         return "   ".join(parts)
     except Exception:

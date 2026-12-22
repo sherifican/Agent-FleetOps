@@ -8,6 +8,26 @@ from fleet_tui.models import OpsItem
 from fleet_tui.sources import jobs
 from fleet_tui.sources import dispatch
 
+# What the last run of a scheduled job came to. A status that is not here is "unrecognised", never ok and never a failure.
+_JOB_OUTCOMES = {
+    "ok": "ok",
+    "fail": "fail", "failed": "fail", "error": "fail", "delivery_failed": "fail", "blocked_config": "fail",
+    "delivery_queued": "queued", "queued": "queued",
+    "cancelled": "cancelled",
+    "": "none", "unknown": "none",   # "unknown" is what sources/jobs.py puts where no status was recorded
+}
+
+
+def job_outcome(status) -> str:
+    """The one reading of a job's last_status: ok | fail | queued | cancelled | none | unrecognised.
+
+    "none": no status was recorded, as for a job that never ran and for every crontab line. Upper and lower case
+    and spaces around the word make no difference.
+    """
+    if status is None:
+        return "none"
+    return _JOB_OUTCOMES.get(status.strip().lower(), "unrecognised") if isinstance(status, str) else "unrecognised"
+
 
 def _job_to_opsitem(job) -> OpsItem | None:
     """Convert a Job to an OpsItem. Returns None for invalid jobs."""
@@ -27,12 +47,11 @@ def _job_to_opsitem(job) -> OpsItem | None:
         title = getattr(job, "name", "") or "?"
 
         # Determine status
+        outcome = job_outcome(getattr(job, "last_status", ""))
         if getattr(job, "running", False):
             status = "running"
-        elif ((getattr(job, "last_status", "") or "").lower() == "ok"):
-            status = "ok"
-        elif ((getattr(job, "last_status", "") or "").lower() == "fail"):
-            status = "fail"
+        elif outcome != "none":
+            status = outcome
         elif getattr(job, "next_run", "") or getattr(job, "kind", "") == "systemcron":
             status = "scheduled"
         else:

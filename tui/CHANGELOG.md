@@ -49,6 +49,11 @@
   names the file and the reason; so does a pipe or a device in the place of an alert file (a link to `/dev/null` too), and
   neither the inbox nor ack waits for it; ✓ ack leaves such a file as it is. Missing and empty files stay silent. Quotes
   leave out the spaces around a line.
+- The status of a scheduled job is read the same way by the alert, the digest, the JOBS panel and the ops list. `error`,
+  `failed`, `delivery_failed` and `blocked_config` are failures, in upper or lower case; before, only `fail` was, so a
+  job that ended in `error` raised no alert and had no mark. `delivery_queued` and `cancelled` have marks of their own
+  (`»`, `×`), a status the monitor does not know is shown as `??` with its word, and a job without a recorded status
+  stays blank.
 - The `dev` extra now brings PyYAML, which the guard tests import.
 - The port of the `codex` bridge is compared whole: port 80 is no longer found in 8080.
 - The stated Textual minimum is now 8.2.8, the only version this TUI has been tested with; it was 0.60.

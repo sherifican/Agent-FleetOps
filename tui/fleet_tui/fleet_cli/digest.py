@@ -11,7 +11,7 @@ import subprocess
 import urllib.request
 
 from fleet_tui.models import NO_SERVICES
-from fleet_tui.sources import dispatch, health, inbox, jobs
+from fleet_tui.sources import dispatch, health, inbox, jobs, ops
 
 LOCAL_LLM_URL = "http://localhost:11434/api/chat"
 
@@ -22,18 +22,21 @@ def build_digest() -> dict:
     Returns ``{"raw": str, "counts": dict}``.
     """
     job_ok = job_fail = 0
+    other = {"queued": 0, "cancelled": 0, "unrecognised": 0}
     job_running: list[str] = []
     failed_jobs: list[str] = []
     try:
         for j in jobs.list_jobs():
             if getattr(j, "running", False):
                 job_running.append(getattr(j, "name", "unnamed"))
-            status = getattr(j, "last_status", "unknown") or "unknown"
-            if status == "ok":
+            outcome = ops.job_outcome(getattr(j, "last_status", None))
+            if outcome == "ok":
                 job_ok += 1
-            elif status == "fail":
+            elif outcome == "fail":
                 job_fail += 1
                 failed_jobs.append(getattr(j, "name", "unnamed"))
+            elif outcome in other:
+                other[outcome] += 1
     except Exception:
         pass
 
@@ -88,7 +91,8 @@ def build_digest() -> dict:
 
     lines = [
         "=== Fleet fleet state (24h) ===",
-        f"jobs: ok={job_ok} fail={job_fail} running={len(job_running)}",
+        f"jobs: ok={job_ok} fail={job_fail} running={len(job_running)}"
+        + "".join(f" {name}={n}" for name, n in other.items() if n),
     ]
     if failed_jobs:
         lines.append("failed jobs: " + ", ".join(sorted(set(failed_jobs))))
