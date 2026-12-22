@@ -4,7 +4,7 @@ import math
 import time
 from pathlib import Path
 
-from fleet_tui.sources.receipts import Rows, json_rows
+from fleet_tui.sources.receipts import Rows, json_rows, screen_text
 
 DEFAULT_LEDGER = Path.home() / ".fleet_tui" / "bg_agents.jsonl"
 
@@ -16,8 +16,9 @@ def _is_lane_ledger(data):
     except Exception:
         return False
     if isinstance(doc, dict):
-        return isinstance(doc.get("lanes"), list)
-    return isinstance(doc, list) and all(isinstance(row, dict) for row in doc)
+        # An agent row may carry a `lanes` field of its own.
+        return isinstance(doc.get("lanes"), list) and "key" not in doc and "state" not in doc
+    return isinstance(doc, list) and (not doc or any(isinstance(row, dict) and row.get("lane") for row in doc))
 
 
 def _seconds(value):
@@ -33,13 +34,14 @@ def read_bg_agents(path=None, ttl_s=3600):
     A row that is not a readable object, or lacks a key, a known state or (when running) a usable time,
     is skipped and counted. Finished and expired rows were understood, so they are not counted.
     """
-    now, running, finished, unusable = time.time(), {}, set(), 0
+    running, finished, unusable = {}, set(), 0
     try:
         data = Path(path or DEFAULT_LEDGER).read_bytes()
     except Exception:
         return Rows()
     if _is_lane_ledger(data):
         return Rows()
+    now = time.time()   # after the read, or a row written just before it would lie in the future
     for row in json_rows(data):
         try:
             if not row.get("key"):
@@ -59,6 +61,6 @@ def read_bg_agents(path=None, ttl_s=3600):
     for key, (age, row) in running.items():
         if key in finished or age > ttl_s:
             continue
-        out.append({"name": str(row.get("model") or "unknown"), "kind": "cloud", "agent": True,
-                    "activity": str(row.get("label") or "")[:60], "age_s": int(age)})
+        out.append({"name": screen_text(row.get("model") or "unknown"), "kind": "cloud", "agent": True,
+                    "activity": screen_text(row.get("label") or "")[:60], "age_s": int(age)})
     return Rows(sorted(out, key=lambda row: row["age_s"]), unusable)

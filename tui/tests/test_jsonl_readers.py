@@ -6,15 +6,21 @@ import json
 import re
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
-from fleet_tui.models import FleetBox
+from fleet_tui.models import FleetBox, FocusState, HealthSnapshot
 from fleet_tui.sources import bg_agents, downloads, receipts
 from fleet_tui.widgets import format as fmt
 
-# Every character str.splitlines() breaks on besides "\n" and "\r".
-SEPARATORS = [" ", " ", "\x85", "\x0b", "\x0c", "\x1c", "\x1d", "\x1e"]
+try:
+    from fleet_tui.app import gather_data   # taken at import: conftest replaces the module attribute
+except ImportError:
+    gather_data = None
+
+# Every character str.splitlines() breaks on besides "\n".
+SEPARATORS = ["\r", "\u2028", "\u2029", "\x85", "\x0b", "\x0c", "\x1c", "\x1d", "\x1e"]
 SEPARATOR_IDS = [f"U+{ord(char):04X}" for char in SEPARATORS]
 
 
@@ -57,8 +63,8 @@ def _unusable(rows):
 def _raw(row):
     """A writer that does not escape: json.dumps(ensure_ascii=False), control characters left raw."""
     text = json.dumps(row, ensure_ascii=False)
-    return re.sub(r"\\u00(0b|1c|1d|1e|85)|\\f",
-                  lambda m: chr(int(m.group(1), 16)) if m.group(1) else "\x0c", text).encode("utf-8")
+    return re.sub(r"\\u00(0b|1c|1d|1e|85)|\\([fr])",
+                  lambda m: chr(int(m[1], 16)) if m[1] else {"f": "\f", "r": "\r"}[m[2]], text).encode("utf-8")
 
 
 # --- one record per "\n" ---
@@ -100,6 +106,14 @@ def test_a_file_with_only_bad_rows_is_empty_but_counted(reader):
     assert rows == [] and _unusable(rows) == 2
 
 
+def test_a_bad_row_beyond_the_display_limit_is_counted(reader):
+    read, make, name = reader
+    good = [_raw(make(f"row{n}")) for n in range(12)]
+    rows = read(b"\n".join(good + [b"nope"]))
+    # Receipts and downloads show the newest 8. Background agents have no limit.
+    assert len(rows) == (12 if make is _agent else 8) and _unusable(rows) == 1
+
+
 def test_an_escaped_lone_surrogate_is_shown_encodable(reader):
     read, make, name = reader
     # json.dumps writes a file name that is not valid UTF-8 as a lone surrogate escape.
@@ -113,6 +127,25 @@ def test_a_missing_or_unreadable_file_is_an_empty_plain_result(tmp_path):
         for path in (tmp_path / "missing", tmp_path):
             rows = read(path)
             assert isinstance(rows, list) and rows == []
+            assert rows.unusable == 0
+
+
+@pytest.mark.parametrize("read,row,shown", [
+    (receipts.read_receipts, dict.fromkeys(("name", "box", "model", "rc", "ts"), "x\udc80"),
+     ("name", "box", "model", "rc", "ts")),
+    (receipts.read_receipts, dict.fromkeys(("artifact_path", "exit_status", "timestamp"), "x\udc80"),
+     ("name", "rc", "ts")),
+    (downloads.read_downloads, dict.fromkeys(("file", "box", "source", "agent", "kind"), "x\udc80"),
+     ("file", "box", "source", "agent", "kind")),
+    (bg_agents.read_bg_agents, {**_agent("a"), "model": "x\udc80", "label": "x\udc80"}, ("name", "activity")),
+], ids=["receipts", "wrapper", "downloads", "bg_agents"])
+def test_every_shown_text_field_is_encodable(tmp_path, read, row, shown):
+    path = tmp_path / "rows.jsonl"
+    path.write_text(json.dumps(row), encoding="utf-8")
+    result, = read(path)
+    result = result if isinstance(result, dict) else vars(result)
+    assert {key: result[key] for key in shown} == dict.fromkeys(shown, "x?")
+    str(result).encode("utf-8")
 
 
 # --- receipts: exit codes ---
@@ -141,6 +174,47 @@ def test_a_receipt_without_an_exit_code_is_unknown(tmp_path):
 def test_a_value_that_is_not_an_exit_code_is_counted_not_shown(tmp_path, rc):
     rows = _read_receipt(tmp_path, name="a", rc=rc, bytes=5)
     assert rows == [] and _unusable(rows) == 1
+
+
+def _read_raw_receipt(tmp_path, text):
+    path = tmp_path / "receipts.jsonl"
+    path.write_text(text, encoding="utf-8")
+    return receipts.read_receipts(path)
+
+
+@pytest.mark.parametrize("written", ["1e-400", "-1e-400", "1.00000000000000000000001", "0.5", "1e400", "1e+999999999"])
+def test_an_exit_code_is_decided_from_the_number_as_written(tmp_path, written):
+    rows = _read_raw_receipt(tmp_path, '{"name":"a","rc":%s,"bytes":5}' % written)
+    assert rows == [] and _unusable(rows) == 1
+
+
+@pytest.mark.parametrize("written,rc", [("0.0", "0"), ("-0.0", "0"), ("0e5", "0"), ("0e99", "0"), ("3.0", "3"), ("1e1", "10")])
+def test_a_whole_exit_code_may_be_written_with_a_point_or_exponent(tmp_path, written, rc):
+    row, = _read_raw_receipt(tmp_path, '{"name":"a","rc":%s,"bytes":5}' % written)
+    assert (row.rc, row.status) == (rc, "ok" if rc == "0" else "failed")
+
+
+# --- receipts: size and time ---
+
+@pytest.mark.parametrize("fields,size", [
+    ({"bytes": None, "size": 5}, 5), ({"bytes": "", "size": 5}, 5), ({"size": 5}, 5), ({"bytes": 0, "size": 5}, 0),
+    ({"bytes": 7, "size": 5}, 7), ({"bytes": "5"}, 5), ({"bytes": 5.0}, 5), ({"bytes": None}, 0), ({}, 0)], ids=str)
+def test_the_size_is_the_first_key_with_a_value(tmp_path, fields, size):
+    row, = _read_receipt(tmp_path, name="a", rc=0, **fields)
+    assert (row.bytes, row.status) == (size, "ok" if size else "empty")
+
+
+@pytest.mark.parametrize("size", [False, True, 0.9, -1, -0.5, "-1", "0.9", "big", [], {}, float("nan")], ids=repr)
+@pytest.mark.parametrize("key", ["bytes", "size"])
+def test_a_value_that_is_not_a_size_is_counted_not_shown(tmp_path, key, size):
+    rows = _read_receipt(tmp_path, **{"name": "a", "rc": 0, key: size})
+    assert rows == [] and _unusable(rows) == 1
+
+
+@pytest.mark.parametrize("ts,shown", [(0, "0"), (0.0, "0.0"), (5, "5"), (None, "later"), ("", "later")])
+def test_a_time_of_zero_is_a_value(tmp_path, ts, shown):
+    row, = _read_receipt(tmp_path, name="a", rc=0, ts=ts, timestamp="later")
+    assert row.ts == shown
 
 
 # --- receipts: the keys templates/dispatch-wrapper.sh.template writes ---
@@ -214,6 +288,39 @@ def test_finished_and_expired_agents_are_not_counted(tmp_path):
     assert rows == [] and _unusable(rows) == 0
 
 
+def test_agent_keys_are_matched_as_decoded(tmp_path):
+    """Two keys that only look alike once made safe for the screen are two agents."""
+    rows = _read_agents(tmp_path, dict(_agent("job?"), model="helper"), {"key": "job\udc80", "state": "done"},
+                        dict(_agent("x\udc80"), model="gone"), {"key": "x\udc80", "state": "done"})
+    assert [row["name"] for row in rows] == ["helper"] and _unusable(rows) == 0
+
+
+def test_a_row_written_just_before_the_read_is_not_in_the_future(tmp_path, monkeypatch):
+    path, clock, read = tmp_path / "agents.jsonl", [1000.0], Path.read_bytes
+
+    def written_just_before_the_read(self):
+        if self == path:
+            path.write_text(json.dumps(dict(_agent("a"), ts=1001)), encoding="utf-8")
+            clock[0] = 1002.0
+        return read(self)
+    monkeypatch.setattr(Path, "read_bytes", written_just_before_the_read)
+    monkeypatch.setattr(bg_agents, "time", SimpleNamespace(time=lambda: clock[0]))
+    rows = bg_agents.read_bg_agents(path)
+    assert [(row["name"], row["age_s"]) for row in rows] == [("a", 1)] and _unusable(rows) == 0
+
+
+def test_an_agent_row_with_a_lanes_field_is_an_agent_row(tmp_path):
+    rows = _read_agents(tmp_path, dict(_agent("a"), lanes=[]))
+    assert [row["name"] for row in rows] == ["a"] and _unusable(rows) == 0
+
+
+@pytest.mark.parametrize("bad", [{"key": "a", "lanes": []}, {"state": "running", "ts": 1, "lanes": []},
+                                 [{"key": "a", "state": "running", "ts": 1}]], ids=["no-state", "no-key", "list"])
+def test_a_single_bad_agent_row_is_not_taken_for_a_lane_ledger(tmp_path, bad):
+    rows = _read_agents(tmp_path, bad)
+    assert rows == [] and _unusable(rows) == 1
+
+
 @pytest.mark.parametrize("ledger", [{"lanes": [{"lane": "coder", "admits": 2}]}, [{"lane": "coder"}], []],
                          ids=["object", "list", "empty"])
 @pytest.mark.parametrize("indent", [None, 2])
@@ -232,16 +339,23 @@ def _write(path, *rows):
     return str(path)
 
 
-def test_the_receipt_grid_shows_the_count_under_its_own_box(tmp_path):
-    good = json.dumps(_receipt("fine.md")).encode()
-    boxes = [FleetBox(name="desk", receipts_path=_write(tmp_path / "one", good, b"\xff", b"nope")),
-             FleetBox(name="rack", kind="remote", receipts_path=_write(tmp_path / "two", good, b"nope"))]
-    for shown, (desk, rack) in ((boxes, (2, 1)), (boxes[:1], (2, None))):
+def test_receipt_counts_are_named_under_the_grid(tmp_path):
+    """A count never shifts a column, and a box without a column still has its count shown."""
+    def row(name, box):
+        return json.dumps(dict(_receipt(name), box=box)).encode()
+    desk = FleetBox(name="desk", receipts_path=_write(tmp_path / "one", row("left.md", "desk"), b"\xff", b"nope"))
+    rack = FleetBox(name="rack", receipts_path=_write(tmp_path / "two", row("right.md", "rack")))
+    # The third box has no column. Its good row names the first box.
+    edge = FleetBox(name="edge[b]", receipts_path=_write(tmp_path / "three", row("third.md", "desk"), b"nope"))
+    desk_note, edge_note = "desk: 2 receipt rows could not be used", r"edge\[b]: 1 receipt row could not be used"
+    for shown, notes in (([desk, rack, edge], [desk_note, edge_note]), ([desk, rack], [desk_note]),
+                         ([desk], [desk_note]), ([rack], [])):
         lines = fmt.format_receipt_grid(receipts.from_boxes(shown), shown).split("\n")
-        cells = [line.split(" │ ") for line in lines]
-        assert f"{desk} rows could not be used" in cells[1][0]
-        if rack:
-            assert f"{rack} row could not be used" in cells[1][1]
+        grid, below = (lines[:-len(notes)], lines[-len(notes):]) if notes else (lines, [])
+        assert "could not be used" not in "\n".join(grid)
+        assert [note in line and "│" not in line for note, line in zip(notes, below)] == [True] * len(notes)
+        if len(shown) > 1:
+            assert "left.md" in grid[1] and "right.md" in grid[1]
 
 
 def test_the_downloads_list_shows_the_count(tmp_path):
@@ -261,15 +375,29 @@ def test_no_count_is_shown_when_every_row_was_used(tmp_path):
     assert "could not be used" not in fmt.format_downloads([])
 
 
-async def test_the_models_panel_shows_all_three_counts(tmp_path, monkeypatch):
+async def test_the_models_panel_shows_every_count_from_the_real_gather(tmp_path, monkeypatch):
     app_module = pytest.importorskip("fleet_tui.app")
-    # The first ledger holds no agent, only a bad row; the agent comes from the second one.
-    boxes = [FleetBox(name="desk", ledger_path=_write(tmp_path / "a", b"nope"),
-                      receipts_path=_write(tmp_path / "b", json.dumps(_receipt("x y")).encode(), b"\xff")),
-             FleetBox(name="rack", ledger_path=_write(tmp_path / "c", json.dumps(_agent("helper")).encode(), b"\xff"),
-                      downloads_path=_write(tmp_path / "d", b"\xff", b"nope", b"nope"))]
-    snapshot = dict(app_module.gather_data(), boxes=boxes, receipts=receipts.from_boxes(boxes),
-                    downloads=downloads.from_boxes(boxes), bg_agents=app_module._read_bg_agents(boxes))
+    # One ledger before and one after the ledger whose agents are shown hold a bad row too.
+    boxes = [{"name": "desk", "kind": "local", "ledger_path": _write(tmp_path / "a", b"nope"),
+              "receipts_path": _write(tmp_path / "b", json.dumps(_receipt("x")).encode(), b"\xff")},
+             {"name": "rack", "kind": "remote",
+              "ledger_path": _write(tmp_path / "c", json.dumps(_agent("helper")).encode(), b"\xff"),
+              "downloads_path": _write(tmp_path / "d", b"\xff", b"nope", b"nope")},
+             {"name": "edge", "kind": "remote",
+              "ledger_path": _write(tmp_path / "e", json.dumps(_agent("hidden")).encode(), b"nope")}]
+    config = tmp_path / "boxes.json"
+    config.write_text(json.dumps(boxes), encoding="utf-8")
+    monkeypatch.setattr(app_module.boxes, "CONFIG_PATH", config)
+    # Everything that would look at this machine, as in test_app.py.
+    for source, name, value in (
+            ("jobs", "list_jobs", []), ("inbox", "list_inbox", []), ("health", "snapshot", HealthSnapshot()),
+            ("modelstate", "list_models", []), ("modelstate", "read_gpu_util", 0), ("dispatch", "recent", []),
+            ("cloud_legs", "cloud_snapshot", []), ("focus", "read_state", FocusState()),
+            ("network", "status", {"pc": {}, "telegram": {}}), ("codex_link", "read_status", {})):
+        monkeypatch.setattr(getattr(app_module, source), name, lambda *args, value=value: value)
+    monkeypatch.setattr(app_module, "_net_cache", {"t": 0.0, "v": None})
+    snapshot = gather_data()
+    assert [row["name"] for row in snapshot["bg_agents"]] == ["helper"]
     monkeypatch.setattr(app_module, "gather_data", lambda: snapshot)
     app = app_module.FleetTUI()
     async with app.run_test() as pilot:
@@ -278,6 +406,6 @@ async def test_the_models_panel_shows_all_three_counts(tmp_path, monkeypatch):
         app._paint()
         await pilot.pause()
         text = str(app.query_one("#models").render())
-    assert "helper" in text
-    assert "2 background-agent rows could not be used" in text
-    assert "1 row could not be used" in text and "3 download rows could not be used" in text
+    assert "helper" in text and "hidden" not in text
+    assert "3 background-agent rows could not be used" in text
+    assert "desk: 1 receipt row could not be used" in text and "3 download rows could not be used" in text

@@ -1,5 +1,6 @@
 """Hermetic-friendly artifact-receipt reader for one or many configured boxes."""
 import json
+from decimal import Decimal
 from pathlib import Path
 
 from fleet_tui.models import ReceiptRow
@@ -17,6 +18,23 @@ class Rows(list):
         self.by_box = dict(by_box or {})
 
 
+class _Written(float):
+    """A JSON number with a fraction or an exponent, which also keeps the text it was written as."""
+
+    def __new__(cls, text):
+        number = super().__new__(cls, text)
+        number.text = text
+        return number
+
+
+def screen_text(value):
+    """`value` as text that can be encoded: an escaped lone surrogate, legal in JSON, becomes "?".
+
+    Two different values can look the same afterwards, so compare the values and not this text.
+    """
+    return str(value).encode("utf-8", "replace").decode("utf-8")
+
+
 def json_rows(data):
     """Yield one value per row of JSONL bytes: the object, or None if the row is not a readable object.
 
@@ -29,10 +47,8 @@ def json_rows(data):
             text = line.decode("utf-8")
             if not text.strip():
                 continue
-            row = json.loads(text, strict=False)   # strict=False: raw control characters inside a string
-            if "\\ud" in text.lower():
-                # An escaped lone surrogate is legal JSON but cannot be encoded for the screen: show "?".
-                row = json.loads(json.dumps(row, ensure_ascii=False).encode("utf-8", "replace"))
+            # strict=False: raw control characters inside a string
+            row = json.loads(text, strict=False, parse_float=_Written)
         except Exception:
             row = None
         yield row if isinstance(row, dict) else None
@@ -43,17 +59,46 @@ def _first(raw, *keys):
     return next((raw[key] for key in keys if raw.get(key) not in (None, "")), None)
 
 
+def _whole(value):
+    """A JSON number as an int. Raises unless the number, as it was written, is a whole one."""
+    if isinstance(value, _Written):
+        # The float is rounded: 1e-400 is 0.0 and 1.00000000000000000001 is 1.0.
+        exact = Decimal(value.text)
+        if not exact:
+            return 0
+        if exact.adjusted() > 18 or exact != exact.to_integral_value():   # 1e+999999999 would fill the memory
+            raise ValueError("not a whole number")
+        return int(exact)
+    # bool is an int in Python, but false/true are neither an exit code nor a size.
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ValueError("not a whole number")
+    return value
+
+
 def _exit_code(raw):
     """The recorded exit code as text, "" if none was recorded. Raises on a value that cannot be one."""
     rc = _first(raw, "rc", "exit_status")
     if rc is None:
         return ""
-    if isinstance(rc, float) and rc.is_integer():
-        rc = int(rc)
-    # bool is an int in Python, but false/true do not say how a process ended.
-    if isinstance(rc, bool) or not isinstance(rc, (int, str)):
-        raise ValueError("not an exit code")
-    return str(rc)
+    return screen_text(rc if isinstance(rc, str) else _whole(rc))
+
+
+def _size(raw):
+    """The recorded size, 0 if none was recorded. Raises on a value that cannot be one."""
+    size = _first(raw, "bytes", "size")
+    if size is None:
+        return 0
+    size = int(size) if isinstance(size, str) else _whole(size)
+    if size < 0:
+        raise ValueError("not a size")
+    return size
+
+
+def _recorded(raw):
+    """The recorded time as text. 0 is a time; false and an empty list or object are not."""
+    ts = _first(raw, "ts", "timestamp")
+    is_number = isinstance(ts, (int, float)) and not isinstance(ts, bool)
+    return screen_text(ts) if ts or is_number else ""
 
 
 def _status(rc, size):
@@ -77,12 +122,10 @@ def read_receipts(path, box="local", limit=8):
                 name = raw.get("name") or Path(str(raw.get("artifact_path") or "")).name
                 if not name:
                     raise ValueError("no artifact name")
-                size = int(raw.get("bytes", raw.get("size", 0)) or 0)
-                rc = _exit_code(raw)
-                rows.append(ReceiptRow(str(name), box=str(raw.get("box") or box),
-                                       model=str(raw.get("model") or ""), rc=rc, bytes=max(0, size),
-                                       ts=str(_first(raw, "ts", "timestamp") or ""),
-                                       status=_status(rc, max(0, size))))
+                size, rc = _size(raw), _exit_code(raw)
+                rows.append(ReceiptRow(screen_text(name), box=screen_text(raw.get("box") or box),
+                                       model=screen_text(raw.get("model") or ""), rc=rc, bytes=size,
+                                       ts=_recorded(raw), status=_status(rc, size)))
             except Exception:
                 unusable += 1
         return Rows(sorted(rows, key=lambda row: row.ts, reverse=True)[:limit], unusable, {box: unusable})

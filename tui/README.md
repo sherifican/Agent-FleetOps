@@ -28,14 +28,16 @@ expanded in `boxes.json`.
 | --- | --- | --- | --- |
 | Name | `name` | `artifact_path` (its file name) | The row cannot be used |
 | Status | `rc` | `exit_status` | `unknown` |
-| Size | `bytes`, else `size` | `bytes` | 0 |
+| Size | `bytes`, then `size` | `bytes` | 0 |
 | Date, and the newest-first order | `ts` | `timestamp` | Blank, sorted last |
 | Model | `model` | none | Blank |
 | Box | `box` | none | The box whose file it is |
 
 A key that is missing, null or `""` has no value. When both keys of a row have one, the left key wins. Status is
 `ok` for exit code 0, `empty` for exit code 0 with 0 bytes, and `failed` for any other code. `0` and `"0"` mean the
-same. `true`, `false`, a fraction, a list or an object is not an exit code, and that row cannot be used.
+same. `true`, `false`, a fraction, a list or an object is not an exit code, and that row cannot be used. The same
+holds for a size that is not a whole number of 0 or more. A time of 0 is shown as `0`; `false` and an empty list or
+object are shown as blank.
 
 [`dispatch-wrapper.sh.template`](../templates/dispatch-wrapper.sh.template) writes one indented
 `<output>.receipt.json` per run, not JSONL. Append each one to the box's file as a single line:
@@ -53,11 +55,12 @@ for its receipts. If your own writer knows both, put the model that served the r
 
 The receipt, download and background-agent readers skip a bad row and keep the rest of the file. A bad row is not
 blank and is not valid UTF-8, not a JSON object, or lacks a value its reader needs. The MODELS panel shows how many
-were skipped, for example `2 rows could not be used`, next to that data. The count covers the whole file, not
-only the newest rows on screen. A last row still being written counts until it is complete. A missing or
-unreadable file shows no rows and no count.
+were skipped, next to that data: `2 download rows could not be used`. Receipt counts stand under the grid and name
+the box, also for a box that has no column. The count covers the whole file, not only the newest rows on screen.
+A last row still being written counts until it is complete. A missing or unreadable file shows no rows and no count.
 
-- Downloads need `file`; `ts`, if given, must be a number of seconds.
+- Downloads need `file`. A `ts` that is missing, null, `""`, `false`, `[]` or `{}` is read as 0, so the row is used
+  and sorted last. Any other `ts` must be a number of seconds, or text holding a whole one; `true` is read as 1.
 - Background agents need `key` and a `state` of `running`, `active`, `done`, `finished` or `cancelled`. A running
   one also needs `ts` in seconds, not in the future. A box's `ledger_path` may instead hold the admission-lane
   JSON document, which is not counted as bad agent rows.

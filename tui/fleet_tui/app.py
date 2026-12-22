@@ -61,17 +61,16 @@ def _tighten_svg(svg: str) -> str:
 
 
 def _read_bg_agents(fleet_boxes):
-    """Agents of the first box whose ledger has any, plus the unusable-row count of every ledger read."""
-    unusable = 0
+    """Agents of the first box whose ledger has any, plus the unusable-row count of every ledger."""
+    shown, unusable = (), 0
     for box in fleet_boxes:
         ledger = getattr(box, "ledger_path", "")
         if ledger:
             # The ledger's model label is already its source of truth; no local name mapping.
             rows = bg_agents.read_bg_agents(ledger)
             unusable += rows.unusable
-            if rows:
-                return receipts.Rows(rows, unusable)
-    return receipts.Rows((), unusable)
+            shown = shown or rows
+    return receipts.Rows(shown, unusable)
 
 
 def gather_data() -> dict:

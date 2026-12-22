@@ -748,11 +748,12 @@ def _receipt_row(row, width=58):
     return body + " " * padding + tail
 
 
-def format_unusable(count, what=""):
-    """One line for ledger rows a reader had to leave out; "" when there are none."""
+def format_unusable(count, what="", box=""):
+    """One line for ledger rows a reader had to leave out, after the box's name if given; "" when there are none."""
     if not count:
         return ""
-    return f"[yellow]⚠ {count} {what}{'row' if count == 1 else 'rows'} could not be used[/]"
+    lead = f"{escape(box)}: " if box else ""
+    return f"[yellow]⚠ {lead}{count} {what}{'row' if count == 1 else 'rows'} could not be used[/]"
 
 
 def format_receipt_grid(rows, boxes, width=58):
@@ -763,10 +764,11 @@ def format_receipt_grid(rows, boxes, width=58):
     columns = []
     for box in boxes[:2]:
         records = [row for row in (rows or []) if getattr(row, "box", "local") == box.name]
-        note = format_unusable(getattr(rows, "by_box", {}).get(box.name, 0))
-        columns.append([f"[b]{escape(box.name)} RECEIPTS[/b]"] + ([note] if note else []) + [_receipt_row(row, width) for row in records[:6]] or ["[dim]n/a[/]"])
+        columns.append([f"[b]{escape(box.name)} RECEIPTS[/b]"] + [_receipt_row(row, width) for row in records[:6]] or ["[dim]n/a[/]"])
+    # Under the grid, so a note never shifts one column and a box without a column is named too.
+    notes = [format_unusable(count, "receipt ", name) for name, count in getattr(rows, "by_box", {}).items() if count]
     if len(columns) == 1:
-        return "\n".join(columns[0])
+        return "\n".join(columns[0] + notes)
     left, right = columns
     out = []
     for index in range(max(len(left), len(right))):
@@ -774,7 +776,7 @@ def format_receipt_grid(rows, boxes, width=58):
         b = right[index] if index < len(right) else ""
         av = len(re.sub(r"\[/?[^\]]+\]", "", a))
         out.append(a + " " * max(1, width - av) + " │ " + b)
-    return "\n".join(out)
+    return "\n".join(out + notes)
 
 
 def format_box_models(boxes, models_by_box, throughput=None):

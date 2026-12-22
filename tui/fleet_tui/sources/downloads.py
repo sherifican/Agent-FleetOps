@@ -2,7 +2,7 @@
 from pathlib import Path
 
 from fleet_tui.models import DownloadRow
-from fleet_tui.sources.receipts import Rows, json_rows
+from fleet_tui.sources.receipts import Rows, json_rows, screen_text
 
 
 def read_downloads(path, default_box="local", limit=8):
@@ -13,9 +13,9 @@ def read_downloads(path, default_box="local", limit=8):
             try:
                 if not raw.get("file"):
                     raise ValueError("no file name")
-                rows.append(DownloadRow(str(raw["file"]), str(raw.get("box") or default_box),
-                                        str(raw.get("source") or ""), str(raw.get("agent") or ""),
-                                        str(raw.get("kind") or ""), int(raw.get("ts", 0) or 0)))
+                rows.append(DownloadRow(screen_text(raw["file"]), screen_text(raw.get("box") or default_box),
+                                        screen_text(raw.get("source") or ""), screen_text(raw.get("agent") or ""),
+                                        screen_text(raw.get("kind") or ""), int(raw.get("ts", 0) or 0)))
             except Exception:
                 unusable += 1
         return Rows(sorted(rows, key=lambda row: row.ts, reverse=True)[:limit], unusable)
