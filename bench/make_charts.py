@@ -486,8 +486,9 @@ def _read_power_csv():
                 raise ValueError(f'wrong applied cap: {key}')
             prefill = r['metric'] == 'prefill'
             source = 'prompt' if prefill else 'gen'
-            if r['tok_source'] != source or abs(r['tok_per_sec'] - r[source + '_tok_per_sec']) > 0.005:
-                raise ValueError(f'metric/source/value disagreement: {key}')
+            # Its value is checked against the raw runs, in _verify_power_against_raw.
+            if r['tok_source'] != source:
+                raise ValueError(f'metric/source disagreement: {key}')
             expected_gen = 32 if prefill else 512 if cond == 'stock_sustain' else 256
             if r['gen_tokens'] != expected_gen:
                 raise ValueError(f'wrong requested generation length: {key}')
@@ -581,13 +582,15 @@ def _rounds_to(value, text):
     106.35 rounds to `106.4`, but 106.4 - 106.35 is 0.05000000000001137 in binary
     floats, so a bare comparison refuses it. The slack is a few thousand float steps of the
     value itself: it settles that edge and is far below any digit a cell could publish.
+    A value that is not finite rounds to nothing; without that test its slack would be infinite.
     """
-    return abs(value - float(text)) <= _published_tolerance(text) + 1e-12 * abs(value)
+    return math.isfinite(value) and abs(value - float(text)) <= _published_tolerance(text) + 1e-12 * abs(value)
 
 
 # What a retained run must carry for its row to be checked at all.
-RAW_FIELDS = ('t_start', 't_end', 'temp_max', 'eval_count', 'eval_duration', 'prompt_eval_count',
-              'prompt_eval_duration', 'gen_toks_per_s', 'prompt_toks_per_s')
+RATE_FIELDS = ('eval_count', 'eval_duration', 'prompt_eval_count', 'prompt_eval_duration',
+               'gen_toks_per_s', 'prompt_toks_per_s')
+RAW_FIELDS = ('model', 't_start', 't_end', 'temp_max') + RATE_FIELDS
 
 
 def _verify_power_against_raw():
@@ -645,7 +648,7 @@ def _verify_power_against_raw():
                 if v is None:
                     _power_error(f'{label}: run {i} of {len(runs)} in {fname} has no {field}, so the '
                                  f'row cannot be checked')
-                if field in RAW_FIELDS[3:] and (type(v) not in (int, float) or not 0 < v < math.inf):
+                if field in RATE_FIELDS and (type(v) not in (int, float) or not 0 < v < math.inf):
                     _power_error(f'{label}: run {i} of {len(runs)} in {fname} has {field}={v!r}, which '
                                  f'is not a positive number, so the row cannot be checked')
 
@@ -682,23 +685,28 @@ def _verify_power_against_raw():
         # Rates are recomputed from the counts and durations the server returned, not read from
         # the rate fields. A rate field can be edited to match a wrong published cell; the tokens
         # and nanoseconds it was derived from would have to be edited consistently too.
+        # The plotted cell, tok_per_sec, rounds from the same median as its source column, each at
+        # its own precision. Two rounded cells say nothing about each other: 106.35 and 106.4 are
+        # both honest for 106.35.
+        def cells(col):
+            return (col, 'tok_per_sec') if col == r['tok_source'] + '_tok_per_sec' else (col,)
+
         for count_k, dur_k, col in (('eval_count', 'eval_duration', 'gen_tok_per_sec'),
                                     ('prompt_eval_count', 'prompt_eval_duration', 'prompt_tok_per_sec')):
             derived = statistics.median(x[count_k] / (x[dur_k] / 1e9) for x in runs)
-            if not _rounds_to(derived, text[col]):
-                _power_error(f'{label}: published {col}={r[col]} but {count_k}/{dur_k} give '
-                             f'{derived:.3f}')
+            for cell in cells(col):
+                if not _rounds_to(derived, text[cell]):
+                    _power_error(f'{label}: published {cell}={r[cell]} but {count_k}/{dur_k} give '
+                                 f'{derived:.3f}')
 
         # BOTH rates, not only the one this row plots. A wrong number in the column the
         # chart ignores is still a published wrong number.
         for field, col in (('gen_toks_per_s', 'gen_tok_per_sec'),
                            ('prompt_toks_per_s', 'prompt_tok_per_sec')):
             raw = statistics.median(x[field] for x in runs)
-            if not _rounds_to(raw, text[col]):
-                _power_error(f'{label}: published {col}={r[col]} but the raw median is {raw:.3f}')
-        plotted = r['gen_tok_per_sec'] if r['tok_source'] == 'gen' else r['prompt_tok_per_sec']
-        if abs(plotted - r['tok_per_sec']) > _published_tolerance(text['tok_per_sec']):
-            _power_error(f'{label}: tok_per_sec does not equal the {r["tok_source"]} column')
+            for cell in cells(col):
+                if not _rounds_to(raw, text[cell]):
+                    _power_error(f'{label}: published {cell}={r[cell]} but the raw median is {raw:.3f}')
 
         # Temperature: a maximum across CARDS is the hotter card and is legitimate; a maximum
         # across SENSORS is a different quantity and is not. A scalar cannot support a

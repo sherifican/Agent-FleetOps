@@ -142,7 +142,59 @@ def test_a_value_just_past_the_rounding_edge_fails(bench):
     _refused(_run(bench), f"{FIRST}: published gen_tok_per_sec=106.4 but eval_count/eval_duration give")
 
 
-REQUIRED = ["t_start", "t_end", "temp_max", *[name for names in RATES.values() for name in names]]
+@pytest.mark.parametrize("column", sorted(RATES))
+@pytest.mark.parametrize("label", [LABELS[0], LABELS[2]])      # one row plots gen, one prompt
+def test_a_stored_rate_that_disagrees_with_the_cell_fails(bench, label, column):
+    """The counts and durations agree with the cell; only the rate the runs state does not."""
+    rate = RATES[column][2]
+    row = _edit_row(bench, label, lambda row: None)
+    _edit_runs(bench, row, lambda run: run.update({rate: run[rate] * 1.01}))
+    _refused(_run(bench), f"{label}: published {column}={float(row[column])} but the raw median is ")
+
+
+def _all_runs(bench, row, tokens, nanoseconds, stored=None):
+    _edit_runs(bench, row, lambda run: run.update(
+        eval_count=tokens, eval_duration=nanoseconds,
+        gen_toks_per_s=tokens / (nanoseconds / 1e9) if stored is None else stored))
+
+
+def test_a_rate_that_is_not_finite_rounds_to_nothing(bench):
+    # Each number is finite and positive; 1e308 tokens in a nanosecond is not a finite rate.
+    row = _edit_row(bench, FIRST, lambda row: None)
+    _all_runs(bench, row, 1e308, 1, stored=106.4)
+    _refused(_run(bench), f"{FIRST}: published gen_tok_per_sec=106.4 but eval_count/eval_duration give inf")
+
+
+@pytest.mark.parametrize("source,plotted", [("106.35", "106.4"), ("106.4", "106.35"), ("106.35", "106"),
+                                            ("106.35", "106.350")])
+def test_the_plotted_cell_and_its_source_column_each_have_their_own_precision(bench, source, plotted):
+    row = _edit_row(bench, FIRST, lambda row: row.update(gen_tok_per_sec=source, tok_per_sec=plotted))
+    _all_runs(bench, row, 2127, 20_000_000_000)
+    result = _run(bench)
+    assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.parametrize("plotted", ["106.36", "106.34", "106.5", "106.2", "107"])
+def test_a_wrong_last_digit_in_the_plotted_cell_fails(bench, plotted):
+    row = _edit_row(bench, FIRST, lambda row: row.update(gen_tok_per_sec="106.35", tok_per_sec=plotted))
+    _all_runs(bench, row, 2127, 20_000_000_000)
+    _refused(_run(bench), f"{FIRST}: published tok_per_sec={float(plotted)} but eval_count/eval_duration give 106.350")
+
+
+def test_a_plotted_cell_that_only_repeats_its_source_column_fails(bench):
+    # 106.41 a second: 106.4 is honest at one decimal, 106.40 claims a second decimal and is wrong.
+    row = _edit_row(bench, FIRST, lambda row: row.update(gen_tok_per_sec="106.4", tok_per_sec="106.40"))
+    _all_runs(bench, row, 10641, 100_000_000_000)
+    _refused(_run(bench), f"{FIRST}: published tok_per_sec=106.4 but eval_count/eval_duration give 106.410")
+
+
+def test_the_plotted_cell_has_to_round_from_the_stored_rates_too(bench):
+    row = _edit_row(bench, FIRST, lambda row: row.update(gen_tok_per_sec="106.4", tok_per_sec="106.35"))
+    _all_runs(bench, row, 2127, 20_000_000_000, stored=106.41)
+    _refused(_run(bench), f"{FIRST}: published tok_per_sec=106.35 but the raw median is 106.410")
+
+
+REQUIRED = ["model", "t_start", "t_end", "temp_max", *[name for names in RATES.values() for name in names]]
 
 
 @pytest.mark.parametrize("how", ["absent", "null"])
@@ -155,7 +207,7 @@ def test_a_missing_field_is_an_error_that_names_the_row_and_the_field(bench, fie
 
 
 @pytest.mark.parametrize("value", [0, -5, "256", True, float("nan"), float("inf")])
-@pytest.mark.parametrize("field", REQUIRED[3:])
+@pytest.mark.parametrize("field", REQUIRED[4:])
 def test_a_field_that_is_not_a_positive_number_is_an_error(bench, field, value):
     row = _edit_row(bench, FIRST, lambda row: None)
     _edit_runs(bench, row, lambda run: run.update({field: value}), only=2)
