@@ -172,9 +172,13 @@ def test_what_git_calls_a_merge_or_a_revert_is_exempt(repo, tmp_path, make, wher
         "the commit after it is an ordinary one")
 
 
-def test_a_revert_is_known_where_refs_are_not_files(repo):
+def _reftable(repo):
     if repo.git("refs", "migrate", "--ref-format=reftable", check=False).returncode != 0:
         pytest.skip("UNMEASURED: this git has no reftable")
+
+
+def test_a_revert_is_known_where_refs_are_not_files(repo):
+    _reftable(repo)
     command = _revert_no_commit(repo)
     assert not os.path.exists(os.path.join(repo.path, ".git", "REVERT_HEAD"))
     assert repo.judged(*command) == ("accepted", 1)
@@ -182,10 +186,19 @@ def test_a_revert_is_known_where_refs_are_not_files(repo):
     assert repo.judged("commit", "--allow-empty", "-m", "Revert x") == ("rejected", 1)
 
 
-def test_a_branch_called_like_the_mark_is_none(repo):
+@pytest.mark.parametrize("kind", ["heads", "tags"])
+@pytest.mark.parametrize("store", ["files", "reftable"])
+def test_a_ref_called_like_the_mark_is_none_and_hides_none(repo, store, kind):
+    """Alone it exempts nothing. Beside a real mark the short name is ambiguous, and asked for it
+    git named neither, so a real revert was refused."""
+    if store == "reftable":
+        _reftable(repo)
     for name in ("MERGE_HEAD", "REVERT_HEAD"):
-        repo.git("update-ref", "refs/heads/" + name, "HEAD")
+        repo.git("update-ref", "refs/%s/%s" % (kind, name), "HEAD")
     assert repo.judged("commit", "--allow-empty", "-m", "Merge x") == ("rejected", 1)
+    assert repo.judged(*_revert_no_commit(repo)) == ("accepted", 1)
+    assert repo.judged(*_merge(repo)) == ("accepted", 1)
+    assert repo.judged("commit", "--allow-empty", "-m", "Revert x") == ("rejected", 1)
 
 
 def test_git_does_not_ask_the_hook_about_a_revert_without_conflict(repo):

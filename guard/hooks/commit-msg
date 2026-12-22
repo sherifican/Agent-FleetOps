@@ -44,16 +44,19 @@ esac
 
 # The two accepted trailer names are TOOL-NEUTRAL on purpose: an adopter should be able to record
 # who did the work without adopting anyone else's vocabulary for their agents or subsystems.
-if printf '%s\n' "$msg" | grep -qE '^(Delegated-to|Authored-directly):[[:space:]]*[^[:space:]]'; then
+# LC_ALL=C: a blank is an ASCII blank, whatever the locale, as in guard/delegation_tally.py.
+if printf '%s\n' "$msg" | LC_ALL=C grep -qE '^(Delegated-to|Authored-directly):[[:space:]]*[^[:space:]]'; then
   exit 0
 fi
 
 # Merges and reverts are mechanical, not authored work — nothing to attribute. MERGE_HEAD is always
-# a file, of this worktree. REVERT_HEAD can be in the ref store instead (reftable), so git is asked
-# for the ref; a branch of that name answers with its full name and does not count.
+# a file, of this worktree. REVERT_HEAD is one too, or it is in the ref store (reftable), where git is
+# asked for exactly that ref: a branch or a tag of the same name neither counts nor gets in the way.
 merge_head=$(git rev-parse --git-path MERGE_HEAD 2>/dev/null)
 [ -f "$merge_head" ] && exit 0
-[ "$(git rev-parse -q --verify --symbolic-full-name REVERT_HEAD 2>/dev/null)" = REVERT_HEAD ] && exit 0
+revert_head=$(git rev-parse --git-path REVERT_HEAD 2>/dev/null)
+[ -f "$revert_head" ] && exit 0
+git show-ref --verify -q REVERT_HEAD 2>/dev/null && exit 0
 
 cat >&2 <<'EOF'
 
