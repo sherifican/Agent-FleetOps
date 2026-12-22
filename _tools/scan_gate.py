@@ -6,6 +6,7 @@ Two classes:
   PERSONAL — owner identity, emails, real-looking IPs (doc-range IPs are allowed)
 
 Writes _reports/scan_report.txt. Exit 0 only on zero hits of both classes.
+A row of scan_allow.tsv that exempted nothing is printed, and changes neither the status nor the report.
 Matched CONTENT values are never printed — only file, line number, class, and pattern name — but a
   PATH is printed in full and can itself BE the matched value, because the name arm matches secrets
   and identities in filenames. The flat version of this sentence made the CONTENT promise
@@ -320,7 +321,7 @@ def _parse_allow(lines):
     comparison is exact. Around the surface they are trimmed.
     """
     out = []
-    for ln in lines:
+    for number, ln in enumerate(lines, 1):
         ln = ln.rstrip("\n")
         if not ln or ln.startswith("#"):
             continue
@@ -328,9 +329,9 @@ def _parse_allow(lines):
         if not all(cell.strip() for cell in parts[:2]):
             raise ScanRefused("allowlist-malformed-row '_tools/scan_allow.tsv'")
         if len(parts) == 2:
-            out.append((parts[0], parts[1], "content"))
+            out.append((parts[0], parts[1], "content", number))
         elif len(parts) == 3 and parts[2].strip() in ("content", "name"):
-            out.append((parts[0], parts[1], parts[2].strip()))
+            out.append((parts[0], parts[1], parts[2].strip(), number))
         else:
             raise ScanRefused("allowlist-malformed-row '_tools/scan_allow.tsv'")
     return out
@@ -398,12 +399,13 @@ def _git(staging, args, reason, rel="."):
         raise ScanRefused(f"{reason} {rel!r}") from None
 
 
-def _publishable_files(staging: str, skip_dirs, from_index=None):
+def _publishable_files(staging: str, skip_dirs, from_index=None, skipped=None):
     """Return (relative path, staged blob OID), or (path, None) for an export.
 
     A local .git directory/file selects Git, including linked worktrees. An export nested in
     another checkout has no such marker and must not accidentally scan the ancestor's index.
     A selected Git failure never falls back to worktree bytes; an empty index stays empty.
+    A list passed as SKIPPED receives the index paths that are left out of the answer.
     """
     if from_index is None:
         from_index = _index_selected(staging)
@@ -431,6 +433,8 @@ def _publishable_files(staging: str, skip_dirs, from_index=None):
             # Gitlinks refer to commits, not file blobs; submodule recursion is outside scope.
             if fields[0] != b"160000" and not any(p in skip_dirs for p in rel.split("/")):
                 entries.append((rel, fields[1].decode("ascii")))
+            elif skipped is not None:
+                skipped.append(rel)
         return entries
 
     def walk_error(error):
@@ -471,10 +475,58 @@ def _allowed(allow, rel, name, surface):
     # sailed through the teeth test. Every allow entry is one file, one pattern, one SURFACE, one
     # human decision: a content exemption must never excuse the same string in a filename.
     return any(sub == rel and pname == name and psurface == surface
-               for sub, pname, psurface in allow)
+               for sub, pname, psurface, _number in allow)
 
 
-def scan(staging: str):
+def _allow_row_notes(allow, matched, entries, unread, skipped, from_index, personal, banned):
+    """One printable line for each allow row that exempted nothing in a scan that finished.
+
+    STALE means looked for and not there. A row is live when its pattern matched at its path and
+    surface, and MATCHED is collected BEFORE the exemption is applied, so two rows for one match are
+    both live. A row for a SECRET pattern, or for a name that is no pattern, can never be live.
+    NOT KNOWN is every row this scan cannot answer for: its file was not read (not a regular file, a
+    directory this scanner skips, a submodule), the terms list has no term, or the tree is a plain
+    directory without that file. Only an index lists every file there is. A directory may hold one
+    commit message, or a part of a tree, and a file missing there says nothing about the row.
+
+    THE ROW IS UNTRUSTED TEXT, AND A TERM MAY STAND IN IT: a row that exempts a file NAME carries
+    the term in its path cell, and a slip of the hand puts one in the pattern cell. A path that any
+    pattern matches is withheld, and so is a pattern cell that names no pattern. The line number
+    finds the row in every case. `%a` because a path that is not text would fail to print, and that
+    would turn a finished scan into a refusal.
+    """
+    known_names = {name for name, _ in SECRET_PATTERNS + personal} | {"owner-phrase"}
+    files = {rel for rel, _ in entries}
+    out = []
+    for path, name, surface, number in allow:
+        if (path, name, surface) in matched:
+            continue
+        if name not in {n for n, _ in personal}:
+            verdict = "STALE: no pattern of that exact name can be exempted"
+        elif name == "owner-identity" and personal[0][1].pattern == "(?!)":
+            verdict = "not known: the terms list has no term"
+        elif path in unread and surface == "content":
+            verdict = "not known: the content of that path was not read"
+        elif path in files:
+            verdict = "STALE%s: this scan found no such match there" % (
+                " with this terms list" if name == "owner-identity" else "")
+        elif any(path == rel or path.startswith(rel + "/") for rel in skipped):
+            verdict = "not known: this scanner does not read that path"
+        elif from_index:
+            verdict = "STALE: the index has no such path"
+        else:
+            verdict = "not known: the scanned directory has no such path"
+        shown = "%a" % path
+        text = path.encode("utf8", "replace").decode("utf8")     # the phrase arm cannot hash a surrogate
+        if _banned_hit(text, banned) or any(pat.search(text) for _, pat in SECRET_PATTERNS + personal):
+            shown = "(path withheld)"
+        out.append("scan_gate: %s line %d: %s %s %s: %s" % (
+            _ALLOW_REL, number, shown, "%a" % name if name.strip() in known_names else
+            "(not the name of a pattern)", surface, verdict))
+    return out
+
+
+def scan(staging: str, row_notes=None):
     """Collect the findings. THE PARTIAL LIST TRAVELS WITH A FAILURE.
 
     This function used to hold its findings in a local list and raise straight out of the loop, so
@@ -487,10 +539,13 @@ def scan(staging: str):
     a decision made there and deliberately NOT a promise to publish: a scan that did not finish has
     not established that its findings are complete, and this module does not put an incomplete
     report at a name that claims to be one.
+
+    A list passed as ROW_NOTES receives a line for each allow row that exempted nothing. A scan that
+    did not finish adds none: it cannot say what the rest of the tree would have matched.
     """
     hits = []
     try:
-        return _scan_into(staging, hits)
+        return _scan_into(staging, hits, row_notes)
     except BaseException as exc:
         try:
             exc._scan_partial_hits = list(hits)
@@ -499,7 +554,7 @@ def scan(staging: str):
         raise
 
 
-def _scan_into(staging: str, hits):
+def _scan_into(staging: str, hits, row_notes=None):
     if not os.path.isdir(staging):
         raise ScanRefused("invalid-staging-directory")
     # THE INDEX IS READ FIRST, BECAUSE THE POLICY COMES OUT OF IT. The exemption file used to be
@@ -509,7 +564,8 @@ def _scan_into(staging: str, hits):
     # ONE SELECTION, USED BY BOTH. The payload and the policy must come from the same snapshot, and
     # that is only true if the choice of snapshot is made once (team review, 169e8de).
     _from_index = _index_selected(staging)
-    entries = _publishable_files(staging, skip_dirs, _from_index)
+    skipped, unread, matched = [], set(), set()       # for the allow rows only, never for a verdict
+    entries = _publishable_files(staging, skip_dirs, _from_index, skipped)
     allow = _allowlist(staging, entries, _from_index)
     personal = personal_patterns()
     banned = _load_banned_windows()
@@ -526,6 +582,7 @@ def _scan_into(staging: str, hits):
                 hits.append((rel, 0, "BANNED", "owner-phrase", "name"))
             for name, pat in personal:
                 if pat.search(name_probe):
+                    matched.add((rel, name, "name"))
                     if _allowed(allow, rel, name, "name"):
                         continue
                     hits.append((rel, 0, "PERSONAL", name, "name"))
@@ -566,6 +623,7 @@ def _scan_into(staging: str, hits):
                                      os.O_RDONLY | getattr(os, "O_NONBLOCK", 0))
                     try:
                         if not stat.S_ISREG(os.fstat(_in_fd).st_mode):
+                            unread.add(rel)
                             continue
                         with os.fdopen(_in_fd, "rb", closefd=False) as f:
                             raw = f.read()
@@ -598,9 +656,13 @@ def _scan_into(staging: str, hits):
                 prev_ln = probe
                 for name, pat in personal:
                     if pat.search(probe):
+                        matched.add((rel, name, "content"))
                         if _allowed(allow, rel, name, "content"):
                             continue
                         hits.append((rel, i, "PERSONAL", name, "content"))
+    if row_notes is not None:
+        row_notes.extend(_allow_row_notes(allow, matched, entries, unread, skipped, _from_index,
+                                          personal, banned))
     return list(dict.fromkeys(hits))
 
 ACL_XATTR = "system.posix_acl_access"
@@ -3752,8 +3814,9 @@ def main():
     if len(sys.argv) > 2 or (len(sys.argv) > 1 and sys.argv[1].startswith("-")):
         raise ScanRefused("unsupported-arguments; usage: scan_gate.py [directory | --self-test]")
     staging = sys.argv[1] if len(sys.argv) > 1 else os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    row_notes = []
     try:
-        hits = scan(staging)
+        hits = scan(staging, row_notes)
     except (ScanRefused, OSError, UnicodeError) as refusal:
         # WHAT THE SCAN HAD ALREADY FOUND GOES TO THE OPERATOR, AND NOWHERE ELSE. The refusal
         # writer takes the exception and has never taken hits, so these used to end here in
@@ -3778,6 +3841,12 @@ def main():
             raise
         _write_refusal_report(staging, ScanRefused("report-write-error"))
         raise ScanRefused("report-write-error '_reports/scan_report.txt'") from None
+    # A STALE ROW IS PRINTED AND CHANGES NEITHER THE EXIT STATUS NOR THE REPORT. The status answers
+    # one question, whether this tree is safe to publish, and a row that exempts nothing hides
+    # nothing today. The pre-push hook reads the status alone, for every commit of a push, and a row
+    # in an older commit cannot be edited away: a status of 1 would block that history for good.
+    for note in row_notes:
+        print(note)
     if hits:
         for rel, i, cls, name, surface in hits[:40]:
             print(f"{cls}\t{name}\t{surface}\t{rel}:{i}")

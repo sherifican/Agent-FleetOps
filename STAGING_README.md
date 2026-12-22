@@ -29,6 +29,31 @@ be stale after a failed run. Authorize on a successful scan of the snapshot you 
 read from that run's exit status. A guard arm pins this limitation so it stays visible; a passing
 arm is evidence of awareness, not of mitigation.
 
+## Allow rows that exempt nothing
+
+An exemption in `_tools/scan_allow.tsv` can outlive the text it was written for, and would later
+excuse a match nobody looked at. A scan that finishes prints one line for each row whose match it did
+not find, with the row's line number, path, pattern and surface:
+
+  - `STALE`: the pattern was looked for at that path and surface and is not there, or the index has
+    no such path, or no pattern of that name can be exempted. This is judged on the match itself,
+    before any exemption, so two rows for one match are both live.
+  - `not known`: the scan cannot say. The content of the file was not read, the scanner skips the
+    path, the terms list has no term, or the tree is a plain directory without that file. The
+    pre-push hook scans such directories, a commit's tree and a commit's message, so a missing file
+    is never called stale there.
+
+A path cell that itself matches a pattern is withheld, and so is a pattern cell that names no
+pattern. The line number is always there. For `owner-identity` the answer depends on the terms list
+in use: a row that is live with the maintainer's list is stale with another one. The line says so,
+and such a row is only to be removed after a scan with the list it was written for.
+
+These lines go to standard output only. They change neither the exit status nor
+`scan_report.txt`, because a row that exempts nothing hides nothing in this tree. A status of `1`
+would also make the hook refuse every older commit that carries such a row, and no later commit can
+repair that. The hook discards the scanner's output, so run the scan by hand to see the lines. A
+refused scan prints none of them.
+
 ## Who can read the report
 
 **Every report this scanner publishes is `0600`** — owner read and write, nothing for group,
