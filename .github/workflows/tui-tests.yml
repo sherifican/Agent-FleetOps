@@ -31,6 +31,14 @@ jobs:
       - name: Collect the TUI suite at the declared Python floor
         working-directory: tui
         run: python -m pytest --collect-only -q
+      - name: Run the TUI suite at the declared Python floor, except the home isolation file
+        working-directory: tui
+        run: |
+          # tests/test_home_isolation.py took 14 of the whole suite's 15.5 minutes on a desktop; this job has 10.
+          # It is collected above, and the test job runs it on 3.12.
+          report="$(mktemp -d)/report.xml"
+          python -m pytest -q --ignore=tests/test_home_isolation.py --junitxml="$report"
+          python ../guard/pytest_receipt.py "$report"
 
   test:
     runs-on: ubuntu-latest

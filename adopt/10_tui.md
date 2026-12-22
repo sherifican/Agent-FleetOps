@@ -128,8 +128,8 @@ for ten minutes.
 
 External input setup is fail-closed: follow [Point the TUI at your fleet](../tui/README.md#point-the-tui-at-your-fleet), copy and edit `tui/paths.example.json`, or set `FLEET_TUI_<KEY>`; absent keys display `not configured: <key>`.
 
-The count above was collected on Python 3.12. CI’s python-floor job collects
-(does not run) the TUI suite on Python 3.11. Python 3.11/3.12 skip the
+The count above was collected on Python 3.12. CI’s python-floor job runs the
+TUI suite on Python 3.11, except `tui/tests/test_home_isolation.py`, which it only collects. Python 3.11/3.12 skip the
 unavailable Unicode array typecode w case. Baseline Python 3.13 skips the
 unwritten Unicode 15.1.0 census; native 3.13 collection for this revision is
 unmeasured. Collection on Python 3.14 was not measured on the release host.

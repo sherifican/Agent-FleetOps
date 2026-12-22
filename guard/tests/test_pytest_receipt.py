@@ -3,6 +3,7 @@
 The runner's own use of the script is in test_run_guards_accounting.py.
 """
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -164,9 +165,25 @@ def _run_step(tmp_path, step, report, pytest_rc=0):
                           env=env, capture_output=True, text=True, timeout=60)
 
 
-def test_the_workflow_runs_pytest_in_two_steps_so_none_escapes_the_arms_below():
+def test_the_workflow_runs_pytest_in_three_steps_so_none_escapes_the_arms_below():
     assert sorted(name for name, _ in _pytest_steps()) == [
-        "Guard layer — teeth-prover, contract agreement, unit gates", "Run the hermetic suite"]
+        "Guard layer — teeth-prover, contract agreement, unit gates", "Run the TUI suite at the declared Python floor, "
+        "except the home isolation file", "Run the hermetic suite"]
+
+
+def test_the_floor_job_runs_the_monitor_suite_on_the_lowest_supported_python():
+    """It only collected the tests, so a fault that shows when a test runs on that Python went unseen."""
+    text = WORKFLOW.read_text(encoding="utf-8")
+    steps = _require_yaml().safe_load(text)["jobs"]["python-floor"]["steps"]
+    floor = re.search(r'^requires-python = ">=([\d.]+)"$', (REPO / "tui" / "pyproject.toml").read_text(encoding="utf-8"), re.M)
+    assert [step["with"]["python-version"] for step in steps if "python-version" in step.get("with", {})] == [floor[1]]
+    runs = [line.split() for step in steps if step.get("working-directory") == "tui"
+            for line in step["run"].splitlines() if line.startswith("python -m pytest")]
+    # All of it is collected, and all of it runs but for one named file, which the test job runs.
+    assert runs == [["python", "-m", "pytest", "--collect-only", "-q"],
+                    ["python", "-m", "pytest", "-q", "--ignore=tests/test_home_isolation.py", '--junitxml="$report"']]
+    assert (REPO / "tui" / "tests" / "test_home_isolation.py").is_file()
+    assert 'python -m pytest -q --junitxml="$report"' in dict(_pytest_steps())["Run the hermetic suite"]["run"]
 
 
 def test_control_the_selection_keeps_steps_of_one_name_and_a_step_that_also_collects():

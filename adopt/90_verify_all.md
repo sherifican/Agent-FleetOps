@@ -65,8 +65,8 @@ guard/run_guards.sh; printf 'guard-runner-exit=%s\n' "$?"
 
 Do not convert an `UNMEASURED` row into `clean`. If a human declines an optional automation, record it as deliberately unconfigured, not as a failed setup.
 
-The count above was collected on Python 3.12. CI’s python-floor job collects
-(does not run) the TUI suite on Python 3.11. Python 3.11/3.12 skip the
+The count above was collected on Python 3.12. CI’s python-floor job runs the
+TUI suite on Python 3.11, except `tui/tests/test_home_isolation.py`, which it only collects. Python 3.11/3.12 skip the
 unavailable Unicode array typecode w case. Baseline Python 3.13 skips the
 unwritten Unicode 15.1.0 census; native 3.13 collection for this revision is
 unmeasured. Collection on Python 3.14 was not measured on the release host.

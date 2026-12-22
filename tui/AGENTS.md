@@ -1227,8 +1227,8 @@ before injected storage failure, never as a retention write after that failure.
 The declared Python 3.11 floor requires whole-file parse and collection with
 a 3.11 interpreter. CI's python-floor job uses setup-python 3.11 to ast-parse
 every tracked tui/**/*.py file, including modules not imported during collection,
-and fails on any SyntaxError; it then installs TUI dependencies and collects
-the suite. Newer-interpreter collection alone cannot establish the floor. Hosted job execution must be verified separately in CI.
+and fails on any SyntaxError; it then installs TUI dependencies, collects
+the suite and runs it without `tests/test_home_isolation.py`. Newer-interpreter collection alone cannot establish the floor. Hosted job execution must be verified separately in CI.
 
 Retention failure observations record each helper's PID and Linux start ticks
 at its fork, independently of published control and module identity helpers.

@@ -811,7 +811,7 @@ it than leave it implicit.
 MIT — see LICENSE.
 
 The TUI count above was collected on Python 3.12. CI's python-floor job
-collects (does not run) the TUI suite on Python 3.11.
+runs the TUI suite on Python 3.11, except `tui/tests/test_home_isolation.py`, which it only collects.
 Python 3.12 execution at this revision: 1675 passed, 1 skipped. Python 3.11, 3.13 and 3.14 execution at this revision is unmeasured.
 Python 3.11/3.12 skip the unavailable Unicode array typecode w case.
 Baseline Python 3.13 skips the unwritten Unicode 15.1.0 census.
