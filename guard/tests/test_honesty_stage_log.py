@@ -163,7 +163,7 @@ def test_stage_failures_observational(monkeypatch,tmp_path,payload_kind,fault):
     assert baseline[2]==("" if payload_kind=="input" else LEGACY_SCAN_STDERR)
     destination=tmp_path/"fault.jsonl"
     monkeypatch.setenv("HONESTY_GATE_STAGE_LOG",str(destination))
-    calls=[]; original_write=os.write; original_close=os.close
+    calls=[]; original_write=os.write; original_close=os.close; original_open=os.open; original_fstat=os.fstat
     def failure(*args,**kwargs):
         calls.append(fault)
         raise OSError("synthetic " + fault)
@@ -173,6 +173,11 @@ def test_stage_failures_observational(monkeypatch,tmp_path,payload_kind,fault):
     def close(fd):
         original_close(fd)
         failure()
+    # The transcript is opened and looked at with the same two calls: the fault is for the log alone.
+    def opening(name,*args,**kwargs):
+        return original_open(name,*args,**kwargs) if name==path else failure()
+    def looking(fd):
+        return original_fstat(fd) if os.path.samestat(original_fstat(fd),os.stat(path)) else failure()
     with monkeypatch.context() as m:
         if fault=="encode":
             original=json.dumps
@@ -180,8 +185,8 @@ def test_stage_failures_observational(monkeypatch,tmp_path,payload_kind,fault):
                 if isinstance(obj,dict) and "schema_version" in obj: return "\ud800"
                 return original(obj,*args,**kwargs)
             m.setattr(h.json,"dumps",encode)
-        elif fault.startswith("open-"): m.setattr(h.os,"open",failure)
-        elif fault=="fstat": m.setattr(h.os,"fstat",failure)
+        elif fault.startswith("open-"): m.setattr(h.os,"open",opening)
+        elif fault=="fstat": m.setattr(h.os,"fstat",looking)
         elif fault=="write-eio": m.setattr(h.os,"write",failure)
         elif fault=="short": m.setattr(h.os,"write",short)
         elif fault=="close": m.setattr(h.os,"close",close)

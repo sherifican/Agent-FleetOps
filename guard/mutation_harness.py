@@ -27,7 +27,7 @@ Integrity rules baked in:
     At the start of a full run, `git status --porcelain` is observed. The comparison with a second
     observation at the end happens only when execution reaches it and both observations succeeded;
     it compares porcelain output, not file bytes. `--verify-anchors`, unknown `--only` IDs, an
-    unavailable initial observation, a file that cannot be read, a failed baseline, and an uncaught exception raised before the
+    unavailable initial observation, a failed baseline, and an uncaught exception raised before the
     comparison end the run without it; an unavailable final observation is not compared. After a
     successful initial observation, a failed baseline aborts with exit 2 before mutations and takes
     no final Git status observation. The full mutation-harness run requires a Git worktree;
@@ -57,9 +57,10 @@ Integrity rules baked in:
 
 Run:  python3 guard/mutation_harness.py [-v] [--only ID [ID ...]]
 Exit: 0 all killed, none of them only by another check · 1 at least one SURVIVED (or
-      ABSTAINED/ANOMALY/ERROR), caught only by another check, or with an `expect` and no failed
-      check to compare it with · 2 harness integrity
-      failure, a file that cannot be read or unavailable Git observation · 3 observed working-tree status changed
+      ABSTAINED/ANOMALY/ERROR) or caught only by another check · 2 harness integrity
+      failure or unavailable Git observation · 3 observed working-tree status changed
+      Exit 1 also when a mutation has an `expect` and the run saw no failed check to compare it with.
+      Exit 2 also when a file cannot be read: it is named, and no baseline and no mutation is run.
 
 When both Git status observations succeed but their porcelain outputs differ, exit 3 is returned
 after any accumulated integrity errors are printed, including target-match, restored-control,
