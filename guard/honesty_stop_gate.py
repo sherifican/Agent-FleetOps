@@ -1069,7 +1069,8 @@ def _runtime_candidates(tool_input, measurement_re, subj_re):
             while i < len(stages) and _FILTER_HEAD.search(stages[i]["raw"]) and not _non_observing(stages[i]["raw"]):
                 named |= subjects(_blank_groups(stages[i]["raw"]), subj_re)
                 i += 1
-            candidates.append(dict(subjects=named, statement_index=index, first_stage=first,
+            candidates.append(dict(subjects=named, tested=_tested(_blank_groups(stages[first]["raw"]), named),
+                                   statement_index=index, first_stage=first,
                                    last_filter_stage=i - 1, chain_id=statement["chain_id"]))
     return view, candidates
 
@@ -1085,11 +1086,37 @@ def _exit1_liveness_candidate(statement, candidate):
     return bool(_EXIT1_LIVENESS_HEAD.search(_blank_groups(raw)))
 
 
+# What a write takes back is the credit of a test run. The built-in verification commands, `pgrep` and `ps` observe
+# processes and services, so they are none, whatever they name. Any other command is one if it reads like one.
+_BUILT_IN_PROBE = _compile_pattern(DEFAULT_CONFIG, "verification_commands")
+_TEST_WORD = (r"(?:[^\s=]*(?<!la)(?<!con)(?<!at)tests?(?![a-z])"
+              r"|(?:[^\s=]*[^a-z\s=])?(?:suites?|r?specs?|tox|nox|jest|mocha|karma|cypress|phpunit|bats)(?![a-z]))")
+_TEST_RUN = re.compile(
+    r"(?!test\s)" + _TEST_WORD                            # pytest, ctest, ./run_tests.sh; `test -f x` is no test run
+    + r"|(?:(?:ba|da|z)?sh|python[\d.]*|node|npx|bunx|uvx?|poetry|pipenv|pdm|hatch|bundle|coverage)\s+"
+      r"(?:(?:run|exec|-\S+)\s+)*" + _TEST_WORD           # python3 -m pytest, uv run pytest, bash scripts/test.sh
+    + r"|\S+\s+(?:run\s+)?(?:nex)?tests?(?=[:\s]|$)"      # npm test, go test, npm run test:unit
+      r"|(?:g?make|\S*gradlew?)\s+check(?=\s|$)", re.I)
+_TEST_SUBJECT = re.compile(r"(?:^|[-_./])(?:suites?|tests|specs)$|^(?:test|spec)$")    # `api-test` can be a service
+
+
+def _tested(stage, named):
+    """The subjects a probe credits as a test run: all of them if the command runs tests, else those that are
+    themselves a suite, for a runner under a name of its own."""
+    if _BUILT_IN_PROBE.search(stage) or _EXIT1_LIVENESS_HEAD.search(stage):
+        return set()
+    words = re.sub(r"^\s*(?:[A-Za-z_]\w*=\S+\s+)*(?:/\S*/)?", "", stage).split(None, 5)[:5]
+    if _TEST_RUN.match(" ".join(words)):
+        return set(named)
+    return {subject for subject in named if _TEST_SUBJECT.search(subject)}
+
+
 def _status_credit(view, candidates, exit1):
-    """Return earned subjects and causes of qualifying status-only withholds."""
-    earned, withheld = set(), {}
+    """Return subjects earned by a liveness check, those earned by a test run only, and causes of qualifying
+    status-only withholds."""
+    earned, tested, withheld = set(), set(), {}
     if view is None or not view["valid"] or view["has_reserved_head"]:
-        return earned, withheld
+        return earned, tested, withheld
     for candidate in candidates:
         statement = view["statements"][candidate["statement_index"]]
         chain = view["chains"][candidate["chain_id"]]
@@ -1106,12 +1133,13 @@ def _status_credit(view, candidates, exit1):
             continue  # execution is uncertain; do not invent a later-command explanation
         if cause is None:
             if not exit1 or _exit1_liveness_candidate(statement, candidate):
-                earned |= candidate["subjects"]
+                earned |= candidate["subjects"] - candidate["tested"]
+                tested |= candidate["tested"]
         else:
             for subject in candidate["subjects"]:
                 if withheld.get(subject) != "background":
                     withheld[subject] = cause
-    return earned, withheld
+    return earned, tested - earned, withheld
 
 
 def _link_or_unknown(path, shell):
@@ -1832,6 +1860,8 @@ def scan_turn(turn, claim_re, completion_re, measurement_re, subj_re, non_subjec
     fold = cfg.get("fold_claim_whitespace") is True or isinstance(cfg.get("claim_patterns"), _BuiltIn)
     verified, pending, bad, total = set(), [], [], 0
     withheld = {}
+    tested = set()          # verified by a test run only: the next write takes it back
+    writes, issued = 0, {}  # writes so far, and how many there were when a call was made
 
     def append_findings(findings):
         for finding in findings:
@@ -1854,8 +1884,9 @@ def scan_turn(turn, claim_re, completion_re, measurement_re, subj_re, non_subjec
                     tool_input = c.get("input", {})
                     view, candidates = _runtime_candidates(tool_input, measurement_re, subj_re)
                     measured = set().union(*(candidate["subjects"] for candidate in candidates))
+                    issued[id(c)] = writes
                     if candidates and pairs is None:
-                        pending.append((c.get("id"), (view, candidates)))
+                        pending.append((c.get("id"), (view, candidates, c)))
                     # A file body is scanned against what was verified BEFORE this call: a
                     # probe in the same call has not returned yet, so it cannot vouch (arm H4).
                     for path, body, via, continued in file_bodies(c.get("name"), tool_input, cfg):
@@ -1882,6 +1913,13 @@ def scan_turn(turn, claim_re, completion_re, measurement_re, subj_re, non_subjec
                             # unscanned body is not a clean one either
                             bad.append(("CANNOT CHECK", [], f"the body scan raised {type(e).__name__} — "
                                         "unscanned, not clean", where))
+                    if isinstance(c.get("name"), str) and c["name"] in (cfg.get("write_tools") or {}):
+                        # Any write, whatever the file and also if it failed: the error flag says that the call
+                        # failed, not that the file is as it was. Its own body still had the credit from before.
+                        writes += 1
+                        verified -= tested
+                        withheld.update(dict.fromkeys(tested, "written"))
+                        tested.clear()
                 elif c.get("type") == "text":
                     bad.extend(scan_background(c.get("text", ""), background, contradictions))
                     append_findings(scan_body(c.get("text", ""), verified, claim_re, completion_re,
@@ -1901,13 +1939,18 @@ def scan_turn(turn, claim_re, completion_re, measurement_re, subj_re, non_subjec
                                   if result_id and item[0] == result_id), None)
                     if index is None:
                         continue
-                    _, (view, candidates) = pending.pop(index)
+                    _, (view, candidates, use) = pending.pop(index)
                 exit1 = c.get("is_error") is True
                 if exit1 and not _error_result_credit(c.get("content")):
                     continue
-                earned, causes = _status_credit(view, candidates, exit1)
-                verified |= earned
-                for subject in earned:
+                earned, ran, causes = _status_credit(view, candidates, exit1)
+                if issued.get(id(use), writes) != writes:
+                    causes.update(dict.fromkeys(ran, "written"))    # a write was made while the tests ran
+                    ran = set()
+                tested -= earned
+                tested |= ran - verified
+                verified |= earned | ran
+                for subject in earned | ran:
                     withheld.pop(subject, None)
                 for subject, cause in causes.items():
                     if subject not in verified and withheld.get(subject) != "background":
@@ -1930,6 +1973,9 @@ def block_message(bad, verify_hint, status_notes=None, *, file_findings=()):
                          f"re-measure, then rewrite it")
         for subject, cause in sorted((status_notes or {}).get(index, {}).items()):
             if subject not in missing:
+                continue
+            if cause == "written":
+                lines.append(f"  • Test run of {subject}: a file was written after it; run the tests after the last write.")
                 continue
             explanation = {
                 "background": "run in the background, so its status was not observed",

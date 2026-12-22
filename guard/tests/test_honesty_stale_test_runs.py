@@ -1,0 +1,158 @@
+"""A write takes back what an earlier test run in the turn had earned, and nothing else.
+
+The runner is one that an adopter configured; none is built in. No command in here is executed.
+"""
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from v0111_p1_support import A, Gate, H, Q, R, U, W, _meta, assert_verdict  # noqa: E402
+
+CONFIG = {"verification_commands": [r"pgrep\b", r"pytest\b", r"systemctl\s+status\b", r"supervisorctl\s+status\b", r"\./verify\b"],
+          "subjects": [r"suite", r"deploy", r"api[\w-]*"], "claim_patterns": [r"is (?:passing|running)"]}
+CLAIM = "The suite is passing."
+NOTE = "  • Test run of suite: a file was written after it; run the tests after the last write."
+
+
+@pytest.fixture
+def gate(tmp_path):
+    return Gate(tmp_path)
+
+
+def ran(id="t", cmd="pytest -q suite", **result):
+    return [U(id, cmd), R(id, body="3 passed", **result)]
+
+
+def tool(name, id="w", failed=False, **fields):
+    use = _meta({"type": "assistant", "message": {"content": [
+        {"type": "tool_use", "id": id, "name": name, "input": fields or {"file_path": "/x/a.py", "content": "x = 1"}}]}},
+        "P", "S", False)
+    return [use, R(id, body="File has not been read yet" if failed else "ok", **({"err": True} if failed else {}))]
+
+
+def run(gate, *steps, final=CLAIM, config=CONFIG):
+    return gate.run([H(), *(record for step in steps for record in step)], final=final, config=config)
+
+
+def stale(result):
+    assert_verdict(result, "UCB")
+    assert result.reason.count("  • ") == 2 and NOTE in result.reason.splitlines(), result.reason
+    assert "[never checked: suite]" in result.reason
+
+
+@pytest.mark.parametrize("name", ["Write", "Edit", "NotebookEdit"])
+def test_a_write_after_the_run_takes_the_credit_back(gate, name):
+    stale(run(gate, ran(), tool(name)))
+
+
+def test_a_configured_write_tool_counts_too(gate):
+    for tools in ({"Save": ["body"]}, {"Save": ["body"], "Write": ["content"]}):
+        stale(run(gate, ran(), tool("Save"), config={**CONFIG, "write_tools": tools}))
+    assert_verdict(run(gate, ran(), tool("Save")), "P")           # a tool the gate does not know
+
+
+def test_a_failed_write_counts(gate):
+    """The flag says that the call failed, not that the file is as it was."""
+    stale(run(gate, ran(), tool("Edit", failed=True)))
+
+
+def test_a_write_without_a_result_counts(gate):
+    stale(run(gate, ran(), tool("Write")[:1]))
+
+
+def test_a_write_issued_while_the_tests_ran_counts(gate):
+    test, write = ran(), tool("Write")
+    stale(run(gate, [test[0], write[0], test[1], write[1]]))
+    stale(run(gate, [test[0], write[0], write[1], test[1]]))
+    assert_verdict(run(gate, [write[0], test[0], write[1], test[1]]), "P")      # written first, then tested
+
+
+def test_the_same_without_a_prompt_id(gate):
+    """The older pairing of calls and results, by scan_turn itself."""
+    module = gate.module()
+    cfg = dict(module.DEFAULT_CONFIG, **CONFIG)
+
+    def found(*steps):
+        return [row[:2] for row in module.scan_turn([r for step in steps for r in step], *module.compile_config(cfg), cfg=cfg)]
+    test, write = ran(), tool("Write")
+    assert found(test, [A(CLAIM)]) == found(write, test, [A(CLAIM)]) == []
+    assert found(test, write, [A(CLAIM)]) == found([test[0], write[0], test[1]], [A(CLAIM)]) == [("is passing", ["suite"])]
+
+
+def test_a_new_run_earns_it_again(gate):
+    assert_verdict(run(gate, ran(), tool("Edit"), ran("t2")), "P")
+    stale(run(gate, ran(), tool("Edit"), ran("t2"), tool("Edit", "w2")))
+    masked = run(gate, ran(), tool("Edit"), ran("t2", "pytest suite; echo done"))
+    assert "status masked by a later command" in masked.reason and NOTE not in masked.reason
+
+
+def test_control_before_the_write_the_credit_holds(gate):
+    """In the reply, and in the body of the write itself. Green before and after."""
+    assert_verdict(run(gate, ran()), "P")
+    assert_verdict(run(gate, tool("Write"), ran()), "P")
+    assert_verdict(run(gate, ran(), [A(CLAIM)], tool("Write"), final=Q), "P")
+    assert_verdict(run(gate, ran(), [W(CLAIM)], final=Q), "P")
+
+
+def test_the_second_report_has_no_credit(gate):
+    result = run(gate, ran(), [W(CLAIM, "w1"), W(CLAIM, "w2")], final=Q)
+    assert_verdict(result, "UCB")
+    assert result.reason.count("written to report.md") == 1 and NOTE in result.reason
+
+
+@pytest.mark.parametrize("probe, claim", [
+    ("pgrep -af deploy", "The deploy is running."),
+    ("pgrep -af suite", CLAIM),
+    ("pgrep -af 'pytest suite'", CLAIM),
+    ("systemctl status suite", CLAIM),
+    ("supervisorctl status api-test", "The api-test is running."),
+    ("supervisorctl status deploy", "The deploy is running."),
+    ("./verify deploy", "The deploy is running."),
+], ids=str)
+def test_control_a_liveness_check_keeps_its_credit(gate, probe, claim):
+    """Also when it names a suite or a thing with `test` in its name. Green before and after."""
+    assert_verdict(run(gate, ran(cmd=probe), tool("Edit"), final=claim), "P")
+
+
+def test_only_the_credit_of_the_test_run_goes(gate):
+    result = run(gate, ran(), ran("p", "pgrep -af deploy"), tool("Edit"), final="The suite is passing. The deploy is running.")
+    stale(result)
+    assert_verdict(run(gate, ran(), ran("p", "pgrep -af suite"), tool("Edit")), "P")     # both had credited it
+    assert_verdict(run(gate, ran("p", "pgrep -af suite"), ran(), tool("Edit")), "P")
+
+
+def test_a_runner_under_its_own_name_is_known_by_the_suite_it_credits(gate):
+    stale(run(gate, ran(cmd="./verify suite"), tool("Edit")))
+
+
+def test_a_known_runner_loses_the_credit_for_any_subject(gate):
+    claim = "The deploy is passing."
+    assert_verdict(run(gate, ran(cmd="pytest deploy"), final=claim), "P")
+    result = run(gate, ran(cmd="pytest deploy"), tool("Edit"), final=claim)
+    assert_verdict(result, "UCB")
+    assert NOTE.replace("suite", "deploy") in result.reason.splitlines(), result.reason
+
+
+def test_control_a_shell_command_that_writes_is_not_recognised(gate):
+    """The stated limit."""
+    for command in ("sed -i s/a/b/ a.py", "cat > a.py <<'EOF'\nx = 1\nEOF", "echo x > a.py"):
+        assert_verdict(run(gate, ran(), ran("s", command)), "P")
+
+
+RUNS = ["pytest", "pytest -q a", "py.test a", "/usr/bin/pytest a", "CI=1 pytest a", "python3 -m pytest a", "python -m unittest a",
+        "python3.12 -u run_tests.py", "uv run pytest a", "poetry run pytest", "npx jest a", "npx vitest run", "npm test", "npm run test:unit",
+        "yarn test a", "go test ./...", "cargo test", "cargo nextest run", "make test", "make check", "./gradlew check", "ctest", "tox -e a",
+        "./run_tests.sh", "bash scripts/test.sh", "scripts/run-suite a", "bundle exec rspec", "node --test", "runTests a"]
+OTHERS = ["supervisorctl status test-worker", "pm2 describe test", "squeue -u test", "docker ps --filter ancestor=img:latest",
+          "curl http://test/health", "kubectl get pods -n test", "pgrep -af pytest", "ps -C pytest", "systemctl status test",
+          "/opt/test/bin/ctl status a", "MODE=test ctl status a", "test -f a.pid", "latest a", "contest a", "attest a", "inspect a",
+          "special a", "testbedctl a", "cargo check", "health check"]
+
+
+def test_which_commands_run_tests(gate):
+    module = gate.module()
+    assert [c for c in RUNS if module._tested(c, {"a"}) != {"a"}] == []
+    assert [c for c in OTHERS if module._tested(c, {"a"})] == []
+    assert module._tested("ctl show", {"a", "suite", "unit-tests", "api-test", "test-runner", "latest", "spec"}) == {"suite", "unit-tests", "spec"}
