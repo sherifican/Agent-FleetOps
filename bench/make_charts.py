@@ -637,10 +637,11 @@ def _verify_power_against_raw():
         if not os.path.isfile(path):
             _power_error(f'named raw record is missing: {fname}')
         runs = []
-        with open(path, encoding='utf-8') as fh:
+        with open(path, encoding='utf-8', errors='surrogateescape') as fh:   # the row is judged, not the file
             for number, line in enumerate(fh, 1):
                 if line.strip():
                     try:
+                        line.encode('utf-8')   # a UnicodeError is a ValueError
                         rec = json.loads(line)
                     except ValueError:         # a count with more digits than Python reads ends here too
                         _power_error(f'{label}: line {number} of {fname} cannot be read')

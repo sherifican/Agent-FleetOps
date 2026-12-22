@@ -293,6 +293,39 @@ def test_a_count_with_more_digits_than_python_reads_is_an_error(bench):
     _refused(_run(bench), f"{FIRST}: line {line} of boxa_v2.jsonl cannot be read; ")
 
 
+BROKEN_ROWS = {
+    "a-byte-that-is-not-utf-8-in-a-text": lambda row: row.replace(b'"label": "', b'"label": "\xff', 1),
+    "a-byte-that-is-not-utf-8-after-the-row": lambda row: row + b"\xe2\x82",
+    "cut-off-inside": lambda row: row[:len(row) // 2],
+    "cut-off-behind-the-first-colon": lambda row: row[:row.index(b":") + 1],
+}
+
+
+@pytest.mark.parametrize("place", ["first", "middle", "last"])
+@pytest.mark.parametrize("case", sorted(BROKEN_ROWS))
+def test_a_row_that_is_not_utf_8_or_cut_off_is_named(bench, case, place):
+    path = bench / "boxa_v2.jsonl"
+    rows = path.read_bytes().rstrip(b"\n").split(b"\n")
+    index = {"first": 0, "middle": len(rows) // 2, "last": len(rows) - 1}[place]
+    broken = BROKEN_ROWS[case](rows[index])
+    assert broken != rows[index]
+    rows[index] = broken
+    path.write_bytes(b"\n".join(rows) + b"\n")
+    result = _run(bench)
+    assert (result.returncode, result.stderr) == (
+        1, f"make_charts: power CSV invalid: {FIRST}: line {index + 1} of boxa_v2.jsonl cannot be read; "
+           "images not refreshed\n")
+
+
+def test_control_a_row_with_other_characters_is_read(bench):
+    row = _edit_row(bench, FIRST, lambda row: None)
+    _edit_runs(bench, row, lambda run: run.update(remark="HERE"), only=2)
+    path = bench / "boxa_v2.jsonl"
+    path.write_bytes(path.read_bytes().replace(b"HERE", "\u00fc \u2028 \U0001f600".encode()))
+    result = _run(bench)
+    assert result.returncode == 0, result.stderr
+
+
 # ---------------------------------------------------------------- the date of a row
 
 # POSIX zone strings, which need no zone files; the sign is the opposite of the usual one.
