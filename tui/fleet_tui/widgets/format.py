@@ -892,12 +892,13 @@ def format_lanes(lanes, boxes):
             name = screen_text(box.name)
             suffix = f" +{count}{_literal(name[:1].upper())}" if count else ""
             cells.append(f"{_literal(name)}:{count}{suffix}")
-        lines.append(f"{_literal(str(getattr(lane, 'lane', '?')))} {getattr(lane, 'live', 0)}  " + "  ".join(cells))
+        lines.append(f"{_literal(_one_line(str(getattr(lane, 'lane', '?'))))} {getattr(lane, 'live', 0)}  " + "  ".join(cells))
     return "\n".join(lines) if len(lines) > 1 else "[b]LANES[/b]\n[dim]n/a[/]"
 
 
 def format_downloads(rows):
     """Acquisition rows retain their explicit box attribution; no path-based host guess is made."""
-    lines = [f"[gray]{_literal(str(row.file))} [/][cyan]{_literal(str(row.agent or '?'))} [/][gold]{_literal(str(row.box))} [/]" for row in rows or []]
+    lines = [(_tagged("gray", _one_line(str(row.file))) + _tagged("cyan", _one_line(str(row.agent or "?")))
+              + _tagged("gold", _one_line(str(row.box)))).rstrip() for row in rows or []]
     note = format_unusable(getattr(rows, "unusable", 0), "download ")
     return "\n".join((lines or ["[dim]downloads: n/a[/]"]) + ([note] if note else []))

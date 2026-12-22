@@ -565,6 +565,19 @@ def test_a_name_is_not_markup_in_the_rest_of_the_panel(name):
     assert shown(fmt.format_downloads([row, row])) == [f"{name} {name} {name}"] * 2
 
 
+def test_an_ordinary_download_row_is_three_coloured_names_and_nothing_else():
+    row = SimpleNamespace(file="model.gguf", agent="curl", box="desk")
+    assert fmt.format_downloads([row]) == "[gray]model.gguf[/] [cyan]curl[/] [gold]desk[/]"
+
+
+def test_a_line_break_in_a_lane_or_download_name_does_not_start_a_new_row():
+    name = "a\nb\r\u2028c"
+    row = SimpleNamespace(file=name, agent=name, box=name)
+    assert fmt.format_downloads([row]) == "[gray]a b  c[/] [cyan]a b  c[/] [gold]a b  c[/]"
+    lines = fmt.format_lanes([LaneState(name, 1, {"desk": 1})], [FleetBox(name="desk")]).split("\n")
+    assert len(lines) == 2 and lines[1].startswith("a b  c 1  desk:1"), lines
+
+
 async def _painted_text(markup):
     return [strip.text.rstrip() for strip in await _painted(markup)]
 
