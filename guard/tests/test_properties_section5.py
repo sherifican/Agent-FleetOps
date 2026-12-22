@@ -101,6 +101,10 @@ LOOKS_RIGHT = {
     "very-long-section-number": ("## §" + "9" * 4301 + "\n\n" + S5 + HEADER + GOOD, True, 1, set()),
     "glued-negated-title": ("## Nonactionable items\n\n" + HEADER + GOOD, False, 0, {"table_present"}),
     "negated-title": ("## Non-actionable items\n\n" + HEADER + GOOD, False, 0, {"table_present"}),
+    "neither-title": ("## Neither of the actionable items\n\n" + HEADER + GOOD, False, 0, {"table_present"}),
+    "number-abbreviation": ("## No. 5: Actionable items\n\n" + HEADER + GOOD, True, 1, set()),
+    "five-in-other-digits": ("## §\u0665\n\n" + HEADER + BAD + "\n## ACTIONABLE ITEMS\n\nNONE — no items.\n", True, 1,
+                             {"actions_in_vocab", "no_banned_verbs"}),
 }
 
 

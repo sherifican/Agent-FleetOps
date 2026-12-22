@@ -33,8 +33,11 @@ HEADING = re.compile(r" {0,3}(#{1,6})(?:[ \t]+(.*))?$")
 SECTION_NUMBER = re.compile(r"[\W_]*(?:§|section\b)\s*(\d+)", re.I)   # "§5 — …", "**§4: …**", "Section 4 …"
 SECTION_TITLE = re.compile(r"(?<![^\W_])actionable\s+items(?![^\W_])", re.I)      # whole words, "_" is emphasis
 # "No …", "Not yet …", "Non-…", "aren't …" or a glued "Nonactionable" in front of the title: not the section.
-NEGATION = re.compile(r"(?<![^\W_])(?:(?:no|not|non|un)(?:actionable|(?![^\W_]))|"
-                      r"(?:none|never|nor|without|zero|cannot)(?![^\W_]))|n['’]t(?![^\W_])", re.I)
+# "No. 5" is a number, not a negation, and "un" negates only as a prefix of "actionable": "the UN …" is a name.
+# Searched in the text before the title, so \Z is where the title starts.
+NEGATION = re.compile(r"(?<![^\W_])(?:(?:no(?!\.\s*\d)|not|non)(?:actionable|(?![^\W_]))|"
+                      r"un[-\xad\u2010-\u2013*_`]*(?:actionable|\Z)|"
+                      r"(?:none|nothing|neither|never|nor|without|zero|cannot)(?![^\W_]))|n['’]t(?![^\W_])", re.I)
 # List and quote marks, then emphasis, then the declaration. The reason has to hold a letter or a digit.
 NONE_LINE = re.compile(r"[ \t]*(?:(?:>|(?:[-*+]|\d{1,9}[.)])(?=[ \t]))[ \t]*)*[*_`]*NONE [—-].*[^\W_]")
 
@@ -46,13 +49,17 @@ def section5_lines(lines):
     ITEMS`. So a heading numbered §5 marks the section, and only a report with no such heading falls back to
     the title. A heading without a number belongs to the numbered section around it: "Actionable items"
     under §4 is part of §4. Only `#` headings count, and a `#` line inside a code fence is read as one.
-    A title with a negation anywhere before it ("No further actionable items") does not mark the section.
+    A title with a negation (the words in NEGATION) anywhere before it does not mark the section: "No further
+    actionable items", "Neither of the actionable items".
     Known limit: a combined heading such as `## §3b / §5 — …` is read as §3, so its table is not found.
     Known limit: a subheading with another number, such as `### Section 6` inside §5, leaves §5. A table there
     is not read, and is reported as missing only when §5 has no table of its own.
     Known limit: a title that rejects its items without a negation word, such as "Rejected actionable items",
     still marks the section.
     """
+    def is_five(digits):                     # in any decimal digits; int() of a long run raises, so one at a time
+        return int(digits[-1]) == 5 and all(int(d) == 0 for d in digits[:-1])
+
     kinds, enclosing, kind = [], [], None      # enclosing: (level, kind) of the open headings, outermost first
     for line in lines:
         h = HEADING.match(line)
@@ -63,7 +70,7 @@ def section5_lines(lines):
             kind = enclosing[-1][1] if enclosing else None
             number = SECTION_NUMBER.match(title)
             if number:
-                kind = "numbered" if number.group(1).lstrip("0") == "5" else "other"
+                kind = "numbered" if is_five(number.group(1)) else "other"
             elif kind is None:
                 named = SECTION_TITLE.search(title)
                 if named and not NEGATION.search(title[:named.start()]):

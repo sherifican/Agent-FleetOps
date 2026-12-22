@@ -169,8 +169,9 @@ def test_a_line_that_does_not_declare_none_does_not_excuse_the_table(tmp_path, l
     "NONE — nothing in this video.", "NONE - nothing in this video.", "- NONE — nothing in this video.",
     "  * NONE — nothing in this video.", "1. NONE — nothing in this video.", "> NONE — nothing in this video.",
     "**NONE — nothing in this video.**", "**NONE —** nothing in this video.", "- **NONE — nothing in this video.**",
-    "`NONE — nothing in this video.`",
-], ids=["plain", "hyphen", "list", "indented-list", "numbered-list", "quote", "bold", "bold-word", "bold-list", "code"])
+    "`NONE — nothing in this video.`", "NONE — 0",
+], ids=["plain", "hyphen", "list", "indented-list", "numbered-list", "quote", "bold", "bold-word", "bold-list", "code",
+        "digit"])
 def test_control_a_none_line_with_a_reason_is_accepted(tmp_path, line):
     assert check(tmp_path, S5 + line + "\n") == (0, [])
 
@@ -194,6 +195,14 @@ def test_control_a_spaced_empty_cell_keeps_its_place(tmp_path):
     assert len(violations) == 1 and "'uv'" in violations[0] and "INVENTED VERB 'TRY'" in violations[0]
 
 
+def test_control_only_one_pipe_is_the_edge_on_the_right_too():
+    """A lost last cell changes neither the item nor the action here, so the raw cells are compared."""
+    _, rows = clc.find_table(["| Item | Action |", "| --- | --- |", "| uv | GET ||", "|| uv | GET |"])
+    assert rows == [[" uv ", " GET ", ""]], "the second row has an empty item cell"
+    _, rows = clc.find_table(SMALL.splitlines() + ["|| uv | GET ||"])
+    assert rows == [["", " uv ", " GET ", ""]]
+
+
 def test_a_section_number_of_any_length_is_read(tmp_path):
     """Python refuses to turn more than 4,300 digits into an int, so one heading used to stop the check."""
     long_heading = "## §" + "9" * 4301 + "\n\n"
@@ -202,10 +211,26 @@ def test_a_section_number_of_any_length_is_read(tmp_path):
     assert rows == 0 and len(violations) == 1 and NO_HEADING in violations[0]
 
 
-@pytest.mark.parametrize("number, is_five", [("05", True), ("5.1", True), ("50", False), ("15", False), ("0", False)])
+@pytest.mark.parametrize("number, is_five", [
+    ("05", True), ("5.1", True), ("50", False), ("15", False), ("0", False),
+    ("0" * 4301 + "5", True), ("0" * 4301 + "6", False), ("5" + "0" * 4301, False),
+    ("\u0663", False), ("5\u0660", False), ("\u0665" "0", False), ("\u0661" "5", False), ("1\u0665", False),
+], ids=["05", "5.1", "50", "15", "0", "long-five", "long-six", "five-then-zeros", "arabic-3", "5-arabic-0", "arabic-5-0",
+        "arabic-1-5", "1-arabic-5"])
 def test_control_other_spellings_of_a_section_number(tmp_path, number, is_five):
     rows, violations = check(tmp_path, f"## §{number}\n\n" + HEADER + GOOD)
     assert (rows, len(violations)) == ((1, 0) if is_five else (0, 1))
+
+
+@pytest.mark.parametrize("number", [
+    "\u0665", "\uff15", "0\u0665", "\u06605", "0\u06600\uff10\u0665", "0\u0660" * 2151 + "5",
+], ids=["arabic", "full-width", "ascii-zero-arabic-5", "arabic-zero-ascii-5", "mixed-zeros", "long-mixed-zeros"])
+def test_a_five_in_other_decimal_digits_is_section_five(tmp_path, number):
+    """The digits were compared as characters, so the titled NONE below stood in for the numbered table."""
+    body = f"## §{number} — ACTIONABLE ITEMS\n\n" + HEADER + BAD + "\n## ACTIONABLE ITEMS\n\nNONE — no items confirmed.\n"
+    rows, violations = check(tmp_path, body)
+    assert rows == 1
+    assert len(violations) == 1 and "INVENTED VERB 'TRY'" in violations[0]
 
 
 @pytest.mark.parametrize("title", [
@@ -214,7 +239,12 @@ def test_control_other_spellings_of_a_section_number(tmp_path, number, is_five):
     "NON-ACTIONABLE ITEMS", "Non\u2011actionable items", "Non_actionable items", "No **actionable items**",
     "Not yet actionable items", "No further actionable items", "None of the actionable items",
     "Zero actionable items", "Without actionable items", "Items that aren't actionable items",
-    "Actionable itemsets",
+    "Actionable itemsets", "Hyperactionable items", "Un-actionable items", "Un\u2011actionable items",
+    "Un\u2013actionable items", "Un-**actionable items**", "Un**actionable items**",
+    "Unactionable items, formerly actionable items",
+    "Neither actionable items nor follow-up tasks", "Neither of the actionable items", "Nothing actionable items",
+    "Nothing in the actionable items", "No. Actionable items", "No 5 actionable items", "No. 5: no actionable items",
+    "No. 5: Non-actionable items",
 ])
 def test_a_title_that_negates_or_only_contains_the_words_is_not_the_section(tmp_path, title):
     rows, violations = check(tmp_path, f"## {title}\n\n" + HEADER + GOOD)
@@ -225,8 +255,19 @@ def test_a_title_that_negates_or_only_contains_the_words_is_not_the_section(tmp_
 @pytest.mark.parametrize("title", [
     "ACTIONABLE ITEMS", "Actionable items", "Surviving actionable items", "_Actionable items_",
     "**Actionable items:**", "5. Actionable items", "Notable actionable items", "Actionable items (none rejected)",
+    "Actionable items (nothing rejected, neither deferred)", "Unrelated actionable items",
 ])
 def test_control_a_title_with_the_whole_words_is_the_section(tmp_path, title):
+    assert check(tmp_path, f"## {title}\n\n" + HEADER + GOOD) == (1, [])
+
+
+@pytest.mark.parametrize("title", [
+    "No. 5: Actionable items", "NO. 5 — ACTIONABLE ITEMS", "No.5 Actionable items", "**No. 5: Actionable items**",
+    "No.\u00a0\u0665: Actionable items", "Section No. 5: Actionable items",
+    "See the UN actionable items", "UN _actionable items_", "The UN's actionable items", "UN-led actionable items",
+    "UN: actionable items", "UN\u2014actionable items",
+])
+def test_a_number_abbreviation_or_the_name_un_does_not_negate_the_title(tmp_path, title):
     assert check(tmp_path, f"## {title}\n\n" + HEADER + GOOD) == (1, [])
 
 
