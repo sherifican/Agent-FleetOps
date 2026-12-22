@@ -1136,6 +1136,13 @@ def test_a_lock_that_cannot_be_created_is_the_answer_whatever_the_claims_do():
         assert "could not be taken" in lines[0] and "Read-only file system" in lines[0], lines
 
 
+def test_a_path_git_prints_loses_only_the_newline_git_adds():
+    """A directory name may itself end in a newline; the lock would go to another directory."""
+    with mock.patch.object(gate, "_git", lambda *_a, **_k: (0, "/x/name \n\n", "")):
+        assert gate._git_dir("/x") == ("/x/name \n", "")
+        assert gate.repo_root("/x") == "/x/name \n"
+
+
 def test_a_listing_git_cannot_make_is_cannot_check_and_leaves_no_lock_behind():
     """NOT MEASURED: `--acquire` on a damaged index refused, exit 1, over "0 dirty file(s)",
     and the preflight said the tree is not under version control."""
