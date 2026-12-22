@@ -431,11 +431,13 @@ entry as content.
 
 A symbolic link to a directory is content: git stores the text of its target. The scan of a plain
 directory therefore scans the name of the link and that text, as the scan of an index does, and
-nothing behind the link. (The allow list is still opened when `_tools` itself is such a link.) A link whose name is one of the skipped directories, such as
-`node_modules`, is skipped in both. Until this was added, a private value in the name of such a link
-passed the scan of a plain directory, which is the one the pre-push hook runs. A link to a file
-still differs between the two: a plain directory gives the bytes of the file it leads to, an index the
-text of the target.
+nothing behind the link. When `_tools` itself is such a link, the allow list behind it exempts
+nothing, in both. The scan of a plain directory still reads that list and refuses the tree when the
+list does not parse; the scan of an index does not look at it. A link whose name is one of the
+skipped directories, such as `node_modules`, is skipped in both. Until this was added, a private
+value in the name of such a link passed the scan of a plain directory, which is the one the pre-push
+hook runs. A link to a file still differs between the two: a plain directory gives the bytes of the
+file it leads to, an index the text of the target.
 
 On git history neither scanner reaches: each scans one tree, so a value removed in a later commit
 is still published by the earlier one. ref_gate.py is the instrument for that surface.

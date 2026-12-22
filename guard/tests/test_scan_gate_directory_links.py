@@ -122,6 +122,44 @@ def test_the_notes_for_a_link_to_a_directory_are_right(tmp_path: Path, mode: str
         "line 4: 'docs/link-a.md' 'email' content: " + gone]
 
 
+def linked_tools(tmp_path: Path, mode: str, target: str) -> Tree:
+    """A tree with one private term, whose `_tools` is a link to a directory that gets the allow list."""
+    tree = Tree(tmp_path, mode)
+    tree.write("docs/a.md", "ask " + TERM + "\n")
+    (tree.root / "_tools").symlink_to(target)
+    (tree.root / target).mkdir()
+    tree.expected = "PERSONAL\towner-identity\tcontent\tdocs/a.md:1\n"
+    return tree
+
+
+@BOTH
+@pytest.mark.parametrize("target", ["../elsewhere", "docs/tools"])
+def test_a_list_behind_a_link_exempts_nothing(tmp_path: Path, mode: str, target: str) -> None:
+    """REPAIRED, for the plain directory: `_tools` is a link, so the index has no list, and an export
+    took the list it leads to. Outside the tree and inside it. Nor is a row of that list named."""
+    tree = linked_tools(tmp_path, mode, target)
+    assert tree.scan("docs/a.md\towner-identity", "docs/gone.md\temail", code=1) == []
+    assert tree.report() == tree.expected
+
+
+@BOTH
+def test_the_same_list_in_the_tree_itself_exempts(tmp_path: Path, mode: str) -> None:
+    """CONTROL: the same row in a real `_tools`."""
+    tree = Tree(tmp_path, mode)
+    tree.write("docs/a.md", "ask " + TERM + "\n")
+    assert tree.scan("docs/a.md\towner-identity") == []
+    assert tree.report() == CLEAN
+
+
+@pytest.mark.parametrize("allow, reason", [
+    ("docs/a.md\n", "allowlist-malformed-row"), (b"\xff\n", "allowlist-not-utf8")], ids=["malformed", "not UTF-8"])
+def test_a_list_behind_a_link_that_was_refused_still_is(tmp_path: Path, allow, reason: str) -> None:
+    """CONTROL: status 2 does not become 0 or 1. An index does not look behind the link, so it differs."""
+    tree = linked_tools(tmp_path, "export", "../elsewhere")
+    tree.scan_raw(allow, code=2)
+    assert "REFUSED %s '_tools/scan_allow.tsv'" % reason in tree.stderr
+
+
 def test_links_to_files_and_to_nothing_keep_their_answers(tmp_path: Path) -> None:
     """CONTROL: a link to a file gives the bytes of the file, a dangling link refuses the scan."""
     (tmp_path / "private.md").write_text("ask " + TERM + "\n", encoding="utf8")

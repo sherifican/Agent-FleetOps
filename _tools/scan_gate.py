@@ -294,7 +294,9 @@ def _allowlist(staging: str, entries=None, from_index=None):
 
     EXPORT MODE STILL READS THE FILESYSTEM, deliberately. There is no index there, so the tree is
     the only snapshot there is, and that is a statement about what export mode can promise rather
-    than an oversight.
+    than an oversight. The tree ends at a link: when `_tools` is one, the list behind it exempts
+    nothing, as in an index, which has no entry of that name. It is still read, so a list that is
+    refused elsewhere is refused there too.
     """
     if from_index is None:
         from_index = _index_selected(staging)
@@ -322,7 +324,10 @@ def _allowlist(staging: str, entries=None, from_index=None):
         raise ScanRefused(f"allowlist-not-utf8 {_ALLOW_REL!r}") from None
     # LINES END AT LF, CRLF AND CR. `str.splitlines` also breaks at a vertical tab, a U+2028 and
     # others: a row out of the middle of a comment, a refusal, or the wrong line number.
-    return _parse_allow(io.StringIO(text, newline=None))
+    rows = _parse_allow(io.StringIO(text, newline=None))
+    if not from_index and os.path.islink(os.path.join(staging, _ALLOW_REL.split("/")[0])):
+        return []                                     # a list from behind a link: no exemptions
+    return rows
 
 
 def _parse_allow(lines):
