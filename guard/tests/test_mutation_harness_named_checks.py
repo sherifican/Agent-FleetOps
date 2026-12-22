@@ -1,4 +1,5 @@
 """A KILLED mutation says which check caught it, and a kill by some other check proves no claim."""
+import ast
 import subprocess
 import sys
 from pathlib import Path
@@ -292,6 +293,14 @@ def test_a_renamed_check_of_a_shipped_guard_is_found(monkeypatch, tmp_path, caps
     assert m.names_written_in(source)(name)
     renamed = source.replace(name, name + "_now")
     assert renamed != source and not m.names_written_in(renamed)(name)
+
+
+def test_no_check_name_of_the_prefilter_guard_holds_a_value():
+    """A measured number in a name makes another name of it with another image library, and `expect` misses it."""
+    tree = ast.parse(Path(m.REPO, m.GUARDS["prefilter"][0]).read_text(encoding="utf-8"))
+    names = [node.args[0] for node in ast.walk(tree)
+             if isinstance(node, ast.Call) and getattr(node.func, "id", "") == "check"]
+    assert len(names) > 10 and all(isinstance(name, ast.Constant) for name in names), [ast.unparse(n) for n in names]
 
 
 # --- the sandbox ---------------------------------------------------------------------------------

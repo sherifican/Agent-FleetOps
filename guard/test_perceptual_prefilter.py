@@ -146,9 +146,10 @@ def main():
             pair = [drift[0], drift[3]]
             k_at, _, _ = vi._perceptual_prefilter(pair, dist=d_exact)
             k_below, _, _ = vi._perceptual_prefilter(pair, dist=d_exact - 1)
-            check(f"distance EXACTLY at the threshold ({d_exact}) is DROPPED (<= is inclusive)",
+            # The measured distance stands in the detail: a check's name is the same in every run.
+            check("distance EXACTLY at the threshold is DROPPED (<= is inclusive)",
                   len(k_at) == 1, f"kept={len(k_at)} at dist={d_exact}")
-            check(f"one below the threshold ({d_exact - 1}) is KEPT",
+            check("one below the threshold is KEPT",
                   len(k_below) == 2, f"kept={len(k_below)} at dist={d_exact - 1}")
         else:
             check("boundary fixture is usable (needs a pair at distance >= 1)", False,

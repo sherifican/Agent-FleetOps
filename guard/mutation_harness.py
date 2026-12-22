@@ -544,7 +544,7 @@ MUTATIONS = [
       "the threshold BOUNDARY — no fixture sits at exactly PHASH_DIST",
       "        if last_h is not None and _hamming(h, last_h) <= dist:",
       "        if last_h is not None and _hamming(h, last_h) < dist:",
-      expect="distance EXACTLY at the threshold (4) is DROPPED (<= is inclusive)"),
+      expect="distance EXACTLY at the threshold is DROPPED (<= is inclusive)"),
     M("PF4", "prefilter", VI, "unreadable frame silently DROPPED instead of kept",
       "'unreadable frame is KEPT, not silently dropped'",
       "            kept.append(fr); last_h = None            # cannot compare -> keep, and reset the anchor",
