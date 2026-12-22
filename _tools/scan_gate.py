@@ -573,6 +573,16 @@ def _allow_row_notes(allow, matched, entries, unread, skipped, from_index, perso
     return out
 
 
+def _refused_name(rel, personal, banned):
+    """A path that is not UTF-8, for the refusal. It is withheld when a pattern matches it, or matches
+    what is left of it without the bytes that are no text: the refusal must not print a secret."""
+    text = re.sub(r"[\udc80-\udcff]", "", rel)
+    if _banned_hit(text, banned) or any(pat.search(name) for _, pat in SECRET_PATTERNS + personal
+                                        for name in (rel, text)):
+        return "(path withheld)"
+    return display_value(rel)
+
+
 def scan(staging: str, row_notes=None):
     """Collect the findings. THE PARTIAL LIST TRAVELS WITH A FAILURE.
 
@@ -625,7 +635,11 @@ def _scan_into(staging: str, hits, row_notes=None):
             for name, pat in SECRET_PATTERNS:
                 if pat.search(name_probe):
                     hits.append((rel, 0, "SECRET", name, "name"))
-            if _banned_hit(name_probe, banned):
+            try:
+                banned_name = _banned_hit(name_probe, banned)
+            except UnicodeEncodeError:
+                raise ScanRefused("name-not-utf8 " + _refused_name(rel, personal, banned)) from None
+            if banned_name:
                 hits.append((rel, 0, "BANNED", "owner-phrase", "name"))
             for name, pat in personal:
                 if pat.search(name_probe):
