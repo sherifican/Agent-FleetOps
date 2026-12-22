@@ -10,6 +10,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import honesty_stop_gate as h
 from test_honesty_hook_protocol import hook, transcript, CLAIM, SILENT
 
