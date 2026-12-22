@@ -1,0 +1,107 @@
+"""The text scan of the honesty gate takes time in step with the length of the text, and says what it said before.
+
+Five patterns read a run of characters again from every place in it: a word of many parts, a line of opening quotes
+that nothing closes, a run of blank lines (in the claim scan and in the background scan) and a run of blanks before
+the end of a background clause. A Stop hook that is too slow is stopped by its host, and then it says nothing.
+"""
+import random
+import re
+import sys
+import time
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import honesty_stop_gate as gate  # noqa: E402
+
+ROOT = Path(__file__).resolve().parents[2]
+SUBJECTS, NON_SUBJECTS = gate.compile_config(gate.DEFAULT_CONFIG)[3:]
+RUNNING = [{"id": "abc123", "type": "agent", "command": None, "status": "running"}]
+
+
+def _scan(text):
+    """The findings and the contradictions for TEXT as the reply of a turn in which a task is still running."""
+    contradictions = []
+    turn = [{"type": "assistant", "message": {"content": [{"type": "text", "text": text}]}}]
+    found = gate.scan_turn(turn, *gate.compile_config(gate.DEFAULT_CONFIG), gate.DEFAULT_CONFIG,
+                           background=RUNNING, contradictions_out=contradictions)
+    return found, contradictions
+
+
+@pytest.mark.parametrize("unit", ["a-", ".a", "job-", "“", "“ab ", "\n", " \n", "word\n\n", " ", "word "],
+                         ids=["hyphens", "dots", "subjects", "curly quotes", "quoted words", "blank lines",
+                              "lines of a blank", "control paragraphs", "blanks", "control words"])
+def test_the_time_of_a_scan_grows_with_the_text(unit):
+    """Growth, not speed: for eight times the text a linear pass needs about 8 times the time, a quadratic one 64."""
+    def best(size):
+        times, text = [], "The word " + unit * (size // len(unit)) + " end is still running."
+        for _ in range(5):
+            started = time.perf_counter()
+            assert _scan(text)[0]
+            times.append(time.perf_counter() - started)
+        return min(times)
+    grown = best(24000) / best(3000)
+    assert grown < 25
+
+
+def _old_strip(text, blank):
+    text = re.sub(r"```.*?```", blank, text, flags=re.S)
+    text = re.sub(r"`[^`\n]*`", blank, text)
+    text = re.sub(r"(?m)^\s*>.*$", blank, text)
+    return re.sub(r"[“\"][^”\"\n]*[”\"]", blank, text)
+
+
+def _old_subjects(text, gap):
+    out = gate.subjects(text, SUBJECTS)
+    for m in re.finditer(r"\b([A-Za-z][\w.-]*?)\.?\s+(?:job\s+|task\s+|service\s+)?"
+                         r"(?:is|are|has|have)\s+(?:still\s+)?(?:running|working|in" + gap + r"progress|pending)\b",
+                         text, re.I):
+        out |= {m.group(1).lower()} - NON_SUBJECTS
+    return out
+
+
+def _same(text):
+    """What the new functions say about TEXT, asserted to be what the old patterns said: (changed, subjects)."""
+    for blank in (" ", gate._QUOTED):
+        assert gate.strip_quoted(text, blank) == _old_strip(text, blank), ascii(text)
+    for gap in (" ", r"\s+"):
+        assert gate.claim_subjects(text, SUBJECTS, NON_SUBJECTS, gap) == _old_subjects(text, gap), ascii(text)
+    if "```" not in text:
+        old = re.sub(r"(?m)^\s*>[^\n]*", "", text)
+        assert list(gate._background_clauses(text)) == list(gate._background_clauses(old)), ascii(text)
+    return _old_strip(text, " ") != text, bool(_old_subjects(text, " "))
+
+
+def test_control_every_text_is_read_as_before():
+    parts = ["a", "-", "a-", ".", "_", " ", "  ", "\n", "\n\n", "\r", "\t", "\x1f", " ", "“", "”", '"', "`", "```",
+             ">", "> ", "é", "ſ", "K", "1", ". ", ";", "The ", "it ", "widget", "job", " job ", " task ",
+             " is ", " are ", " has ", "still ", "running", " is running", " is still running", "in progress",
+             "in\nprogress", "pending", "run.log"]
+    rng = random.Random(1)
+    said = [_same("".join(rng.choices(parts, k=rng.randint(1, 20)))) for _ in range(20000)]
+    assert sum(changed for changed, _ in said) > 2000 and sum(named for _, named in said) > 2000
+
+
+def test_control_the_prose_of_this_repository_is_read_as_before():
+    files = sorted(ROOT.glob("*.md")) + sorted((ROOT / "guard").glob("*.md")) + sorted((ROOT / "specs").glob("*.md"))
+    said = [_same(path.read_text(encoding="utf-8")) for path in files]
+    assert any(changed for changed, _ in said) and any(named for _, named in said)
+
+
+@pytest.mark.parametrize("clause, contradicted", [
+    ("abc123 is done", True), ("abc123" + " " * 40 + "is" + " " * 40 + "done", True), ("abc123 : done", True),
+    ("abc123:done", True), ("abc123" + " " * 40 + "is" + " " * 40 + "next", False),
+], ids=["one blank", "many blanks", "colon behind a blank", "colon", "not done"])
+def test_control_the_end_of_a_background_clause(clause, contradicted):
+    assert _scan(clause)[1] == ([("abc123", "running", None)] if contradicted else [])
+
+
+@pytest.mark.parametrize("text, subject", [
+    ("a-b-widget is running", "a-b-widget"), ("-widget is running", "widget"), ("9widget x. is running", "x"),
+    ("widget.. is running", "widget."), ("é-widget job is still pending", "widget"),
+    ("one is running-two is running", "two"),
+], ids=["whole word", "behind a hyphen", "one full stop", "two full stops", "behind a letter", "behind a claim"])
+def test_control_the_edges_of_a_subject(text, subject):
+    _same(text)
+    assert subject in gate.claim_subjects(text, SUBJECTS, NON_SUBJECTS)

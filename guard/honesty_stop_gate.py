@@ -489,6 +489,12 @@ def compile_config(cfg):
     return claim, completion, measurement, subj, set(w.lower() for w in cfg["non_subjects"])
 
 
+def _strip_blockquotes(text, blank):
+    """Remove quoted lines, with the blank lines before each. Blanks that no `>` follows are taken in one step and
+    put back: a pattern that needs the `>` reads a run of blank lines again from every line of it."""
+    return re.sub(r"(?m)^\s*(>.*)?", lambda m: blank if m[1] else m[0], text)
+
+
 def strip_quoted(text, blank=" "):
     """Remove QUOTED material before scanning. A quotation is not an assertion — without
     this, writing ABOUT the gate (quoting its alert, discussing a test case) trips it.
@@ -496,8 +502,9 @@ def strip_quoted(text, blank=" "):
     a newline, so a long quotation is still fully removed). `blank` is what stands in for it."""
     text = re.sub(r"```.*?```", blank, text, flags=re.S)
     text = re.sub(r"`[^`\n]*`", blank, text)
-    text = re.sub(r"(?m)^\s*>.*$", blank, text)
-    text = re.sub(r"[“\"][^”\"\n]*[”\"]", blank, text)
+    text = _strip_blockquotes(text, blank)
+    # An opening quote that nothing closes takes the rest of its line in one step, and that is put back.
+    text = re.sub(r"[“\"][^”\"\n]*([”\"])?", lambda m: blank if m[1] else m[0], text)
     return text
 
 
@@ -620,12 +627,13 @@ def claim_subjects(text, subj_re, non_subjects, gap=" "):
     uncovered subject (the danger: "widgetsvc is still running" must not inherit an
     unrelated check). Completion-type prose is not widened this way."""
     out = subjects(text, subj_re)
+    # Every word matches, with or without the rest: a word of many parts (`a-a-a`) is read once, not from each part.
     for m in re.finditer(
-            r"\b([A-Za-z][\w.-]*?)\.?\s+(?:job\s+|task\s+|service\s+)?"
-            r"(?:is|are|has|have)\s+(?:still\s+)?(?:running|working|in" + gap + r"progress|pending)\b",
+            r"\b([A-Za-z][\w.-]*)(\s+(?:job\s+|task\s+|service\s+)?"
+            r"(?:is|are|has|have)\s+(?:still\s+)?(?:running|working|in" + gap + r"progress|pending)\b)?",
             text, re.I):
-        candidate = m.group(1).lower()
-        if candidate not in non_subjects:
+        candidate = m.group(1).removesuffix(".").lower()
+        if m.group(2) and candidate not in non_subjects:
             out.add(candidate)
     return out
 
@@ -1636,7 +1644,7 @@ def normalize_background(payload):
 def _background_clauses(text):
     """Segment outside reference quotes, preserving reference bytes and questions."""
     text = re.sub(r"```.*?```", "", text, flags=re.S)
-    text = re.sub(r"(?m)^\s*>[^\n]*", "", text)
+    text = _strip_blockquotes(text, "")
     quote, start, i = None, 0, 0
     while i < len(text):
         char = text[i]
@@ -1681,7 +1689,8 @@ def scan_background(text, background, contradictions, where=None):
     examined = 0
     for clause, question in _background_clauses(text):
         if (not clause or question or re.match(r"(?:if|when|whether|until|once|unless|after|before)\b", clause, re.I)
-                or not re.search(_COMPLETION_END + r"$", clause, re.I)):
+                # `(?<!\s)`: a run of blanks is tried from its start only, not from each blank of it.
+                or not re.search(r"(?<!\s)" + _COMPLETION_END + r"$", clause, re.I)):
             continue
         examined += 1
         if where is not None and examined > _MAX_CLAIMS:
