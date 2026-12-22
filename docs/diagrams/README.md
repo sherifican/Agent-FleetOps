@@ -63,13 +63,13 @@ Name the accountable human, task agent, reviewer when the selected protocol requ
 
 For the research-team protocol, the independent verifier differs from the producer and may block publication. The reviewer box is explicitly conditional on that protocol; it is not an extra reviewer role alongside another review box.
 
-Source: [specs/research-team-protocol.md:10-16](../../specs/research-team-protocol.md#L10-L16).
+Source: [specs/research-team-protocol.md, “Roles and contracts”](../../specs/research-team-protocol.md#roles-and-contracts).
 
 ### Documented: ordinary artifact handoff
 
 Read the deployment's destination, naming, and access rules; copy or upload to the documented destination; inspect existence and expected size or checksum; report the destination and verification evidence; stop on mismatch.
 
-Source: [skills/fleet-operational-runbook/SKILL.md:11-15](../../skills/fleet-operational-runbook/SKILL.md#L11-L15).
+Source: [skills/fleet-operational-runbook/SKILL.md, “Procedure: publish a handoff artifact”](../../skills/fleet-operational-runbook/SKILL.md#procedure-publish-a-handoff-artifact).
 
 ### Recommendation: request and reply permissions
 
@@ -83,19 +83,19 @@ Draw a dotted arrow from the accountable human to the operation named by the sel
 
 Before copying selected skills into an active skill directory, present the selected list, destinations, referenced scripts, and diff for human approval; inspect destination manifests and linked files after approval.
 
-Source: [adopt/20_skills.md:49-53](../../adopt/20_skills.md#L49-L53).
+Source: [adopt/20_skills.md, “Step 4 — human-gate installation”](../../adopt/20_skills.md#step-4--human-gate-installation).
 
 ### Documented: automation-change scope
 
 Show the inventory, exact proposed files, command, rollback, and diff. Apply only the specifically approved change, then rerun the relevant probe.
 
-Source: [adopt/40_protocols.md:54-58](../../adopt/40_protocols.md#L54-L58).
+Source: [adopt/40_protocols.md, “Step 4 — human gate automation”](../../adopt/40_protocols.md#step-4--human-gate-automation).
 
 ### Documented: curation scope
 
 Verification precedes panel voting. The adopter selects ACCEPT or FILTER; disagreement retains dissent and requires an operator verdict. The minimum is two independent reviewer identities plus an accountable operator. Do not infer an additional actor-count rule for the verifier from this figure.
 
-Source: [specs/curation-loop-architecture.md:102-110](../../specs/curation-loop-architecture.md#L102-L110), [specs/curation-loop-architecture.md:128-136](../../specs/curation-loop-architecture.md#L128-L136).
+Source: [specs/curation-loop-architecture.md:102-110](../../specs/curation-loop-architecture.md#L102-L110), [specs/curation-loop-architecture.md, “Minimal adoption”](../../specs/curation-loop-architecture.md#minimal-adoption).
 
 ### Recommendation: optional recipe link
 
@@ -229,19 +229,19 @@ Source: [skills/multi-agent-code-workflow/SKILL.md:9-21](../../skills/multi-agen
 
 Use at least two evidence legs with separate briefs; withhold peer results and the preferred conclusion from the independent leg. Retain artifacts and dissent. The verifier differs from the producer and may block publication. Agreement is not verification.
 
-Source: [specs/research-team-protocol.md:10-16](../../specs/research-team-protocol.md#L10-L16), [specs/research-team-protocol.md:23-29](../../specs/research-team-protocol.md#L23-L29), [specs/research-team-protocol.md:38-42](../../specs/research-team-protocol.md#L38-L42).
+Source: [specs/research-team-protocol.md, “Roles and contracts”](../../specs/research-team-protocol.md#roles-and-contracts), [specs/research-team-protocol.md, “Independence and artifacts”](../../specs/research-team-protocol.md#independence-and-artifacts), [specs/research-team-protocol.md, “Failure handling”](../../specs/research-team-protocol.md#failure-handling).
 
 ### Documented: curation scope
 
 Run the verifier before the panel vote. Require two independent reviewer identities plus an accountable operator. Apply the explicitly selected ACCEPT or FILTER policy; preserve disagreement and obtain an operator verdict. A required reviewer minimum is not satisfied by self-review or by substituting the operator for a reviewer. The figure does not add a separate headcount requirement for the verifier.
 
-Source: [specs/curation-loop-architecture.md:102-110](../../specs/curation-loop-architecture.md#L102-L110), [specs/curation-loop-architecture.md:128-136](../../specs/curation-loop-architecture.md#L128-L136).
+Source: [specs/curation-loop-architecture.md:102-110](../../specs/curation-loop-architecture.md#L102-L110), [specs/curation-loop-architecture.md, “Minimal adoption”](../../specs/curation-loop-architecture.md#minimal-adoption).
 
 ### Documented: factual splits
 
 Resolve a factual split with retrieved ground truth or retain HOLD. Agreement does not verify a claim. This differs from curation's acceptance policy, which governs verified rule changes rather than voting a factual claim true.
 
-Source: [skills/dual-model-reconciliation/SKILL.md:110-119](../../skills/dual-model-reconciliation/SKILL.md#L110-L119); [specs/research-team-protocol.md:13-15](../../specs/research-team-protocol.md#L13-L15); [specs/curation-loop-architecture.md:102-110](../../specs/curation-loop-architecture.md#L102-L110).
+Source: [skills/dual-model-reconciliation/SKILL.md, “Hard rules”](../../skills/dual-model-reconciliation/SKILL.md#hard-rules); [specs/research-team-protocol.md:13-15](../../specs/research-team-protocol.md#L13-L15); [specs/curation-loop-architecture.md:102-110](../../specs/curation-loop-architecture.md#L102-L110).
 
 ### Recommendation: cold-review recipe
 
@@ -257,7 +257,7 @@ Source: [specs/rigor-spectrum.md:79-89](../../specs/rigor-spectrum.md#L79-L89); 
 
 Refused and cannot-check outcomes both stop acceptance under the rigor guide. A research verifier unable to establish a claim records HOLD or the project's equivalent status.
 
-Source: [specs/rigor-spectrum.md:11](../../specs/rigor-spectrum.md#L11), [specs/rigor-spectrum.md:34](../../specs/rigor-spectrum.md#L34); [specs/research-team-protocol.md:38-42](../../specs/research-team-protocol.md#L38-L42).
+Source: [specs/rigor-spectrum.md:11](../../specs/rigor-spectrum.md#L11), [specs/rigor-spectrum.md:34](../../specs/rigor-spectrum.md#L34); [specs/research-team-protocol.md, “Failure handling”](../../specs/research-team-protocol.md#failure-handling).
 
 ### Recommendation: shared stop notation
 
@@ -267,7 +267,7 @@ Fail, cannot-check, or a missing required role reaches HOLD; retain the candidat
 
 Follow documented destination, naming, and access rules, transfer the artifact, then inspect destination existence and expected size or checksum. Report evidence and stop on mismatch.
 
-Source: [skills/fleet-operational-runbook/SKILL.md:11-15](../../skills/fleet-operational-runbook/SKILL.md#L11-L15).
+Source: [skills/fleet-operational-runbook/SKILL.md, “Procedure: publish a handoff artifact”](../../skills/fleet-operational-runbook/SKILL.md#procedure-publish-a-handoff-artifact).
 
 ### Optional recommendation: inert package handoff
 
@@ -293,8 +293,10 @@ A handoff may use files in a local directory. Configure the permitted roles and 
 
 ## Source and placement notes
 
-Source links on individual items identify their evidence ranges. Entry-point links elsewhere
-in the documentation identify useful reading locations; they do not replace those evidence ranges.
+Source links on individual items identify their evidence: a section by its heading where the
+evidence is one, otherwise a range of lines. `guard/tests/test_doc_line_links.py` holds the text each
+range stands for, so a source that moves turns it red. Entry-point links elsewhere
+in the documentation identify useful reading locations; they do not replace that evidence.
 The ordinary handoff procedure and the optional inert package recipe retain separate scopes.
 
 
