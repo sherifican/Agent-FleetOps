@@ -44,7 +44,8 @@ def _content(path):
 
 
 def _key(path, mtime):
-    """What the seen file has for a file as it is now: the sha256 of its content, or its time if it cannot be read."""
+    """What the seen file has for a file as it is now: the sha256 of its content, or the text `unread:<time>`
+    if it cannot be read."""
     return _content(path) or f"unread:{mtime}"
 
 
