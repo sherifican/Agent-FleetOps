@@ -284,6 +284,13 @@ def coverage(text, mutations=None, *, id_registry=None):
 
 # --- CLI ----------------------------------------------------------------------------------------------
 
+def display_value(value):
+    """`value` as part of one report line. A name can hold a line break, and a CI log reads a line that
+    begins with `::error::` as a command, and `##[error]` wherever it stands. So a value with a character
+    that does not print is shown by repr(), and `##[` never as such."""
+    return (value if value.isprintable() else repr(value)).replace("##[", "##\\x5b")
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(
         description="Prove each judging check in research_properties can actually fail (the two reporting counts are exempt): mutate a clean fixture, watch it go red.")
@@ -298,7 +305,8 @@ def main(argv=None):
             with open(args.fixture, encoding="utf-8", errors="replace") as fh:
                 text = fh.read()
         except OSError as exc:
-            print("%s  --fixture %s unreadable: %s" % (UNMEASURED, args.fixture, exc))
+            print("%s  --fixture %s unreadable: %s" % (
+                UNMEASURED, display_value(args.fixture), exc.strerror or type(exc).__name__))
             return 2
     else:
         text = DEFAULT_FIXTURE

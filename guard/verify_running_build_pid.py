@@ -258,6 +258,13 @@ def selftest():
     return 0
 
 
+def display_value(value):
+    """`value` as part of one report line. A name can hold a line break, and a CI log reads a line that
+    begins with `::error::` as a command, and `##[error]` wherever it stands. So a value with a character
+    that does not print is shown by repr(), and `##[` never as such."""
+    return (value if value.isprintable() else repr(value)).replace("##[", "##\\x5b")
+
+
 def main(argv):
     if argv and argv[0] == "--selftest":
         return selftest()
@@ -266,7 +273,7 @@ def main(argv):
         print("       verify_running_build_pid.py --selftest")
         return 2
     rec = bind_check(int(argv[0]), argv[1], argv[2])
-    print("%s: %s" % (rec["status"].upper(), rec["reason"]))
+    print("%s: %s" % (rec["status"].upper(), display_value(rec["reason"])))
     return {"bound": 0, "not-bound": 1, "cannot-check": 2,
             "cannot-prove": 3}[rec["status"]]
 

@@ -238,10 +238,10 @@ def main():
     rc, strays, scanned = lint(args.root)
     if rc == 2:
         print("CANNOT CHECK — no readable README.md at %s; the entry-point exception "
-              "cannot be established" % args.root)
+              "cannot be established" % display_value(args.root))
         return 2
     for s in strays:
-        print("STRAY: %s" % s)
+        print("STRAY: %s" % s.replace("##[", "##\\x5b"))      # an anchor declaration is quoted too
     print("org lint: %d root file(s) checked, %d stray(s)" % (scanned, len(strays)))
     return rc
 

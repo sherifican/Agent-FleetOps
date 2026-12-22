@@ -254,7 +254,7 @@ def verify_anchors():
     for mid, why in missing:
         print(f"  ⛔ {mid:6} {why}")
     for f, e in unreadable:
-        print(f"  ? {f}: UNREADABLE — {e}")
+        print(f"  ? {f}: UNREADABLE — {e}".replace("##[", "##\\x5b"))
     if unreadable:
         print("2 UNMEASURED — a file could not be read, so some anchors were never checked")
         return 2
@@ -966,13 +966,14 @@ def main():
     try:
         observation = sh(GIT_STATUS, cwd=REPO)
     except OSError as exc:
-        print(f"UNMEASURED: initial Git status observation unavailable ({type(exc).__name__}: {exc})")
+        print(f"UNMEASURED: initial Git status observation unavailable ({type(exc).__name__}: {exc})"
+              .replace("##[", "##\\x5b"))
         return 2
     if observation.returncode:
         print(f"UNMEASURED: initial Git status observation unavailable (exit {observation.returncode})")
         err = (observation.stderr or "").rstrip()
         if err:
-            print(err)
+            print(err.replace("##[", "##\\x5b"))
         return 2
     tree_before = observation.stdout
 
@@ -997,7 +998,7 @@ def main():
             ok = guard_green(key, rc, out)
             print(f"  {'ok  ' if ok else 'FAIL'}  {key} (rc={rc})")
             if not ok:
-                print(out[-2000:])
+                print(out[-2000:].replace("##[", "##\\x5b"))
                 print("BASELINE FAILED — the sandbox does not reproduce the clean tree. Aborting.")
                 return 2
 
@@ -1072,19 +1073,20 @@ def main():
         observation = sh(GIT_STATUS, cwd=REPO)
     except OSError as exc:
         final_unavailable = True
-        print(f"UNMEASURED: final Git status observation unavailable ({type(exc).__name__}: {exc})")
+        print(f"UNMEASURED: final Git status observation unavailable ({type(exc).__name__}: {exc})"
+              .replace("##[", "##\\x5b"))
     else:
         if observation.returncode:
             final_unavailable = True
             print(f"UNMEASURED: final Git status observation unavailable (exit {observation.returncode})")
             err = (observation.stderr or "").rstrip()
             if err:
-                print(err)
+                print(err.replace("##[", "##\\x5b"))
         else:
             tree_after = observation.stdout
     if not final_unavailable and tree_after != tree_before:
         print("\n✗✗ WORKING TREE CHANGED during the run — this must never happen:")
-        print(tree_after)
+        print(tree_after.replace("##[", "##\\x5b"))
         print_integrity_errors(integrity_errors)
         return 3
 

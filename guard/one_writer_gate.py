@@ -434,15 +434,20 @@ def _check(repo, claimed, names=None):
     return (1 if foreign else 0), foreign, dirty, "", entries
 
 
+def no_command(text):
+    """`text` without `##[`: a CI log reads `##[error]` as a command, wherever it stands."""
+    return text.replace("##[", "##\\x5b")
+
+
 def shown(name):
     """A name as printed: itself when it is printable text, otherwise its bytes."""
-    return name if name.isprintable() else repr(os.fsencode(name))
+    return no_command(name if name.isprintable() else repr(os.fsencode(name)))
 
 
 def quoted(name):
     """A name inside a sentence, always in quotes: `'x'` for printable text and `b'x'` for
     bytes. The `b` stands outside the quotes, where no printable name can put one."""
-    return repr(name if name.isprintable() else os.fsencode(name))
+    return no_command(repr(name if name.isprintable() else os.fsencode(name)))
 
 
 def describe(repo, paths, entries=None):
@@ -916,28 +921,29 @@ def main():
         git_dir, why = _git_dir(args.repo)
         if git_dir is None:
             print("CANNOT CHECK — git finds no repository it can read at %s, so there is no "
-                  "lock to look at: %s" % (shown(args.repo), why))
+                  "lock to look at: %s" % (shown(args.repo), no_command(why)))
             return 2
         holder, why = _read_lock(os.path.join(git_dir, LOCK_NAME))
         if why:
-            print("CANNOT CHECK — the one-writer lock is there and could not be read: %s" % why)
+            print("CANNOT CHECK — the one-writer lock is there and could not be read: %s"
+                  % no_command(why))
             return 2
         if holder is None:
             print("one-writer lock: free")
             return 0
         note = {"gone": " — holder process is GONE (stale)",
                 "unknown": " — cannot tell whether the holder process is running"}
-        print("one-writer lock held by %r (pid %s, scope %r)%s"
-              % (holder.get("owner"), _pid(holder), holder.get("scope"),
-                 note.get(_liveness(holder.get("pid")), "")))
+        print(no_command("one-writer lock held by %r (pid %s, scope %r)%s"
+                         % (holder.get("owner"), _pid(holder), holder.get("scope"),
+                            note.get(_liveness(holder.get("pid")), ""))))
         return 1
     if args.release:
         ok, why = release(args.repo, args.owner)
-        print("released" if ok else "NOT released — %s" % why)
+        print("released" if ok else no_command("NOT released — %s" % why))
         return 0 if ok else 1
     if args.break_stale:
         ok, why = break_stale(args.repo)
-        print("stale lock cleared" if ok else "NOT cleared — %s" % why)
+        print("stale lock cleared" if ok else no_command("NOT cleared — %s" % why))
         return 0 if ok else 1
     if args.acquire:
         rc, lines, acquired = open_transaction(args.repo, args.owner, args.claim, args.pid)
@@ -949,7 +955,7 @@ def main():
         try:
             # In one call: a note that cannot be shown must not follow a "proceed" that was. A pipe
             # that breaks half way can still have passed the "proceed" on; the usage text says so.
-            print("\n".join(lines), flush=True)
+            print(no_command("\n".join(lines)), flush=True)
         except BaseException as exc:    # nobody was told "proceed", so nobody holds the lock
             if acquired:
                 try:
@@ -964,7 +970,7 @@ def main():
     else:
         rc, foreign, dirty, why, entries = _check(args.repo, args.claim)
     if rc == 2:
-        print(cannot_check(args.repo, why))
+        print(no_command(cannot_check(args.repo, why)))
     elif rc == 1:
         print("WOULD REFUSE — the tree carries %d dirty file(s) outside this job's claim; "
               "commit or stash between passes:" % len(foreign))

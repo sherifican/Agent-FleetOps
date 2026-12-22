@@ -406,7 +406,8 @@ def selftest(plant_path):
         with open(plant_path, encoding="utf-8") as fh:
             lines = fh.read().splitlines()
     except OSError as e:
-        print("SELFTEST CANNOT RUN — plant fixture unreadable: %s" % e)
+        print("SELFTEST CANNOT RUN — plant fixture %s unreadable: %s"
+              % (display_value(plant_path), e.strerror or type(e).__name__))
         return 2
     plants = [l for l in lines if l.startswith("PLANT:")]
     cleans = [l for l in lines if l.startswith("CLEAN:")]
@@ -423,10 +424,10 @@ def selftest(plant_path):
         m = re.match(r"PLANT: \[([^\]]*)\] (.*)", l)
         if not m or m[1] not in rules:
             print("  FAIL  plant line %d is not `PLANT: [class/rule] text` with a baseline rule: %s"
-                  % (n, l[:80]))
+                  % (n, l[:80].replace("##[", "##\\x5b")))
             failures += 1
         elif not _flags(rules[m[1]], _readings(m[2])):
-            print("  FAIL  [%s] did not flag its own plant, line %d: %s" % (m[1], n, l[:80]))
+            print("  FAIL  [%s] did not flag its own plant, line %d: %s" % (m[1], n, l[:80].replace("##[", "##\\x5b")))
             failures += 1
         else:
             caught[m[1]] += 1
@@ -440,7 +441,7 @@ def selftest(plant_path):
         readings = _readings(l)
         wrong = [tag for tag, cre in rules.items() if _flags(cre, readings)]
         if wrong:
-            print("  FAIL  clean control flagged by %s — too wide: %s" % (wrong, l[:80]))
+            print("  FAIL  clean control flagged by %s — too wide: %s" % (wrong, l[:80].replace("##[", "##\\x5b")))
             failures += 1
     failures += _selftest_name_arm()
     if failures:
@@ -520,7 +521,8 @@ def main(argv=None):
         try:
             overlay_rules = load_overlay(args.overlay)
         except OSError as e:
-            print("CANNOT_CHECK — the overlay could not be read: %s. exit 2." % e)
+            print("CANNOT_CHECK — the overlay at %s could not be read: %s. exit 2."
+                  % (display_value(args.overlay), e.strerror or type(e).__name__))
             return 2
         if not overlay_rules:
             print("CANNOT_CHECK — the overlay at %s compiles to ZERO rules (empty, or nothing but "

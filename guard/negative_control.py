@@ -94,7 +94,7 @@ def main(argv=None):
     if state == 2:
         print("2 UNMEASURED — the control could not be run: %s" % why)
         for line in out.splitlines():
-            print("   | %s" % line)
+            print("   | %s" % line.replace("##[", "##\\x5b"))
         return 2
     if state == 0:
         print("   broken fixture detected for its own named reason (%s) — the runner can fail" % why)
@@ -102,7 +102,7 @@ def main(argv=None):
     print("   ⛔ the broken fixture was NOT detected for its OWN reason: %s" % why)
     print("   The runner has lost the ability to fail; every green above it means nothing.")
     for line in out.splitlines():
-        print("   | %s" % line)
+        print("   | %s" % line.replace("##[", "##\\x5b"))
     return 1
 
 

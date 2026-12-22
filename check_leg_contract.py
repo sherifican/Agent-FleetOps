@@ -327,7 +327,7 @@ def main():
             bad = 1
             print(f"⚠ {name}  ({rows if rows is not None else '?'} §5 rows) — {len(v)} violation(s)")
             for x in v:
-                print(f"    · {x}")
+                print(f"    · {x}".replace("##[", "##\\x5b"))
         else:
             print(f"✓ {name}  ({rows} §5 rows) — contract clean")
     sys.exit(bad)

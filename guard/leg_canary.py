@@ -226,6 +226,13 @@ def prepend_local_bin(env=None) -> str:
     return env["PATH"]
 
 
+def display_value(value):
+    """`value` as part of one report line. A name can hold a line break, and a CI log reads a line that
+    begins with `::error::` as a command, and `##[error]` wherever it stands. So a value with a character
+    that does not print is shown by repr(), and `##[` never as such."""
+    return (value if value.isprintable() else repr(value)).replace("##[", "##\\x5b")
+
+
 def main(argv=None) -> int:
     prepend_local_bin()
     parser = argparse.ArgumentParser()
@@ -245,32 +252,33 @@ def main(argv=None) -> int:
         unknown = wanted - roster_names
         if unknown:
             for name in sorted(unknown):
-                print(f"SELECTION UNMEASURED: no such leg: {name} -> nothing was probed")
+                print(f"SELECTION UNMEASURED: no such leg: {display_value(name)} -> nothing was probed")
             return 2
         selected = [leg for leg in LEGS if leg.name in wanted]
     now = int(time.time() // 3600)
     state, state_status = read_state(args.state)
     record_path = run_record_path(args.state)
+    state_name, record_name = display_value(args.state), display_value(record_path)
     record_problem = False
     if state_status == "bootstrap":
         record, record_status = read_state(record_path)
         if record_status == "bootstrap":
-            print(f"BOOTSTRAP: no state file at {args.state} — first run")
+            print(f"BOOTSTRAP: no state file at {state_name} — first run")
         elif isinstance(record.get("last_run_seq"), int):
-            print(f"NOT THE FIRST RUN: no state file at {args.state}, but {record_path} records an "
+            print(f"NOT THE FIRST RUN: no state file at {state_name}, but {record_name} records an "
                   "earlier run — no leg has been alive yet, or the state file was removed")
         else:
             record_problem = True
-            print(f"UNMEASURED: no state file at {args.state}, and the run record at {record_path} "
+            print(f"UNMEASURED: no state file at {state_name}, and the run record at {record_name} "
                   "could not be read — whether this is the first run is not known")
     elif state_status == "corrupt" and args.dry_run:
-        print(f"UNMEASURED: state file at {args.state} did not parse — dry run, no copy written")
+        print(f"UNMEASURED: state file at {state_name} did not parse — dry run, no copy written")
     elif state_status == "corrupt":
         raw = Path(args.state).read_bytes()
         ts = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
         sibling = f"{args.state}.corrupt-{ts}"
         Path(sibling).write_bytes(raw)
-        print(f"UNMEASURED: state file at {args.state} did not parse — bytes preserved at {sibling}")
+        print(f"UNMEASURED: state file at {state_name} did not parse — bytes preserved at {display_value(sibling)}")
         state = {}
     runner = _dry_runner if args.dry_run else None
     if args.dry_run:
@@ -300,7 +308,7 @@ def main(argv=None) -> int:
             record_run(record_path, now)
         except OSError as exc:
             record_problem = True
-            print(f"UNMEASURED: this run could not be recorded at {record_path} ({exc.strerror})")
+            print(f"UNMEASURED: this run could not be recorded at {record_name} ({exc.strerror})")
         if any(r.outcome == "ALIVE" for r in results):
             save_state(args.state, state)
 

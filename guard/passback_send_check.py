@@ -42,7 +42,8 @@ TWO CASES THE COMPARISON CANNOT DECIDE, and both exit 2 with the path named:
               of its own would be. An unreadable directory changes no other file's state.
 Local files are keyed and printed by their path relative to the outbox. The remote key is still the bare name.
 The text report shows control characters in a path escaped, so one row is one line, and also the bytes of a
-name that is not valid text, which cannot be printed. --json keeps the exact path.
+name that is not valid text, which cannot be printed. --json keeps the exact path,
+and writes the `[` of `##[` as \\u005b, which is the same text in JSON: a CI log reads `##[error]` as a command.
 
 THE COMMAND THAT ASKS THE RECIPIENT runs in a session of its own. SIGTERM, SIGHUP and SIGQUIT stop it before this
 check ends, with exit status 143, 129 or 131. SIGKILL cannot be caught: the command then runs on. It has no
@@ -229,9 +230,10 @@ def remote_files():
 def _shown(path):
     """The path with control characters and Unicode line separators escaped, so its row is one line.
 
-    Also lone surrogates: Python's stand-in for a byte that is not valid text, which print() refuses."""
+    Also lone surrogates: Python's stand-in for a byte that is not valid text, which print() refuses. And `##[`
+    is never shown as such: a CI log reads `##[error]` as a command, wherever it stands."""
     return "".join(c.encode("unicode_escape").decode() if unicodedata.category(c) in ("Cc", "Cs", "Zl", "Zp")
-                   else c for c in path)
+                   else c for c in path).replace("##[", "##\\x5b")
 
 
 def _print_unread(unread, stream=None):
@@ -311,7 +313,8 @@ def main():
     if as_json:
         print(json.dumps({"sent": sent, "unsent": unsent, "diverged": diverged,
                           "ambiguous": list(ambiguous), "unreadable": unread,
-                          "unverifiable_pre_convention": unverifiable, "exit": worst}, indent=2))
+                          "unverifiable_pre_convention": unverifiable, "exit": worst},
+                         indent=2).replace("##[", "##\\u005b"))                # the same text in JSON
         return worst
 
     if not quiet:

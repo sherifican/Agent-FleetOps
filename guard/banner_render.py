@@ -630,7 +630,6 @@ if __name__ == "__main__":
     if "--selftest" in sys.argv:
         raise SystemExit(_selftest())
     code, report = check()
-    print("banner render — " + report[0])
-    for ln in report[1:]:
-        print(ln)
+    for ln in ["banner render — " + report[0]] + report[1:]:
+        print(ln.replace("##[", "##\\x5b"))       # an error text can quote the file
     raise SystemExit(code)

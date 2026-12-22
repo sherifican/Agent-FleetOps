@@ -81,7 +81,7 @@ def check(root):
     for direction in DIRECTIONS:
         base = os.path.join(root, direction)
         if not os.path.isdir(base):
-            unmeasured.append(f"UNMEASURED: {base} — not a readable directory")
+            unmeasured.append(f"UNMEASURED: {display_value(base)} — not a readable directory")
             continue
         for folder in GOVERNED:
             d = os.path.join(base, folder)
@@ -90,7 +90,7 @@ def check(root):
             try:
                 names = sorted(os.listdir(d))
             except OSError as err:
-                unmeasured.append(f"UNMEASURED: {d} — {err}")
+                unmeasured.append(f"UNMEASURED: {display_value(d)} — {err.strerror or type(err).__name__}")
                 continue
             for name in names:
                 p = os.path.join(d, name)
@@ -121,7 +121,7 @@ def main(argv=None):
         print(u)
     if not misfiled:
         print(f"comms filing: clean — every governed message is in the folder its prefix implies "
-              f"({args.root})")
+              f"({display_value(args.root)})")
     for p, actual, expected in misfiled:
         print(f"MISFILED  {display_value(os.path.basename(p))}\n"
               f"          an ANSWER filed in {actual}/ (the ASK queue) — it reads as a new "

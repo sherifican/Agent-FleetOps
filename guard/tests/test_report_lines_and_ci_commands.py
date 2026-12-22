@@ -5,7 +5,7 @@ command name) after leading blanks, and when it holds `##[error]` anywhere. A fi
 break, so one finding could print such a line of its own, and hide or invent annotations.
 """
 import ast
-import inspect
+import json
 import os
 import re
 import subprocess
@@ -29,7 +29,7 @@ import scan_gate  # noqa: E402
 sys.path.insert(0, str(REPO))
 import check_leg_contract  # noqa: E402
 
-COMMAND = re.compile(r"^\s*::error::|##\[error\]")
+COMMAND = re.compile(r"^\s*::error::|##\[error\]", re.I)
 ADDRESS = ".".join(["10", "20", "30", "40"])         # assembled, so this file does not trip the scrub arm
 STEMS = ["a\n::error::x", "b\r::error::x", "c\n##[error]x", "d ##[error]x"]
 
@@ -267,15 +267,214 @@ def test_the_leg_canary(tmp_path):
     assert_no_command(out, "rc=1  <stderr> limit\n           | ::error::x\n           | ##\\x5berror]y\n")
 
 
+def git(tree, *args):
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    subprocess.run(["git", "-C", str(tree), "-c", "user.name=x", "-c", "user.email=x", *args], check=True, env=env,
+                   capture_output=True)
+
+
+def test_the_ref_gate(tmp_path):
+    """A file name and a line of a commit message, both chosen by whoever wrote the commit."""
+    tree = tmp_path / "t"
+    plant(tree, suffix=".pyc")
+    subprocess.run(["git", "init", "-q", "-b", "main", str(tree)], check=True)
+    git(tree, "add", "-A")
+    trailer = "Co-Authored-By: " + "Cla" + "ude ##[error]x"
+    git(tree, "commit", "-q", "--no-verify", "-m", "x\n\n" + trailer)
+    rc, out = run(REPO / "_tools/ref_gate.py", tree)
+    assert rc == 1
+    assert_no_command(out, "4 never-publish name(s)", "  'a\\n::error::x.pyc'\n", "  d ##\\x5berror]x.pyc\n",
+                      "1 AI-attribution trailer(s)", "ude ##\\x5berror]x\n")
+
+
+@pytest.fixture
+def outbox(tmp_path):
+    """An outbox and a stand-in for the recipient, which holds another version of one file."""
+    plant(tmp_path / "out", prefix="2026-09-01 ")
+    (tmp_path / "recipient").write_text("#!/bin/sh\nprintf '2026-09-01 d ##[error]x.txt\\t%064d\\n' 0\n")
+    (tmp_path / "recipient").chmod(0o755)
+    return dict(PASSBACK_OUTBOX=str(tmp_path / "out"), PASSBACK_RECIPIENT_SHELL=str(tmp_path / "recipient"))
+
+
+def test_the_send_check(tmp_path, outbox):
+    rc, out = run(REPO / "guard/passback_send_check.py", **outbox)
+    assert rc == 1
+    assert_no_command(out, "DIVERGED  2026-09-01 d ##\\x5berror]x.txt  ", "· 2026-09-01 c\\n##\\x5berror]x.txt\n")
+
+
+def test_the_send_check_as_json_keeps_the_exact_names(tmp_path, outbox):
+    rc, out = run(REPO / "guard/passback_send_check.py", "--json", **outbox)
+    assert rc == 1
+    assert_no_command(out)
+    report = json.loads(out)
+    assert sorted(report["unsent"] + report["diverged"]) == sorted(os.listdir(outbox["PASSBACK_OUTBOX"]))
+
+
+def test_a_quoted_line_of_a_file(tmp_path):
+    """The voice check, the brief scan and the leg contract check quote the line itself."""
+    (tmp_path / "t").mkdir()
+    page = tmp_path / "t/page.md"
+    page.write_text("We believe ##[error]x\nRELEVANCE: Memory = ##[error]x\n")
+    rc, lines = voice_check.check(str(page.parent))
+    assert rc == 1
+    assert_no_command("\n".join(lines), "             1: We believe ##\\x5berror]x")
+    rc, out = run(REPO / "guard/brief_scan.py", page)
+    assert rc == 1
+    assert_no_command(out, "[dispatcher-belief] We believe ##\\x5berror]x\n")
+    rc, out = run(REPO / "check_leg_contract.py", page)
+    assert rc == 1
+    assert_no_command(out, "RELEVANCE Memory: '##\\x5bERROR]X' is not")
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root can read a file of mode 000")
+def test_an_overlay_that_cannot_be_opened(tmp_path):
+    (tmp_path / "t").mkdir()
+    for stem in STEMS:
+        overlay = tmp_path / ("overlay " + stem)
+        overlay.write_text("x\n")
+        overlay.chmod(0)
+        rc, out = run(REPO / "guard/scrub_arm.py", "--root", tmp_path / "t", "--profile", "maintainer", "--overlay", overlay)
+        assert rc == 2
+        assert_no_command(out, "CANNOT_CHECK — the overlay at " + scrub_arm.display_value(str(overlay)) +
+                          " could not be read: Permission denied. exit 2.\n")
+
+
+RECORDS = {"guard/reconcile_gate.py": '{"claims": [{"id": %s, "action": "ACT", "legs": [], "premises": [], '
+                                      '"conclusion_verdict": "refuted", "mechanism_verdict": "supported"}]}',
+           "guard/curation_gate.py": '{"proposals": [{"id": %s, "verified_before_vote": true, '
+                                     '"votes": [{"reviewer": "a", "independent": true, "verdict": "accept"}]}]}'}
+
+
+@pytest.mark.parametrize("script", RECORDS)
+@pytest.mark.parametrize("name", ["::error::x", *STEMS])
+def test_an_id_in_a_record_that_is_refused(tmp_path, script, name):
+    (tmp_path / "record.json").write_text(RECORDS[script] % json.dumps(name))
+    rc, out = run(REPO / script, tmp_path / "record.json")
+    assert rc == 1, out
+    assert_no_command(out, "x: ")
+
+
+PLACE = "p ##[error]q\n::error::x"
+
+
+@pytest.mark.parametrize("script,args,status,shown", [
+    ("guard/teeth_prover.py", ["--fixture", PLACE], 2, "UNMEASURED  --fixture 'p ##\\x5berror]q\\n::error::x' unreadable: No such"),
+    ("guard/reconcile_gate.py", [PLACE], 2, "CANNOT CHECK — unreadable record: "),
+    ("guard/curation_gate.py", [PLACE], 2, "CANNOT CHECK — unreadable record: "),
+    ("guard/brief_scan.py", [PLACE], 2, "CANNOT CHECK — unreadable brief: "),
+    ("guard/org_lint.py", ["--root", PLACE], 2, "no readable README.md at 'p ##\\x5berror]q\\n::error::x'; "),
+    ("guard/comms_filing.py", ["--root", PLACE], 2, "UNMEASURED: 'p ##\\x5berror]q\\n::error::x/outbound' — "),
+    ("guard/leg_canary.py", ["--dry-run", "--state", PLACE], 2, "BOOTSTRAP: no state file at 'p ##\\x5berror]q\\n::error::x' — "),
+    ("guard/leg_canary.py", ["--legs", PLACE], 2, "no such leg: 'p ##\\x5berror]q\\n::error::x' -> "),
+    ("guard/reader_record.py", [PLACE], 1, "missing: "),
+    ("guard/pytest_receipt.py", [PLACE], 2, "UNMEASURED, no usable report: "),
+    ("guard/one_writer_gate.py", ["--repo", PLACE], 2, "CANNOT CHECK — "),
+    ("guard/one_writer_gate.py", ["--repo", PLACE, "--status"], 2, "CANNOT CHECK — "),
+    ("guard/population_arm.py", ["--corpus", PLACE, "--checker", "true"], 2, "manifest could not be read: p ##\\x5berror]q\\n::"),
+    ("guard/population_arm.py", ["--corpus", os.devnull, "--checker", "true", "--positives", PLACE], 2,
+     "manifest could not be read: p ##\\x5berror]q\\n::"),
+    ("guard/scrub_arm.py", ["--selftest", "--plant", PLACE], 2, "plant fixture 'p ##\\x5berror]q\\n::error::x' unreadable: No such"),
+    ("_tools/ref_gate.py", [PLACE], 2, "ref_gate: 'p ##\\x5berror]q\\n::error::x' is not a git repo"),
+])
+def test_a_path_that_is_not_there(tmp_path, monkeypatch, script, args, status, shown):
+    monkeypatch.chdir(tmp_path)
+    rc, out = run(REPO / script, *args)
+    assert rc == status, out
+    assert_no_command(out, shown)
+
+
+@pytest.mark.parametrize("script,args,status", [
+    ("guard/contract_agreement.py", [], 2),
+    ("guard/mutation_harness.py", ["--verify-anchors"], 2), ("guard/mutation_harness.py", [], 2)])
+def test_a_script_in_a_directory_with_such_a_name_whose_files_are_missing(tmp_path, script, args, status):
+    tree = tmp_path / "##[error]x"
+    (tree / "guard").mkdir(parents=True)
+    for name in {script, "guard/verdict_file.py"}:
+        (tree / name).write_bytes((REPO / name).read_bytes())
+    (tree / ".git").write_text("gitdir: ##[error]x\n")                  # git names it in its message
+    rc, out = run(tree / script, *args)
+    assert rc == status, out
+    assert_no_command(out, "UNMEASURED", "##\\x5berror]x")
+
+
+def test_a_banner_whose_error_text_quotes_the_file(tmp_path):
+    for name in ("guard/banner_render.py", "docs/banner.svg", "docs/banner.png"):
+        (tmp_path / name).parent.mkdir(exist_ok=True)
+        (tmp_path / name).write_bytes((REPO / name).read_bytes())
+    svg = tmp_path / "docs/banner.svg"
+    svg.write_text(re.sub(r'viewBox="[^"]*"', 'viewBox="0 0 ##[error]x 5"', svg.read_text(encoding="utf-8"), count=1), encoding="utf-8")
+    rc, out = run(tmp_path / "guard/banner_render.py")
+    assert rc == 2
+    assert_no_command(out, "banner render — UNMEASURED: ", "##\\x5berror]x")
+
+
+def test_a_file_that_is_loaded_by_a_process_with_such_a_name(tmp_path):
+    program = tmp_path / "p ##[error]q\n::error::x.py"
+    program.write_text("input()\n")
+    proc = subprocess.Popen([sys.executable, str(program)], stdin=subprocess.PIPE)
+    try:
+        rc, out = run(REPO / "guard/verify_running_build_pid.py", proc.pid, tmp_path / "other ##[error]", "0" * 64)
+    finally:
+        proc.kill()
+        proc.wait()
+    if rc == 2:
+        pytest.skip("this system does not show what a process has loaded")
+    assert rc == 1
+    assert_no_command(out, "NOT-BOUND: 'pid ")
+
+
+def test_the_changed_files_that_the_one_writer_gate_names(tmp_path):
+    tree = tmp_path / "t"
+    plant(tree)
+    subprocess.run(["git", "init", "-q", str(tree)], check=True)
+    rc, out = run(REPO / "guard/one_writer_gate.py", "--repo", tree)
+    assert rc == 1
+    assert_no_command(out, "??  d ##\\x5berror]x.txt\n", "?? b'c\\n##\\x5berror]x.txt'\n")
+
+
+def test_the_negative_control_and_the_configuration_it_quotes(tmp_path):
+    config = tmp_path / "gate.json"
+    config.write_text(json.dumps({"##[error]x": 1, "subjects": []}))
+    rc, out = run(REPO / "guard/honesty_stop_gate.py", "--check-config", HONESTY_GATE_CONFIG=str(config))
+    assert rc == 1
+    assert_no_command(out, "unknown configuration key '##\\x5berror]x'")
+    code = ("import sys; sys.path.insert(0, %r); import negative_control as n\n"
+            "n.run = lambda config: (%%d, 'x ##[error]y'); print(n.main([]))" % str(REPO / "guard"))
+    for status in (0, 1):
+        p = subprocess.run([sys.executable, "-B", "-c", code % status], capture_output=True, text=True, timeout=60)
+        assert_no_command(p.stdout, "   | x ##\\x5berror]y\n")
+
+
+def test_the_verb_that_a_contract_bans(monkeypatch, capsys):
+    monkeypatch.setattr(contract_agreement, "compare", lambda _readings: ["addendum prescribes banned verb 'A##[error]B'"])
+    assert contract_agreement.main() == 1
+    assert_no_command(capsys.readouterr().out, "verb 'A##\\x5berror]B'\n")
+
+
+def test_a_row_of_the_scanners_exemptions_that_exempts_nothing(tmp_path, scanner):
+    (tmp_path / "t/_tools").mkdir(parents=True)
+    (tmp_path / "t/a.txt").write_text("x\n")
+    (tmp_path / "t/_tools/scan_allow.tsv").write_text("gone ##[error]x.txt\taws-key\tcontent\n")
+    rc, out = run(scanner, tmp_path / "t")
+    assert rc == 0
+    assert_no_command(out, "'gone ##\\x5berror]x.txt'")
+
+
+COPIES = ["_tools/ref_gate.py", "_tools/scan_gate.py", "_tools/wall_check.py", "check_leg_contract.py"] + [
+    "guard/%s.py" % name for name in (
+        "brief_scan", "comms_filing", "contract_agreement", "curation_gate", "doc_count_drift", "fd_ownership_check",
+        "leg_canary", "org_lint", "reconcile_gate", "scrub_arm", "teeth_prover", "verify_running_build_pid", "voice_check")]
+
+
 def test_every_copy_of_the_display_rule_is_the_same():
     """The guards are copied out one by one, so each carries the function."""
-    source = (REPO / "_tools/wall_check.py").read_text(encoding="utf-8")
-    copies = [inspect.getsource(m.display_value) for m in (scrub_arm, org_lint, comms_filing, contract_agreement,
-                                                          doc_count_drift, voice_check, scan_gate, brief_scan,
-                                                          fd_ownership_check, check_leg_contract)]
-    copies += [ast.get_source_segment(source, node) + "\n" for node in ast.parse(source).body
-               if getattr(node, "name", "") == "display_value"]
-    assert len(copies) == 11 and len(set(copies)) == 1
+    copies = {}
+    for path in [*REPO.glob("*.py"), *REPO.glob("_tools/*.py"), *REPO.glob("guard/*.py")]:
+        source = path.read_text(encoding="utf-8")
+        for node in ast.parse(source).body:
+            if getattr(node, "name", "") == "display_value":
+                copies[path.relative_to(REPO).as_posix()] = ast.get_source_segment(source, node)
+    assert sorted(copies) == COPIES and len(set(copies.values())) == 1
 
 
 @pytest.mark.parametrize("value", ["a.txt", "dir/a b.md", "é ü 漢.md", "a::error::b", "x ## [y]", "'quoted'", "a\\nb"])

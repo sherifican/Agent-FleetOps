@@ -238,7 +238,7 @@ def scan_text(text, source="<brief>"):
             if _quoted(line, m.start(), m.end()):
                 continue
             reported.add(name)
-            hits.append("%s:%d: [%s] %s" % (shown, i, name, line.strip()))
+            hits.append("%s:%d: [%s] %s" % (shown, i, name, line.strip().replace("##[", "##\\x5b")))
     return hits
 
 
@@ -344,7 +344,7 @@ def main():
             with open(path, encoding="utf-8") as fh:
                 hits.extend(scan_text(fh.read(), path))
         except OSError as exc:
-            print("CANNOT CHECK — unreadable brief: %s" % exc)
+            print("CANNOT CHECK — unreadable brief: %s" % display_value(str(exc)))
             return 2
     for h in hits:
         print(h)

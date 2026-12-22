@@ -457,8 +457,10 @@ def banned_trailers(repo, tags=None):
 
 
 def display_value(value):
-    """Render git text safely, escaping controls and undecodable bytes."""
-    return value if value.isprintable() else repr(value)
+    """`value` as part of one report line. A name can hold a line break, and a CI log reads a line that
+    begins with `::error::` as a command, and `##[error]` wherever it stands. So a value with a character
+    that does not print is shown by repr(), and `##[` never as such."""
+    return (value if value.isprintable() else repr(value)).replace("##[", "##\\x5b")
 
 
 def _stdout(*a):
@@ -474,7 +476,7 @@ def check(repo, quiet=False):
             _stdout(*a)
 
     if not os.path.isdir(os.path.join(repo, ".git")):
-        sys.stderr.write(f"ref_gate: {repo} is not a git repo — refusing to emit a verdict\n")
+        sys.stderr.write(f"ref_gate: {display_value(repo)} is not a git repo — refusing to emit a verdict\n")
         return 2
 
     shallow_result = subprocess.run(
@@ -483,16 +485,16 @@ def check(repo, quiet=False):
     )
     if shallow_result.returncode != 0:
         stderr = shallow_result.stderr.decode(errors="replace") if isinstance(shallow_result.stderr, bytes) else shallow_result.stderr
-        sys.stderr.write(f"ref_gate: cannot tell whether {repo} is shallow: {stderr.strip()} — refusing to emit a verdict\n")
+        sys.stderr.write(f"ref_gate: cannot tell whether {display_value(repo)} is shallow: {display_value(stderr.strip())} — refusing to emit a verdict\n")
         return 2
     if shallow_result.stdout.strip() == "true":
-        sys.stderr.write(f"ref_gate: {repo} is a shallow clone — history is incomplete, so ancestry and reachable-object checks cannot be judged; fetch full history (git fetch --unshallow; in GitHub Actions, checkout with fetch-depth: 0) — refusing to emit a verdict\n")
+        sys.stderr.write(f"ref_gate: {display_value(repo)} is a shallow clone — history is incomplete, so ancestry and reachable-object checks cannot be judged; fetch full history (git fetch --unshallow; in GitHub Actions, checkout with fetch-depth: 0) — refusing to emit a verdict\n")
         return 2
 
     try:
         allowed = publishable_refs(repo)
     except RuntimeError as error:
-        say(f"ref_gate: REFUSED {error}")
+        say(f"ref_gate: REFUSED {display_value(str(error))}")
         return 1
 
     ref = next(iter(allowed))
@@ -507,7 +509,7 @@ def check(repo, quiet=False):
         if reason == "absent":
             tags_out = git(["for-each-ref", "--format=%(refname)", "refs/tags/"], repo)
             if tags_out.strip():
-                sys.stderr.write(f"ref_gate: publishing ref {ref} is absent (and no refs/remotes/origin counterpart) — tags cannot be judged; refusing to emit a verdict\n")
+                sys.stderr.write(f"ref_gate: publishing ref {display_value(ref)} is absent (and no refs/remotes/origin counterpart) — tags cannot be judged; refusing to emit a verdict\n")
                 return 2
             say(f"  publishing ref {display_value(ref)} absent; no tags to judge")
 
@@ -520,10 +522,10 @@ def check(repo, quiet=False):
         trailers = banned_trailers(repo, tags=tags)
         tags_read, secrets = tag_secrets(repo, tags)
     except RuntimeError as error:
-        sys.stderr.write(f"ref_gate: {error} — refusing to emit a verdict\n")
+        sys.stderr.write(f"ref_gate: {display_value(str(error))} — refusing to emit a verdict\n")
         return 2
 
-    say(f"ref_gate: {repo}")
+    say(f"ref_gate: {display_value(repo)}")
     say(f"  publishable allow-list: {sorted(allowed)}")
 
     if strays:

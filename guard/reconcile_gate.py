@@ -233,6 +233,13 @@ def selftest():
     return 0
 
 
+def display_value(value):
+    """`value` as part of one report line. A name can hold a line break, and a CI log reads a line that
+    begins with `::error::` as a command, and `##[error]` wherever it stands. So a value with a character
+    that does not print is shown by repr(), and `##[` never as such."""
+    return (value if value.isprintable() else repr(value)).replace("##[", "##\\x5b")
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("record", nargs="?", help="reconcile record (JSON file)")
@@ -247,11 +254,11 @@ def main():
         with open(args.record, encoding="utf-8") as fh:
             record = json.load(fh)
     except (OSError, ValueError) as exc:
-        print("CANNOT CHECK — unreadable record: %s" % exc)
+        print("CANNOT CHECK — unreadable record: %s" % display_value(str(exc)))
         return 2
     rc, lines = gate(record)
-    for ln in lines:
-        print(ln)
+    for ln in lines:                            # a refusal can begin with the id in the record
+        print(display_value(repr(ln) if ln.lstrip().startswith("::") else ln))
     if rc == 0:
         print("reconcile gate clean — every acted claim carries verified shared premises "
               "and both verdicts held")

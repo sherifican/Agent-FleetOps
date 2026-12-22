@@ -3908,7 +3908,7 @@ def main():
     # nothing today. The pre-push hook reads the status alone, for every commit of a push, and a row
     # in an older commit cannot be edited away: a status of 1 would block that history for good.
     for note in row_notes:
-        print(note)
+        print(note.replace("##[", "##\\x5b"))
     if hits:
         for rel, i, cls, name, surface in hits[:40]:
             print(f"{cls}\t{name}\t{surface}\t{display_value(rel)}:{i}")
@@ -3922,9 +3922,9 @@ if __name__ == "__main__":
     try:
         sys.exit(main())
     except ScanRefused as error:
-        sys.stderr.write(f"scan_gate: REFUSED {error}\n")
+        sys.stderr.write(f"scan_gate: REFUSED {error}\n".replace("##[", "##\\x5b"))
         sys.exit(2)
     except (OSError, UnicodeError) as error:
         # Policy I/O failures are also non-clean; never echo input bytes from exception text.
-        sys.stderr.write(f"scan_gate: REFUSED input-error {getattr(error, 'filename', None)!r}\n")
+        sys.stderr.write(f"scan_gate: REFUSED input-error {getattr(error, 'filename', None)!r}\n".replace("##[", "##\\x5b"))
         sys.exit(2)

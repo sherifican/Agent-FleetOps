@@ -827,13 +827,15 @@ def main():
         return 2
     corpus = read_list(args.corpus)
     if corpus is None:
-        print("CANNOT CHECK — corpus manifest could not be read: %s" % _shown(args.corpus))
+        print("CANNOT CHECK — corpus manifest could not be read: %s"
+              % _no_log_command(_shown(args.corpus)))
         return 2
     positives = []
     if args.positives:
         positives = read_list(args.positives)
         if positives is None:
-            print("CANNOT CHECK — positives manifest could not be read: %s" % _shown(args.positives))
+            print("CANNOT CHECK — positives manifest could not be read: %s"
+                  % _no_log_command(_shown(args.positives)))
             return 2
     rc, lines = review(corpus, args.checker, args.max_share, positives)
     for ln in lines:
