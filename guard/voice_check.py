@@ -35,6 +35,9 @@ same holds for a directory that cannot be listed, when the files come from the d
 git: any directory can hold a README. A violation found elsewhere keeps status 1; without one the
 status is 2.
 
+Without a readable exemption list no violation can be judged. The status is 2, and the run names the
+list and everything else it could not read, and no violation.
+
   0  the published prose is first-person singular
   1  plural voice found in prose, or a stale exemption; it stays 1 if a prose file could not be read as well
   2  UNMEASURED — the file list, a directory, the allow-list or a prose file could not be read, or
@@ -236,6 +239,7 @@ def check(root=ROOT):
     try:
         allow, unfinished = _allowed(root)
     except (OSError, UnicodeError) as err:
+        scan(root, unread)      # only for what else could not be read: without the list no hit can be judged
         return 2, [f"UNMEASURED: {ALLOW} could not be read: {_why(err)}"] + _unread_lines(unread)
     hits = scan(root, unread)
     scanned = [f for f in files if f not in unread]

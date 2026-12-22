@@ -569,6 +569,43 @@ def test_a_list_that_cannot_be_read_does_not_hide_the_folder(shut_folder):
         "   NOT READ  tools/x/: Permission denied"])
 
 
+@pytest.mark.parametrize("spoil, why", [
+    pytest.param(_not_utf8, "it is not valid UTF-8", id="not UTF-8"),
+    pytest.param(_closed, "Permission denied", id="no permission"),
+    pytest.param(_loop, "Too many levels of symbolic links", id="a link to itself"),
+])
+def test_a_list_that_cannot_be_read_hides_neither_a_file_nor_a_folder(shut_folder, spoil, why):
+    """The run stopped before it opened the prose. The plural in README.md is not reported: the list may exempt it."""
+    spoil(shut_folder / voice_check.ALLOW)
+    (shut_folder / "README.md").write_text("We ship.\n", encoding="utf-8")
+    (shut_folder / "docs" / "x.md").unlink()
+    _shut(shut_folder / "docs" / "x.md")
+    (shut_folder / "docs" / "y.md").write_bytes(b"\0")
+    run = _shipped_run(shut_folder)
+    assert (run.returncode, run.stdout, run.stderr) == (
+        2, "voice \u2014 UNMEASURED: %s could not be read: %s\n"
+           "   NOT READ  docs/x.md: Permission denied\n"
+           "   NOT READ  docs/y.md: %s\n"
+           "   NOT READ  tools/x/: Permission denied\n" % (voice_check.ALLOW, why, NUL), "")
+
+
+@pytest.mark.parametrize("make", [
+    pytest.param(os.mkfifo, id="pipe"),
+    pytest.param(lambda allow: allow.symlink_to("nowhere"), id="a link to nowhere"),
+])
+def test_control_what_is_no_list_leaves_the_prose_judged_and_the_rest_named(shut_folder, make):
+    """Green before and after. Nothing of that kind is a list, so there is no exemption, and the hits count."""
+    make(shut_folder / voice_check.ALLOW)
+    (shut_folder / "docs" / "x.md").unlink()
+    _shut(shut_folder / "docs" / "x.md")
+    named = ["   NOT READ  docs/x.md: Permission denied", "   NOT READ  tools/x/: Permission denied"]
+    code, report = voice_check.check(str(shut_folder))
+    assert (code, report[1:]) == (2, ["   scanned 1 text file(s) \u00b7 0 declared exemption(s)"] + named)
+    (shut_folder / "README.md").write_text("We ship.\n", encoding="utf-8")
+    code, report = voice_check.check(str(shut_folder))
+    assert code == 1 and "   PLURAL  README.md" in report and report[-2:] == named, report
+
+
 def test_control_with_an_index_the_folders_are_not_walked(shut_folder):
     """Green before and after. The index lists every file, also below a folder that nobody may list."""
     for args in (("init", "-q"), ("add", "README.md", "docs")):
