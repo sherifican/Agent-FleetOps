@@ -101,7 +101,8 @@ def again(id="t2", cmd="pytest -q suite", err=True, body=FAILS["body"]):
     (ran(), tool("Edit"), again(body=[{"type": "text", "text": FAILS["body"]}])),
     (ran(), tool("Edit"), again(cmd="cd x && pytest -q suite")), (ran(), tool("Edit"), again("t2"), again("t3")),
     (ran(), tool("Edit"), again(), tool("Edit", "w2")),
-], ids=["exit-1", "exit-2", "text-blocks", "after-cd", "twice", "and-a-write"])
+    (ran(), tool("Edit"), again(body="Exit code 1\r\n1 failed, 2 passed\r\n")), (ran(), tool("Edit"), again(body="Exit code 10")),
+], ids=["exit-1", "exit-2", "text-blocks", "after-cd", "twice", "and-a-write", "cr-lf", "exit-10"])
 def test_a_new_run_that_fails_is_the_reason(gate, steps):
     """It said that the tests had to be run after the last write, and they had been."""
     result = run(gate, *steps)
@@ -125,6 +126,16 @@ def test_control_what_is_no_failed_run_after_the_write_keeps_its_sentence(gate):
     alone = run(gate, again())
     assert_verdict(alone, "UCB")
     assert "Test run of" not in alone.reason
+
+
+@pytest.mark.parametrize("body", [
+    "Exit code 0", "Exit code 0\n3 passed", "Exit code 00", "Exit code 1\nPreToolUse hook refused Bash before execution",
+    "Exit code 1\r\nThe sandbox blocked this command", "Exit code 126\nbash: /usr/bin/pytest: Permission denied",
+    "Exit code 1 and more", "Exit code", "",
+], ids=ascii)
+def test_a_status_of_0_or_a_refusal_is_no_run_that_failed(gate, body):
+    """The reason said that the last attempt did not pass. The call was refused, or no status says that it failed."""
+    stale(run(gate, ran(), tool("Edit"), again(body=body)))
 
 
 def test_control_before_the_write_the_credit_holds(gate):
@@ -207,7 +218,7 @@ RUNS = ["pytest", "pytest -q a", "py.test a", "/usr/bin/pytest a", "CI=1 pytest 
 SEARCHES = ["grep test a.log", "grep tests a", "grep test: a.log", "/usr/bin/grep test a", "X=1 grep test a", "timeout 5 grep test a",
             "env X=1 zgrep test a", "'grep' test a", "\\grep test a", "(grep test a", "rg test a", "sed test a", "awk test a",
             "cat test a", "timeout 5 cat test", "head test", "less test", "curl test a", "ping test a", "jq test a.json",
-            "stat test", "lsof test"]
+            "stat test", "lsof test", "look test words.txt", "/usr/bin/look test a"]
 OTHERS = ["supervisorctl status test-worker", "pm2 describe test", "squeue -u test", "docker ps --filter ancestor=img:latest",
           "curl http://test/health", "kubectl get pods -n test", "pgrep -af pytest", "ps -C pytest", "systemctl status test",
           "/opt/test/bin/ctl status a", "MODE=test ctl status a", "test -f a.pid", "latest a", "contest a", "attest a", "inspect a",
@@ -223,6 +234,8 @@ def test_a_search_for_the_word_test_is_no_test_run(gate):
     claim, config = "The deploy is running.", {**CONFIG, "verification_commands": [r"grep\b"]}
     for word in ("test", "error"):
         assert_verdict(run(gate, ran(cmd=f"grep {word} deploy.log"), tool("Edit"), final=claim, config=config), "P")
+    config = {**CONFIG, "verification_commands": [r"look\b"]}
+    assert_verdict(run(gate, ran(cmd="look test deploy"), tool("Edit"), final=claim, config=config), "P")
 
 
 def test_which_commands_run_tests(gate):

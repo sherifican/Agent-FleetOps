@@ -1133,7 +1133,7 @@ _TEST_WORD = (r"(?:[^\s=]*(?<!la)(?<!con)(?<!at)tests?(?![a-z])"
 # Commands that search, print or look something up. The word after one is a pattern, a file or a host: `grep test a.log`
 # runs no tests. A command that can start another one (ssh, find) is not here, nor is one that is not known: a write
 # then takes the credit back, which asks for one check too many and never for one too few.
-_NO_RUNNER = (r"[\s({\"'\\]*(?:[a-z]?grep|rg|ag|ack|[gmn]?awk|sed|jq|yq|cat|tac|bat|less|more|head|tail|cut|sort|uniq|tr|wc|nl|strings"
+_NO_RUNNER = (r"[\s({\"'\\]*(?:[a-z]?grep|rg|ag|ack|look|[gmn]?awk|sed|jq|yq|cat|tac|bat|less|more|head|tail|cut|sort|uniq|tr|wc|nl|strings"
               r"|diff|cmp|comm|ls|stat|file|du|readlink|realpath|basename|dirname|which|type|whereis|man|echo|printf|test"
               r"|curl|wget|ping|dig|host|nslookup|nc|lsof|pidof|journalctl)[\"']?\s")
 _TEST_RUN = re.compile(
@@ -1946,17 +1946,22 @@ def _result_text(content):
     return None
 
 
-def _error_result_credit(content):
-    """Screen the exact flagged exit-1 body; per-candidate command eligibility is checked by _status_credit."""
+def _exit_code(content):
+    """The digits on the first line, `Exit code N`, of a flagged result; None without that line or for a refusal."""
     text = _result_text(content)
     if text is None:
-        return False
-    lines = text.splitlines()
+        return None
+    first = re.fullmatch(r"Exit code ([0-9]+)", (text.splitlines() or [""])[0])
     refusal = re.search(
         r"permission\s+denied|unknown[ -]tool|tool\s+(?:not\s+found|unknown)|"
         r"(?:sandbox|hook)[^\n]*(?:block|deni|refus)|"
         r"(?:block|deni|refus)[^\n]*(?:sandbox|hook)", text, re.I)
-    return bool(lines and lines[0] == "Exit code 1" and not refusal)
+    return first[1] if first and not refusal else None
+
+
+def _error_result_credit(content):
+    """Screen the exact flagged exit-1 body; per-candidate command eligibility is checked by _status_credit."""
+    return _exit_code(content) == "1"
 
 
 def scan_turn(turn, claim_re, completion_re, measurement_re, subj_re, non_subjects, cfg=None, status_notes=None, pairs=None,
@@ -2060,8 +2065,8 @@ def scan_turn(turn, claim_re, completion_re, measurement_re, subj_re, non_subjec
                     _, (view, candidates, use) = pending.pop(index)
                 exit1 = c.get("is_error") is True
                 if (exit1 and issued.get(id(use), writes) == writes
-                        and re.match(r"Exit code \d+(?:\n|$)", _result_text(c.get("content")) or "")):
-                    # Started after the write, and it came to an end, so it was not refused. For the reason only.
+                        and (_exit_code(c.get("content")) or "").strip("0")):
+                    # Started after the write, and ended with a status other than 0. For the reason only.
                     withheld.update((subject, "failed") for subject in _status_credit(view, candidates, False)[1]
                                     if withheld.get(subject) == "written")
                 if exit1 and not _error_result_credit(c.get("content")):
