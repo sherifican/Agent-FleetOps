@@ -1,8 +1,9 @@
 """Gate for the opt-in verdict file: `run_guard_step --verdict <step> <command...>`.
 
 An enrolled step tells the runner its result in a file, so text that the step quotes on its output
-cannot change the result. A step that is not enrolled keeps today's rule, and the last section pins
-that rule with literal results that were measured before the option existed.
+cannot change the result. A step that is not enrolled is judged by its exit status and by what is on
+its stderr, and the last section pins that rule. Its results were measured before the option existed;
+the ones for a quoted traceback changed when stderr was first told from stdout.
 
 Every runner case goes through the real `run_guard_step`: the runner's own text up to its first
 step, sourced under bash, with one small guard file as the child.
@@ -448,8 +449,9 @@ def test_control_importing_an_enrolled_guard_claims_nothing(tmp_path, rel):
     assert not path.exists()
 
 
-# --- not enrolled: today's rule, unchanged -------------------------------------------------------
-# Expected results are literals measured on the runner before --verdict existed. Some of them are
+# --- not enrolled: the exit status and stderr ----------------------------------------------------
+# Expected results are literals measured on the runner before --verdict existed, except the one for a
+# quoted traceback at exit 1, which was UNMEASURED while the runner searched stdout as well. Some are
 # known limits, named in guard/README.md; they are pinned so that the option cannot move them.
 
 OWN = "import sys, traceback\ntry:\n    raise RuntimeError('own')\nexcept RuntimeError:\n    traceback.print_exc()\n"
@@ -464,7 +466,7 @@ NOT_ENROLLED = {
     "logged-exception-exit-0": ("import logging\ntry:\n    raise RuntimeError\nexcept RuntimeError:\n"
                                 "    logging.exception('x')\n", CLEAN),
     "quoted-traceback-exit-0": ("print('%s')\n" % TB, CLEAN),
-    "quoted-traceback-exit-1": ("import sys\nprint('%s')\nsys.exit(1)\n" % TB, UNMEASURED),
+    "quoted-traceback-exit-1": ("import sys\nprint('%s')\nsys.exit(1)\n" % TB, VIOLATION),
     "syntax-error": ("def broken(:\n", VIOLATION),
     "string-exit": ("import sys\nsys.exit('usage: probe')\n", VIOLATION),
     "bool-true-exit": ("import sys\nsys.exit(True)\n", VIOLATION),
@@ -476,6 +478,45 @@ NOT_ENROLLED = {
     "unittest-failing": ("import unittest\nclass T(unittest.TestCase):\n    def test_x(self):\n"
                          "        self.fail('x')\nunittest.main()\n", UNMEASURED),
 }
+
+
+# A guard that quotes a traceback, one that crashes, and one that does both. Each program is real.
+FINDING = "import sys\nprint('FLAGGED log.txt:3: %s:'%%s)\n" % TB
+RAISES = "raise RuntimeError('real')\n"
+QUOTED_OR_CRASHED = {
+    "quoted-in-a-finding": (FINDING % "" + "sys.exit(1)\n", VIOLATION),
+    "quoted-as-a-block": ("import sys\nprint('evidence:\\n%s:\\n  File \"x.py\", line 1')\nsys.exit(1)\n" % TB,
+                          VIOLATION),
+    "quoted-within-a-stderr-line": (FINDING % ".replace(':', '` is quoted'), file=sys.stderr" + "sys.exit(1)\n",
+                                    VIOLATION),
+    "quoted-at-the-end-of-a-stderr-line": (FINDING % ", file=sys.stderr" + "sys.exit(1)\n", UNMEASURED),
+    "quoted-then-crashed": (FINDING % "" + RAISES, UNMEASURED),
+    "crashed-in-a-stdout-line": ("print('checking ', end='')\n" + RAISES, UNMEASURED),
+    "crashed-in-a-stderr-line": ("import sys\nsys.stderr.write('checking ')\n" + RAISES, UNMEASURED),
+    "crashed-with-a-group": ("raise ExceptionGroup('g', [ValueError('real')])\n", UNMEASURED),
+    "crashed-while-handling": ("try:\n    1 / 0\nexcept ZeroDivisionError:\n    " + RAISES, UNMEASURED),
+    "crashed-in-an-import": ("import no_such_module_at_all\n", UNMEASURED),
+    "crashed-in-a-child": ("import subprocess, sys\n"
+                           "sys.exit(subprocess.run([sys.executable, '-c', '1 / 0']).returncode)\n", UNMEASURED),
+}
+
+
+@pytest.mark.parametrize("flags", [(), ("-I", "-B")], ids=["plain", "isolated"])
+@pytest.mark.parametrize("case", QUOTED_OR_CRASHED)
+def test_not_enrolled_a_quoted_traceback_is_told_from_a_crash(tmp_path, case, flags):
+    body, expected = QUOTED_OR_CRASHED[case]
+    counts, out = step([sys.executable, *flags, guard_file(tmp_path, body)], False)
+    assert counts == expected, out
+    assert TB in out, out
+    crashed = "   UNMEASURED — probe exited 1; traceback is not a verdict"
+    assert diagnostics(out) == ([crashed] if expected is UNMEASURED else []), out
+
+
+def test_not_enrolled_a_crash_whose_stderr_could_not_be_kept_is_unmeasured(tmp_path):
+    prefix = ('tee() { case "$1" in *guard-stderr*) cat >/dev/null; return 1 ;; esac; command tee "$@"; }')
+    counts, out = step([sys.executable, guard_file(tmp_path, RAISES)], False, prefix=prefix)
+    assert counts == UNMEASURED, out
+    assert "capture inspection failed" in diagnostics(out)[0], out
 
 
 @pytest.mark.parametrize("case", NOT_ENROLLED)

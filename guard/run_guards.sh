@@ -16,7 +16,8 @@
 # verdict. It is rolled as UNMEASURED (never as a violation), named with its step and raw value.
 # A step called with --verdict (see run_guard_step) states its result in a file; its output is not
 # searched, and a missing or different statement is UNMEASURED. The next two rules are for the others.
-# Guard-script exit 1 with the traceback string is also UNMEASURED; pytest keeps raw status.
+# Guard-script exit 1 with a traceback on stderr, where Python prints its own, is also UNMEASURED (see
+# crash below); a guard that quotes one on stdout is not a crash. pytest keeps raw status.
 # An rc-1 exit without the traceback string, including SystemExit(1) and some usage errors, still
 # rolls as a violation until a shared rule exists that separates a real rejection from any other exit 1.
 # Measured on an earlier internal build (2026-09-23): an injected 127 was counted as a violation and its
@@ -77,6 +78,10 @@ roll() { local rc=$1 step=$2
 skip() { n_skipped=$((n_skipped + 1)); printf '   NOT CONFIGURED (skipped, not UNMEASURED): %s\n' "$1"; }
 
 
+# A traceback of Python's own on stderr: at the start of a line, or at the end of one, because a guard
+# can have begun a line there before it crashed, and an exception group puts "  + " in front. A guard
+# that quotes the sentence at the end of a stderr line cannot be told from that, so it reads as a crash.
+crash='^Traceback \(most recent call last\)|Traceback \(most recent call last\):[[:space:]]*$'
 # Stream guard output while retaining a capture under TMPDIR for verdict inspection.
 # Retain captures, including failed ones, for the caller's scratch/receipt lifecycle.
 # run_guard_step [--verdict] <step> <command...>
@@ -85,10 +90,11 @@ skip() { n_skipped=$((n_skipped + 1)); printf '   NOT CONFIGURED (skipped, not U
 run_guard_step() {
   local verdict='' stated=''
   if [ "$1" = --verdict ]; then verdict=1; shift; fi
-  local step=$1 capture rc tee_rc scan_rc
+  local step=$1 capture errors rc tee_rc scan_rc
   local -a statuses
   shift
-  if ! capture=$(mktemp "${TMPDIR:-/tmp}/guard-step.XXXXXXXX"); then
+  if ! capture=$(mktemp "${TMPDIR:-/tmp}/guard-step.XXXXXXXX") ||
+     { [ -z "$verdict" ] && ! errors=$(mktemp "${TMPDIR:-/tmp}/guard-stderr.XXXXXXXX"); }; then
     printf '   UNMEASURED — %s capture creation failed; child not run\n' "$step"
     roll 2 "$step"
     return
@@ -105,8 +111,17 @@ run_guard_step() {
     GUARD_VERDICT_FILE=$verdict PYTHONUNBUFFERED=1 "$@" 2>&1 | tee "$capture"
     statuses=("${PIPESTATUS[@]}")
   else
-    PYTHONUNBUFFERED=1 "$@" 2>&1 | tee "$capture"
+    # Everything goes to the capture; stderr passes through a file of its own on the way, which is
+    # searched for a crash and then removed. If that tee fails, no file is left and the search fails.
+    { PYTHONUNBUFFERED=1 "$@" 2>&1 >&3 3>&- | tee "$errors" >&3 3>&-
+      statuses=("${PIPESTATUS[@]}")
+      [ "${statuses[1]}" = 0 ] || rm -f "$errors"
+      exit "${statuses[0]}"
+    } 3>&1 | tee "$capture"
     statuses=("${PIPESTATUS[@]}")
+    LC_ALL=C grep -Eq "$crash" "$errors"
+    scan_rc=$?
+    rm -f "$errors"
   fi
   rc=${statuses[0]}; tee_rc=${statuses[1]}
   if [ "$tee_rc" != 0 ]; then
@@ -144,8 +159,6 @@ run_guard_step() {
     esac
     return
   fi
-  grep -Fq 'Traceback (most recent call last)' "$capture"
-  scan_rc=$?
   if [ "$scan_rc" -gt 1 ]; then
     printf '   UNMEASURED — %s capture inspection failed (%s, child %s)\n' "$step" "$scan_rc" "$rc"
     roll 2 "$step"
