@@ -1,0 +1,63 @@
+"""fleet summarize: the sidecars of an output longer than what the model gets say so. No model is asked."""
+import io
+import json
+
+import pytest
+
+from fleet_tui.fleet_cli import summarize
+
+REPLY = {"summary_md": "all done", "status": "ok", "needs_owner": False, "needs_feedback": False,
+         "artifacts": ["/x/a.md"], "suggested_next": "ship it"}
+
+
+@pytest.fixture
+def run(tmp_path, monkeypatch):
+    """run(text, reply) -> the result, the summary, the actions and the prompt."""
+    def go(text, reply=REPLY):
+        sent = []
+
+        def answer(request, timeout):
+            sent.append(json.loads(request.data)["messages"][0]["content"])
+            content = reply if isinstance(reply, str) else json.dumps(reply)
+            return io.BytesIO(json.dumps({"message": {"content": content}}).encode())
+        monkeypatch.setattr(summarize, "DISPATCH_DIR", str(tmp_path))
+        monkeypatch.setattr(summarize.urllib.request, "urlopen", answer)
+        (tmp_path / "d.out").write_text(text)
+        result = summarize.summarize_dispatch("d")
+        return result, (tmp_path / "d.summary.md").read_text(), json.loads((tmp_path / "d.actions.json").read_text()), sent[0]
+    return go
+
+
+def _text(length):
+    return ("word " * length)[:length - 1] + "."
+
+
+def test_a_cut_output_says_how_much_was_read_and_claims_nothing_about_the_rest(run, tmp_path):
+    """The end was dropped, and the summary read as if it covered everything."""
+    result, summary, actions, prompt = run(_text(40_000) + "\nFAILED at the end")
+    assert "FAILED at the end" not in prompt and prompt.endswith(_text(40_000)[:16_000])
+    out = tmp_path / "d.out"
+    assert summary == (f"**Only the first 16,000 of 40,018 characters were read.** The rest of {out} is not covered here.\n\nall done")
+    assert actions == {"status": "partial", "needs_owner": None, "needs_feedback": None, "artifacts": ["/x/a.md"],
+                       "suggested_next": f"read the rest of {out}", "chars_read": 16_000, "chars_total": 40_018}
+    assert result == {"ok": True, "summary_path": str(tmp_path / "d.summary.md"), "actions_path": str(tmp_path / "d.actions.json"),
+                      "status": "partial", "chars_read": 16_000, "chars_total": 40_018}
+
+
+def test_what_was_found_in_the_part_that_was_read_stays(run):
+    result, _, actions, _ = run(_text(16_001), {**REPLY, "status": "blocked", "needs_owner": True, "needs_feedback": True})
+    assert (actions["status"], actions["needs_owner"], actions["needs_feedback"]) == ("blocked", True, True)
+    assert (result["status"], result["chars_total"]) == ("blocked", 16_001)
+
+
+def test_a_reply_that_is_no_json_is_marked_as_a_part_too(run):
+    result, summary, actions, _ = run(_text(20_000), "I could not say.")
+    assert summary.startswith("**Only the first 16,000 of 20,000 ") and summary.endswith("\n\nI could not say.")
+    assert actions["status"] == result["status"] == "partial" and actions["chars_total"] == 20_000
+
+
+@pytest.mark.parametrize("text", [_text(2_000), _text(16_000), _text(16_000) + "\n \n"], ids=["short", "just-fits", "only-blanks-after"])
+def test_control_an_output_that_was_read_whole_gets_the_reply_as_it_is(run, tmp_path, text):
+    result, summary, actions, _ = run(text)
+    assert summary == "all done" and actions == {key: value for key, value in REPLY.items() if key != "summary_md"}
+    assert result == {"ok": True, "summary_path": str(tmp_path / "d.summary.md"), "actions_path": str(tmp_path / "d.actions.json"), "status": "ok"}

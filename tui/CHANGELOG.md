@@ -58,6 +58,10 @@
 - The MODELS panel counts the receipt, download and agent rows it could not use. A receipt with a
   negative or fractional size, or with `true` as its exit code, is one of them; before, it was shown
   with a changed value. One undecodable byte no longer empties a whole file.
+- `fleet summarize` says how much it read of an output that is longer than the 16,000 characters the model gets: in the
+  first line of the summary, and as `chars_read` and `chars_total` in the `.actions.json` file and the `--json` result.
+  Its status is then `partial` or `blocked`, never `ok`; `needs_owner` and `needs_feedback` are `true` or `null` (not
+  known), and the suggested next step is to read the rest. Before, such a summary looked complete.
 - `~` in the paths of `boxes.json` stands for the home directory.
 - A lane, download, model or receipt name that comes from outside keeps its brackets and backslashes, and a line
   break in it no longer starts a new row.

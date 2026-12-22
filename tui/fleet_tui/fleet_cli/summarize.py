@@ -3,6 +3,9 @@
 Long dispatch logs are expensive for an orchestrator to read. This condenses one
 into `<base>.summary.md` (a few lines) + `<base>.actions.json` (machine-readable
 status/needs/artifacts) using a small fast local model (gemma4:12b). NEVER raises.
+
+The model gets at most READ_LIMIT characters. The sidecars and the result of a longer output say so, and keep only what
+holds for a part: what was found in it, but no "ok", no "nothing needed" and no next step but reading the rest.
 """
 
 import json
@@ -13,6 +16,7 @@ import urllib.request
 DISPATCH_DIR = os.path.expanduser("~/.fleet_tui/dispatches")
 OLLAMA_URL = "http://localhost:11434/api/chat"
 SUMMARY_MODEL = "gemma4:12b"
+READ_LIMIT = 16_000   # characters of an output that the model gets
 
 _SUMMARIZE_PROMPT = (
     "Summarize the following dispatch output into a compact sidecar.\n\n"
@@ -35,7 +39,7 @@ def summarize_dispatch(base_name: str, min_words: int = 300) -> dict:
     Reads `<DISPATCH_DIR>/<base_name>.out` (falls back to `.log`). If the text is
     shorter than ``min_words`` it returns without hitting Ollama. Otherwise it posts
     the text to gemma4:12b and writes `<base>.summary.md` + `<base>.actions.json`.
-    Returns a result dict; NEVER raises.
+    Returns a result dict; NEVER raises. For an output longer than READ_LIMIT it has `chars_read` and `chars_total`.
     """
     try:
         out_path = _find_output(base_name)
@@ -51,7 +55,7 @@ def summarize_dispatch(base_name: str, min_words: int = 300) -> dict:
 
         # NB: .replace not .format — the prompt contains literal JSON braces { } that
         # str.format would misread as fields.
-        prompt_text = _SUMMARIZE_PROMPT.replace("{output}", text[:16_000])  # cap length
+        prompt_text = _SUMMARIZE_PROMPT.replace("{output}", text[:READ_LIMIT])
         payload = json.dumps({
             "model": SUMMARY_MODEL,
             "messages": [{"role": "user", "content": prompt_text}],
@@ -69,6 +73,12 @@ def summarize_dispatch(base_name: str, min_words: int = 300) -> dict:
 
         parsed = _parse_ollama_reply(raw_reply)
         summary_txt = parsed.pop("summary_md", "")
+        read = {}
+        if text[READ_LIMIT:].strip():
+            read = {"chars_read": READ_LIMIT, "chars_total": len(text)}
+            summary_txt = (f"**Only the first {READ_LIMIT:,} of {len(text):,} characters were read.** "
+                           f"The rest of {out_path} is not covered here.\n\n" + summary_txt)
+            parsed = _of_a_part(parsed, out_path) | read
         summary_path = os.path.join(DISPATCH_DIR, f"{base_name}.summary.md")
         actions_path = os.path.join(DISPATCH_DIR, f"{base_name}.actions.json")
         with open(summary_path, "w", encoding="utf-8") as fh:
@@ -76,9 +86,16 @@ def summarize_dispatch(base_name: str, min_words: int = 300) -> dict:
         with open(actions_path, "w", encoding="utf-8") as fh:
             json.dump(parsed, fh, indent=2)
         return {"ok": True, "summary_path": summary_path,
-                "actions_path": actions_path, "status": parsed.get("status", "")}
+                "actions_path": actions_path, "status": parsed.get("status", ""), **read}
     except Exception as e:
         return {"ok": False, "reason": str(e)}
+
+
+def _of_a_part(parsed: dict, out_path: str) -> dict:
+    """The actions of a reply to the first part of an output: the end may hold a failure, a request or the next step."""
+    return {**parsed, "status": "blocked" if parsed["status"] == "blocked" else "partial",
+            "needs_owner": parsed["needs_owner"] or None, "needs_feedback": parsed["needs_feedback"] or None,
+            "suggested_next": f"read the rest of {out_path}"}
 
 
 def _find_output(base_name: str):
