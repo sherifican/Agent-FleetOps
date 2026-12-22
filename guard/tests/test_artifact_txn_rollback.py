@@ -3,6 +3,7 @@
 Two faults are pinned here. Rollback used to read "is there a .prev file?" as "did this path exist
 before the commit?", so a .prev left by an older transaction brought a deleted file back. And it
 copied .prev over the live file in place, although the spec allows only os.replace on a live path.
+The last section pins what happens when one path cannot be restored: the others still are.
 
 Rows marked CONTROL also pass on the source that had both faults. They pin behaviour that the fix
 must keep.
@@ -85,7 +86,7 @@ def test_a_missing_prev_is_not_read_as_a_file_that_never_existed(tmp_path):
     txn.stage(path, V1)
     txn.commit()
     os.remove(path + ".prev")
-    with pytest.raises(OSError):
+    with pytest.raises(TransactionError, match="a.txt.prev"):
         txn.rollback()
     assert _state(path) == (V1, 0o644), "with nothing to restore from, the live file must stay"
 
@@ -134,7 +135,7 @@ def test_a_restore_that_fails_part_way_leaves_live_whole_and_can_be_retried(tmp_
 
     with monkeypatch.context() as patch:
         patch.setattr(shutil, "copy2", torn_copy)
-        with pytest.raises(OSError, match="disk full"):
+        with pytest.raises(TransactionError, match="disk full"):
             txn.rollback()
     assert _state(path) == (V1, 0o644), "a torn restore must not reach the live path"
     assert not os.path.exists(path + ".dl.tmp"), "the torn restore copy must not be left behind"
@@ -205,6 +206,214 @@ def test_control_rollback_after_two_commits_of_one_path_undoes_the_latest(tmp_pa
     txn.commit()
     txn.rollback()
     assert _state(path)[0] == V1
+
+
+def test_control_a_failed_commit_also_undoes_an_earlier_commit_of_the_same_transaction(tmp_path):
+    """CONTROL. The undo covers everything this Transaction has committed so far."""
+    first = _write(tmp_path / "a.txt", V0, 0o700)
+    created = str(tmp_path / "b.txt")
+    later = _write(tmp_path / "c.txt", V0)
+    txn = Transaction()
+    txn.stage(first, V1)
+    txn.stage(created, V1)
+    txn.commit()
+    txn.stage(later, V1)
+    os.remove(later + ".dl.tmp")
+    with pytest.raises(TransactionError):
+        txn.commit()
+    assert _state(first) == (V0, 0o700)
+    assert _state(created) is None
+    assert _state(later) == (V0, 0o644)
+
+
+# ── one path cannot be restored ────────────────────────────────────────────────────────────────
+
+def _fail_restore(patch, *paths):
+    """Make the restore of each path fail with its own error; return those errors by path."""
+    errors = {path: OSError(f"injected for {os.path.basename(path)}") for path in paths}
+    real_copy2 = shutil.copy2
+
+    def copy2(src, dst, *args, **kwargs):
+        for path, error in errors.items():
+            if os.fspath(src) == path + ".prev":
+                raise error
+        return real_copy2(src, dst, *args, **kwargs)
+
+    patch.setattr(shutil, "copy2", copy2)
+    return errors
+
+
+def _fail_remove(patch, target):
+    error = OSError("injected remove failure")
+    real_remove = os.remove
+
+    def remove(path, *args, **kwargs):
+        if os.fspath(path) == target:
+            raise error
+        return real_remove(path, *args, **kwargs)
+
+    patch.setattr(os, "remove", remove)
+    return error
+
+
+def _existing(tmp_path, names):
+    return [_write(tmp_path / f"{name}.txt", V0, 0o755) for name in names]
+
+
+def _no_tmp_left(tmp_path):
+    return not [name for name in os.listdir(tmp_path) if name.endswith(".dl.tmp")]
+
+
+def test_explicit_rollback_continues_past_a_failed_middle_path(tmp_path, monkeypatch):
+    a, b, c = _existing(tmp_path, "abc")
+    d = _write(tmp_path / "d.txt", V0)
+    txn = Transaction()
+    for path in (a, b, c):
+        txn.stage(path, V1)
+    txn.commit()
+    txn.stage(d, V1)  # staged, never committed
+    with monkeypatch.context() as patch:
+        errors = _fail_restore(patch, b)
+        with pytest.raises(TransactionError) as caught:
+            txn.rollback()
+    assert (_state(a), _state(c)) == ((V0, 0o755), (V0, 0o755))
+    assert _state(b) == (V1, 0o755), "the failed path keeps the whole committed content"
+    assert _state(b + ".prev") == (V0, 0o755)
+    assert _no_tmp_left(tmp_path)
+    message = str(caught.value)
+    assert b in message and "injected for b.txt" in message
+    assert a not in message and c not in message and d not in message
+    assert caught.value.__cause__ is errors[b]
+
+    _write(tmp_path / "a.txt", "edited after the rollback\n")
+    assert txn.rollback() == [b], "a second call retries only what is left"
+    assert _state(b) == (V0, 0o755)
+    assert _state(a)[0] == "edited after the rollback\n"
+    assert txn.rollback() == []
+
+
+def test_failed_commit_continues_past_a_failed_middle_path(tmp_path, monkeypatch):
+    a, b, c, d, e = _existing(tmp_path, "abcde")
+    txn = Transaction()
+    for path in (a, b, c, d, e):
+        txn.stage(path, V1)
+    os.remove(d + ".dl.tmp")  # a, b and c land; d fails; e is never reached
+    with monkeypatch.context() as patch:
+        _fail_restore(patch, b)
+        with pytest.raises(TransactionError) as caught:
+            txn.commit()
+    assert [_state(path) for path in (a, c, d, e)] == [(V0, 0o755)] * 4
+    assert _state(b) == (V1, 0o755)
+    assert _state(b + ".prev") == (V0, 0o755)
+    assert _no_tmp_left(tmp_path)
+    message = str(caught.value)
+    assert "Commit failed" in message and d + ".dl.tmp" in message, "names the commit failure"
+    assert b in message and "injected for b.txt" in message, "names the path left behind"
+    assert a not in message and c not in message and e not in message
+    assert isinstance(caught.value.__cause__, FileNotFoundError), "the commit failure came first"
+    assert txn.rollback() == [b]
+    assert _state(b) == (V0, 0o755)
+
+
+def test_a_failed_delete_of_the_middle_path_does_not_stop_the_others(tmp_path, monkeypatch):
+    a, c = _existing(tmp_path, "ac")
+    b = str(tmp_path / "b.txt")
+    txn = Transaction()
+    for path in (a, b, c):
+        txn.stage(path, V1)
+    txn.commit()
+    with monkeypatch.context() as patch:
+        error = _fail_remove(patch, b)
+        with pytest.raises(TransactionError) as caught:
+            txn.rollback()
+    assert (_state(a), _state(c)) == ((V0, 0o755), (V0, 0o755))
+    assert _state(b)[0] == V1
+    assert b in str(caught.value) and caught.value.__cause__ is error
+    assert txn.rollback() == [b]
+    assert _state(b) is None
+
+
+def test_every_failed_path_is_named_and_the_first_error_is_the_cause(tmp_path, monkeypatch):
+    a, b, c, d = _existing(tmp_path, "abcd")
+    txn = Transaction()
+    for path in (a, b, c, d):
+        txn.stage(path, V1)
+    txn.commit()
+    with monkeypatch.context() as patch:
+        errors = _fail_restore(patch, b, d)
+        with pytest.raises(TransactionError) as caught:
+            txn.rollback()
+    message = str(caught.value)
+    assert b in message and d in message and a not in message and c not in message
+    assert caught.value.__cause__ is errors[b]
+    assert txn.rollback() == [b, d]
+    assert [_state(path) for path in (a, b, c, d)] == [(V0, 0o755)] * 4
+
+
+def test_a_tmp_that_cannot_be_removed_is_named_and_the_others_are_removed(tmp_path, monkeypatch):
+    a, b, c = _existing(tmp_path, "abc")
+    txn = Transaction()
+    for path in (a, b, c):
+        txn.stage(path, V1)
+    with monkeypatch.context() as patch:
+        error = _fail_remove(patch, b + ".dl.tmp")
+        with pytest.raises(TransactionError) as caught:
+            txn.rollback()
+    assert b + ".dl.tmp" in str(caught.value) and caught.value.__cause__ is error
+    assert [os.path.exists(path + ".dl.tmp") for path in (a, b, c)] == [False, True, False]
+    txn.rollback()
+    assert _no_tmp_left(tmp_path)
+
+
+def test_an_incomplete_rollback_still_closes_the_transaction(tmp_path, monkeypatch):
+    a, b, c = _existing(tmp_path, "abc")
+    txn = Transaction()
+    for path in (a, b, c):
+        txn.stage(path, V1)
+    txn.commit()
+    with monkeypatch.context() as patch:
+        _fail_restore(patch, b)
+        with pytest.raises(TransactionError):
+            txn.rollback()
+    with pytest.raises(TransactionError, match="Cannot commit after rollback"):
+        txn.commit()
+
+
+def test_a_path_committed_twice_is_restored_and_returned_once(tmp_path, monkeypatch):
+    """A single failure must not be reported next to a success for the same path."""
+    path = _write(tmp_path / "a.txt", V0)
+    txn = Transaction()
+    for content in (V1, V2):
+        txn.stage(path, content)
+        txn.commit()
+    with monkeypatch.context() as patch:
+        _fail_restore(patch, path)
+        with pytest.raises(TransactionError) as caught:
+            txn.rollback()
+    assert str(caught.value).count("was not returned") == 1
+    assert txn.rollback() == [path]
+    assert _state(path) == (V1, 0o644)
+
+
+@pytest.mark.parametrize("fault", ["later error", "failed commit"])
+def test_leaving_the_block_names_both_the_error_and_the_path_left(tmp_path, monkeypatch, fault):
+    a, b, c, d = _existing(tmp_path, "abcd")
+    with monkeypatch.context() as patch:
+        _fail_restore(patch, b)
+        with pytest.raises(TransactionError) as caught:
+            with Transaction() as txn:
+                for path in (a, b, c, d):
+                    txn.stage(path, V1)
+                if fault == "failed commit":
+                    os.remove(d + ".dl.tmp")
+                txn.commit()
+                raise RuntimeError("later error")
+    message = str(caught.value)
+    assert b in message
+    assert ("Commit failed" if fault == "failed commit" else "later error") in message
+    assert [_state(path)[0] for path in (a, b, c, d)] == [V0, V1, V0, V0]
+    assert _no_tmp_left(tmp_path)
+    assert txn.rollback() == [b]
 
 
 if __name__ == "__main__":

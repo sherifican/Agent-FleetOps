@@ -82,47 +82,65 @@ class Transaction:
             
         except Exception as e:
             # Roll back any already committed files on failure
-            self.rollback()
+            try:
+                self.rollback()
+            except TransactionError as incomplete:
+                raise TransactionError(f"Commit failed: {e}. {incomplete}") from e
             raise TransactionError(f"Commit failed: {e}")
 
     def rollback(self) -> List[str]:
-        """Return committed files to their state before the commit; remove staged tmp files."""
-        if self._rolled_back:
-            return []  # Already rolled back
-        
+        """Return committed files to their state before the commit; remove staged tmp files.
+
+        Every path is tried. If any fails, TransactionError names those left, and another call
+        retries only them.
+        """
+        self._rolled_back = True
         restored_paths = []
+        problems = []
+        first_error = None
         
-        # Restore committed files from .prev
-        for path in self._committed:
-            if self._existed[path]:
-                # Copy .prev beside the live path, then replace: live is never written in place.
-                # A missing .prev raises here; it does not mean the file never existed.
-                restore_tmp = path + self.tmp_suffix
-                try:
-                    shutil.copy2(path + self.prev_suffix, restore_tmp)
-                    os.replace(restore_tmp, path)
-                finally:
-                    if os.path.exists(restore_tmp):
-                        os.remove(restore_tmp)
-                restored_paths.append(path)
+        # A path committed twice is listed twice; it is returned once.
+        for path in list(dict.fromkeys(self._committed)):
+            try:
+                self._restore(path)
+            except Exception as e:
+                problems.append(f"{path} was not returned to its earlier state: {e}")
+                first_error = first_error or e
             else:
-                # The file did not exist before the commit; remove it
-                if os.path.exists(path):
-                    os.remove(path)
                 restored_paths.append(path)
+                self._committed = [p for p in self._committed if p != path]
         
         # Remove all tmp files
-        for tmp_path in self._staged.values():
-            if os.path.exists(tmp_path):
-                os.remove(tmp_path)
+        for path, tmp_path in list(self._staged.items()):
+            try:
+                if os.path.exists(tmp_path):
+                    os.remove(tmp_path)
+            except Exception as e:
+                problems.append(f"{tmp_path} was not removed: {e}")
+                first_error = first_error or e
+            else:
+                del self._staged[path]
         
-        # Clear state
-        self._staged.clear()
-        self._committed.clear()
-        self._existed.clear()
-        self._rolled_back = True
-        
+        if problems:
+            raise TransactionError("Rollback incomplete: " + "; ".join(problems)) from first_error
         return restored_paths
+
+    def _restore(self, path: str) -> None:
+        """Return one committed path to its state before its latest commit."""
+        if not self._existed[path]:
+            if os.path.exists(path):
+                os.remove(path)
+            return
+        
+        # Copy .prev beside the live path, then replace: live is never written in place.
+        # A missing .prev raises here; it does not mean the file never existed.
+        restore_tmp = path + self.tmp_suffix
+        try:
+            shutil.copy2(path + self.prev_suffix, restore_tmp)
+            os.replace(restore_tmp, path)
+        finally:
+            if os.path.exists(restore_tmp):
+                os.remove(restore_tmp)
 
     def __enter__(self) -> "Transaction":
         return self
@@ -130,5 +148,11 @@ class Transaction:
     def __exit__(self, exc_type, exc, tb) -> bool:
         # Rollback if an exception is propagating OR if commit was never called
         if exc_type is not None or not self._committed:
-            self.rollback()
+            try:
+                self.rollback()
+            except TransactionError as incomplete:
+                if exc is None:
+                    raise
+                # Name both: the paths left behind, and the error that was propagating.
+                raise TransactionError(f"{exc!r}. {incomplete}") from exc
         return False  # Never swallow exceptions
