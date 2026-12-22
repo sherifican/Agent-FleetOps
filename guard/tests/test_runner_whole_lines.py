@@ -4,9 +4,12 @@ stderr is searched for a crash and stdout is not, so the runner reads them apart
 again. No line of one may be broken by the other, no byte may be lost, and a guard that waits in the
 middle of a line holds nothing else back. Every case goes through the real run_guard_step.
 """
+import contextlib
 import os
 import re
+import select
 import shlex
+import signal
 import subprocess
 import sys
 import time
@@ -35,11 +38,44 @@ def script(tmp_path, body, prefix=""):
                       'echo "worst=$worst ok=$n_ok violations=$n_violation unmeasured=$n_unmeasured"'])
 
 
+@contextlib.contextmanager
+def started(program, **kwargs):
+    """`program` in a group of its own. Whatever happens, nothing of the group is left: a step that hangs
+    keeps the output open in processes that the death of the shell does not end."""
+    p = subprocess.Popen(["bash", "-c", program], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, bufsize=0,
+                         start_new_session=True, **kwargs)
+    try:
+        yield p
+    finally:
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(p.pid, signal.SIGKILL)
+        p.communicate()
+
+
+def next_line(p, limit=20):
+    """The next line of output, or a failure when it does not come in time."""
+    line, end = b"", time.monotonic() + limit
+    while not line.endswith(b"\n"):
+        ready, _, _ = select.select([p.stdout], [], [], max(0, end - time.monotonic()))
+        assert ready, "no whole line within %s seconds, only %r" % (limit, line)
+        byte = p.stdout.read(1)
+        if not byte:
+            break
+        line += byte
+    return line
+
+
+def screen_of(program, limit=60):
+    with started(program, stdin=subprocess.DEVNULL) as p:
+        try:
+            return p.communicate(timeout=limit)[0]
+        except subprocess.TimeoutExpired:
+            pytest.fail("the step did not end within %s seconds" % limit)
+
+
 def run(tmp_path, body, prefix=""):
     """(what the capture holds, what the screen showed between the locator and the counters, the counters)"""
-    p = subprocess.run(["bash", "-c", script(tmp_path, body, prefix)], stdin=subprocess.DEVNULL,
-                       stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60)
-    first, _, rest = p.stdout.partition(b"\n")
+    first, _, rest = screen_of(script(tmp_path, body, prefix)).partition(b"\n")
     screen, _, counters = rest.rpartition(b"worst=")
     capture = Path(os.fsdecode(first).rpartition("path=")[2])
     assert os.listdir(os.environ["TMPDIR"]) == [capture.name]            # nothing else is left behind
@@ -77,17 +113,12 @@ def test_long_lines_of_any_bytes_that_are_written_at_once_arrive_whole(tmp_path,
 def test_a_pause_within_a_line_holds_back_no_line_of_the_other_stream(tmp_path):
     body = ("out.write(b'first half, '); out.flush()\ntime.sleep(0.3)\nerr.write(b'whole line\\n'); err.flush()\n"
             "sys.stdin.readline()\nout.write(b'second half\\n')\n")
-    p = subprocess.Popen(["bash", "-c", script(tmp_path, body)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                         stderr=subprocess.STDOUT, bufsize=0)
-    try:
-        assert p.stdout.readline().startswith(b"capture: ")
-        assert p.stdout.readline() == b"whole line\n"                    # the guard still waits for its input
+    with started(script(tmp_path, body), stdin=subprocess.PIPE) as p:
+        assert next_line(p).startswith(b"capture: ")
+        assert next_line(p) == b"whole line\n"                           # the guard still waits for its input
         assert p.poll() is None
         rest, _ = p.communicate(b"go on\n", timeout=60)
         assert rest.decode().splitlines() == ["first half, second half", CLEAN]
-    finally:
-        p.kill()
-        p.wait()
 
 
 @pytest.mark.parametrize("status,message,counters", [
@@ -119,12 +150,60 @@ def test_a_full_disk_under_the_copy_of_stderr_costs_the_verdict_and_nothing_else
     assert screen.endswith("\n   UNMEASURED — probe capture inspection failed (2, child 0)\n".encode())
 
 
-def test_a_pipe_that_cannot_be_made_runs_nothing_and_leaves_no_directory(tmp_path):
-    p = subprocess.run(["bash", "-c", script(tmp_path, "open(%r, 'w')\n" % str(tmp_path / "ran"),
-                                             "mkfifo() { return 1; }")], capture_output=True, text=True, timeout=60)
-    assert p.stdout.splitlines() == ["   UNMEASURED — probe capture creation failed; child not run", UNMEASURED]
+def not_run(tmp_path, prefix):
+    body = "open(%r, 'w')\n" % str(tmp_path / "ran")
+    lines = screen_of(script(tmp_path, body, prefix), 10).decode().splitlines()
+    assert lines[-2:] == ["   UNMEASURED — probe capture creation failed; child not run", UNMEASURED], lines
     assert not (tmp_path / "ran").exists()
+
+
+UNOPENABLE = 'mkfifo() { command mkfifo -m %s "${!#}"; }'
+as_root = pytest.mark.skipif(os.geteuid() == 0, reason="root can open a pipe of any mode")
+
+
+@pytest.mark.parametrize("prefix", [
+    "mkfifo() { return 1; }", 'mkfifo() { : >"${!#}"; }',
+    pytest.param(UNOPENABLE % 200, marks=as_root), pytest.param(UNOPENABLE % 400, marks=as_root),
+], ids=["no pipe", "a file", "no reading", "no writing"])
+def test_a_pipe_that_cannot_be_made_or_opened_runs_nothing_and_leaves_no_directory(tmp_path, prefix):
+    not_run(tmp_path, prefix)
     assert not [name for name in os.listdir(os.environ["TMPDIR"]) if "stderr" in name]
+
+
+def test_a_clean_up_that_fails_too_does_not_turn_a_step_that_cannot_run_into_a_clean_one(tmp_path):
+    not_run(tmp_path, "mkfifo() { return 1; }; rmdir() { return 1; }")
+
+
+@as_root
+@pytest.mark.parametrize("umask", ["0222", "0444", "0666"])
+def test_a_umask_that_takes_the_users_own_rights_ends_in_unmeasured_and_not_in_a_wait(tmp_path, umask):
+    out = screen_of(script(tmp_path, "print('ok')\n", "umask " + umask), 10).decode()
+    assert out.endswith(UNMEASURED + "\n"), out
+
+
+@pytest.mark.parametrize("umask", ["077", "0177", "0"])
+def test_control_other_umasks_change_nothing(tmp_path, umask):
+    assert run(tmp_path, "print('ok')\n", "umask " + umask) == (b"ok\n", b"ok\n", CLEAN)
+
+
+def test_a_reader_that_failed_is_unmeasured_also_when_its_copy_cannot_be_removed(tmp_path):
+    prefix = ('python3() { echo plain >"${!#}"; cat; cat <&3 >/dev/null; return 1; }\n'
+              'rm() { case "$*" in */text) return 1 ;; esac; command rm "$@"; }')
+    capture, screen, counters = run(tmp_path, "print('ok')\n", prefix)
+    assert capture == b"ok\n" and counters == UNMEASURED
+    assert screen.decode() == "ok\n   UNMEASURED — probe capture inspection failed (2, child 0)\n"
+
+
+@pytest.mark.parametrize("last", [b"\0", b"\n\0", b"\xff", b"n", b"\x01"])
+def test_the_runner_starts_a_new_line_after_any_last_byte_but_a_line_end(tmp_path, last):
+    capture, screen, counters = run(tmp_path, "out.write(%r)\n" % (b"text" + last))
+    assert capture == b"text" + last and counters == CLEAN
+    assert screen == capture + b"\n"                                     # and no message from the shell
+
+
+@pytest.mark.parametrize("text", [b"", b"text\n", b"\0\n"])
+def test_control_nothing_is_added_after_a_line_end_or_no_output(tmp_path, text):
+    assert run(tmp_path, "out.write(%r)\n" % text) == (text, text, CLEAN)
 
 
 @pytest.mark.parametrize("keeps", ["stdout", "stderr", "both"])
@@ -141,14 +220,18 @@ def test_control_a_child_that_keeps_a_stream_open_is_waited_for_and_heard(tmp_pa
 
 def test_control_a_line_appears_before_the_guard_goes_on(tmp_path):
     body = "for stream in (out, err):\n    stream.write(b'line\\n'); stream.flush(); sys.stdin.readline()\n"
-    p = subprocess.Popen(["bash", "-c", script(tmp_path, body)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                         stderr=subprocess.STDOUT, bufsize=0)
-    try:
-        p.stdout.readline()
+    with started(script(tmp_path, body), stdin=subprocess.PIPE) as p:
+        next_line(p)
         for _ in range(2):
-            assert p.stdout.readline() == b"line\n" and p.poll() is None
+            assert next_line(p) == b"line\n" and p.poll() is None
             p.stdin.write(b"go on\n")
         assert re.fullmatch(CLEAN + "\n", p.communicate(timeout=60)[0].decode())
-    finally:
-        p.kill()
-        p.wait()
+
+
+def test_control_a_line_that_does_not_come_fails_in_time_and_the_group_is_stopped():
+    """The program keeps the output open, so its end shows that the whole group is gone: see started()."""
+    began = time.monotonic()
+    with pytest.raises(AssertionError, match="no whole line within 1 seconds, only b'half'"):
+        with started("printf half; sleep 300 | sleep 300") as p:
+            next_line(p, 1)
+    assert p.returncode == -signal.SIGKILL and time.monotonic() - began < 20

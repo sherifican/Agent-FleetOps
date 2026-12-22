@@ -84,6 +84,15 @@ skip() { n_skipped=$((n_skipped + 1)); printf '   NOT CONFIGURED (skipped, not U
 crash='^Traceback \(most recent call last\)|Traceback \(most recent call last\):[[:space:]]*$'
 # Stream guard output while retaining a capture under TMPDIR for verdict inspection.
 # Retain captures, including failed ones, for the caller's scratch/receipt lifecycle.
+# stderr_pipe <directory>: make it, with a named pipe that this user can open at both ends whatever the
+# umask is. The guard and its reader wait for each other when they open it, so an end that cannot be
+# opened must be found here, where nothing waits. The clean-up does not decide the answer.
+stderr_pipe() {
+  mkdir -m 700 "$1" || return 1
+  mkfifo -m 600 "$1/pipe" && [ -p "$1/pipe" ] && true <>"$1/pipe" && return 0
+  rm -f "$1/pipe"; rmdir "$1"
+  return 1
+}
 # run_guard_step [--verdict] <step> <command...>
 # --verdict: the command writes its exit status and a newline to the file named by
 # GUARD_VERDICT_FILE (guard/verdict_file.py). The file is kept beside the capture, for the caller.
@@ -94,8 +103,7 @@ run_guard_step() {
   local -a statuses
   shift
   if ! capture=$(mktemp "${TMPDIR:-/tmp}/guard-step.XXXXXXXX") ||
-     { errors=$capture.stderr
-       [ -z "$verdict" ] && ! { mkdir -m 700 "$errors" && { mkfifo "$errors/pipe" || ! rmdir "$errors"; }; }; }; then
+     { errors=$capture.stderr; [ -z "$verdict" ] && ! stderr_pipe "$errors"; }; then
     printf '   UNMEASURED — %s capture creation failed; child not run\n' "$step"
     roll 2 "$step"
     return
@@ -115,7 +123,7 @@ run_guard_step() {
     # One process reads both streams and passes them on by whole lines, because two writers would break
     # into each other's lines. stderr comes through a named pipe, so that it can be told from stdout; a
     # copy of it is searched for a crash and then removed. An unfinished last line waits for the end of
-    # both streams. If this process fails, no copy is left and the search fails.
+    # both streams. If this process fails, the copy may be incomplete and the result is UNMEASURED.
     PYTHONUNBUFFERED=1 "$@" 2>"$errors/pipe" | python3 -I -S -c '
 import os, signal, sys, threading
 signal.signal(signal.SIGINT, signal.SIG_DFL)      # ends without a traceback, as tee does
@@ -152,13 +160,13 @@ send(1, b"".join(tails[0] + tails[3]))
 sys.exit(len(bad))
 ' "$errors/text" 3<"$errors/pipe" | tee "$capture"
     statuses=("${PIPESTATUS[@]}")
-    [ "${statuses[1]}" = 0 ] || rm -f "$errors/text"
-    LC_ALL=C grep -Eq "$crash" "$errors/text"
-    scan_rc=$?
+    scan_rc=2
+    if [ "${statuses[1]}" = 0 ]; then LC_ALL=C grep -Eq "$crash" "$errors/text"; scan_rc=$?; fi
     rm -rf "$errors"
     statuses[1]=${statuses[2]}
-    # Every line the runner prints itself starts a line, also after an unfinished one.
-    [ -z "$(tail -c 1 "$capture")" ] || echo
+    # Every line the runner prints itself starts a line, also after an unfinished one. The last byte is
+    # read as its number, because bash cannot hold a NUL.
+    case $(tail -c 1 "$capture" | od -An -tu1 | tr -d '[:space:]') in ''|10) ;; *) echo ;; esac
   fi
   rc=${statuses[0]}; tee_rc=${statuses[1]}
   if [ "$tee_rc" != 0 ]; then
