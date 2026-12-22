@@ -153,12 +153,25 @@ def test_a_run_that_dies_while_it_writes_leaves_the_old_record_whole(run, monkey
     class Died(BaseException):
         pass
 
+    seen = []
+
     def dies(*_args, **_kwargs):
+        seen.append(_record(path))               # the old record is in its place until the rename
         raise Died
     monkeypatch.setattr(os, "replace", dies)
     with pytest.raises(Died):
         run(hour=NOW + 24)
+    assert seen == [{"last_run_seq": NOW}]
     assert _record(path) == {"last_run_seq": NOW} and _files(path) == ["state.json.last-run"]
+
+
+def test_a_file_that_already_has_the_name_of_the_new_record_is_not_removed(tmp_path, monkeypatch):
+    monkeypatch.setattr(leg_canary.time, "time_ns", lambda: 456)
+    other = tmp_path / f"state.json.last-run.new-{os.getpid()}-456"
+    other.write_text("another writer's", encoding="utf-8")
+    with pytest.raises(FileExistsError):
+        leg_canary.record_run(tmp_path / "state.json.last-run", NOW)
+    assert other.read_text(encoding="utf-8") == "another writer's"
 
 
 @pytest.mark.parametrize("state", [{"testleg": {"last_alive_seq": NOW - 1}}, "{not json"], ids=["ok", "corrupt"])

@@ -197,8 +197,9 @@ def record_run(path, now) -> None:
     file, the state file above all, is replaced instead of written through."""
     new = Path(f"{path}.new-{os.getpid()}-{time.time_ns()}")
     new.parent.mkdir(parents=True, exist_ok=True)
+    fh = open(new, "x", encoding="utf-8")        # outside the try: a file that is there already is not ours
     try:
-        with open(new, "x", encoding="utf-8") as fh:
+        with fh:
             fh.write(json.dumps({"last_run_seq": now}) + "\n")
         os.replace(new, path)
     finally:

@@ -220,6 +220,9 @@ def test_an_unreadable_count_in_a_banner_does_not_hide_the_guard_field():
     ("pending (see #12)", []), ("pending, §5", []), ("pending [^3]", []), ("since 2026-08-03", []), ("v1.2", []),
     ("[#12](https://example.org/issues/12)", []), ("67 (see #12)", ["67 (see #12)"]), ("67(see #12)", ["67(see #12)"]),
     ("67 rows", ["67 rows"]), ("67 measurements", [67]), ("1.2k measurements", ["1.2k"]),
+    ("**67 measurements**", [67]), ("1 175 measurements", ["1 175"]),
+    ("66 (previously 67 measurements)", [67, "66 (previously 67 measurements)"]),
+    ("66 67 measurements", [67, "66 67 measurements"]),
 ])
 def test_a_table_cell_states_a_number_once_and_a_reference_states_none(cell, want):
     assert CLAIMERS["bench measurement rows"](f"| Total measurements | {cell} |", PROSE) == want

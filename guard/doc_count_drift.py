@@ -353,7 +353,8 @@ def _claims_bench_rows(line, rel):
     label = r"\s+measure(?:ments|d rows)\b"
     out = _counts(line, label)
     for cell in re.findall(r"\|\s*Total measurements\s*\|([^|]*)\|", html.unescape(line), re.I):
-        if _counts(cell, label):
+        if re.fullmatch(r"\s*\*{0,2}(?:\S+|\d{1,3}(?:\s\d{3})+)" + label + r"\*{0,2}\s*", cell, re.I) \
+                and _counts(cell, label):
             continue                              # "| 67 measurements |" is one claim, read above
         text = _REFERENCE.sub(" ", cell)          # a cell with no number in it states none
         if any(_numeral(text[:m.end()]) for m in re.finditer(r"\S*\d", text)):

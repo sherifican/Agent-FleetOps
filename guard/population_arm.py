@@ -58,7 +58,8 @@ spelling, a symlink or a hard link. The corpus cannot list both names of one fil
 does list answers for the positive, and the report line shows that entry's spelling. A missing file
 is the same entry when it is the same name missing from the same directory. A spelling the system
 refuses for any other reason ("file.txt/../gone", "no-dir/gone"), and a name that is no path at all,
-is found by equal text only, because nothing shows which file it names. A positive that is no corpus
+is found by equal text only, because nothing shows which file it names. Only a chain of links that is
+too long for the system is followed to its end (see _file_key). A positive that is no corpus
 entry was never run: it is NOT MEASURED, exit 2, not a miss. A positive
 that is in the corpus and was not flagged is MISSED, exit 1. An equal copy of a corpus file is
 another file.
