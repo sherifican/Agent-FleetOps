@@ -32,16 +32,18 @@ Blanks and tabs before the path are allowed: an indented line with a path and a 
 A prose file that cannot be read, that is no regular file, or that holds a NUL byte near its start is
 named with the reason. It is not counted as scanned, and an exemption for it is not called stale. The
 same holds for a directory that cannot be listed, when the files come from the directories and not from
-git: any directory can hold a README. A violation found elsewhere keeps status 1; without one the
-status is 2.
+git: any directory can hold a README. And it holds there for a link to a directory, or to something that
+may not be looked up. No such link is followed, because it can lead out of the tree or back into it. An
+index holds the link and nothing below it, so with one there is nothing to name. A violation found
+elsewhere keeps status 1; without one the status is 2.
 
 Without a readable exemption list no violation can be judged. The status is 2, and the run names the
 list and everything else it could not read, and no violation.
 
   0  the published prose is first-person singular
   1  plural voice found in prose, or a stale exemption; it stays 1 if a prose file could not be read as well
-  2  UNMEASURED — the file list, a directory, the allow-list or a prose file could not be read, or
-     nothing was scanned
+  2  UNMEASURED — the file list, a directory, the allow-list or a prose file could not be read, a
+     link to a directory was not followed, or nothing was scanned
 
 GUARD-CLASS: guard — published prose that slips into the plural must go red
 """
@@ -95,10 +97,15 @@ def in_scope(rel):
     return rel.startswith(FRONT_DIRS)
 
 
+def _is_prose(rel):
+    return os.path.splitext(rel)[1].lower() in TEXT_EXT and in_scope(rel)
+
+
 def _tracked(root, unread=None):
     """The files of the index, or without one those of the directories.
 
-    A dict passed as UNREAD receives {path + "/": reason} for each directory that could not be listed.
+    A dict passed as UNREAD receives {path + "/": reason} for each directory that could not be listed,
+    and for each link to a directory.
     """
     try:
         out = subprocess.run(["git", "ls-files", "-z"], cwd=root,
@@ -117,7 +124,22 @@ def _tracked(root, unread=None):
         dirnames[:] = [d for d in dirnames if d != ".git"]
         for fn in filenames:
             found.append(os.path.relpath(os.path.join(dirpath, fn), root))
+        for name in dirnames + filenames if unread is not None else ():
+            rel = os.path.relpath(os.path.join(dirpath, name), root)
+            why = _behind_link(os.path.join(dirpath, name))
+            if why and (name in dirnames or not _is_prose(rel)):      # scan() opens prose and names it
+                unread[os.path.join(rel, "")] = why
     return sorted(found)
+
+
+def _behind_link(path):
+    """Why a directory behind the link PATH was not read, or None: no link, or none that leads to one."""
+    if not os.path.islink(path):
+        return None
+    try:
+        return "a link to a directory is not followed" if stat.S_ISDIR(os.stat(path).st_mode) else None
+    except OSError as err:              # a target that is not there is no directory; of any other, nobody knows
+        return None if err.errno in (errno.ENOENT, errno.ENOTDIR, errno.ELOOP) else _why(err)
 
 
 def _open_regular(path):
@@ -195,12 +217,12 @@ def scan(root=ROOT, unread=None):
     """{path: [(lineno, text)]} for every tracked text file.
 
     A dict passed as UNREAD receives {path: reason} for each file that could not be read, and for each
-    directory that could not be listed, with a slash at its end.
+    directory that could not be listed and each link to a directory, with a slash at its end.
     """
     unread = {} if unread is None else unread
     hits = {}
     for rel in _tracked(root, unread):
-        if os.path.splitext(rel)[1].lower() not in TEXT_EXT or not in_scope(rel):
+        if not _is_prose(rel):
             continue
         full = os.path.join(root, rel)
         try:
@@ -226,8 +248,7 @@ def scan(root=ROOT, unread=None):
 
 def check(root=ROOT):
     unread = {}
-    files = [f for f in _tracked(root, unread)
-             if os.path.splitext(f)[1].lower() in TEXT_EXT and in_scope(f)]
+    files = [f for f in _tracked(root, unread) if _is_prose(f)]
     if not files:
         try:
             also = _unfinished_lines(_allowed(root)[1])

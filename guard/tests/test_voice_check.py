@@ -611,3 +611,88 @@ def test_control_with_an_index_the_folders_are_not_walked(shut_folder):
     for args in (("init", "-q"), ("add", "README.md", "docs")):
         subprocess.run(["git", *args], cwd=shut_folder, check=True)
     assert voice_check.check(str(shut_folder))[0] == 0
+
+
+# --- a link to a directory, in a tree without git --------------------------------------------------
+
+NOT_FOLLOWED = "a link to a directory is not followed"
+
+
+def _outside(tmp_path):
+    (tmp_path / "outside").mkdir()
+    (tmp_path / "outside" / "README.md").write_text("We ship.\n", encoding="utf-8")
+    return tmp_path / "outside"
+
+
+@pytest.mark.parametrize("target", [
+    pytest.param(lambda tmp_path: _outside(tmp_path), id="out of the tree"),
+    pytest.param(lambda tmp_path: "..", id="to the folder above it, a circle"),
+    pytest.param(lambda tmp_path: ".", id="to its own folder"),
+    pytest.param(lambda tmp_path: "../guard", id="to a folder of the tree"),
+])
+def test_a_link_to_a_folder_is_named_and_neither_followed_nor_clean(tmp_path, target):
+    """The prose below it was not read, and the run said nothing of it and called the prose clean."""
+    root = _prose_tree(tmp_path, lambda path: (path.parent / "notes").symlink_to(target(tmp_path)))
+    run = _shipped_run(root)
+    assert (run.returncode, run.stdout, run.stderr) == (
+        2, "voice — UNMEASURED: 1 folder(s) could not be read\n"
+           "   scanned 1 text file(s) · 0 declared exemption(s)\n"
+           "   NOT READ  docs/notes/: %s\n" % NOT_FOLLOWED, "")
+    unread = {}
+    assert voice_check.scan(str(root), unread) == {} and unread == {"docs/notes/": NOT_FOLLOWED}
+
+
+def test_a_link_to_a_folder_with_the_name_of_a_prose_file_is_named_once(tmp_path):
+    root = _prose_tree(tmp_path, lambda path: path.symlink_to(_outside(tmp_path)))
+    code, report = voice_check.check(str(root))
+    assert (code, report[1:]) == (2, ["   scanned 1 text file(s) · 0 declared exemption(s)",
+                                      "   NOT READ  docs/x.md/: " + NOT_FOLLOWED])
+
+
+def test_a_violation_beside_a_link_to_a_folder_keeps_its_status(tmp_path):
+    root = _prose_tree(tmp_path, lambda path: (path.parent / "notes").symlink_to(_outside(tmp_path)), readme="We ship.\n")
+    code, report = voice_check.check(str(root))
+    assert (code, report) == (1, [
+        "1 plural-voice line(s) in 1 file(s)", "   scanned 1 text file(s) · 0 declared exemption(s)",
+        "   PLURAL  README.md", "             1: We ship.", "   NOT READ  docs/notes/: " + NOT_FOLLOWED])
+
+
+def test_an_exemption_below_a_link_to_a_folder_is_not_called_stale(tmp_path):
+    """The file may be there. A row for a file beside the link is stale, as before."""
+    root = _prose_tree(tmp_path, lambda path: (path.parent / "notes").symlink_to(_outside(tmp_path)))
+    allow = root / voice_check.ALLOW
+    allow.write_text("docs/notes/README.md\tit quotes a phrase\n", encoding="utf-8")
+    code, report = voice_check.check(str(root))
+    assert (code, report[2:]) == (2, ["   NOT READ  docs/notes/: " + NOT_FOLLOWED])
+    allow.write_text("docs/notes.md\tit quotes a phrase\n", encoding="utf-8")
+    code, report = voice_check.check(str(root))
+    assert code == 1 and report[0] == "1 exemption(s) no longer needed", report
+
+
+@pytest.mark.parametrize("name, named", [("notes", "docs/notes/"), ("x.md", "docs/x.md")])
+def test_a_link_to_what_may_not_be_looked_up_is_named_once(shut_folder, name, named):
+    """It may lead to a folder. One with the name of a prose file was named before, as that file."""
+    (shut_folder / "docs" / "x.md").unlink()
+    (shut_folder / "docs" / name).symlink_to("../tools/x/deeper")
+    code, report = voice_check.check(str(shut_folder))
+    assert (code, report[2:]) == (2, ["   NOT READ  %s: Permission denied" % named,
+                                      "   NOT READ  tools/x/: Permission denied"])
+
+
+def test_control_links_that_lead_to_no_folder_and_the_folder_of_git_are_not_named(tmp_path):
+    """Green before and after."""
+    root = _prose_tree(tmp_path, lambda path: path.write_text("It ships.\n", encoding="utf-8"))
+    for name, target in (("file", "x.md"), ("gone", "nowhere"), ("below-a-file", "x.md/y"), ("itself", "itself"),
+                         ("device", "/dev/null"), (".git", str(_outside(tmp_path)))):
+        (root / "docs" / name).symlink_to(target)
+    assert voice_check.check(str(root)) == (0, ["the published prose is first-person singular",
+                                                "   scanned 2 text file(s) · 0 declared exemption(s)"])
+
+
+def test_control_with_an_index_the_link_alone_is_listed(tmp_path):
+    """Green before and after: git holds the link and nothing below it."""
+    root = _prose_tree(tmp_path, lambda path: (path.parent / "notes").symlink_to(_outside(tmp_path)))
+    for args in (("init", "-q"), ("add", "-A")):
+        subprocess.run(["git", *args], cwd=root, check=True)
+    assert voice_check._tracked(str(root)) == ["README.md", "docs/notes"]
+    assert voice_check.check(str(root))[0] == 0
