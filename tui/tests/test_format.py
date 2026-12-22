@@ -620,7 +620,7 @@ async def test_every_notification_shows_text_as_it_is(monkeypatch, tmp_path, val
         monkeypatch.setattr(send, "query_one", lambda *args: SimpleNamespace(text="brief"))
         send._recents, send._targets = [{"leg": value}], [{"id": value, "cmd": cmd} for cmd in "cx"]
         send._presets = {text: {"cmd": "c"}, "2" + text: {"cmd": "x"}}
-        press(send, "rate-up-0", "tgt-0", "tgt-1", "preset-" + text, "preset-2" + text)
+        press(send, "rate-up-0", "tgt-0", "tgt-1", "preset-0", "preset-1")
         warm._cold = [ModelState(text)]
         press(warm, "warm-0")
         monkeypatch.setattr("subprocess.Popen", fails)

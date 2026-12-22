@@ -478,8 +478,9 @@ class DispatchModal(FleetModal):
                 if self._presets:
                     yield Static("[b]⚡ Presets[/b]", classes="tgtgroup")
                     with Horizontal(classes="tgtrow"):
-                        for name, p in self._presets.items():
-                            b = Button(f"⚡ {_line(name)}", id=f"preset-{name}", variant="warning")
+                        # an id by position, like tgt-<i>: a name may hold a blank or a bracket, which no id may
+                        for i, (name, p) in enumerate(self._presets.items()):
+                            b = Button(f"⚡ {_line(name)}", id=f"preset-{i}", variant="warning")
                             b.tooltip = _lines(p.get("desc", ""))
                             yield b
             yield Static(_build_legend(groups), id="dispatch_legend")
@@ -550,11 +551,11 @@ class DispatchModal(FleetModal):
             self.query_one("#modalhint", Static).update("✨ Kimi (K2.7) is revising your brief — standard-format + surfacing tools/files/paths…")
             self._revise(brief)
             return
-        # a preset button (preset-<name>) → dispatch its saved cmd+prefix applied to the typed brief
+        # a preset button (preset-<i>) → dispatch its saved cmd+prefix applied to the typed brief
         if bid.startswith("preset-"):
-            name = bid[len("preset-"):]
-            p = getattr(self, "_presets", {}).get(name)
-            if not p:
+            try:
+                name, p = list(self._presets.items())[int(bid[len("preset-"):])]
+            except (ValueError, IndexError):
                 return
             if not brief:
                 self.app.notify("type a brief first", severity="warning", timeout=4)

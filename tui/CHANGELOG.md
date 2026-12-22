@@ -2,6 +2,7 @@
 
 - Names, titles, briefs, log lines and other text from files and services are now printed as they are in every panel, modal and
   notification. Before, a job named `[B]` was shown without its name, and one named `[/x]` stopped the panels from being updated.
+- The dispatch window opens with any preset name. Before, a name with a blank, a bracket, a dot or an accent stopped it.
 - One unusable number in `boxes.json`, in a relay file or in an answer of the model server counts as missing and no longer
   takes the other boxes, models, rates or lanes with it.
 - `FLEET_LINK_IP` is compared with whole addresses: `192.0.2.2` no longer matches `192.0.2.20`.
