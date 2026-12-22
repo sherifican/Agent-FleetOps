@@ -97,6 +97,7 @@
   Before, a file replaced by one of the same or an older time was never marked, and one that was only touched was. The
   first start after the update shows the same marks as before; opening the list once records the contents.
   Only a regular file is read: a link to a device, or a pipe, is listed by its name and cannot hold the monitor up.
+  A file is read in full only when it is new to the running monitor or was written since the last refresh.
 - The dispatch list shows how a job ended: `done`, `FAILED` with the exit code, `PARTIAL`, or `unknown`.
   Before, a finished job was `done` whatever its exit code was. A job from before this change has no
   recorded code and shows `unknown (no exit status recorded)`. New jobs also write a `.rc` file.

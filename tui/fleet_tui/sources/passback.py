@@ -34,11 +34,20 @@ def _save_seen(d):
         pass
 
 
+_digests = {}   # path -> (what fstat() said of the file, the sha256 of its content); list_passback() forgets files that are gone
+
+
 def _content(path):
-    """The sha256 of the file's content, or None if it cannot be read."""
+    """The sha256 of the file's content, or None if it cannot be read. It is computed again only if the file is another one or
+    was written since; ctime_ns is what a write changes even when the old mtime is put back."""
     try:
         with open(path, "rb", opener=regular) as f:
-            return hashlib.file_digest(f, "sha256").hexdigest()
+            st = os.fstat(f.fileno())      # before the read: a write during it counts as a change next time
+            state = st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns
+            known = _digests.get(path)
+            if known is None or known[0] != state:
+                known = _digests[path] = state, hashlib.file_digest(f, "sha256").hexdigest()
+            return known[1]
     except Exception:
         return None
 
@@ -127,6 +136,9 @@ def list_passback():
                 # Skip files that error on stat
                 continue
         
+        for gone in set(list(_digests)) - {item["path"] for item in items}:
+            _digests.pop(gone, None)     # another thread may have been first
+
         # Sort newest first
         items.sort(key=lambda x: x["mtime"], reverse=True)
         

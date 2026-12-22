@@ -19,7 +19,8 @@ Helpers (all must swallow errors):
   _load_seen() -> dict     # json.load(SEEN_FILE) mapping {abspath: _key() of the file when it was seen}; {} on any error/corrupt/missing
                            # A number is a seen mtime: earlier versions wrote only these. The next time the
                            # list is opened, the key takes its place.
-  _content(path) -> str | None   # sha256 hex of the whole file; None if it cannot be read
+  _content(path) -> str | None   # sha256 hex of the whole file; None if it cannot be read. Kept per path and computed again
+                           # only if st_dev, st_ino, st_size, st_mtime_ns or st_ctime_ns of the open file changed
   _key(path, mtime) -> str       # _content(path), or f"unread:{mtime}" if that is None
   _save_seen(d) -> None    # os.makedirs(dirname(SEEN_FILE), exist_ok=True); json.dump; swallow any error
   _title(path) -> str      # read the file; return the first Markdown "# heading" text (strip leading '# ');
@@ -43,6 +44,7 @@ FUNCTIONS:
           "age": _age(mtime_float),
           "key": _key(path, mtime_float),
           "new": no entry in seen, or the entry is a text and not the key, or it is a number and mtime_float is greater }
+    - forget the kept digests of files that are not in the list.
     - return the list. On ANY top-level error return [] (never raise).
 
   new_count() -> int

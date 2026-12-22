@@ -91,6 +91,7 @@ def test_other_content_is_new_whatever_the_file_time_says(tmp_path, monkeypatch,
     _mk(docs / "PASSBACK_x.md", "# X\n" + "a" * 9000 + "1", now)
     mark()
     assert _new() == {"PASSBACK_x.md": False} and passback.new_count() == 0
+    time.sleep(0.02)             # as below
     _mk(docs / "PASSBACK_x.md", "# X\n" + "a" * 9000 + "2", now + shift)     # same size, same title, one other character
     assert _new() == {"PASSBACK_x.md": True} and passback.new_count() == 1
     mark()
@@ -163,6 +164,73 @@ def test_a_file_that_was_gone_when_it_was_marked_is_new_when_it_comes_back(tmp_p
     passback.mark_seen(str(docs / "PASSBACK_x.md"))
     _mk(docs / "PASSBACK_x.md", "# X", 1000)
     assert _new() == {"PASSBACK_x.md": True}
+
+
+@pytest.fixture
+def hashed(monkeypatch):
+    """The names of the files whose whole content was read, in order."""
+    names, real = [], passback.hashlib.file_digest
+
+    def digest(f, name):
+        names.append(os.path.basename(f.name))
+        return real(f, name)
+    monkeypatch.setattr(passback.hashlib, "file_digest", digest)
+    monkeypatch.setattr(passback, "_digests", {}, raising=False)
+    return names
+
+
+def test_a_file_is_hashed_again_only_after_a_change(tmp_path, monkeypatch, hashed):
+    """Every refresh read every file in full."""
+    docs, _, _ = _wire(tmp_path, monkeypatch)
+    for name in "ab":
+        _mk(docs / f"PASSBACK_{name}.md", "# " + name, 1000)
+    for _ in range(3):
+        assert _new() == {"PASSBACK_a.md": True, "PASSBACK_b.md": True}
+    passback.mark_all_seen()
+    assert _new() == {"PASSBACK_a.md": False, "PASSBACK_b.md": False}
+    assert sorted(hashed) == ["PASSBACK_a.md", "PASSBACK_b.md"]
+
+
+@pytest.mark.parametrize("change", ["text", "text-old-time", "replaced-old-time", "longer", "time", "link"])
+def test_control_every_change_of_a_file_is_noticed(tmp_path, monkeypatch, change):
+    docs, _, _ = _wire(tmp_path, monkeypatch)
+    path = docs / "PASSBACK_x.md"
+    _mk(tmp_path / "one", "# X1", 1000)
+    _mk(tmp_path / "two", "# X2", 1000)
+    path.symlink_to(tmp_path / "one") if change == "link" else _mk(path, "# X1", 1000)
+    passback.mark_all_seen()
+    assert _new() == {"PASSBACK_x.md": False}
+    time.sleep(0.02)             # more than a tick of the clock that older kernels take ctime from
+    if change == "link":
+        path.unlink()
+        path.symlink_to(tmp_path / "two")
+    elif change == "replaced-old-time":
+        os.replace(tmp_path / "two", path)
+    else:
+        _mk(path, {"longer": "# X1 and more", "time": "# X1"}.get(change, "# X2"), 2000 if change in ("text", "time") else 1000)
+    assert _new() == {"PASSBACK_x.md": change != "time"} == _new()
+
+
+def test_the_digest_of_a_file_that_is_gone_is_forgotten(tmp_path, monkeypatch, hashed):
+    docs, _, _ = _wire(tmp_path, monkeypatch)
+    for name in "abc":
+        _mk(docs / f"PASSBACK_{name}.md", "# " + name, 1000)
+    passback.list_passback()
+    assert len(passback._digests) == 3
+    (docs / "PASSBACK_a.md").unlink()
+    (docs / "PASSBACK_b.md").unlink()
+    (docs / "PASSBACK_b.md").symlink_to(tmp_path / "nowhere")     # still in the folder, but nothing behind it
+    passback.list_passback()
+    assert list(passback._digests) == [str(docs / "PASSBACK_c.md")]
+
+
+def test_control_a_file_that_may_no_longer_be_read_has_no_digest(tmp_path, monkeypatch):
+    docs, _, _ = _wire(tmp_path, monkeypatch)
+    path = docs / "PASSBACK_x.md"
+    _mk(path, "# X", 1000)
+    assert passback.list_passback()[0]["key"] != "unread:1000.0"
+    path.chmod(0)
+    assert passback.list_passback()[0]["key"] == "unread:1000.0"
 
 
 @contextmanager
