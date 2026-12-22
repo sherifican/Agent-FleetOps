@@ -196,7 +196,8 @@ def test_a_name_that_is_written_in_the_script(anchors, name):
     assert rc == 0 and "all anchors bind exactly once\n  all 1 named check(s) are written" in out, out
 
 
-@pytest.mark.parametrize("name", ["gone", "test_func", "one piece", "in one piece or two", "at the limit (4) is kept", "3 — 4"])
+@pytest.mark.parametrize("name", ["gone", "test_func", "one piece", "in one piece or two", "at the limit (4) is kept",
+                                  "at the limit (4) is dropped twice", "3 — 4"])
 def test_a_name_that_is_not_there_is_reported(anchors, name):
     rc, out = anchors(("in one piece", name))
     assert rc == 1 and "T1     named check is not written in tiny.py: %s\n" % name in out, out
