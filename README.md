@@ -600,6 +600,7 @@ flowchart LR
     T1 -->|"HAS_TEETH / OVERBROAD: pass"| T2["2 - contract agreement <br/>every surface states the same contract"]
     T1 -->|VACUOUS / NOT_APPLIED / BAD_FIXTURE| X1["VIOLATION recorded <br/>a guard not shown to fail <br/>nothing below it is certified"]
     X1 -->|the next rungs run| T2
+    T1 -->|"UNMEASURED: recorded, the next rungs run"| T2
     T2 --> T3["3 - unit gates <br/>the guards' own tests"]
     T3 --> T4["4 - guard self-tests"]
     T4 --> T5["5 - negative control"]

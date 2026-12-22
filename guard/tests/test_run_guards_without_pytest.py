@@ -39,6 +39,7 @@ def test_red_a_missing_pytest_is_unmeasured_and_named_twice(tmp_path, nested):
     assert calls, "the stand-in answered nothing, so this run shows nothing:\n" + out
     # What the front stand-in answered itself never reaches `calls`: the import check and no suite.
     assert log.read_text().splitlines() == ["-c import pytest"], log.read_text()
+    assert not [call for call in calls if call.startswith("-m pytest")], calls
     steps, lines = _summary(out), out.splitlines()
     assert steps["violations"] == "0", "a suite that never started is not a finding:\n" + out
     assert steps["unmeasured"] == "1" and proc.returncode == 2, out

@@ -143,6 +143,29 @@ def test_each_half_of_the_pc_link_is_probed_only_with_its_own_address(
     assert _row(net) == row
 
 
+@pytest.mark.parametrize("ping_answers,link_answers,row", [
+    (False, True, "bridges: PC link-only"),
+    (True, False, "bridges: PC up"),
+])
+def test_with_both_addresses_set_the_two_halves_answer_for_themselves(
+        monkeypatch, tmp_path, ping_answers, link_answers, row):
+    from types import SimpleNamespace
+    _clear(monkeypatch, tmp_path)
+    monkeypatch.setenv("FLEET_PC_IP", PEER)
+    monkeypatch.setenv("FLEET_LINK_IP", OWN)
+
+    def run(cmd, **kwargs):
+        if cmd == PING:
+            return SimpleNamespace(stdout="", returncode=0 if ping_answers else 1)
+        assert cmd == INTERFACES
+        return SimpleNamespace(stdout=f"eth0 UP {OWN}/24\n" if link_answers else "eth0 DOWN\n", returncode=0)
+
+    monkeypatch.setattr(network.subprocess, "run", run)
+    net = network.status()
+    assert (net["pc"]["reachable"], net["pc"]["link_up"]) == (ping_answers, link_answers)
+    assert _row(net) == row
+
+
 def test_control_everything_set_up_reads_as_before(monkeypatch, tmp_path):
     from types import SimpleNamespace
     from fleet_tui.sources import codex_link
