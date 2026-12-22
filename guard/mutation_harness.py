@@ -349,11 +349,10 @@ MUTATIONS = [
       "        if (r.get(\"keep\") and score >= vi.COMPANION_MIN",
       expect="skipped veto adds the frame back above its score_p"),
     M("CR8", "cascade", RC, "publication slice off-by-one: [:cap] -> [:cap+1]",
-      "'published never exceeds the cap' — NOTE the fixtures never have Q > cap, "
-      "so only the live-corpus regression block can catch this",
+      "no named check is known to catch this: 'published never exceeds the cap' passes on it, because no "
+      "fixture has Q > cap. The live-corpus block may see it, in checks whose names carry corpus counts",
       "    sel = ordered[:cap]                      # exactly what gc() publishes",
-      "    sel = ordered[:cap + 1]                  # exactly what gc() publishes",
-      expect="published never exceeds the cap"),
+      "    sel = ordered[:cap + 1]                  # exactly what gc() publishes"),
     # CR9/CR10 targeted replay_cascade's own ORDERING COPY until 2026-08-02. That copy is gone — the
     # replay now imports vision_ingest._order_companions — so these re-anchor onto the single
     # implementation. Mutating it must be caught by BOTH the spread guard and the cascade corpus pin.
@@ -372,10 +371,10 @@ MUTATIONS = [
       "    must_see = [r for r in cands if r.get(\"companion_score\", 0) >= 9]",
       expect="a wall of 9s does not trigger the overage"),
     M("CC2", "cap", VI, "hard ceiling removed from the cap formula — overage can exceed COMPANION_MAX",
-      "'ceiling holds at COMPANION_MAX' — but that check feeds zero 10s, so the overage path is dead there",
+      "'the hard ceiling holds for every Q, even where the overage would exceed it'",
       "    cap = min(COMPANION_MAX, max(target, min(len(must_see), target + 3)))",
       "    cap = max(target, min(len(must_see), target + 3))",
-      expect="ceiling holds at COMPANION_MAX even at Q=10000"),
+      expect="the hard ceiling holds for every Q, even where the overage would exceed it"),
     M("CC3", "cap", VI, "overage widened: target+3 -> target+4",
       "the overage AMOUNT (a cap can now run one frame hotter)",
       "    cap = min(COMPANION_MAX, max(target, min(len(must_see), target + 3)))",
@@ -401,10 +400,10 @@ MUTATIONS = [
       "    Q = len(cands) % 64",
       expect="cap never decreases as Q grows"),
     M("CC7", "cap", VI, "target misreported as cap in the return tuple",
-      "'wall of 9s' check compares cap9 == t9 — two outputs of the same call",
+      "'a wall of 10s DOES push strictly past target' — cap and target must not be the same number there",
       "    return cap, target, Q, dur_floor",
       "    return cap, cap, Q, dur_floor",
-      expect="a wall of 9s does not trigger the overage"),
+      expect="a wall of 10s DOES push strictly past target"),
     # ── motion gate: vision_motion ──────────────────────────────────────────────────────────
     M("MG1", "motion", VM, "min-shift boundary < becomes <=: an exactly-2px pan is no longer motion",
       "'FIRES on translation' — is the smallest real pan in the fixtures?",
