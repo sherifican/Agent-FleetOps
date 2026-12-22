@@ -33,7 +33,9 @@ TWO MECHANISMS, AND THE FIRST ONE IS THE GATE
     the transaction. Without it no pid is recorded and the holder is unknown: the lock is
     not stale, `--break-stale` will not clear it, and it ends when its owner releases it or
     a person removes the file. A Python caller of `acquire()` or `open_transaction()` is its
-    own holder by default.
+    own holder by default. The named process is looked up once, before the lock is taken. If
+    it ends in between, the lock is stale from the start: `--status` says so, and
+    `--break-stale` clears it.
 
 THE REFUSAL NAMES ONLY REAL PATHS
     Verbatim from the version-control ledger, and never assembled. Blindly splitting every
@@ -51,7 +53,8 @@ THE REFUSAL NAMES ONLY REAL PATHS
     applies, one from the user's own configuration included, is not listed.
 
     A name that is not printable text is shown as its bytes, one space after the status
-    letters where a printable name has two, so no two names print alike.
+    letters where a printable name has two, so no two names print alike. In a note about a
+    claim every name is quoted, and one shown as its bytes has a `b` before the quote.
 
     Claims are normalized against the repository root before comparison, so an absolute
     `--claim` matches git's root-relative reporting instead of refusing the job's own file.
@@ -83,6 +86,7 @@ detection; OW2 drops O_EXCL so both contenders acquire; OW3 restores the blind "
 split so a refusal fabricates a path.
 """
 import argparse
+import contextvars
 import json
 import os
 import subprocess
@@ -104,11 +108,16 @@ REPO_LOCAL_ENV = (
 )
 
 
+# What the selftest adds to the environment of its own git calls. A context variable, so no
+# other thread of the process sees it.
+_SELFTEST_ENV = contextvars.ContextVar("one_writer_gate_selftest_env", default={})
+
+
 # ── the version-control ledger ──────────────────────────────────────────────────────────
 def _git_env(**extra):
     """The caller's environment without the variables that would override `-C DIR`."""
     env = {k: v for k, v in os.environ.items() if k not in REPO_LOCAL_ENV}
-    env.update(extra)
+    env.update(_SELFTEST_ENV.get(), **extra)
     return env
 
 
@@ -191,12 +200,12 @@ def _read_claim(base, claim):
     for i, part in enumerate(parts):
         before = os.sep.join(parts[:i])
         if part in dots and not os.path.isdir(os.path.join(base, before)):
-            return None, "%s before %r is not an existing directory" % (shown(before), part)
+            return None, "%s before %r is not an existing directory" % (quoted(before), part)
     as_written = _resolve_directories(os.path.normpath(path))
     followed = (os.path.realpath(path) if parts[-1] in dots else _resolve_directories(path))
     if as_written != followed:
         return None, ("as written it names %s, but the system follows it to %s"
-                      % (shown(as_written), shown(followed)))
+                      % (quoted(as_written), quoted(followed)))
     return as_written, ""
 
 
@@ -227,20 +236,22 @@ def normalize_claims(repo, claimed):
     return read_claims(repo, claimed)[0]
 
 
-def describe_unusable(repo, claimed):
-    """One line per claim that authorizes nothing, naming it and saying why."""
-    return ["NOTE: the claim %s authorizes nothing: %s" % (shown(c), why)
-            for c, why in read_claims(repo, claimed)[1]]
+def describe_unusable(unusable):
+    """One line per claim that authorizes nothing, naming it and saying why. `unusable` as
+    read_claims() returns it."""
+    return ["NOTE: the claim %s authorizes nothing: %s" % (quoted(c), why)
+            for c, why in unusable]
 
 
-def check(repo, claimed):
+def check(repo, claimed, names=None):
     """Returns (rc, foreign, dirty). rc 0 proceed · 1 refuse · 2 cannot check.
 
+    `names` is `claimed` as read_claims() already resolved it, for a caller that has done so.
     This is the dirty-tree arm ONLY. On its own it reserves nothing — see acquire()."""
     dirty = dirty_files(repo)
     if dirty is None:
         return 2, [], []
-    claimed_set = normalize_claims(repo, claimed)
+    claimed_set = normalize_claims(repo, claimed) if names is None else names
     foreign = [f for f in dirty if f.replace(os.sep, "/") not in claimed_set]
     return (1 if foreign else 0), foreign, dirty
 
@@ -248,6 +259,12 @@ def check(repo, claimed):
 def shown(name):
     """A name as printed: itself when it is printable text, otherwise its bytes."""
     return name if name.isprintable() else repr(os.fsencode(name))
+
+
+def quoted(name):
+    """A name inside a sentence, always in quotes: `'x'` for printable text and `b'x'` for
+    bytes. The `b` stands outside the quotes, where no printable name can put one."""
+    return repr(name if name.isprintable() else os.fsencode(name))
 
 
 def describe(repo, paths):
@@ -317,10 +334,13 @@ def acquire(repo, owner, scope, pid=OWN_PID):
     O_CREAT|O_EXCL is the whole mechanism: the kernel serializes the create, so exactly
     one of any number of simultaneous contenders gets the file.
 
+    `scope` is the claimed paths, or a function that returns them. The function is called
+    once the lock file exists and before its record is written.
+
     `pid` is the process that lives as long as the transaction: the caller by default, or
     None when nobody can say, which leaves the holder unknown and the lock never stale."""
     path = lock_path(repo)
-    record = {"owner": owner, "scope": sorted(scope),
+    record = {"owner": owner, "scope": None if callable(scope) else sorted(scope),
               "pid": os.getpid() if pid is OWN_PID else pid,
               "created": time.time()}
     flags = os.O_CREAT | os.O_EXCL | os.O_WRONLY
@@ -334,6 +354,12 @@ def acquire(repo, owner, scope, pid=OWN_PID):
     except OSError as exc:
         return False, {"owner": "<lock unusable>", "error": str(exc)}
     with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        if callable(scope):
+            try:
+                record["scope"] = sorted(scope())
+            except BaseException:
+                os.unlink(path)     # without a record nobody could release it
+                raise
         json.dump(record, fh)
     return True, record
 
@@ -378,27 +404,42 @@ def break_stale(repo):
 def open_transaction(repo, owner, claimed, pid=OWN_PID):
     """The shipped proceed path: take the lock, THEN check the tree under it.
 
+    The claims are resolved once, after the lock is taken, so the recorded scope, the
+    comparison and the notes cannot disagree when the tree changes.
+
     Returns (rc, lines, acquired). A refusal releases anything it took. `pid` as in
     acquire()."""
     if repo_root(repo) is None:
         return 2, ["CANNOT CHECK — %s is not a version-controlled tree; the one-writer "
                    "rule cannot be established here" % repo], False
-    ok, holder = acquire(repo, owner, normalize_claims(repo, claimed), pid)
+    names, unusable = set(), []
+
+    def resolve():
+        found, not_usable = read_claims(repo, claimed)
+        names.update(found)
+        unusable.extend(not_usable)
+        return names
+
+    ok, holder = acquire(repo, owner, resolve, pid)
     if not ok:
+        resolve()       # for the notes only: acquire() did not get as far as calling it
         line = ("REFUSED — the one-writer lock is held by %r (pid %s)"
                 % (holder.get("owner"), holder.get("pid")))
         if holder.get("stale"):
             line += "; that process is gone — inspect it and use --break-stale"
-        return 1, [line], False
-    rc, foreign, dirty = check(repo, claimed)
+        return 1, [line] + describe_unusable(unusable), False
+    rc, foreign, dirty = check(repo, claimed, names)
     if rc != 0:
-        release(repo, owner)
-        lines = ["REFUSED — the tree carries %d dirty file(s) outside this job's claim; "
-                 "commit or stash between passes:" % len(foreign)]
-        lines += ["  " + d for d in describe(repo, foreign)]
-        return 1, lines + describe_unusable(repo, claimed), False
+        try:
+            lines = ["REFUSED — the tree carries %d dirty file(s) outside this job's claim; "
+                     "commit or stash between passes:" % len(foreign)]
+            lines += ["  " + d for d in describe(repo, foreign)]
+            lines += describe_unusable(unusable)
+        finally:
+            release(repo, owner)
+        return 1, lines, False
     return 0, ["proceed — lock held by %r; %d dirty file(s), all claimed"
-               % (owner, len(dirty))] + describe_unusable(repo, claimed), True
+               % (owner, len(dirty))] + describe_unusable(unusable), True
 
 
 # ── teeth ───────────────────────────────────────────────────────────────────────────────
@@ -416,7 +457,9 @@ def _race(repo, n=8):
             with lock:
                 won.append("job-%d" % i)
 
-    threads = [threading.Thread(target=contend, args=(i,)) for i in range(n)]
+    # Each thread gets a copy of this context, so the selftest's environment reaches it.
+    threads = [threading.Thread(target=contextvars.copy_context().run, args=(contend, i))
+               for i in range(n)]
     for t in threads:
         t.start()
     for t in threads:
@@ -427,18 +470,14 @@ def _race(repo, n=8):
 def selftest():
     """The checks below, run without the user's git configuration: a user-wide ignore rule
     would hide the planted files and report a working gate as broken. XDG_CONFIG_HOME is
-    set as well because git reads `git/ignore` under it with no configuration at all."""
+    set as well because git reads `git/ignore` under it with no configuration at all. Only
+    the git calls made here are given these values; `os.environ` is left as it is."""
     names = ("GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM", "XDG_CONFIG_HOME")
-    saved = {n: os.environ.get(n) for n in names}
-    os.environ.update({n: os.devnull for n in names})
+    token = _SELFTEST_ENV.set({n: os.devnull for n in names})
     try:
         return _selftest()
     finally:
-        for n, value in saved.items():
-            if value is None:
-                del os.environ[n]
-            else:
-                os.environ[n] = value
+        _SELFTEST_ENV.reset(token)
 
 
 def _selftest():
@@ -455,7 +494,7 @@ def _selftest():
         def git(*a):
             return subprocess.run(["git", "-C", d] + list(a), capture_output=True,
                                   text=True, env=env)
-        git("init", "-q")
+        git("init", "-q", "--template=")    # the user's template can carry an ignore rule
         with open(os.path.join(d, "a.txt"), "w", encoding="utf-8") as fh:
             fh.write("committed\n")
         git("add", "a.txt")
@@ -552,16 +591,16 @@ def main():
                            "running, or if that cannot be established)")
     ap.add_argument("--selftest", action="store_true")
     args = ap.parse_args()
-    if args.selftest:
-        return selftest()
     if args.pid is not None:
-        if not args.acquire:
-            ap.error("--pid only applies to --acquire")
+        if not args.acquire or args.selftest:
+            ap.error("--pid only applies to --acquire, without --selftest")
         if args.pid <= 0:
             ap.error("--pid must be the pid of one process, not %d" % args.pid)
         if _liveness(args.pid) != "running":
             ap.error("--pid %d is not a running process, so it cannot hold the lock"
                      % args.pid)
+    if args.selftest:
+        return selftest()
     if args.status:
         holder = held_by(args.repo)
         if holder is None:
@@ -599,7 +638,7 @@ def main():
         print("would proceed — no dirty files outside this job's claim (%d dirty, all "
               "claimed)" % len(dirty))
     if rc != 2:
-        for line in describe_unusable(args.repo, args.claim):
+        for line in describe_unusable(read_claims(args.repo, args.claim)[1]):
             print(line)
     print("NOTE: preflight only — this reserved NOTHING. Two jobs can both get this "
           "answer. Use --acquire to take the lock the transaction runs under.")

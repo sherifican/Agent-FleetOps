@@ -67,8 +67,14 @@ What the refusal reads:
   as written and another to the system, which follows a symlink before it climbs. Such a claim counts
   only when every part before the dots is an existing directory and both readings name the same file.
   Otherwise the output names the claim and says why.
+- **Named limit: a claim can cover a file its spelling cannot open.** A slash after the name of a file
+  is ignored, so `a/../victim/` covers `victim`, although the system refuses that path because `victim`
+  is not a directory. A path through a symlink whose target is missing, such as `a/../broken/f`, covers
+  the file under the missing target, which matters when that file was deleted together with its
+  directory.
 - **No two names print alike.** A name that is not printable text is shown as its bytes, one space
-  after the status letters where a printable name has two.
+  after the status letters where a printable name has two. In a note about a claim every name is
+  quoted, and one shown as its bytes has a `b` before the quote.
 
 Enforcement and gate: `guard/one_writer_gate.py` and `guard/tests/test_one_writer_gate.py` (the
 gate races contenders and proves exactly one acquires, proves the refusal fires on a foreign dirty

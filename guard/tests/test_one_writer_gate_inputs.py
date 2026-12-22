@@ -21,6 +21,7 @@ import os
 import subprocess
 import sys
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
@@ -271,10 +272,15 @@ def test_the_selftest_ignores_the_users_git_configuration():
         ignore_all = _write(t, "ignore-all", text="*\n")
         config = _write(t, "config", text="[core]\n\texcludesFile = %s\n" % ignore_all)
         _write(t, "xdg", "git", "ignore", text="*\n")
+        broken = _write(t, "broken", text="[core\n")
+        _write(t, "template", "info", "exclude", text="*\n")
         red = {}
         for name, env in (("GIT_CONFIG_GLOBAL", {"GIT_CONFIG_GLOBAL": config}),
                           ("GIT_CONFIG_SYSTEM", {"GIT_CONFIG_SYSTEM": config}),
-                          ("XDG_CONFIG_HOME", {"XDG_CONFIG_HOME": os.path.join(t, "xdg")})):
+                          ("XDG_CONFIG_HOME", {"XDG_CONFIG_HOME": os.path.join(t, "xdg")}),
+                          ("unreadable configuration", {"GIT_CONFIG_GLOBAL": broken}),
+                          ("GIT_TEMPLATE_DIR",
+                           {"GIT_TEMPLATE_DIR": os.path.join(t, "template")})):
             buf = io.StringIO()
             with mock.patch.dict(os.environ, env):
                 with contextlib.redirect_stdout(buf):
@@ -283,6 +289,36 @@ def test_the_selftest_ignores_the_users_git_configuration():
             if rc != 0 or not kept:
                 red[name] = (rc, "environment restored: %r" % kept)
     assert not red, "a user-wide ignore rule changed the selftest: %r" % red
+
+
+def test_the_selftest_leaves_the_environment_of_the_process_alone():
+    """The selftest replaced three variables in `os.environ` while it ran, so any other
+    thread of a caller, and any process it started meanwhile, ran without the user's git
+    configuration. Looked at from another thread at every git call the selftest makes."""
+    mine = {"GIT_CONFIG_GLOBAL": "/mine/global", "GIT_CONFIG_SYSTEM": "/mine/system",
+            "XDG_CONFIG_HOME": "/mine/xdg"}
+    real, seen = subprocess.run, []
+
+    def look():
+        env = gate._git_env()
+        return [{n: e.get(n) for n in mine} for e in (os.environ, env)]
+
+    with ThreadPoolExecutor(1) as other, mock.patch.dict(os.environ, mine):
+        other.submit(look).result()     # starts the thread before the selftest does
+
+        def run(*a, **kw):
+            seen.append((other.submit(look).result(),
+                         [kw["env"].get(n) for n in mine]))
+            return real(*a, **kw)
+
+        with mock.patch.object(gate.subprocess, "run", side_effect=run), \
+                contextlib.redirect_stdout(io.StringIO()) as out:
+            rc = gate.selftest()
+    assert rc == 0 and seen, out.getvalue()
+    changed = [views for views, _ in seen if views != [mine, mine]]
+    assert not changed, "seen from another thread: %r" % changed[0]
+    exposed = [given for _, given in seen if given != [os.devnull] * 3]
+    assert not exposed, "a git call of the selftest used the caller's: %r" % exposed
 
 
 # ── the spelling of a claim ─────────────────────────────────────────────────────────────
@@ -361,32 +397,52 @@ def _claims_fixture(t):
     return d
 
 
+def _says_why(line, d, claim, no_directory):
+    """`line` names the claim and gives the reason: `no_directory` is the part before the
+    dots that is not one, or None for `jump/../secret.txt`, which names two files."""
+    named, _, why = line.partition(" authorizes nothing: ")
+    if claim not in named:
+        return False
+    if no_directory is not None:
+        return no_directory in why and "is not an existing directory" in why
+    written, _, followed = why.partition(", but the system follows it to ")
+    return (os.path.join(d, "secret.txt") in written
+            and os.path.join(d, "nested", "secret.txt") in followed)
+
+
 def test_a_claim_with_two_readings_authorizes_nothing_and_is_named():
     """HIDDEN: a claim containing `.` or `..` can mean one file as written and another, or
     none, to the system. Picking a reading let another job's edit pass as this job's own.
-    One dirty file per case, under each file either reading could name."""
-    cases = [("link.txt/.", "target.txt"), ("target.txt/.", "target.txt"),
-             ("link.txt/x/..", "target.txt"), ("lnk/../victim", "sub/victim"),
-             ("lnk/../victim", "victim"), ("nosuch/../victim", "victim"),
-             ("sub/target/../victim", "sub/victim"), ("jump/../secret.txt", "secret.txt"),
-             ("jump/../secret.txt", "nested/secret.txt")]
+    One dirty file per case, under each file either reading could name, and the reason: the
+    part that is not a directory, or the two files the claim could mean."""
+    cases = [("link.txt/.", "target.txt", "link.txt"),
+             ("target.txt/.", "target.txt", "target.txt"),
+             ("link.txt/x/..", "target.txt", "link.txt/x"),
+             ("lnk/../victim", "sub/victim", "lnk"), ("lnk/../victim", "victim", "lnk"),
+             ("nosuch/../victim", "victim", "nosuch"),
+             ("sub/target/../victim", "sub/victim", "sub/target"),
+             ("jump/../secret.txt", "secret.txt", None),
+             ("jump/../secret.txt", "nested/secret.txt", None)]
     wrong = []
     for absolute in (False, True):
-        for claim, dirty in cases:
+        for claim, dirty, no_directory in cases:
             with tempfile.TemporaryDirectory() as t:
                 d = _claims_fixture(t)
                 _write(d, *dirty.split("/"), text="another job's edit\n")
                 given = os.path.join(d, claim) if absolute else claim
                 verdict = gate.check(d, [given])[:2]
                 rc, lines, acquired = gate.open_transaction(d, "job-a", [given])
-                p = subprocess.run([sys.executable, CLI, "--repo", d, "--claim", given],
-                                   capture_output=True, text=True)
+                preflight = _cli(d, "--claim", given)
+                acquire = _cli(d, "--acquire", "--claim", given)
                 held = gate.held_by(d)
             if verdict != (1, [dirty]) or rc != 1 or acquired or held is not None:
                 wrong.append("%s with %s dirty -> %r, transaction rc %d"
                              % (given, dirty, verdict, rc))
-            for shown in ("\n".join(lines), p.stdout):
-                if not any(claim in ln and "authorizes nothing" in ln
+            if (preflight[0], acquire[0]) != (1, 1):
+                wrong.append("%s with %s dirty -> preflight and --acquire exit %d and %d"
+                             % (given, dirty, preflight[0], acquire[0]))
+            for shown in ("\n".join(lines), preflight[1], acquire[1]):
+                if not any(_says_why(ln, d, claim, no_directory)
                            for ln in shown.splitlines()):
                     wrong.append("%s: the refusal must name the claim and say why: %r"
                                  % (given, shown))
@@ -396,12 +452,105 @@ def test_a_claim_with_two_readings_authorizes_nothing_and_is_named():
 def test_an_unusable_claim_is_also_named_when_the_tree_is_clean():
     """The job proceeds, but its lock does not cover the file it named; say so before the
     edit rather than at the next refusal."""
+    for claim, no_directory in (("link.txt/.", "link.txt"), ("jump/../secret.txt", None)):
+        with tempfile.TemporaryDirectory() as t:
+            d = _claims_fixture(t)
+            preflight = _cli(d, "--claim", claim)
+            rc, out = _cli(d, "--acquire", "--owner", "job-a", "--claim", claim)
+            holder = gate.held_by(d)
+            says = [any(_says_why(ln, d, claim, no_directory) for ln in shown.splitlines())
+                    for shown in (preflight[1], out)]
+        assert (preflight[0], rc) == (0, 0) and holder["scope"] == [], (preflight, rc, holder)
+        assert says == [True, True], (preflight, out)
+
+
+def test_an_unusable_claim_is_also_named_when_another_job_holds_the_lock():
+    """The refusal named the holder and kept quiet about the claim, so the job waited for
+    the lock with a claim that would authorize nothing once it had it."""
+    for claim, no_directory in (("link.txt/.", "link.txt"), ("jump/../secret.txt", None)):
+        with tempfile.TemporaryDirectory() as t:
+            d = _claims_fixture(t)
+            gate.open_transaction(d, "job-a", [])
+            rc, out = _cli(d, "--acquire", "--owner", "job-b", "--claim", claim, "victim")
+            holder = gate.held_by(d)["owner"]
+            lines = out.splitlines()
+            says = [_says_why(ln, d, claim, no_directory) for ln in lines]
+        assert rc == 1 and holder == "job-a" and "job-a" in lines[0], (rc, out)
+        assert says == [False, True], "the claim that cannot be used, and only it: %r" % out
+
+
+def test_the_claims_are_resolved_once_and_under_the_lock():
+    """HIDDEN: the claims were resolved before the lock was taken and twice more after it.
+    A link that moved in between gave the lock one scope and the comparison another: the
+    job proceeded over a file its lock did not name. The link here moves as soon as the
+    first resolution is done."""
+    real, reads = gate.read_claims, []
     with tempfile.TemporaryDirectory() as t:
         d = _claims_fixture(t)
-        rc, lines, acquired = gate.open_transaction(d, "job-a", ["link.txt/."])
-        scope = gate.held_by(d)["scope"]
-    assert rc == 0 and acquired and scope == []
-    assert any("link.txt/." in ln and "authorizes nothing" in ln for ln in lines), lines
+        _write(d, "nested", "f", text="another job's file\n")
+        alias = os.path.join(d, "alias")
+        _write(d, ".git", "info", "exclude", text="alias\n")
+        os.symlink("sub", alias)
+
+        def read(*a):
+            reads.append(os.path.exists(gate.lock_path(d)))
+            got = real(*a)
+            if len(reads) == 1:
+                os.unlink(alias)
+                os.symlink("nested", alias)
+            return got
+
+        with mock.patch.object(gate, "read_claims", side_effect=read):
+            rc, lines, acquired = gate.open_transaction(d, "job-a", ["alias/f"])
+            held = gate.held_by(d)
+            refused, reads[:] = list(reads), ["the link stays"]
+            gate.open_transaction(d, "job-b", ["alias/f"])
+            scope = gate.held_by(d)["scope"]
+    assert (rc, acquired, held) == (1, False, None), (
+        "proceeded with a scope of %r over nested/f" % (held or {}).get("scope"))
+    assert any("nested/f" in ln for ln in lines), lines
+    assert refused == [True] and reads[1:] == [True], (refused, reads)
+    assert scope == ["nested/f"], scope
+
+
+def test_a_refusal_is_written_down_before_the_lock_is_given_back():
+    """The rows of a refusal were read after the release, when the next job may already be
+    editing. A failure while they are read must still give the lock back."""
+    for fails in (False, True):
+        with tempfile.TemporaryDirectory() as t:
+            d = _repo(t)
+            _write(d, "theirs.py")
+            seen = []
+
+            def describe(*_a):
+                seen.append((gate.held_by(d) or {}).get("owner"))
+                if fails:
+                    raise OSError("planted")
+                return ["row"]
+
+            with mock.patch.object(gate, "describe", side_effect=describe):
+                try:
+                    rc = gate.open_transaction(d, "job-a", [])[0]
+                except OSError:
+                    rc = "raised"
+            left = gate.held_by(d)
+        assert (rc, left) == ("raised" if fails else 1, None), (rc, left)
+        assert seen == ["job-a"], "the lock was released before the rows were read"
+
+
+def test_control_a_claim_that_cannot_be_resolved_leaves_no_lock_behind():
+    """BROKEN LOCK: the lock file exists while the claims are resolved and has no record
+    yet, so a failure there would leave a lock that nobody owns."""
+    with tempfile.TemporaryDirectory() as t:
+        d = _repo(t)
+        with mock.patch.object(gate, "read_claims", side_effect=ValueError("planted")):
+            try:
+                gate.open_transaction(d, "job-a", ["mine.txt"])
+                raised = False
+            except ValueError:
+                raised = True
+        left = os.path.exists(gate.lock_path(d))
+    assert raised and not left, (raised, left)
 
 
 def test_control_a_claim_with_one_reading_still_matches():
@@ -456,6 +605,27 @@ def test_two_different_names_never_print_alike():
     assert all(row.isprintable() for row in rows), rows
     for name in raw[1:4] + raw[5:]:
         assert "??  " + name.decode() in rows, "%r must print as it is: %r" % (name, rows)
+
+
+def test_a_claim_note_never_shows_two_claims_alike():
+    """A claim shown as its bytes read like a claim that is literally spelled that way, so
+    the note named a claim the job had not made. The second claim of each pair here is
+    spelled exactly as the first one, or the part its reason names, was printed."""
+    def note(d, claim):
+        line, = [ln for ln in _cli(d, "--claim", claim)[1].splitlines()
+                 if "authorizes nothing" in ln]
+        assert line.isprintable(), line
+        named, why = line.split(" authorizes nothing: ")
+        return named.split("the claim ")[1], why.split(" before '..' is not")[0]
+
+    with tempfile.TemporaryDirectory() as t:
+        d = _repo(t)
+        for raw in (b"a\xff", b"two\nlines"):
+            claimed, before = note(d, os.fsdecode(raw) + "/../f")
+            imitated, _ = note(d, claimed)
+            assert imitated != claimed, "two claims both print as %s" % claimed
+            _, imitated = note(d, before + "/../f")
+            assert imitated != before, "two parts both print as %s" % before
 
 
 # ── the holder's liveness ───────────────────────────────────────────────────────────────
@@ -596,7 +766,9 @@ def test_an_unusable_pid_option_is_a_usage_error_and_takes_no_lock():
         got = {a: _cli(d, *a) for a in (
             ("--acquire", "--pid", "0"), ("--acquire", "--pid", "-5"),
             ("--acquire", "--pid", "abc"), ("--acquire", "--pid", str(2 ** 80)), ("--status", "--pid", str(os.getpid())),
-            ("--pid", str(os.getpid())))}
+            ("--pid", str(os.getpid())), ("--selftest", "--pid", "0"),
+            ("--selftest", "--acquire", "--pid", "0"),
+            ("--selftest", "--acquire", "--pid", str(os.getpid())))}
         free = gate.held_by(d) is None
     assert free and all(rc == 2 and "--pid" in out and "unrecognized" not in out
                         for rc, out in got.values()), got
