@@ -1,0 +1,245 @@
+"""The text of an annotated tag is published text: the ref gate holds it to the secret scan.
+
+Every planted value is made of two parts, so that this file is not a finding itself.
+"""
+import hashlib
+import importlib.util
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import zlib
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[2]
+TRAILER = "Co-Authored-By: Claude <noreply@anthropic.com>"
+KEY = "sk-ant-" + "x1" * 12
+VALUES = {
+    "anthropic-key": KEY,
+    "openai-style-key": "sk-" + "A1" * 12,
+    "openai-segmented-key": "sk-" + "proj-" + "b2" * 12,
+    "github-token": "ghp_" + "C3" * 12,
+    "generic-key-assign": "api_key" + " = '" + "d4" * 8 + "'",
+    "aws-key": "AKIA" + "E5" * 8,
+    "private-key-block": "-----BEGIN RSA " + "PRIVATE KEY-----",
+}
+
+
+@pytest.fixture(autouse=True)
+def _hermetic_git(monkeypatch):
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+
+
+def _load(name, path=None):
+    spec = importlib.util.spec_from_file_location(name, path or ROOT / "_tools" / f"{name}.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+@pytest.fixture
+def repo(tmp_path):
+    path = tmp_path / "r"
+    path.mkdir()
+    _git(path, "init", "-q", "-b", "main")
+    _git(path, "commit", "-q", "--allow-empty", "-m", "A")
+    return path
+
+
+def _git(repo, *args):
+    identity = ["-c", "user.name=fixture", "-c", "user.email=fixture" + "@" + "example.invalid"]
+    return subprocess.run(["git", *identity, *args], cwd=repo, check=True, capture_output=True,
+                          text=True).stdout.strip()
+
+
+def _tag(repo, name, text, target="HEAD"):
+    _git(repo, "tag", "-a", name, target, "-m", text)
+    return "tag " + _git(repo, "rev-parse", f"refs/tags/{name}")[:9]
+
+
+def _raw_tag(repo, name, text, separator=b"\n\n"):
+    """A tag object with exactly these bytes as its text; git tag would clean them."""
+    head = _git(repo, "rev-parse", "HEAD")
+    body = (f"object {head}\ntype commit\ntag {name}\ntagger t <t> 0 +0000").encode() + separator + text
+    data = b"tag %d\0" % len(body) + body
+    sha = hashlib.sha1(data).hexdigest()
+    path = repo / ".git" / "objects" / sha[:2] / sha[2:]
+    path.parent.mkdir(exist_ok=True)
+    path.write_bytes(zlib.compress(data))
+    _git(repo, "update-ref", f"refs/tags/{name}", sha)
+    return "tag " + sha[:9]
+
+
+def _check(repo, capsys, gate=None):
+    capsys.readouterr()
+    status = (gate or _load("ref_gate")).check(str(repo))
+    captured = capsys.readouterr()
+    return status, captured.out, captured.err
+
+
+def _findings(out):
+    """The lines under the heading of the secret rule."""
+    lines = out.split("\n")
+    heads = [i for i, line in enumerate(lines) if "secret(s) in the text of annotated tags" in line]
+    assert len(heads) == 1, out
+    body = []
+    for line in lines[heads[0] + 1:]:
+        if not line.startswith("         "):
+            break
+        body.append(line.strip())
+    return body
+
+
+@pytest.mark.parametrize("name", sorted(VALUES))
+def test_a_secret_in_a_tag_is_a_finding_and_is_not_printed(repo, capsys, name):
+    tag = _tag(repo, "v1", f"release\n\nnotes\nvalue {VALUES[name]} end")
+    status, out, err = _check(repo, capsys)
+    assert status == 1, out + err
+    assert _findings(out) == [f"{tag}:4  SECRET  {name}"]
+    assert VALUES[name] not in out + err
+    assert "=> VIOLATIONS" in out
+
+
+def _nested(repo):
+    tag = _tag(repo, "inner", KEY)
+    _tag(repo, "outer", "outer", "refs/tags/inner")
+    _git(repo, "tag", "-d", "inner")
+    return tag
+
+
+def _outside_tags(repo):
+    tag = _tag(repo, "x", KEY)
+    _git(repo, "update-ref", "refs/remotes/origin/x", "refs/tags/x")
+    _git(repo, "tag", "-d", "x")
+    return tag
+
+
+PLACES = {
+    "subject": lambda repo: _tag(repo, "v1", KEY),
+    "nested-inner-tag": _nested,
+    "ref-outside-refs-tags": _outside_tags,
+    "utf-16-without-bom": lambda repo: _raw_tag(repo, "v1", KEY.encode("utf-16-le")),
+    "utf-16-with-bom": lambda repo: _raw_tag(repo, "v1", b"\xff\xfe" + KEY.encode("utf-16-le")),
+    "invalid-utf-8-inside": lambda repo: _raw_tag(repo, "v1", KEY[:12].encode() + b"\xff" + KEY[12:].encode()),
+}
+
+
+@pytest.mark.parametrize("place", sorted(PLACES))
+def test_a_secret_is_found_wherever_a_tag_can_hold_it(repo, capsys, place):
+    tag = PLACES[place](repo)
+    status, out, err = _check(repo, capsys)
+    assert status == 1, out + err
+    assert _findings(out) == [f"{tag}:1  SECRET  anthropic-key"]
+
+
+def test_a_tag_object_without_a_blank_line_is_scanned_whole(repo, capsys):
+    tag = _raw_tag(repo, "v1", KEY.encode() + b"\n", separator=b"\nnote ")
+    status, out, _ = _check(repo, capsys)
+    assert status == 1, out
+    assert _findings(out) == [f"{tag}:5  SECRET  anthropic-key"]
+
+
+def test_a_trailer_line_that_holds_a_secret_is_not_printed(repo, capsys):
+    tag = _tag(repo, "v1", f"release\n\n{TRAILER} {KEY}")
+    status, out, err = _check(repo, capsys)
+    assert status == 1
+    assert "1 AI-attribution trailer(s)" in out
+    assert _findings(out) == [f"{tag}:3  SECRET  anthropic-key"]
+    assert KEY not in out + err
+
+
+def test_an_annotated_tag_without_a_secret_passes(repo, capsys):
+    _tag(repo, "v1", "release\n\nask-antelope, token: none, sk-ant-short")
+    status, out, _ = _check(repo, capsys)
+    assert status == 0, out
+    assert "  [OK]   no secret in the text of 1 annotated tag(s)" in out.split("\n")
+
+
+def test_a_lightweight_tag_passes_with_the_report_it_had(repo, capsys):
+    _git(repo, "tag", "v1")
+    status, out, err = _check(repo, capsys)
+    assert (status, err) == (0, "")
+    assert out.split("\n") == [
+        f"ref_gate: {repo}", "  publishable allow-list: ['refs/heads/main']",
+        "  [OK]   no stray publishable refs", "  [OK]   no never-publish names reachable",
+        "  [OK]   no AI-attribution trailers", "  => CLEAN", ""]
+
+
+def _drop_object(repo):
+    sha = _git(repo, "rev-parse", "refs/tags/v1")
+    (repo / ".git" / "objects" / sha[:2] / sha[2:]).unlink()
+
+
+UNREADABLE = {
+    "object-missing": lambda repo: (_tag(repo, "v1", "release"), _drop_object(repo)),
+    "declared-utf-16-that-is-not": lambda repo: _raw_tag(repo, "v1", b"\xff\xfeabc"),
+}
+
+
+@pytest.mark.parametrize("case", sorted(UNREADABLE))
+def test_a_tag_that_cannot_be_read_is_not_clean(repo, capsys, case):
+    UNREADABLE[case](repo)
+    status, out, err = _check(repo, capsys)
+    assert status == 2, out + err
+    assert "refusing to emit a verdict" in err
+    assert "CLEAN" not in out
+
+
+@pytest.mark.parametrize("broken", ["missing", "not-python"])
+def test_a_gate_without_its_scanner_refuses_only_when_there_is_text_to_scan(repo, tmp_path, capsys, broken):
+    tools = tmp_path / "tools"
+    tools.mkdir()
+    shutil.copy(ROOT / "_tools" / "ref_gate.py", tools)
+    if broken == "not-python":
+        (tools / "scan_gate.py").write_text("def (\n", encoding="utf-8")
+    gate = _load("ref_gate", tools / "ref_gate.py")
+    _git(repo, "tag", "light")
+    assert _check(repo, capsys, gate)[0] == 0
+    _tag(repo, "v1", "release")
+    status, out, err = _check(repo, capsys, gate)
+    assert status == 2, out + err
+    assert "the text of the tags was not scanned" in err
+
+
+TEXTS = {
+    "each-pattern": "\n".join(VALUES.values()).encode(),
+    "documentation-address-inside": ("sk-ant-" + "x1" * 5 + "-192.0.2.7-" + "x1" * 5).encode(),
+    "carriage-returns": ("a\r" + KEY + "\r\nb\r\n" + VALUES["aws-key"]).encode(),
+    "assignment-over-a-carriage-return": ("token:" + "\r'" + "d4" * 8 + "'").encode(),
+    "utf-16-be": ("a\n" + KEY).encode("utf-16-be"),
+    "utf-32-with-bom": b"\xff\xfe\x00\x00" + ("a\n" + KEY).encode("utf-32-le"),
+    "clean": b"nothing here\n",
+}
+
+
+@pytest.mark.parametrize("case", sorted(TEXTS))
+def test_a_tag_and_a_file_with_the_same_bytes_get_the_same_findings(repo, tmp_path, monkeypatch, case):
+    scanner = _load("scan_gate")
+    monkeypatch.setattr(scanner, "personal_patterns", lambda: [])
+    tree = tmp_path / "tree"
+    tree.mkdir()
+    (tree / "text").write_bytes(TEXTS[case])
+    as_file = sorted((line, name) for _, line, cls, name, _ in scanner.scan(str(tree)) if cls == "SECRET")
+    assert bool(as_file) == (case != "clean")
+    _raw_tag(repo, "v1", TEXTS[case])
+    count, hits = _load("ref_gate").tag_secrets(str(repo))
+    assert count == 1
+    assert sorted((line, name) for _, line, name in hits) == as_file
+
+
+def test_the_command_line_refuses_a_repository_with_a_secret_in_a_tag(repo):
+    tag = _tag(repo, "v1", KEY)
+    result = subprocess.run([sys.executable, str(ROOT / "_tools" / "ref_gate.py"), str(repo)],
+                            capture_output=True, text=True, encoding="utf-8")
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert f"{tag}:1  SECRET  anthropic-key" in result.stdout
+
+
+def test_both_limits_are_written_where_the_check_is_described():
+    for text in (_load("ref_gate").__doc__, (ROOT / "guard" / "README.md").read_text(encoding="utf-8")):
+        text = " ".join(text.split())
+        assert "The tags of this repository are lightweight today" in text
+        assert "only a tag is pushed" in text

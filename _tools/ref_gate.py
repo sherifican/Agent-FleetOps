@@ -38,6 +38,17 @@ Rules enforced:
      Unicode line separator (U+2028) rather than a line break, are not caught: a trailer
      is one line of git's output, read with universal newlines (an LF, a CR or a CRLF
      ends it; U+2028 does not), matched as a contiguous name.
+  4. NO SECRET IN THE TEXT OF AN ANNOTATED TAG, nested annotations included. The text goes
+     through the SECRET patterns of scan_gate.py, line by line and in the same decodings as a
+     file there. A finding prints the tag, the line number and the name of the pattern, never the
+     text. A tag, or a scanner, that cannot be read makes the gate refuse with 2. The PERSONAL
+     class of scan_gate.py is not applied: its list of terms is private and a CI checkout does
+     not have it. Nor is the owner-phrase list. Commit messages are not scanned here; the
+     pre-push hook does that.
+     Two limits. The tags of this repository are lightweight today: they have no text and name
+     nobody, so this rule has nothing to read, and who made a tag is not checked. And the workflow
+     that runs this gate starts on a push to main and on a pull request, not when only a tag is
+     pushed: the text of such a tag is read by the next run, after it was published.
 
 fleetops.publishRef loses git config's one final LF, then ASCII space and tab
 are trimmed from both ends; every other character stays. An absent or empty value defaults to refs/heads/main.
@@ -64,6 +75,7 @@ Exit: 0 = clean · 1 = violations · 2 = refused to run (cannot produce a trustw
 A shallow clone refuses with 2: missing history can hide violations and makes tag ancestry unjudgeable.
 """
 
+import importlib.util
 import os
 import re
 import subprocess
@@ -188,7 +200,7 @@ def publish_anchor(repo, ref):
 def tag_chain(repo, sha):
     """Follow an annotated-tag chain to its final object.
 
-    Returns (final_object_sha, final_object_type, [(tag_sha, message), ...]).
+    Returns (final_object_sha, final_object_type, [(tag_sha, message, message_bytes), ...]).
     """
     obj = sha
     messages = []
@@ -200,9 +212,12 @@ def tag_chain(repo, sha):
         if obj in seen:
             raise RuntimeError(f"tag chain loops at {sha}")
         seen.add(obj)
-        body = git(["cat-file", "tag", obj], repo)
+        raw = git_bytes(["cat-file", "tag", obj], repo)
+        body = raw.decode("utf-8", "surrogateescape").replace("\r\n", "\n").replace("\r", "\n")
         header, _, message = body.partition("\n\n")
-        messages.append((obj, message))
+        _, separator, message_bytes = raw.partition(b"\n\n")
+        # Without the blank line that ends the header, all of the object counts as its text.
+        messages.append((obj, message, message_bytes if separator else raw))
         obj = None
         for line in header.split("\n"):
             if line.startswith("object "):
@@ -345,6 +360,54 @@ def trailer_matches(body):
     return pattern.finditer(body)
 
 
+def annotated_tags(repo):
+    """Every annotation reachable from EVERY ref, not only refs/tags/: [(sha, text, bytes), ...]."""
+    seen = {}
+    for line in git(["for-each-ref", "--format=%(objecttype) %(objectname)"], repo).split("\n"):
+        objtype, _, sha = line.partition(" ")
+        if objtype == "tag":
+            for tag_sha, message, raw in tag_chain(repo, sha)[2]:
+                seen.setdefault(tag_sha, (tag_sha, message, raw))
+    return list(seen.values())
+
+
+def _load_scan_gate():
+    """The scanner beside this file, by path: this gate is also loaded by path, without _tools on sys.path."""
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "scan_gate.py")
+    spec = importlib.util.spec_from_file_location("scan_gate", path)
+    module = importlib.util.module_from_spec(spec)
+    try:
+        spec.loader.exec_module(module)
+    except Exception as error:
+        raise RuntimeError(f"cannot load the secret scan of _tools/scan_gate.py ({type(error).__name__}), "
+                           "so the text of the tags was not scanned") from None
+    return module
+
+
+def tag_secrets(repo):
+    """Rule 4 — secrets in the text of an annotated tag.
+
+    Returns (number of annotated tags read, [(tag, line number, pattern name), ...]).
+    """
+    tags = annotated_tags(repo)
+    if not tags:
+        return 0, []
+    scanner = _load_scan_gate()
+    hits = []
+    for sha, _, raw in tags:
+        tag = "tag " + sha[:9]
+        try:
+            views = list(scanner._text_views(raw, tag))
+        except scanner.ScanRefused as error:
+            raise RuntimeError(f"cannot read the text of {tag}: {error}") from None
+        for view in views:
+            for number, line in enumerate(view.split("\n"), 1):
+                probe = scanner.DOC_IP.sub("", line)
+                hits.extend((tag, number, name) for name, pattern in scanner.SECRET_PATTERNS
+                            if pattern.search(probe))
+    return len(tags), hits
+
+
 def banned_trailers(repo):
     """Rule 3 — AI-attribution trailers on any reachable commit or tag message."""
     out = git(["log", "--all", "--format=%H%x00%B%x00%x00"], repo)
@@ -356,22 +419,9 @@ def banned_trailers(repo):
         for m in trailer_matches(body):
             hits.append((sha.strip()[:9], m.group(0).strip()))
 
-    # Scan tag annotations reachable from EVERY ref, not only refs/tags/.
-    seen_tags = set()
-    tags_out = git(["for-each-ref", "--format=%(objecttype) %(objectname)"], repo)
-    for line in tags_out.split("\n"):
-        if not line.strip():
-            continue
-        objtype, _, sha = line.partition(" ")
-        if objtype != "tag":
-            continue
-        _, _, messages = tag_chain(repo, sha)
-        for tag_sha, message in messages:
-            if tag_sha in seen_tags:
-                continue
-            seen_tags.add(tag_sha)
-            for m in trailer_matches(message):
-                hits.append(("tag " + tag_sha[:9], m.group(0).strip()))
+    for tag_sha, message, _ in annotated_tags(repo):
+        for m in trailer_matches(message):
+            hits.append(("tag " + tag_sha[:9], m.group(0).strip()))
 
     return hits
 
@@ -437,6 +487,7 @@ def check(repo, quiet=False):
         strays = stray_refs(repo, allowed=allowed, target=target)
         objs = banned_objects(repo)
         trailers = banned_trailers(repo)
+        tags_read, secrets = tag_secrets(repo)
     except RuntimeError as error:
         sys.stderr.write(f"ref_gate: {error} — refusing to emit a verdict\n")
         return 2
@@ -463,12 +514,22 @@ def check(repo, quiet=False):
 
     if trailers:
         say(f"  [FAIL] {len(trailers)} AI-attribution trailer(s) in reachable history:")
+        withheld = {tag for tag, _, _ in secrets}
         for sha, t in trailers[:20]:
-            say(f"         {sha}  {display_value(t)}")
+            say(f"         {sha}  {'(not shown: the text of this tag holds a secret)' if sha in withheld else display_value(t)}")
     else:
         say("  [OK]   no AI-attribution trailers")
 
-    rc = 1 if (strays or objs or trailers) else 0
+    if secrets:
+        say(f"  [FAIL] {len(secrets)} secret(s) in the text of annotated tags (tag:line, class, pattern; the text is not shown):")
+        for tag, number, name in secrets[:20]:
+            say(f"         {tag}:{number}  SECRET  {name}")
+        if len(secrets) > 20:
+            say(f"         … and {len(secrets) - 20} more")
+    elif tags_read:
+        say(f"  [OK]   no secret in the text of {tags_read} annotated tag(s)")
+
+    rc = 1 if (strays or objs or trailers or secrets) else 0
     say(f"  => {'VIOLATIONS' if rc else 'CLEAN'}")
     return rc
 
@@ -517,10 +578,11 @@ def self_test():
             return path
 
         def isolated(label, path, want):
-            # want is one of "strays", "objs", "trailers"
+            # want is one of "strays", "objs", "trailers", "secrets"
             found = {"strays": bool(stray_refs(path)),
                      "objs": bool(banned_objects(path)),
-                     "trailers": bool(banned_trailers(path))}
+                     "trailers": bool(banned_trailers(path)),
+                     "secrets": bool(tag_secrets(path)[1])}
             others = [k for k, v in found.items() if v and k != want]
             if not found[want] or others:
                 failures.append(f"FIXTURE {label}: expected only {want} to be present, found {sorted(k for k, v in found.items() if v)}")
@@ -551,6 +613,16 @@ def self_test():
         else:
             _plant(tr, "note.txt", "x\n", "chore: thing\n\nCo-Authored-By: Claude <noreply@anthropic.com>")
             isolated("RULE 3 (AI-attribution trailer)", tr, "trailers")
+
+        # RULE 4 — a secret in the text of a tag must make the gate red. The planted value is made
+        # of two parts, so that this file is not a finding itself.
+        sec = fresh("rule4")
+        if check(sec, quiet=True) != 0:
+            failures.append("FIXTURE RULE 4 (secret in a tag): fresh repo was not green")
+        else:
+            git(["-c", "user.name=t", "-c", "user.email=t@t", "tag", "--no-sign", "-a", "v0.0.1",
+                 "-m", "release\n\n" + "sk-ant-" + "x1" * 12], sec)
+            isolated("RULE 4 (secret in a tag)", sec, "secrets")
 
         # Tip-detection pairs have different verdict branches from stray+object.
         # The object-trailer pair also has an older trailer; REACH below supplies
@@ -641,7 +713,7 @@ def self_test():
         for f in failures:
             _stdout(f"  - {f}")
         return 1
-    _stdout("ref_gate --self-test: PASSED — all 3 rules provably go red; tags exempt only on published history; prose/path discrimination holds")
+    _stdout("ref_gate --self-test: PASSED — all 4 rules provably go red; tags exempt only on published history; prose/path discrimination holds")
     return 0
 
 

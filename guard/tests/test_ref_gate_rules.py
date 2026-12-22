@@ -627,8 +627,9 @@ ALWAYS_RED_FAILURES = [
     "FIXTURE RULE 1 (stray ref): fresh repo was not green",
     "FIXTURE RULE 2 (never-publish name): fresh repo was not green",
     "FIXTURE RULE 3 (AI-attribution trailer): fresh repo was not green",
+    "FIXTURE RULE 4 (secret in a tag): fresh repo was not green",
 ]
-PASSED_LINE = ("ref_gate --self-test: PASSED \u2014 all 3 rules provably go red; "
+PASSED_LINE = ("ref_gate --self-test: PASSED \u2014 all 4 rules provably go red; "
                "tags exempt only on published history; prose/path discrimination holds")
 
 
