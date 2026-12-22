@@ -31,6 +31,10 @@ def _is_int(value) -> bool:
     return isinstance(value, int) and not isinstance(value, bool)
 
 
+def _is_zero(value) -> bool:
+    return _is_int(value) and value == 0
+
+
 def _is_number(value) -> bool:
     """True for a number the closure and chain arithmetic can use, even when it is not a valid count."""
     return isinstance(value, (int, float)) and not isinstance(value, bool)
@@ -55,15 +59,23 @@ def _name(value) -> str:
     return text[1:-1] if isinstance(value, str) else text
 
 
-def _closure(record: StageRecord) -> Optional[tuple]:
-    """(dropped, accounted, unexplained, closes), or None when the counts cannot be added up."""
+def _closure(record: StageRecord) -> Optional[Tuple[bool, str]]:
+    """(closes, message for when it does not), or None when the counts cannot be added up."""
     if not all(_is_number(c) for c in (record.items_in, record.items_out, *record.dropped.values())):
         return None
     try:
-        return (sum(record.dropped.values()), record.accounted,
-                record.items_in - record.accounted, record.closes)
+        dropped, accounted = sum(record.dropped.values()), record.accounted
     except OverflowError:  # an integer too large to add to a float
         return None
+    try:
+        unexplained = _show(record.items_in - accounted)
+    except OverflowError:  # the two can still be compared
+        unexplained = "(too large to compute)"
+    return record.items_in == accounted, (
+        f"{_name(record.stage)}: {_show(record.items_in)} in, {_show(record.items_out)} out + "
+        f"{_show(dropped)} dropped = {_show(accounted)} accounted — "
+        f"{unexplained} items unexplained"
+    )
 
 
 def _record_problem(data: dict) -> Optional[str]:
@@ -178,13 +190,8 @@ class Ledger:
                 record = stage_to_record[stage]
                 # Check closure. Counts that cannot be added up are reported below.
                 closure = _closure(record)
-                if closure and not closure[-1]:
-                    dropped, accounted, unexplained, _ = closure
-                    violations.append(
-                        f"{_name(record.stage)}: {_show(record.items_in)} in, {_show(record.items_out)} out + "
-                        f"{_show(dropped)} dropped = {_show(accounted)} accounted — "
-                        f"{_show(unexplained)} items unexplained"
-                    )
+                if closure and not closure[0]:
+                    violations.append(closure[1])
                 
                 # Check chain with previous stage if both are recorded
                 if i > 0:
@@ -251,23 +258,28 @@ class Ledger:
         #
         # A legitimately empty run exists (an empty backlog), so this is a VIOLATION the operator
         # adjudicates — not a crash. What is not acceptable is silence.
-        # Only integers count as zero, and only a closure that was computed and held is vacuous.
-        zero = [r for r in records if _is_int(r.items_in) and r.items_in == 0
-                and _is_int(r.items_out) and r.items_out == 0]
-        vacuous = [r for r in zero if (_closure(r) or (False,))[-1]]
-        if records and len(vacuous) == len(records):
+        # Only integers count as zero, and a run with any other dropped count is not an empty one.
+        zero = [r for r in records if _is_zero(r.items_in) and _is_zero(r.items_out)]
+        all_zero = len(zero) == len(records)
+        if records and all_zero and all(_is_zero(c) for r in zero for c in r.dropped.values()):
             violations.append(
                 f"EMPTY RUN: all {len(records)} recorded stage(s) report 0 in / 0 out — the closure "
                 f"check passed only because it had nothing to check (0 == 0 + 0). A run that "
                 f"processed nothing must not report success; confirm the input was genuinely empty."
             )
         else:
-            for record in vacuous:
-                if not record.dropped or len(zero) == len(records):
+            for record in zero:
+                closure = _closure(record)
+                if closure is None:
+                    continue  # its invalid count is reported above
+                closes, failure = closure
+                if closes and (all_zero or not record.dropped):
                     violations.append(
                         f"{_name(record.stage)}: 0 in / 0 out — this stage contributed no evidence. Its "
                         f"closure holds vacuously; assert it was meant to receive nothing."
                     )
+                elif not closes and all_zero and record.stage not in self.declared_stages:
+                    violations.append(failure)
 
         return (violations, unmeasured)
 
@@ -280,7 +292,15 @@ def check_file(path: str, run_id: str, declared_stages: list[str]) -> Tuple[List
 def _print(text: str) -> None:
     """Print, escaping what stdout cannot encode, so that no finding is lost to an encoding error."""
     encoding = getattr(sys.stdout, 'encoding', None) or 'utf-8'
-    print(text.encode(encoding, 'backslashreplace').decode(encoding))
+
+    def fits(char: str) -> bool:
+        try:
+            char.encode(encoding)
+        except UnicodeError:
+            return False
+        return True
+
+    print(''.join(char if fits(char) else ascii(char)[1:-1] for char in text))
 
 
 def main(argv=None) -> int:

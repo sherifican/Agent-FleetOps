@@ -14,6 +14,15 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from guard.stage_ledger import Ledger, _show, check_file, main  # noqa: E402
 
 
+@pytest.fixture(autouse=True)
+def known_digit_limit():
+    """The integer digit limit can be changed from outside, and several tests below depend on it."""
+    before = sys.get_int_max_str_digits()
+    sys.set_int_max_str_digits(4300)
+    yield
+    sys.set_int_max_str_digits(before)
+
+
 def rec(stage, i=5, o=5, **over):
     row = {"stage": stage, "items_in": i, "items_out": o, "dropped": {}, "run_id": "r1", "seq": 0}
     row.update(over)
@@ -202,7 +211,8 @@ def test_a_count_that_cannot_be_formatted_keeps_the_other_findings(tmp_path, mon
 def test_a_sum_too_long_to_print_is_still_a_closure_failure(tmp_path):
     path = write(tmp_path, rec("a", 1, int("9" * 4300), dropped={"late": 1}), rec("b", 5, 1))
     violations, _ = check_file(path, "r1", ["a", "b"])
-    assert any(v.startswith("a: 1 in") and "unexplained" in v for v in violations)
+    shown = f"= <int of {(10 ** 4300).bit_length()} bits, cannot be shown> accounted — "
+    assert any(v.startswith("a: 1 in") and shown in v and v.endswith("items unexplained") for v in violations)
     assert any("4 items unexplained" in v for v in violations)
 
 
@@ -213,15 +223,38 @@ def test_numbers_that_cannot_be_added_do_not_stop_the_check(tmp_path):
     assert any("4 items unexplained" in v for v in violations)
 
 
+def test_a_difference_that_cannot_be_computed_is_still_a_closure_failure(tmp_path, capsys):
+    rc, out = run(write(tmp_path, rec("a", 10 ** 400, 1.0)), "a", capsys)
+    assert rc == 1
+    assert " in, 1.0 out + 0 dropped = 1.0 accounted — (too large to compute) items unexplained" in out
+    assert "Invalid items_out count: 1.0 in stage a" in out
+
+
 @pytest.mark.parametrize("encoding", ["ascii:strict", "utf-8:strict"])
-@pytest.mark.parametrize("over", [{"dropped": {"\ud800": False}}, {"stage": "\ud800"}, {"stage": "\u00fc", "items_out": 1}])
-def test_every_finding_reaches_a_strict_stdout(tmp_path, encoding, over):
+@pytest.mark.parametrize("over, finding", [
+    ({"dropped": {"\ud800": False}}, b"Invalid dropped count for '\\ud800': False in stage a"),
+    ({"stage": "\ud800", "items_out": -1}, b"Invalid items_out count: -1 in stage \\ud800"),
+    ({"stage": "\u00fc", "items_out": 1}, b"\\xfc: 5 in, 1 out + 0 dropped = 1 accounted"),
+], ids=["reason", "undeclared-stage", "declared-stage"])
+def test_every_finding_reaches_a_strict_stdout(tmp_path, encoding, over, finding):
     path = write(tmp_path, {**rec("a"), **over}, without(rec("b"), "items_out"))
     import guard.stage_ledger as sl
     p = subprocess.run([sys.executable, sl.__file__, path, "--run-id", "r1", "--stages", "a,b,\u00fc"],
                        capture_output=True, env={**os.environ, "PYTHONUTF8": "1", "PYTHONIOENCODING": encoding})
     assert p.returncode == 2 and p.stderr == b""
     assert b"UNMEASURED: b" in p.stdout and b"ledger line 2" in p.stdout
+    assert finding in p.stdout
+
+
+def test_an_escape_cut_by_the_length_bound_does_not_stop_printing(tmp_path):
+    """This encoding would read an escape in the message back as a character, and fail on half of one."""
+    name = "a" * 97 + "\u0100" + "b" * 100
+    path = write(tmp_path, rec(name, 5, 1), rec("b", 5, 3))
+    import guard.stage_ledger as sl
+    p = subprocess.run([sys.executable, sl.__file__, path, "--run-id", "r1", "--stages", name + ",b"], capture_output=True,
+                       env={**os.environ, "PYTHONUTF8": "1", "PYTHONIOENCODING": "raw_unicode_escape:strict"})
+    assert (p.returncode, p.stderr) == (1, b"")
+    assert b"4 items unexplained" in p.stdout and b"2 items unexplained" in p.stdout and b"Chain break: aaa" in p.stdout
 
 
 def test_a_clean_run_with_a_surrogate_in_a_stage_name_prints_it_escaped(tmp_path):
@@ -272,14 +305,48 @@ def test_only_integers_make_an_empty_run(tmp_path, capsys, zero):
 def test_an_empty_run_is_not_claimed_when_closure_failed(tmp_path, capsys):
     rc, out = run(write(tmp_path, rec("a", 0, 0, dropped={"x": 5})), "a", capsys)
     assert rc == 1
-    assert "-5 items unexplained" in out and "EMPTY RUN" not in out
+    assert out.count("-5 items unexplained") == 1 and "EMPTY RUN" not in out
+
+
+NO_EVIDENCE = "{}: 0 in / 0 out — this stage contributed no evidence."
 
 
 def test_a_run_of_zeros_is_never_clean(tmp_path, capsys):
-    """CONTROL: the undeclared record does not close, so this is not an empty run, but nothing was processed."""
+    """The undeclared record does not close, so this is not an empty run, but nothing was processed."""
     path = write(tmp_path, rec("a", 0, 0, dropped={"x": 0}), rec("extra", 0, 0, dropped={"x": 5}))
     rc, out = run(path, "a", capsys)
-    assert rc == 1 and "a" in out
+    assert rc == 1
+    assert NO_EVIDENCE.format("a") in out and "EMPTY RUN" not in out
+    assert "extra: 0 in, 0 out + 5 dropped = 5 accounted — -5 items unexplained" in out
+
+
+def test_a_run_of_zeros_is_not_clean_when_no_stage_is_declared(tmp_path):
+    path = write(tmp_path, rec("extra", 0, 0, dropped={"x": 5}))
+    expected = "extra: 0 in, 0 out + 5 dropped = 5 accounted — -5 items unexplained"
+    assert check_file(path, "r1", []) == ([expected], [])
+
+
+@pytest.mark.parametrize("dropped, invalid", [
+    ({"p": 5, "n": -5}, "Invalid dropped count for 'n': -5 in stage a"),
+    ({"p": 0.0}, "Invalid dropped count for 'p': 0.0 in stage a"),
+])
+def test_an_empty_run_is_not_claimed_when_a_dropped_count_is_not_zero(tmp_path, capsys, dropped, invalid):
+    rc, out = run(write(tmp_path, rec("a", 0, 0, dropped=dropped), rec("b", 0, 0)), "a,b", capsys)
+    assert rc == 1
+    assert invalid in out and "EMPTY RUN" not in out
+    assert NO_EVIDENCE.format("a") in out and NO_EVIDENCE.format("b") in out
+
+
+def test_control_drop_reasons_that_are_all_zero_are_an_empty_run(tmp_path, capsys):
+    """CONTROL."""
+    rc, out = run(write(tmp_path, rec("a", 0, 0, dropped={"x": 0})), "a", capsys)
+    assert rc == 1 and "EMPTY RUN: all 1 recorded stage(s)" in out
+
+
+def test_control_a_zero_stage_with_a_drop_reason_is_not_named_in_a_mixed_run(tmp_path, capsys):
+    """CONTROL: the spec names a zero stage on its own only when its drop map is empty."""
+    path = write(tmp_path, rec("a", 5, 0, dropped={"late": 5}), rec("b", 0, 0, dropped={"late": 0}))
+    assert run(path, "a,b", capsys) == (0, "a: 5 in, 0 out\nb: 0 in, 0 out\n")
 
 
 def test_control_an_empty_run_is_reported(tmp_path, capsys):

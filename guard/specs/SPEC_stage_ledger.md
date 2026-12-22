@@ -68,7 +68,8 @@ Returns `(violations, unmeasured)`, both lists of strings.
    unexplained count, e.g.
    `dispatch: 25 in, 13 out + 0 dropped = 13 accounted — 12 items unexplained`
    It is computed for any numbers, a float included, but not when a count is a boolean, is not a number, or
-   is too large to add to a float; violation 3 then reports that count.
+   is too large to add to a float; violation 3 then reports that count. When the two totals can be compared
+   but their difference cannot be computed, the failure says so in place of the number.
 
 2. *Chain*: for consecutive DECLARED stages both of which recorded, `stage[n].items_out !=
    stage[n+1].items_in`. Message names both stages and both numbers. This is what catches an item
@@ -87,12 +88,14 @@ Returns `(violations, unmeasured)`, both lists of strings.
    object. A line that parses to an object whose `run_id` is a string naming another run is ignored, whatever
    else is wrong with its fields. A line that does not parse, or has no usable `run_id`, could belong to this
    run, so it is reported, even if its text seems to name another run.
-   Lines end at `\n`, `\r\n` or `\r`; a line of nothing but Unicode white space is blank and is skipped.
+   Lines end at `\n`, `\r\n` or `\r`; a line that Python's `str.strip()` empties is blank and is skipped.
+   That is Unicode white space and the four control characters U+001C to U+001F.
 
-6. *Empty run* — every record of the run has the integers 0 in and 0 out, and every closure was computed and
-   held: `EMPTY RUN: ...`, because a closure over nothing proves nothing. In other runs a stage at 0 in and
-   0 out with nothing dropped is named on its own. When every record is 0 in and 0 out but some closure
-   failed, the stages whose closure held are named on their own, so such a run is never clean.
+6. *Empty run* — every record of the run has the integers 0 in and 0 out, and every dropped count, if there is
+   one, is the integer 0: `EMPTY RUN: ...`, because a closure over nothing proves nothing. In any other run a
+   stage at 0 in and 0 out with an empty drop map is named on its own. When every record is 0 in and 0 out but
+   some dropped count is not the integer 0, each stage whose closure held is named on its own, and a closure
+   failure is reported for undeclared stages too, so such a run is never clean.
 
 Every value taken from the ledger is shown as bounded ASCII text in Python's `repr` form, so its type is
 visible: `'5'` is a string, `5` a count. Stage and run names use the same form without the quotes. A value that
