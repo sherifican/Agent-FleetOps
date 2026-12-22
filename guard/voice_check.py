@@ -36,7 +36,7 @@ git: any directory can hold a README. A violation found elsewhere keeps status 1
 status is 2.
 
   0  the published prose is first-person singular
-  1  plural voice found in prose, or a stale exemption, also when a prose file could not be read
+  1  plural voice found in prose, or a stale exemption; it stays 1 if a prose file could not be read as well
   2  UNMEASURED — the file list, a directory, the allow-list or a prose file could not be read, or
      nothing was scanned
 
