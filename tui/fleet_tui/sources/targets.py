@@ -60,9 +60,15 @@ def _left_out(what, why, value):
     return {"name": f"⚠ {what} of the targets file is left out, {why}: {shown}", "targets": []}
 
 
-def _odd(holder, *keys):
-    """The first of `keys` under which `holder` has a list or an object, which its readers cannot look up; else None."""
-    return next((key for key in keys if isinstance(holder.get(key), (list, dict))), None)
+def _unusable(entry):
+    """Why nobody can use `entry`, and the value that says so: a button needs an id and a cmd. None if it has both."""
+    for key in ("id", "cmd"):
+        value = entry.get(key)
+        if value is None or isinstance(value, str) and not value.strip():
+            return f"its {key} is missing or empty", value
+        if not isinstance(value, str):
+            return f"its {key} is no text", value
+    return None
 
 
 def _groups(number, group):
@@ -72,15 +78,15 @@ def _groups(number, group):
         return [_left_out(what, "it is no object", group)]
     if not isinstance(group.get("targets", []), list):
         return [_left_out(what, "its targets are no list", group["targets"])]
-    if _odd(group, "name"):
+    if isinstance(group.get("name"), (list, dict)):   # its readers cannot look it up
         return [_left_out(what, "its name is no text", group["name"])]
     kept, bad = [], []
     for position, entry in enumerate(group.get("targets", []), 1):
         what = f"entry {position} of group {number}"
         if not isinstance(entry, dict):
             bad.append(_left_out(what, "it is no object", entry))
-        elif key := _odd(entry, "id", "cmd"):
-            bad.append(_left_out(what, f"its {key} is no text", entry[key]))
+        elif found := _unusable(entry):
+            bad.append(_left_out(what, *found))
         else:
             kept.append(entry)
     return [{**group, "targets": kept}, *bad] if bad else [group]

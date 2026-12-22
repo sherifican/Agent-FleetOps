@@ -50,7 +50,9 @@
 - A group in `dispatch_targets.json` that is no object costs only itself, and the dispatch window, its legend and
   `fleet targets` name it. Before, it stopped all three, and `fleet preflight` let every target pass. The same holds for
   a group whose `targets` are no list or whose `name` is a list or an object, and for a single entry that is no object
-  or has a list or an object as its `id` or `cmd`: the other entries of its group stay.
+  or whose `id` or `cmd` is missing, empty or no text: the other entries of its group stay. Before, an entry without
+  `id` stopped `fleet targets`, and the button of one without `cmd` ended the monitor. An entry with a `cmd` and no `id`
+  had a button named `?` that worked; it needs an `id` now.
 - A quoted boolean is no longer taken for true. A tool call whose `success` is neither `true` nor `false` is listed in the
   failures window as `outcome unknown`; before, `"false"` counted as a success and `null` as a failure. A critical
   capability whose `available` is neither is shown as `unknown`. A `codex_link.json` whose `enabled` is neither counts as

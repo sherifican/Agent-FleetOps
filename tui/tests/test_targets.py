@@ -152,7 +152,12 @@ ENTRIES_LEFT_OUT = {
     "number": (5, "it is no object: 5"), "list": (["c"], "it is no object: a list"),
     "cmd-list": ({"id": "c", "cmd": ["cc", "-v"]}, "its cmd is no text: a list"),
     "cmd-object": ({"id": "c", "cmd": {}}, "its cmd is no text: an object"),
-    "id-list": ({"id": ["c"], "cmd": "cc"}, "its id is no text: a list")}
+    "id-list": ({"id": ["c"], "cmd": "cc"}, "its id is no text: a list"),
+    "no-id": ({"cmd": "cc"}, "its id is missing or empty: null"), "null-id": ({"id": None, "cmd": "cc"}, "its id is missing or empty: null"),
+    "empty-id": ({"id": "", "cmd": "cc"}, 'its id is missing or empty: ""'), "number-id": ({"id": 1, "cmd": "cc"}, "its id is no text: 1"),
+    "no-cmd": ({"id": "c"}, "its cmd is missing or empty: null"), "null-cmd": ({"id": "c", "cmd": None}, "its cmd is missing or empty: null"),
+    "empty-cmd": ({"id": "c", "cmd": ""}, 'its cmd is missing or empty: ""'), "blank-cmd": ({"id": "c", "cmd": " "}, 'its cmd is missing or empty: " "'),
+    "number-cmd": ({"id": "c", "cmd": 2}, "its cmd is no text: 2"), "neither": ({}, "its id is missing or empty: null")}
 
 
 def _named(what, why):
@@ -195,12 +200,13 @@ def test_several_unusable_entries_are_named_in_order_and_the_groups_keep_their_n
 
 
 def test_control_odd_values_that_every_reader_can_use_stay(tmp_path):
-    groups = [{"name": 5, "targets": [{"id": 1, "cmd": 2}, {"id": "x", "cmd": None}, {"cmd": "c"}, {}]}, {"targets": []}]
+    groups = [{"name": 5, "targets": [{"id": "x", "cmd": "c -v", "desc": 5, "more": None}, {"id": "x", "cmd": "c -v"}]}, {"targets": []}]
     assert targets.list_groups(_file(tmp_path, *groups)) == groups
 
 
 @pytest.mark.parametrize("odd", [GROUPS_LEFT_OUT["null"][0], {"targets": ["x"]}, {"targets": [{"id": "x", "cmd": ["cc"]}]},
-                                 {"targets": [{"id": ["x"], "cmd": "cc"}]}], ids=["targets", "entry", "cmd", "id"])
+                                 {"targets": [{"id": ["x"], "cmd": "cc"}]}, {"targets": [{"cmd": "cc"}]}, {"targets": [{"id": "x"}]}],
+                         ids=["targets", "entry", "cmd", "id", "no-id", "no-cmd"])
 def test_preflight_and_the_targets_command_work_beside_an_unusable_part(tmp_path, monkeypatch, capsys, odd):
     """preflight let every target pass and the command ended in an error message."""
     from types import SimpleNamespace
@@ -241,3 +247,23 @@ async def test_the_dispatch_window_names_unusable_parts_and_the_next_button_work
         modal.query_one("#tgt-1").press()
         await pilot.pause()
     assert sent == [("cb", "do it", "b")]
+
+
+@pytest.mark.parametrize("entry,why", [({"id": "x"}, "null"), ({"id": "x", "cmd": ""}, '""'), ({"id": "x", "cmd": " "}, '" "')], ids=["none", "empty", "blank"])
+async def test_an_entry_without_a_cmd_has_no_button(tmp_path, monkeypatch, entry, why):
+    """Pressing it ended the monitor, or started the brief itself as a program."""
+    app_module = pytest.importorskip("fleet_tui.app")
+    _use(monkeypatch, _file(tmp_path, {"name": "A", "targets": [entry, *GOOD[0]["targets"]]}))
+    monkeypatch.setattr(app_module.dispatch, "recent", lambda: [])
+    sent = []
+    monkeypatch.setattr(app_module.dispatch, "submit", lambda cmd, brief, **kw: sent.append(cmd) or "/x/out")
+    app = app_module.FleetTUI()
+    async with app.run_test(size=(160, 60)) as pilot:
+        modal = app_module.DispatchModal()
+        await app.push_screen(modal)
+        await pilot.pause()
+        assert _named("entry 1 of group 1", f"its cmd is missing or empty: {why}")["name"] in [str(w.render()) for w in modal.query(".tgtgroup")]
+        modal.query_one("#dispatch_input").text = "do it"
+        modal.query_one("#tgt-0").press()
+        await pilot.pause()
+    assert sent == ["ca"]
