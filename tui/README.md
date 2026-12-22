@@ -148,6 +148,12 @@ variable names one, and HEALTH says `none set up`. Earlier revisions probed two 
 by default and showed them as DOWN on a machine that does not run them; to watch those again, name
 them. `[]`, an empty string and a malformed value all mean no services.
 
+The `critical:` row in HEALTH comes from `fleet-doctor --json`, a program that is not part of this repository. Without a
+`fleet-doctor` on `PATH` the row says `not checked, fleet-doctor is not installed`, and the dot in the panel's title is gray
+instead of green; nothing else needs it. One that is there but fails, takes too long, may not be run or gives no usable
+answer is shown as `could not be read`, with a yellow dot. An answer is a JSON object with a list `capabilities`; each entry
+has a `capability` (its name), a `kind` and `available` (`true` or `false`), and the row shows those of the kind `CRITICAL`.
+
 The `bridges:` row in HEALTH follows the same rule: a bridge is probed and shown only once it is
 set up, and with none set up there is no row.
 

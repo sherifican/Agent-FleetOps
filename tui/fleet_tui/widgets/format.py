@@ -443,6 +443,8 @@ def format_health(snap: HealthSnapshot, frame=None, hist=None, net=None) -> str:
     critical_lines = [f"{_line(c.get('cap',''))} {_okfail(c.get('ok'))}" for c in snap.critical_caps]
     if snap.caps_unread:
         critical_lines.append(("the rest " if critical_lines else "") + "[yellow]could not be read[/] (fleet-doctor --json)")
+    if snap.no_doctor:
+        critical_lines.append("[gray]not checked, fleet-doctor is not installed[/]")
     if critical_lines:
         lines.append("critical: " + ", ".join(critical_lines))
 

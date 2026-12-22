@@ -85,6 +85,7 @@ class HealthSnapshot:
     swap_total_gb: float = 0.0                                  # Swap total in GiB
     swap_pct: int = 0                                           # Swap usage percentage
     caps_unread: bool = False                                    # fleet-doctor gave no answer, or one with a part missing
+    no_doctor: bool = False                                      # fleet-doctor is not installed, so no capability was checked
 
 
 @dataclass

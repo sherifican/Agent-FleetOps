@@ -2,6 +2,7 @@
 
 import os
 import json
+import re
 import subprocess
 from unittest.mock import patch, Mock
 
@@ -274,12 +275,50 @@ def _critical(monkeypatch, answer):
     return [line for line in lines if line.startswith("critical")]
 
 
-@pytest.mark.parametrize("answer", [FileNotFoundError("fleet-doctor"), subprocess.TimeoutExpired("fleet-doctor", 30), "", "no json",
+@pytest.mark.parametrize("answer", [PermissionError(13, "Permission denied"), subprocess.TimeoutExpired("fleet-doctor", 30), "", "no json",
                                     "null", "[]", "{}", '{"capabilities": null}', '{"capabilities": {"a": 1}}', "9" * 5000],
-                         ids=["missing", "timeout", "empty", "no-json", "null", "list", "no-capabilities", "null-list", "object", "long-number"])
+                         ids=["may-not-run", "timeout", "empty", "no-json", "null", "list", "no-capabilities", "null-list", "object", "long-number"])
 def test_a_doctor_that_could_not_be_read_is_not_a_healthy_one(monkeypatch, answer):
     """There was no critical line, as after a healthy answer; a list stopped the snapshot."""
     assert _critical(monkeypatch, answer) == ["critical: [yellow]could not be read[/] (fleet-doctor --json)"]
+
+
+NOT_READ, NOT_THERE = "critical: could not be read (fleet-doctor --json)", "critical: not checked, fleet-doctor is not installed"
+
+
+@pytest.mark.parametrize("how,line,colour", [
+    ("missing", NOT_THERE, "gray"), ("no-folder", NOT_THERE, "gray"),
+    ("no-permission", NOT_READ, "yellow"), ("no-interpreter", NOT_READ, "yellow"), ("link-to-nothing", NOT_READ, "yellow"),
+    ("fails", NOT_READ, "yellow"), ("quiet", None, "palegreen"), ("good", "critical: c ok", "palegreen")])
+async def test_a_doctor_that_is_not_installed_is_no_doctor_that_fails(tmp_path, monkeypatch, how, line, colour):
+    """Whoever does not have the program saw a yellow dot for ever. PATH is searched as the system does it; only the program
+    itself is played here, as this suite starts none."""
+    app_module = pytest.importorskip("fleet_tui.app")
+    folder = tmp_path / "bin"
+    monkeypatch.setenv("PATH", f"{tmp_path / 'none'}:{folder}")
+    doctor = folder / "fleet-doctor"
+    if how != "no-folder":
+        folder.mkdir()
+    if how == "link-to-nothing":
+        doctor.symlink_to(tmp_path / "nothing")
+    elif how not in ("missing", "no-folder"):
+        doctor.write_text("#!/nowhere/sh\n")
+        doctor.chmod(0o644 if how == "no-permission" else 0o755)
+    cap = '{"capability": "c", "kind": "%s", "available": true}' % ("CRITICAL" if how == "good" else "leg")
+    result = {"fails": Mock(stdout="Traceback"), "good": Mock(stdout='{"capabilities": [%s]}' % cap), "quiet": Mock(stdout='{"capabilities": [%s]}' % cap),
+              "no-permission": PermissionError(13, "Permission denied")}.get(how, FileNotFoundError(2, "No such file or directory"))
+    monkeypatch.setattr(health.subprocess, "run", Mock(side_effect=[result]))
+    health._cache.clear()
+    data = {**app_module.gather_data(), "health": build_snapshot(read_fleet_doctor(), [], {})}
+    monkeypatch.setattr(app_module, "gather_data", lambda: data)
+    app = app_module.FleetTUI()
+    async with app.run_test(size=(120, 60)) as pilot:
+        await pilot.pause()
+        app._alerts = set()
+        app._apply(data)
+        lines, title = str(app.query_one("#health").render()).split("\n"), app.query_one("#health").border_title
+    assert [text for text in lines if text.startswith("critical")] == ([line] if line else [])
+    assert re.findall(r"\[(?:b |dim )?(\w+)\]●", title) == [colour]
 
 
 def test_a_capability_that_is_no_object_costs_only_itself_and_is_reported(monkeypatch):
@@ -333,7 +372,7 @@ def test_the_new_field_stands_behind_the_published_ones():
     published = """
         services loaded vram_note critical_caps reliability_tail gpu cpu_temp cpu_util ssd_temp ssd_ext_temp uptime
         xid disk_free_gb disk_total_gb ram_used_gb ram_total_gb ram_pct swap_used_gb swap_total_gb swap_pct""".split()
-    assert [field.name for field in dataclasses.fields(HealthSnapshot)] == published + ["caps_unread"]
+    assert [field.name for field in dataclasses.fields(HealthSnapshot)] == published + ["caps_unread", "no_doctor"]
 
 
 @pytest.mark.parametrize("answer,lines", [

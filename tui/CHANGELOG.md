@@ -120,9 +120,10 @@
   it says `STALE` and how old the values are; before, the panels kept them without a word. A refresh that fails is named
   there with its reason and no longer ends the monitor.
 - `~` in the paths of `boxes.json` stands for the home directory.
-- HEALTH says `critical: could not be read (fleet-doctor --json)` when that program is missing, takes too long, prints no
+- HEALTH says `critical: could not be read (fleet-doctor --json)` when that program may not be run, takes too long, prints no
   JSON or no list of capabilities, or lists one without a name or a `kind`. Its exit status is not looked at. The dot in the title is
   yellow then, and while the state of a critical capability is unknown, unless an alert makes it red.
+  Without a `fleet-doctor` on `PATH` it says `critical: not checked, fleet-doctor is not installed`, and the dot is gray.
   Before, there was no line at all, as after an answer without a critical capability, and an answer that was a list
   stopped the monitor.
 - A lane, download, model or receipt name that comes from outside keeps its brackets and backslashes, and a line

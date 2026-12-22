@@ -109,9 +109,14 @@ def read_meminfo() -> dict:
     return _cached("meminfo", 4.0, _do)
 
 
+class NoDoctor(dict):
+    """The empty dict read_fleet_doctor() returns if there is no fleet-doctor on PATH: nothing was asked, so nothing failed."""
+
+
 def read_fleet_doctor() -> dict:
     """Read fleet-doctor output as JSON, return empty dict on any error. Cached ~30s (heavy probe).
-    An answer always has a list of capabilities, so {} is no healthy answer: build_snapshot marks it as unread."""
+    An answer always has a list of capabilities, so {} is no healthy answer: build_snapshot marks it as unread, and an empty
+    NoDoctor as not installed."""
     def _do():
         try:
             result = subprocess.run(
@@ -122,6 +127,9 @@ def read_fleet_doctor() -> dict:
             )
             answer = json.loads(result.stdout)
             return answer if isinstance(answer, dict) else {}
+        except FileNotFoundError:    # also said of a script whose interpreter is missing: that one is there and fails
+            there = any(os.path.lexists(os.path.join(folder, "fleet-doctor")) for folder in os.get_exec_path())
+            return {} if there else NoDoctor()
         except Exception:
             return {}
     return _cached("fleet_doctor", FLEET_DOCTOR_TTL, _do)
@@ -346,6 +354,7 @@ def build_snapshot(doctor: dict, ps: list, services: dict, reliability_tail: str
     big = sum(1 for m in ps if amount(m.get("size")) > BIG_MODEL_BYTES)
     vram_note = f"{big} model(s) span both cards" if big else ""
 
+    no_doctor = isinstance(doctor, NoDoctor)
     capabilities = doctor.get("capabilities")
     listed = capabilities if isinstance(capabilities, list) else []
 
@@ -384,7 +393,9 @@ def build_snapshot(doctor: dict, ps: list, services: dict, reliability_tail: str
         swap_used_gb=meminfo.get("swap_used_gb", 0.0),
         swap_total_gb=meminfo.get("swap_total_gb", 0.0),
         swap_pct=meminfo.get("swap_pct", 0),
-        caps_unread=not isinstance(capabilities, list) or not all(has(c, "capability") and has(c, "kind") for c in listed),
+        caps_unread=not no_doctor and (not isinstance(capabilities, list)
+                                       or not all(has(c, "capability") and has(c, "kind") for c in listed)),
+        no_doctor=no_doctor,
     )
 
 
