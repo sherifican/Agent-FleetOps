@@ -16,6 +16,7 @@ processes this file started and reaped itself. Nothing here signals another proc
 Runs two ways: under pytest and standalone —
 `python3 guard/tests/test_one_writer_gate_inputs.py`.
 """
+import errno
 import contextlib
 import io
 import json
@@ -1079,6 +1080,15 @@ def test_every_mode_can_print_a_directory_name_that_is_not_text():
                                        env=dict(_ENV, PYTHONIOENCODING="utf-8:strict"))
                     if p.stderr or not p.stdout or p.returncode not in (0, 1, 2):
                         wrong.append((tree, state, mode, p.stderr[-120:]))
+                    answer = {"free": (0, b"lock: free"), "no record": (1, b"held by None"),
+                              "held": (1, b"held by 'job-a'"), "running": (1, b"held by 'job-a'"),
+                              "pid not text": (1, b"held by 'job-a'"),
+                              "a directory": (2, b"could not be read")}[state]
+                    if mode == ("--status",) and (p.returncode != answer[0]
+                                                  or answer[1] not in p.stdout):
+                        wrong.append((tree, state, mode, p.returncode, p.stdout))
+                    if state != "free" and not os.path.exists(path):
+                        wrong.append((tree, state, mode, "the lock is gone", p.stdout))
                     if state == "no record" and mode in (("--release",), ("--break-stale",)) \
                             and repr(os.fsencode(path)).encode() not in p.stdout:
                         wrong.append((tree, state, mode, "path missing", p.stdout))
@@ -1087,6 +1097,43 @@ def test_every_mode_can_print_a_directory_name_that_is_not_text():
                     elif os.path.exists(path):
                         os.unlink(path)
     assert not wrong, wrong
+
+
+def test_cannot_check_without_a_reason_does_not_deny_the_repository():
+    """check() returns no reason, and the line then called a tree whose listing fails "not a
+    version-controlled tree"."""
+    with tempfile.TemporaryDirectory() as t:
+        assert "is not a version-controlled tree" in gate.cannot_check(t)
+        d = _repo(t)
+        _write(d, ".git", "index", text="this is not an index\n")
+        assert gate.check(d, []) == (2, [], [])
+        line = gate.cannot_check(d)
+        assert "could not list the changed files" in line and "not a version" not in line, line
+
+
+def test_a_lock_that_cannot_be_created_is_the_answer_whatever_the_claims_do():
+    """The claims were resolved for a note after the lock file could not be created, and an
+    error there replaced the reason of the refusal."""
+    with tempfile.TemporaryDirectory() as t:
+        d = _repo(t)
+
+        def fails(*_a, **_k):
+            raise FileNotFoundError("git is gone")
+
+        real_open, real_claims = os.open, gate.read_claims
+
+        def read_only(path, *a, **k):
+            if str(path).endswith(gate.LOCK_NAME):
+                raise OSError(errno.EROFS, "Read-only file system", str(path))
+            return real_open(path, *a, **k)
+
+        os.open, gate.read_claims = read_only, fails
+        try:
+            rc, lines, acquired = gate.open_transaction(d, "job-a", ["a.txt"])
+        finally:
+            os.open, gate.read_claims = real_open, real_claims
+        assert (rc, acquired, len(lines)) == (1, False, 1), lines
+        assert "could not be taken" in lines[0] and "Read-only file system" in lines[0], lines
 
 
 def test_a_listing_git_cannot_make_is_cannot_check_and_leaves_no_lock_behind():

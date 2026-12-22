@@ -30,6 +30,8 @@ TWO MECHANISMS, AND THE FIRST ONE IS THE GATE
     Only the recorded owner can release a lock by name. A record without an owner has none
     who can, so that lock is a person's to inspect and remove. A transaction that ends in an
     error gives its lock back first; when that fails too, the output names the lock file.
+    A lock file removed by hand while its owner still works is outside what this protects:
+    a second job can then take the lock, and the first one's cleanup can remove it.
 
     WHOSE PID. The `--acquire` command exits before the work starts, so its own pid says
     nothing about the transaction: recording it made every lock read as stale at once, and
@@ -194,11 +196,14 @@ def dirty_entries(repo):
 
 
 def cannot_check(repo, why=""):
-    """The line for exit 2. `why` is the reason git gave when it could not list the files;
-    without one there is no repository to ask about."""
+    """The line for exit 2. `why` is the reason git gave when it could not list the files.
+    check() does not hand it on; without it the line still says which of the two it is."""
     if why:
         return ("CANNOT CHECK — git could not list the changed files of %s: %s"
                 % (shown(repo), why))
+    if repo_root(repo) is not None:
+        return ("CANNOT CHECK — git could not list the changed files of %s; the one-writer "
+                "rule cannot be established here" % shown(repo))
     return ("CANNOT CHECK — %s is not a version-controlled tree; the one-writer rule "
             "cannot be established here" % shown(repo))
 
@@ -533,12 +538,13 @@ def open_transaction(repo, owner, claimed, pid=OWN_PID):
     path = lock_path(repo)
     ok, holder = _take(path, owner, resolve, pid)
     if not ok:
+        if "stale" not in holder:       # there is no holder: the file could not be created
+            return 1, ["REFUSED — the one-writer lock could not be taken: %s"
+                       % holder["error"]], False
         resolve()       # for the notes only: _take() did not get as far as calling it
         line = ("REFUSED — the one-writer lock is held by %r (pid %s)"
                 % (holder.get("owner"), _pid(holder)))
-        if "stale" not in holder:       # there is no holder: the file could not be created
-            line = "REFUSED — the one-writer lock could not be taken: %s" % holder["error"]
-        elif holder["stale"]:
+        if holder["stale"]:
             line += "; that process is gone — inspect it and use --break-stale"
         return 1, [line] + describe_unusable(unusable), False
     try:
