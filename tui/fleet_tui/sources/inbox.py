@@ -413,7 +413,7 @@ def _replace(path, text: str, before: bytes | None) -> None:
             f.write(text)
             f.flush()
             os.fsync(f.fileno())
-        if _bytes(path) != before:
+        if before is None or _bytes(path) != before:   # what could not be read is not known to be the same
             raise OSError("a newer alert was written")
         os.replace(new, path)
     except BaseException:

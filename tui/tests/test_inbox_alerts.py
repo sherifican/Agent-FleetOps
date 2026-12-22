@@ -395,6 +395,22 @@ def test_ack_keeps_an_alert_that_is_written_meanwhile(tmp_path, monkeypatch, nam
     assert inbox.ack(ACKED[name]) is True       # once it was read, it can be acknowledged
 
 
+def test_two_failed_reads_do_not_count_as_no_change(tmp_path, monkeypatch):
+    """Both comparisons got nothing, and nothing equals nothing."""
+    path = _flag_file(tmp_path, monkeypatch, "BACKUP_ALERT")
+    failed = []
+
+    def no_bytes(name, mode="r", *args, **kw):
+        if mode == "rb":
+            failed.append(name)
+            raise OSError(5, "Input/output error")
+        return open(name, mode, *args, **kw)
+    with monkeypatch.context() as patch:
+        patch.setattr(inbox, "open", no_bytes, raising=False)
+        assert inbox.ack("backup") is False
+    assert failed and path.read_text() == FLAG and os.listdir(path.parent) == ["BACKUP_ALERT"]
+
+
 def test_two_acks_that_overlap_both_work(tmp_path, monkeypatch):
     path = _flag_file(tmp_path, monkeypatch, "BACKUP_ALERT")
     replace, inner = os.replace, []
