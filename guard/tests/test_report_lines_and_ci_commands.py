@@ -86,6 +86,11 @@ def test_the_org_lint(tmp_path):
     rc, out = run(REPO / "guard/org_lint.py", "--root", tmp_path / "t")
     assert rc == 1
     assert_no_command(out, "STRAY: 'a\\n::error::x.txt' — not", "STRAY: d ##\\x5berror]x.txt — not", "4 stray(s)")
+    (tmp_path / "t/guard").mkdir()
+    (tmp_path / "t/guard/org_anchors.txt").write_text("gone ##[error]x: a reason\n")
+    rc, out = run(REPO / "guard/org_lint.py", "--root", tmp_path / "t")
+    assert rc == 1
+    assert_no_command(out, "org_anchors.txt:1 — anchor declaration 'gone ##\\x5berror]x' names a file", "5 stray(s)")
 
 
 @pytest.mark.parametrize("fix", [(), ("--fix",)], ids=["report", "fix"])
@@ -435,6 +440,15 @@ def test_the_changed_files_that_the_one_writer_gate_names(tmp_path):
     rc, out = run(REPO / "guard/one_writer_gate.py", "--repo", tree)
     assert rc == 1
     assert_no_command(out, "??  d ##\\x5berror]x.txt\n", "?? b'c\\n##\\x5berror]x.txt'\n")
+
+
+@pytest.mark.parametrize("args,count", [((), 1), (("--status",), 2)], ids=["preflight", "status"])
+def test_a_tree_that_the_one_writer_gate_cannot_check(tmp_path, args, count):
+    """The path stands in the gate's own sentence, and again in the reason that git gives."""
+    rc, out = run(REPO / "guard/one_writer_gate.py", "--repo", tmp_path / "p ##[error]q", *args)
+    assert rc == 2 and out.startswith("CANNOT CHECK")
+    assert_no_command(out, "p ##\\x5berror]q")
+    assert out.count("p ##\\x5berror]q") == count, out
 
 
 def test_the_negative_control_and_the_configuration_it_quotes(tmp_path):
