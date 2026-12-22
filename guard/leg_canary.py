@@ -190,6 +190,21 @@ def run_record_path(state_path) -> str:
     return f"{state_path}.last-run"
 
 
+def record_run(path, now) -> None:
+    """Write the run record to a new file and rename it over the old one.
+
+    A run that dies while it writes leaves the old record whole, and a record that is a link to another
+    file, the state file above all, is replaced instead of written through."""
+    new = Path(f"{path}.new-{os.getpid()}-{time.time_ns()}")
+    new.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        with open(new, "x", encoding="utf-8") as fh:
+            fh.write(json.dumps({"last_run_seq": now}) + "\n")
+        os.replace(new, path)
+    finally:
+        new.unlink(missing_ok=True)
+
+
 def _dry_runner(argv: list, prompt: str, timeout: int) -> tuple[int, str]:
     return 0, CANARY_TOKEN
 
@@ -278,7 +293,7 @@ def main(argv=None) -> int:
         # Every real run, whatever it found. The state file cannot carry this: a run without a live leg
         # leaves that file as it is.
         try:
-            save_state(record_path, {"last_run_seq": now})
+            record_run(record_path, now)
         except OSError as exc:
             record_problem = True
             print(f"UNMEASURED: this run could not be recorded at {record_path} ({exc.strerror})")

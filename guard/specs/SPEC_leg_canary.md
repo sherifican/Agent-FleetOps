@@ -66,6 +66,7 @@ verdict.
     def unmeasured_stamps(state, legs, *, now) -> list   # [(leg name, why)]
     def stale(state, legs, *, now, max_age_hours=26) -> list
     def run_record_path(state_path) -> str
+    def record_run(path, now) -> None
     def main(argv=None) -> int
 
 `runner` is `Callable[[list, str, int], tuple[int, str]]` returning `(rc, stdout_text)`. Defaulting it to
@@ -102,7 +103,9 @@ looking.
 
 A missing state file has two causes, and the state file cannot tell them apart, because only a live
 leg writes it: the canary never ran, or it ran and no leg was alive. So every real run, whatever it
-found, writes `{"last_run_seq": <int>}` to a file of its own, `<state path>.last-run`. A dry run
+found, writes `{"last_run_seq": <int>}` to a file of its own, `<state path>.last-run`. It writes a new
+file and renames it over the old record, so a run that dies while writing leaves the old record whole,
+and a record linked to the state file cannot change that file. A dry run
 writes nothing there either. With no state file and no run record the run says BOOTSTRAP. With a run
 record it says `NOT THE FIRST RUN` instead. A run record that cannot be read, or cannot be written,
 is UNMEASURED for the run (exit 2); a readable state file does not need the record, so it is not

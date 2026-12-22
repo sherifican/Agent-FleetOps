@@ -24,13 +24,14 @@ LEG = Leg("testleg", ["echo"])
 
 @pytest.fixture
 def run(tmp_path, monkeypatch, capsys):
-    """run(state=..., answer=..., args=...) -> (exit status, output, state path) at the hour NOW."""
+    """run(state=..., answer=..., args=..., hour=NOW) -> (exit status, output, state path)."""
     path = tmp_path / "canary" / "state.json"
     path.parent.mkdir()
-    monkeypatch.setattr(time, "time", lambda: NOW * 3600 + 1800)
     monkeypatch.setattr(leg_canary, "LEGS", [LEG])
 
-    def go(state=None, answer="nope", args=()):
+    def go(state=None, answer="nope", args=(), hour=NOW):
+        monkeypatch.setattr(time, "time", lambda: hour * 3600 + 1800)
+
         def runner(argv, prompt, timeout):
             if isinstance(answer, Exception):
                 raise answer
@@ -124,6 +125,42 @@ def test_a_run_without_a_live_leg_is_told_from_no_run_at_all(run, answer, want):
     assert f"NOT THE FIRST RUN: no state file at {path}, but {path}.last-run records an earlier run" in out, out
 
 
+def _record(path):
+    return json.loads((path.parent / "state.json.last-run").read_text(encoding="utf-8"))
+
+
+@pytest.mark.parametrize("answer", ["nope", CANARY_TOKEN], ids=["dead", "alive"])
+def test_each_real_run_replaces_the_record_of_the_one_before(run, answer):
+    for hour in (NOW, NOW + 24, NOW + 48):
+        _rc, _out, path = run(answer=answer, hour=hour)
+        assert _record(path) == {"last_run_seq": hour}
+    run(args=["--dry-run"], hour=NOW + 72)
+    assert _record(path) == {"last_run_seq": NOW + 48}
+
+
+@pytest.mark.parametrize("link", [os.link, os.symlink], ids=["hard", "symbolic"])
+def test_a_record_that_is_a_link_to_the_state_file_does_not_change_that_file(run, tmp_path, link):
+    folder, state = tmp_path / "canary", {"testleg": {"last_alive_seq": NOW - 1}}
+    (folder / "state.json").write_text(json.dumps(state), encoding="utf-8")
+    link(folder / "state.json", folder / "state.json.last-run")
+    rc, _out, path = run()
+    assert rc == 1 and load_state(path) == state and _record(path) == {"last_run_seq": NOW}
+
+
+def test_a_run_that_dies_while_it_writes_leaves_the_old_record_whole(run, monkeypatch):
+    _rc, _out, path = run()
+
+    class Died(BaseException):
+        pass
+
+    def dies(*_args, **_kwargs):
+        raise Died
+    monkeypatch.setattr(os, "replace", dies)
+    with pytest.raises(Died):
+        run(hour=NOW + 24)
+    assert _record(path) == {"last_run_seq": NOW} and _files(path) == ["state.json.last-run"]
+
+
 @pytest.mark.parametrize("state", [{"testleg": {"last_alive_seq": NOW - 1}}, "{not json"], ids=["ok", "corrupt"])
 @pytest.mark.parametrize("answer", ["nope", CANARY_TOKEN], ids=["dead", "alive"])
 def test_every_real_run_is_recorded_whatever_the_state_file_holds(run, tmp_path, state, answer):
@@ -162,7 +199,7 @@ def test_a_run_record_that_cannot_be_read_is_not_a_first_run(run, tmp_path, cont
     rc, out, path = run(answer=CANARY_TOKEN)
     assert rc == 2 and f"the run record at {path}.last-run could not be read" in out, out
     assert "BOOTSTRAP" not in out, out
-    assert run(answer=CANARY_TOKEN)[0] == 0, "the run wrote a readable record"
+    assert _record(path) == {"last_run_seq": NOW}, "this same run repaired the record"
 
 
 def test_a_run_that_cannot_be_recorded_is_not_measured_and_still_reports(run, tmp_path):
@@ -170,6 +207,7 @@ def test_a_run_that_cannot_be_recorded_is_not_measured_and_still_reports(run, tm
     rc, out, path = run({"testleg": {"last_alive_seq": NOW}})
     assert rc == 2 and f"UNMEASURED: this run could not be recorded at {path}.last-run" in out, out
     assert "DEAD       testleg" in out, out
+    assert _files(path) == ["state.json", "state.json.last-run"], "and leaves no half-made file behind"
 
 
 def test_control_a_state_file_written_before_runs_were_recorded_is_still_read(run):
