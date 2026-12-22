@@ -4,7 +4,7 @@ import os
 from datetime import datetime
 import time
 
-from fleet_tui.models import OpsItem
+from fleet_tui.models import Job, OpsItem
 from fleet_tui.sources import jobs
 from fleet_tui.sources import dispatch
 
@@ -14,7 +14,7 @@ _JOB_OUTCOMES = {
     "fail": "fail", "failed": "fail", "error": "fail", "delivery_failed": "fail", "blocked_config": "fail",
     "delivery_queued": "queued", "queued": "queued",
     "cancelled": "cancelled",
-    "": "none", "unknown": "none",   # "unknown" is what sources/jobs.py puts where no status was recorded
+    "": "none", "unknown": "none",   # sources/jobs.py puts "unknown" where no status was recorded; the word itself says no more
 }
 
 
@@ -34,44 +34,55 @@ def job_outcome(status) -> str:
 OVERDUE_SECONDS = 900
 
 
-def is_overdue(job) -> bool:
-    """Whether the job's next run is more than OVERDUE_SECONDS past and it is not running. A job without a next run, such
-    as a crontab line, or with one that is no time, is not overdue. Neither is one that is paused, has no schedule, or
+def is_overdue(job, now) -> bool:
+    """Whether the job's next run is more than OVERDUE_SECONDS before `now` and it is not running. A job without a next run,
+    such as a crontab line, or with one that is no time, is not overdue. Neither is one that is paused, has no schedule, or
     does not say whether it is paused. A time without a zone is local time."""
     try:
         return (not job.running and job.enabled is True and not job.unscheduled
-                and time.time() - datetime.fromisoformat(job.next_run).timestamp() > OVERDUE_SECONDS)
+                and now - datetime.fromisoformat(job.next_run).timestamp() > OVERDUE_SECONDS)
     except Exception:
         return False
 
 
-def job_status(job) -> str:
-    """The status of a job's row: running, or what its last run came to if that needs a look, or what is known of the next."""
-    outcome = job_outcome(getattr(job, "last_status", ""))
+UNREAD_NOTE = "state could not be read"
+
+
+def job_state(job, now) -> tuple:
+    """(status, notes) of a job's row at `now`, from one decision. The status is running, or what the last run came to if
+    that needs a look, or what is known of the next run; the notes are what the row says beside it."""
+    outcome, enabled = job_outcome(getattr(job, "last_status", "")), getattr(job, "enabled", True)
+    overdue = is_overdue(job, now)
+    notes = {None: [UNREAD_NOTE], False: ["paused"]}.get(enabled, []) + (["overdue"] if overdue else [])
     if getattr(job, "running", False):
-        return "running"
-    if outcome not in ("ok", "none"):   # a late or paused job keeps it, and job_notes says the rest
-        return outcome
-    if getattr(job, "enabled", True) is None:
-        return "unread"
-    if is_overdue(job):
-        return "overdue"
-    if outcome == "ok":
-        return "ok"
-    if getattr(job, "enabled", True) and (getattr(job, "next_run", "") or getattr(job, "kind", "") == "systemcron"):
-        return "scheduled"
-    return "idle"
+        status = "running"
+    elif outcome not in ("ok", "none"):   # a late or paused job keeps it, and the notes say the rest
+        status = outcome
+    elif enabled is None:
+        status = "unread"
+    elif overdue:
+        status = "overdue"
+    elif outcome == "ok":
+        status = "ok"
+    elif enabled and (getattr(job, "next_run", "") or getattr(job, "kind", "") == "systemcron"):
+        status = "scheduled"
+    else:
+        status = "idle"
+    return status, notes
 
 
-def job_notes(job) -> list:
-    """What a job's row says beside its status."""
-    enabled = getattr(job, "enabled", True)
-    notes = {None: ["state could not be read"], False: ["paused"]}.get(enabled, [])
-    return notes + (["overdue"] if is_overdue(job) else [])
+def item_at(item, now) -> tuple:
+    """(row, notes) as they are at `now`. The row that build_ops made of a job is made again, since its status and detail
+    depend on the time. Any other row, such as a dispatch, stays as it is and has no notes."""
+    job = getattr(item, "source_ref", None)
+    built = _job_to_opsitem(job, now) if isinstance(job, Job) else None
+    if built is None or built.id != getattr(item, "id", None):
+        return item, []
+    return built, job_state(job, now)[1]
 
 
-def _job_to_opsitem(job) -> OpsItem | None:
-    """Convert a Job to an OpsItem. Returns None for invalid jobs."""
+def _job_to_opsitem(job, now) -> OpsItem | None:
+    """Convert a Job to an OpsItem as it is at `now`. Returns None for invalid jobs."""
     try:
         if job is None:
             return None
@@ -87,7 +98,7 @@ def _job_to_opsitem(job) -> OpsItem | None:
         # Determine title
         title = getattr(job, "name", "") or "?"
 
-        status = job_status(job)
+        status, notes = job_state(job, now)
 
         # Parse last_run
         last_run_str = getattr(job, "last_run", "")
@@ -110,7 +121,7 @@ def _job_to_opsitem(job) -> OpsItem | None:
         else:
             recorded = getattr(job, "last_status", None)
             detail = "" if recorded is None else str(recorded)   # as text: the file may hold false or a number
-        for note in job_notes(job):
+        for note in notes:
             detail = f"{'' if note == 'paused' else '⚠ '}{note.upper()} · {detail}"
 
         return OpsItem(
@@ -208,10 +219,11 @@ def build_ops(jobs=None, dispatches=None, research=None) -> list:
         research = []
 
     items = []
+    now = time.time()
 
     # Process jobs
     for job in jobs:
-        opsitem = _job_to_opsitem(job)
+        opsitem = _job_to_opsitem(job, now)
         if opsitem is not None:
             items.append(opsitem)
 

@@ -37,7 +37,7 @@
 - A scheduled job whose next run is more than fifteen minutes past is marked `overdue` in the JOBS panel and the ops list;
   before, it stayed OK. The mark stands beside a status such as `failed` or `cancelled`. A paused job, one without a
   schedule or a next run, and a crontab line are never overdue; a schedule the monitor cannot read does not count as none.
-- A paused job says `paused`. One whose `enabled` is neither `true` nor `false` says `state could not be read`; before, a
+- A paused job says `paused`, and its windows show its next run only as the recorded time. One whose `enabled` is neither `true` nor `false` says `state could not be read`; before, a
   quoted `"false"` counted as enabled.
 - A time more than a minute in the future is `not measured`: before, a dispatch from such a file was 0 seconds old, and a
   playlist was `checked just now`. The same holds for a dispatch that ended before it began. The dispatch window says

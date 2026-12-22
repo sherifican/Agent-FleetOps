@@ -162,6 +162,7 @@ def build_jobs(hermes_jobs: list, cron_text: str) -> list[Job]:
             schedule=_hermes_schedule(j.get("schedule", {}) if isinstance(j.get("schedule"), dict) else {}),
             next_run=j.get("next_run_at", "") or "",
             last_run=j.get("last_run_at", "") or "",
+            # "unknown" stands for no status. A file that holds this word says no more, and is shown the same way: blank
             last_status="unknown" if j.get("last_status") in (None, "") else j["last_status"],
             running=running,
             enabled=j.get("enabled", True) if isinstance(j.get("enabled", True), bool) else None,

@@ -13,7 +13,7 @@ from fleet_tui.models import (Job, InboxItem, HealthSnapshot, LoadedModel, Focus
 from fleet_tui.widgets import anim
 from fleet_tui.sources import codex_link
 from fleet_tui.sources.dispatch import CLOCK_TOLERANCE
-from fleet_tui.sources.ops import is_overdue, job_notes, job_outcome, job_status
+from fleet_tui.sources.ops import UNREAD_NOTE, item_at, job_outcome, job_state
 from fleet_tui.sources.receipts import screen_text
 
 
@@ -192,23 +192,35 @@ def format_undrawn(error) -> str:
     return f"[red]could not be drawn[/] ({_line(f'{type(error).__name__}: {error}')})"
 
 
-def _job_notes(job) -> str:
-    """job_notes() as it stands at the end of a row."""
-    return "".join(f"  [{'gray' if note == 'paused' else 'yellow'}]{note}[/]" for note in job_notes(job))
+def _job_notes(notes) -> str:
+    """The notes of job_state() as they stand at the end of a row."""
+    return "".join(f"  [{'gray' if note == 'paused' else 'yellow'}]{note}[/]" for note in notes)
+
+
+def format_job_status(job) -> str:
+    """The status line of a job's window: the recorded word, and the notes as they are now."""
+    return _line(job.last_status) + _job_notes(job_state(job, time.time())[1])
+
+
+def format_next_run(job) -> str:
+    """When a job runs next, "" if no time was recorded. A paused job will not run, so its time is only the recorded one."""
+    when = _line(job.next_run) if getattr(job, "next_run", "") else ""
+    return f"none while paused (recorded: {when})" if when and getattr(job, "enabled", True) is False else when
 
 
 def format_jobs(jobs: list, frame=None) -> str:
     """Format a list of jobs into a display string. Status marks are colored (green OK / red !! / a
     yellow ▶ when firing / » queued / × cancelled / ?? with the word for a status this monitor does not know /
     ! overdue / ?? if its state could not be read / blank if none was recorded), schedules colored by kind.
-    What job_notes() says, such as overdue or paused, stands behind any of them. `frame` (int) animates actively-firing jobs
+    What job_state() notes, such as overdue or paused, stands behind any of them. `frame` (int) animates actively-firing jobs
     (pulsing spinner + 'running…' + glowing name); frame=None renders static (no animation)."""
     if not jobs:
         return "(no jobs)"
 
-    lines = []
+    lines, now = [], time.time()
     for job in jobs:
-        status, note = job_status(job), _job_notes(job)
+        status, notes = job_state(job, now)
+        note = _job_notes(notes)
         if job.running:
             if frame is not None:
                 rc = anim.color("running", "yellow")
@@ -477,10 +489,10 @@ def _ops_mark(status, frame):
     return (f"[{_ops_status_color(status)}]{plain}[/]", plain) if plain else ("", "")  # idle: blank
 
 
-def _ops_ago(ts):
-    """Humanize an epoch timestamp as a relative age; '' if not a usable number, "not measured" if it is yet to come."""
+def _ops_ago(ts, now=None):
+    """Humanize an epoch timestamp as an age, relative to `now` or else to the clock; '' if not a usable number, "not measured" if it is yet to come."""
     try:
-        delta = time.time() - float(ts)
+        delta = (time.time() if now is None else now) - float(ts)
     except (TypeError, ValueError):
         return ""
     if delta < -CLOCK_TOLERANCE:
@@ -518,11 +530,12 @@ def format_ops_list(items, selected_id=None, frame=None) -> str:
     schedule trailer. `frame` (int) animates running rows. Pure, markup-safe, never raises on a bad item."""
     if not items:
         return "(no ops)"
-    lines = []
+    lines, now = [], time.time()
     for item in items:
         if item is None:
             continue
         try:
+            item, notes = item_at(item, now)
             glyph = _OPS_GLYPH.get(getattr(item, "kind", None), "•")
             status = getattr(item, "status", "") or ""
             mark_markup, mark_plain = _ops_mark(status, frame)
@@ -541,7 +554,7 @@ def format_ops_list(items, selected_id=None, frame=None) -> str:
                 name_plain += " "   # _line puts it there; behind 26 characters it is the space between the columns
             prefix = "▸ " if selected else "  "
             last_run = getattr(item, "last_run", None)
-            lastrun = _ops_ago(last_run) if isinstance(last_run, (int, float)) else ""
+            lastrun = _ops_ago(last_run, now) if isinstance(last_run, (int, float)) else ""
             ref = getattr(item, "source_ref", None)
             sched = str(getattr(ref, "schedule", "") or "") if (ref is not None and not isinstance(ref, dict)) else ""
             if status == "running":
@@ -557,7 +570,7 @@ def format_ops_list(items, selected_id=None, frame=None) -> str:
                    + _pad_markup(name_plain, name_markup, 27)
                    + lastrun.ljust(9) + " "
                    + _line(timing)).rstrip()
-            lines.append(row + ("" if ref is None or isinstance(ref, dict) else _job_notes(ref)))
+            lines.append(row + _job_notes(notes))
         except Exception:
             continue
     return "\n".join(lines) if lines else "(no ops)"
@@ -569,13 +582,15 @@ def format_ops_detail(item) -> str:
     if item is None:
         return "(select an item)"
     try:
+        now = time.time()
+        item, _ = item_at(item, now)   # its detail holds the notes
         kind = _line(getattr(item, "kind", "") or "")
         title = _line(getattr(item, "title", "") or "")
         status = getattr(item, "status", "") or ""
         sc = _ops_status_color(status)
         status_r = f"[{sc}]{status}[/]" if sc else _line(status)
         last_run = getattr(item, "last_run", None)
-        lr = (_ops_ago(last_run) or "never") if isinstance(last_run, (int, float)) else "never"
+        lr = (_ops_ago(last_run, now) or "never") if isinstance(last_run, (int, float)) else "never"
         detail = _lines(getattr(item, "detail", "") or "")
         lines = [f"kind: {kind}", f"title: {title}", f"status: {status_r}", f"last run: {lr}"]
         ref = getattr(item, "source_ref", None)
@@ -584,10 +599,9 @@ def format_ops_detail(item) -> str:
             if brief:
                 lines.append(f"brief: {brief}")
         elif ref is not None:                            # Job → schedule / next-run / last-exit / command
-            for label, attr in (("schedule", "schedule"), ("next run", "next_run")):
-                v = getattr(ref, attr, "")
+            for label, v in (("schedule", _line(getattr(ref, "schedule", "") or "")), ("next run", format_next_run(ref))):
                 if v:
-                    lines.append(f"{label}: {_line(v)}")
+                    lines.append(f"{label}: {v}")
             ls = getattr(ref, "last_status", "")
             if job_outcome(ls) != "none":
                 lines.append(f"last exit: {_line(ls)}")
@@ -610,9 +624,11 @@ def format_ops_summary(ops) -> str:
         if not ops:
             return "[dim]no ops[/]"
         n = len(ops)
-        def c(st):   # a late job counts as overdue beside its own status
-            return sum(1 for o in ops if getattr(o, "status", "") == st
-                       or (st == "overdue" and is_overdue(getattr(o, "source_ref", None))))
+        now = time.time()
+        rows = [item_at(o, now) for o in ops]
+        def c(st):   # a job that is late, or whose state could not be read, counts as that beside its own status
+            note = {"overdue": "overdue", "unread": UNREAD_NOTE}.get(st)
+            return sum(1 for o, notes in rows if getattr(o, "status", "") == st or note in notes)
         def k(kd):
             return sum(1 for o in ops if getattr(o, "kind", "") == kd)
         parts = [
