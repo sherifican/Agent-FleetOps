@@ -804,7 +804,7 @@ class JobDetailModal(FleetModal):
                 yield Static(
                     f"[b]kind[/b]      {_line(j.kind)}\n"
                     f"[b]schedule[/b]  {_line(j.schedule)}\n"
-                    f"[b]status[/b]    {_line(j.last_status)}\n"
+                    f"[b]status[/b]    {_line(j.last_status)}{fmt._job_notes(j)}\n"
                     f"[b]next run[/b]  {_line(j.next_run or '—')}\n"
                     f"[b]last run[/b]  {_line(j.last_run or '—')}\n"
                     f"[b]id[/b]        {_line(j.id or '(system cron — no Hermes id)')}",

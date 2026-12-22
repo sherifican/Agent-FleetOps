@@ -36,11 +36,38 @@ OVERDUE_SECONDS = 900
 
 def is_overdue(job) -> bool:
     """Whether the job's next run is more than OVERDUE_SECONDS past and it is not running. A job without a next run, such
-    as a crontab line, or with one that is no time, is not overdue. A time without a zone is local time."""
+    as a crontab line, or with one that is no time, is not overdue. Neither is one that is paused, has no schedule, or
+    does not say whether it is paused. A time without a zone is local time."""
     try:
-        return not job.running and time.time() - datetime.fromisoformat(job.next_run).timestamp() > OVERDUE_SECONDS
+        return (not job.running and job.enabled is True and not job.unscheduled
+                and time.time() - datetime.fromisoformat(job.next_run).timestamp() > OVERDUE_SECONDS)
     except Exception:
         return False
+
+
+def job_status(job) -> str:
+    """The status of a job's row: running, or what its last run came to if that needs a look, or what is known of the next."""
+    outcome = job_outcome(getattr(job, "last_status", ""))
+    if getattr(job, "running", False):
+        return "running"
+    if outcome not in ("ok", "none"):   # a late or paused job keeps it, and job_notes says the rest
+        return outcome
+    if getattr(job, "enabled", True) is None:
+        return "unread"
+    if is_overdue(job):
+        return "overdue"
+    if outcome == "ok":
+        return "ok"
+    if getattr(job, "enabled", True) and (getattr(job, "next_run", "") or getattr(job, "kind", "") == "systemcron"):
+        return "scheduled"
+    return "idle"
+
+
+def job_notes(job) -> list:
+    """What a job's row says beside its status."""
+    enabled = getattr(job, "enabled", True)
+    notes = {None: ["state could not be read"], False: ["paused"]}.get(enabled, [])
+    return notes + (["overdue"] if is_overdue(job) else [])
 
 
 def _job_to_opsitem(job) -> OpsItem | None:
@@ -60,18 +87,7 @@ def _job_to_opsitem(job) -> OpsItem | None:
         # Determine title
         title = getattr(job, "name", "") or "?"
 
-        # Determine status
-        outcome = job_outcome(getattr(job, "last_status", ""))
-        if getattr(job, "running", False):
-            status = "running"
-        elif outcome != "fail" and is_overdue(job):
-            status = "overdue"
-        elif outcome != "none":
-            status = outcome
-        elif getattr(job, "next_run", "") or getattr(job, "kind", "") == "systemcron":
-            status = "scheduled"
-        else:
-            status = "idle"
+        status = job_status(job)
 
         # Parse last_run
         last_run_str = getattr(job, "last_run", "")
@@ -94,8 +110,8 @@ def _job_to_opsitem(job) -> OpsItem | None:
         else:
             recorded = getattr(job, "last_status", None)
             detail = "" if recorded is None else str(recorded)   # as text: the file may hold false or a number
-        if is_overdue(job):   # also behind a failure, which keeps its status
-            detail = f"⚠ OVERDUE · {detail}"
+        for note in job_notes(job):
+            detail = f"{'' if note == 'paused' else '⚠ '}{note.upper()} · {detail}"
 
         return OpsItem(
             id=job_id,

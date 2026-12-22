@@ -220,7 +220,7 @@ def _due(seconds):
 def _shown_jobs(**entry):
     from fleet_tui.sources import ops
     from fleet_tui.widgets.format import format_jobs
-    found = build_jobs([{"id": "1", "name": "nightly", **entry}], "")
+    found = build_jobs([{"id": "1", "name": "nightly", "schedule": {"kind": "cron"}, **entry}], "")
     item, = ops.build_ops(found)
     return item.status, item.detail, format_jobs(found)
 
@@ -243,8 +243,8 @@ def test_a_failed_job_that_is_overdue_shows_both():
 
 @pytest.mark.parametrize("entry", [
     {"due": 3600}, {"due": -600}, {"next_run_at": None}, {}, {"next_run_at": "soon"}, {"next_run_at": 5},
-    {"due": -9999, "enabled": False, "state": "paused"}],
-    ids=["to-come", "within-the-grace", "null", "no-next-run", "no-time", "number", "paused"])
+    {"due": -9999, "schedule": None}, {"due": -9999, "schedule": {}}],
+    ids=["to-come", "within-the-grace", "null", "no-next-run", "no-time", "number", "null-schedule", "empty-schedule"])
 def test_control_a_job_that_is_not_due_stays_as_it_was(entry):
     if "due" in entry:   # taken here: a long run of the suite passes between collection and test
         entry = {**entry, "next_run_at": _due(entry["due"])}
@@ -277,3 +277,96 @@ def test_a_status_that_is_no_text_is_not_recognised(recorded, word):
 
 def test_control_an_empty_status_is_none_at_all():
     assert [build_jobs([{"id": "1", **entry}], "")[0].last_status for entry in ({"last_status": ""}, {"last_status": None}, {})] == ["unknown"] * 3
+
+
+@pytest.mark.parametrize("schedule", [{"kind": "cron", "expr": "0 * * * *"}, {"every": 5}, "every 3hrs", ["0 * * * *"], "", [], 0, False],
+                         ids=["cron-without-display", "unknown-keys", "text", "list", "empty-text", "empty-list", "0", "false"])
+def test_control_a_schedule_that_is_not_understood_hides_no_late_job(schedule):
+    status, detail, line = _shown_jobs(last_status="ok", next_run_at=_due(-9999), schedule=schedule)
+    assert status == "overdue" and line.endswith("  [yellow]overdue[/]")
+
+
+@pytest.mark.parametrize("enabled", ["false", "true", "", 0, 1, None, [], {}], ids=repr)
+@pytest.mark.parametrize("due", [-9999, 3600])
+def test_an_enabled_that_is_no_boolean_is_named(enabled, due):
+    """It counted as enabled: the job was ordinary, or overdue."""
+    status, detail, line = _shown_jobs(last_status="ok", next_run_at=_due(due), enabled=enabled)
+    assert (status, detail) == ("unread", "⚠ STATE COULD NOT BE READ · ok")
+    assert line == "[yellow]??[/] nightly  [cyan][/]  [yellow]state could not be read[/]"
+    status, detail, line = _shown_jobs(last_status="error", next_run_at=_due(due), enabled=enabled)   # a failure stays one
+    assert status == "fail" and line == "[red]!![/] nightly  [cyan][/]  [yellow]state could not be read[/]"
+    from fleet_tui.sources import ops
+    from fleet_tui.widgets.format import format_jobs, format_ops_summary
+    found = build_jobs([{"id": "1", "name": "nightly", "last_status": "ok", "enabled": enabled}], "")
+    assert "[yellow]1 unread[/]" in format_ops_summary(ops.build_ops(found))
+    found[0].running = True
+    assert format_jobs(found, 3).endswith("  [yellow]state could not be read[/]")   # animated
+    running = _shown_jobs(last_status="ok", state="running", enabled=enabled)
+    assert running[0] == "running" and running[2].endswith("  [yellow]state could not be read[/]")
+
+
+@pytest.mark.parametrize("entry", [{}, {"enabled": True}], ids=["no-key", "true"])
+def test_control_an_enabled_job_has_no_note(entry):
+    assert _shown_jobs(last_status="ok", next_run_at=_due(3600), **entry) == ("ok", "ok", "[green]OK[/] nightly  [cyan][/]")
+    assert _shown_jobs(last_status="ok", next_run_at=_due(-9999), **entry)[0] == "overdue"
+
+
+LATE = [("delivery_queued", "queued", "[cyan]»[/]  nightly  [cyan][/]"), ("cancelled", "cancelled", "[gray]×[/]  nightly  [cyan][/]"),
+        ("zzz", "unrecognised", "[yellow]??[/] nightly  [cyan][/]  [yellow]status: zzz[/]"), ("error", "fail", "[red]!![/] nightly  [cyan][/]")]
+
+
+@pytest.mark.parametrize("last,status,line", LATE, ids=[row[1] for row in LATE])
+def test_a_late_job_keeps_its_status_in_every_view(last, status, line):
+    """Only a failure did; the others said just "overdue"."""
+    from fleet_tui.sources import ops
+    from fleet_tui.widgets.format import format_jobs, format_ops_detail, format_ops_list, format_ops_summary
+    found = build_jobs([{"id": "1", "name": "nightly", "schedule": {"kind": "cron", "display": "daily"}, "last_status": last,
+                         "next_run_at": _due(-9999)}], "")
+    item, = ops.build_ops(found)
+    assert item.status == status and item.detail == "⚠ OVERDUE · daily"
+    assert format_jobs(found) == line.replace("[cyan][/]", "[cyan]daily[/]") + "  [yellow]overdue[/]"
+    row = format_ops_list([item])
+    assert row.startswith("  ↻ " + line.split("nightly")[0].rstrip()) and row.endswith("daily  [yellow]overdue[/]")
+    assert "OVERDUE" in format_ops_detail(item) and f"last exit: {last}" in format_ops_detail(item)
+    summary = format_ops_summary([item])
+    assert f"1 {status}[/]" in summary and "1 overdue[/]" in summary
+
+
+@pytest.mark.parametrize("last,status,mark", [("ok", "ok", "[green]OK[/]"), (None, "idle", "  "), ("error", "fail", "[red]!![/]")])
+def test_a_paused_job_says_so(last, status, mark):
+    """A paused job that never ran was scheduled before, and then had an empty row."""
+    from fleet_tui.sources import ops
+    from fleet_tui.widgets.format import format_ops_detail, format_ops_list
+    due = _due(-9999)
+    found = build_jobs([{"id": "1", "name": "nightly", "schedule": {"kind": "cron"}, "last_status": last, "next_run_at": due, "enabled": False}], "")
+    item, = ops.build_ops(found)
+    assert item.status == status and item.detail.startswith("PAUSED · ")
+    assert _shown_jobs(last_status=last, next_run_at=due, enabled=False)[2] == f"{mark} nightly  [cyan][/]  [gray]paused[/]"
+    assert format_ops_list([item]).endswith("  [gray]paused[/]")
+    assert f"next run: {due}" in format_ops_detail(item)
+
+
+@pytest.mark.parametrize("late,overdue", [(899, False), (900, False), (900.001, True), (901, True)])
+def test_the_limit_of_900_seconds_is_exact(monkeypatch, late, overdue):
+    """Tests only: the grace itself is still in it."""
+    from types import SimpleNamespace
+    from datetime import datetime, timezone
+    from fleet_tui.sources import ops
+    monkeypatch.setattr(ops, "time", SimpleNamespace(time=lambda: 1_800_000_000.0))
+    due = datetime.fromtimestamp(1_800_000_000 - late, timezone.utc).isoformat()
+    status, _, line = _shown_jobs(last_status="ok", next_run_at=due)
+    assert (status, "overdue" in line) == (("overdue", True) if overdue else ("ok", False))
+
+
+@pytest.mark.parametrize("entry,said", [({"enabled": False}, "ok  paused"), ({"enabled": "false"}, "ok  state could not be read"),
+                                        ({}, "ok  overdue"), ({"next_run_at": ""}, "ok")], ids=["paused", "unread", "late", "control"])
+async def test_the_window_of_a_job_says_it_too(entry, said):
+    from textual.widgets import Static
+    from fleet_tui.app import FleetTUI, JobDetailModal
+    job, = build_jobs([{"id": "", "name": "nightly", "schedule": {"kind": "cron"}, "last_status": "ok", "next_run_at": _due(-9999), **entry}], "")
+    app = FleetTUI()
+    async with app.run_test() as pilot:
+        app.push_screen(JobDetailModal(job))
+        await pilot.pause()
+        text = str(app.screen.query(".itembody").first(Static).render())
+    assert [line.split(None, 1)[1] for line in text.splitlines() if line.startswith("status")] == [said]

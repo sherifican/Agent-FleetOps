@@ -35,7 +35,10 @@
   without `job` stopped the panels, and a number of more than 4,300 digits emptied the JOBS panel. The inbox detail
   counts the lines it could not read and quotes the first five, because ✓ ack clears them with the rest.
 - A scheduled job whose next run is more than fifteen minutes past is marked `overdue` in the JOBS panel and the ops list;
-  before, it stayed OK. A paused job, a job without a next run and a crontab line are never overdue.
+  before, it stayed OK. The mark stands beside a status such as `failed` or `cancelled`. A paused job, one without a
+  schedule or a next run, and a crontab line are never overdue; a schedule the monitor cannot read does not count as none.
+- A paused job says `paused`. One whose `enabled` is neither `true` nor `false` says `state could not be read`; before, a
+  quoted `"false"` counted as enabled.
 - A time more than a minute in the future is `not measured`: before, a dispatch from such a file was 0 seconds old, and a
   playlist was `checked just now`. The same holds for a dispatch that ended before it began. The dispatch window says
   `time not measured` for them.

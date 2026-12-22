@@ -22,6 +22,8 @@ class Job:
     last_line: str = ""         # tail of last output/log (ANSI-stripped, one line)
     running: bool = False       # actively firing right now (Hermes state/fire_claim)
     command: str = ""           # full crontab command (systemcron only) — enables manual run-now of a raw cron
+    enabled: bool | None = True # False = paused; None = the file says neither true nor false
+    unscheduled: bool = False   # the file gives no schedule at all; one that is not understood is a schedule
 
 
 @dataclass
@@ -42,7 +44,7 @@ class OpsItem:
     id: str
     kind: str            # 'loop' | 'dispatch' | 'research' | 'job'
     title: str
-    status: str           # 'running' | 'idle' | 'ok' | 'fail' | 'queued' | 'cancelled' | 'unrecognised' | 'overdue' | 'scheduled'
+    status: str           # 'running' | 'idle' | 'ok' | 'fail' | 'queued' | 'cancelled' | 'unrecognised' | 'overdue' | 'unread' | 'scheduled'
     last_run: float = None    # epoch seconds, or None if unknown/never run
     detail: str = ""
     source_ref: object = None

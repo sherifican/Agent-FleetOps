@@ -13,7 +13,7 @@ from fleet_tui.models import (Job, InboxItem, HealthSnapshot, LoadedModel, Focus
 from fleet_tui.widgets import anim
 from fleet_tui.sources import codex_link
 from fleet_tui.sources.dispatch import CLOCK_TOLERANCE
-from fleet_tui.sources.ops import is_overdue, job_outcome
+from fleet_tui.sources.ops import is_overdue, job_notes, job_outcome, job_status
 from fleet_tui.sources.receipts import screen_text
 
 
@@ -192,33 +192,36 @@ def format_undrawn(error) -> str:
     return f"[red]could not be drawn[/] ({_line(f'{type(error).__name__}: {error}')})"
 
 
+def _job_notes(job) -> str:
+    """job_notes() as it stands at the end of a row."""
+    return "".join(f"  [{'gray' if note == 'paused' else 'yellow'}]{note}[/]" for note in job_notes(job))
+
+
 def format_jobs(jobs: list, frame=None) -> str:
     """Format a list of jobs into a display string. Status marks are colored (green OK / red !! / a
     yellow ▶ when firing / » queued / × cancelled / ?? with the word for a status this monitor does not know /
-    ! and the word overdue / blank if none was recorded), schedules colored by kind. `frame` (int) animates actively-firing jobs
+    ! overdue / ?? if its state could not be read / blank if none was recorded), schedules colored by kind.
+    What job_notes() says, such as overdue or paused, stands behind any of them. `frame` (int) animates actively-firing jobs
     (pulsing spinner + 'running…' + glowing name); frame=None renders static (no animation)."""
     if not jobs:
         return "(no jobs)"
 
     lines = []
     for job in jobs:
-        outcome, note = job_outcome(job.last_status), ""
-        overdue = is_overdue(job)
+        status, note = job_status(job), _job_notes(job)
         if job.running:
             if frame is not None:
                 rc = anim.color("running", "yellow")
-                lines.append(f"{anim.active('running', rc, frame)}  {anim.glow(_line(job.name), rc, frame)}  {_sched(job)}")
+                lines.append(f"{anim.active('running', rc, frame)}  {anim.glow(_line(job.name), rc, frame)}  {_sched(job)}{note}")
                 continue
             mark = "[yellow]▶ [/]"  # actively firing right now
-        elif outcome == "none" and not overdue:
+        elif status in ("scheduled", "idle"):
             mark = "  "  # no status recorded: blank (no noisy marker)
         else:
-            markup, plain = _ops_mark("overdue" if overdue and outcome != "fail" else outcome, None)
+            markup, plain = _ops_mark(status, None)
             mark = markup + " " * (2 - len(plain))
-            if outcome == "unrecognised":
-                note = f"  [yellow]status: {_line(screen_text(job.last_status)[:40])}[/]"
-        if overdue:
-            note += "  [yellow]overdue[/]"
+            if status == "unrecognised":
+                note = f"  [yellow]status: {_line(screen_text(job.last_status)[:40])}[/]" + note
         lines.append(f"{mark} {_line(job.name)}  {_sched(job)}{note}")
 
     return "\n".join(lines)
@@ -454,6 +457,7 @@ def _ops_status_color(status):
         "cancelled": "gray",
         "unrecognised": "yellow",
         "overdue": "yellow",
+        "unread": "yellow",
     }.get(status or "", None)
 
 
@@ -469,7 +473,7 @@ def _ops_mark(status, frame):
         return (f"[{anim.color('fail', 'red')}]!![/]", "!!")
     if status == "scheduled":
         return (f"[{anim.color('schedule', 'cyan')}]~[/]", "~")
-    plain = {"queued": "»", "cancelled": "×", "unrecognised": "??", "overdue": "!"}.get(status, "")
+    plain = {"queued": "»", "cancelled": "×", "unrecognised": "??", "unread": "??", "overdue": "!"}.get(status, "")
     return (f"[{_ops_status_color(status)}]{plain}[/]", plain) if plain else ("", "")  # idle: blank
 
 
@@ -552,8 +556,8 @@ def format_ops_list(items, selected_id=None, frame=None) -> str:
                    + _pad_markup(mark_plain, mark_markup, 3) + " "
                    + _pad_markup(name_plain, name_markup, 27)
                    + lastrun.ljust(9) + " "
-                   + _line(timing))
-            lines.append(row.rstrip())
+                   + _line(timing)).rstrip()
+            lines.append(row + ("" if ref is None or isinstance(ref, dict) else _job_notes(ref)))
         except Exception:
             continue
     return "\n".join(lines) if lines else "(no ops)"
@@ -606,8 +610,9 @@ def format_ops_summary(ops) -> str:
         if not ops:
             return "[dim]no ops[/]"
         n = len(ops)
-        def c(st):
-            return sum(1 for o in ops if getattr(o, "status", "") == st)
+        def c(st):   # a late job counts as overdue beside its own status
+            return sum(1 for o in ops if getattr(o, "status", "") == st
+                       or (st == "overdue" and is_overdue(getattr(o, "source_ref", None))))
         def k(kd):
             return sum(1 for o in ops if getattr(o, "kind", "") == kd)
         parts = [
@@ -618,7 +623,7 @@ def format_ops_summary(ops) -> str:
         ]
         if c("fail"):
             parts.append(f"[{anim.color('fail', 'red')}]{c('fail')} fail[/]")
-        parts.extend(f"[{_ops_status_color(st)}]{c(st)} {st}[/]" for st in ("overdue", "queued", "cancelled", "unrecognised") if c(st))
+        parts.extend(f"[{_ops_status_color(st)}]{c(st)} {st}[/]" for st in ("overdue", "unread", "queued", "cancelled", "unrecognised") if c(st))
         parts.append(f"[dim]{k('loop')} loops · {k('dispatch')} dispatch[/]")
         return "   ".join(parts)
     except Exception:
