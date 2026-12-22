@@ -1779,7 +1779,11 @@ def read_records(path):
     """Validate the entire JSONL file before configuration or identity selection."""
     out = []
     try:
-        with open(path, encoding="utf-8") as fh:
+        # Opened without waiting for a writer, and the type is asked of the open file: a named pipe has no end.
+        with open(path, encoding="utf-8",
+                  opener=lambda name, flags: os.open(name, flags | getattr(os, "O_NONBLOCK", 0))) as fh:
+            if not stat.S_ISREG(os.fstat(fh.fileno()).st_mode):
+                raise OSError("not a regular file")
             for raw in fh:
                 try:
                     d = json.loads(raw)

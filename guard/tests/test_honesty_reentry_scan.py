@@ -5,6 +5,9 @@ fields that say which kind of stop it was; the second run has no output and stat
 """
 import io
 import json
+import os
+import socket
+import subprocess
 import sys
 from pathlib import Path
 
@@ -53,6 +56,41 @@ def test_a_malformed_transcript(gate):
     gate.transcript.write_text("{\n", encoding="utf-8")
     again = gate.run(stop_hook_active=True)
     assert (again.rc, again.out, again.err, again.stage["reason_code"]) == (0, "", "", "TRANSCRIPT_SHAPE")
+
+
+def _socket(path):
+    os.chdir(path.parent)                                    # the address may not be long
+    with socket.socket(socket.AF_UNIX) as sock:
+        sock.bind(path.name)
+
+
+@pytest.mark.parametrize("again", [False, True], ids=["first-stop", "second-stop"])
+@pytest.mark.parametrize("make", [os.mkfifo, lambda path: path.symlink_to("/dev/null"), _socket, Path.mkdir],
+                         ids=["pipe", "device", "socket", "directory"])
+def test_a_transcript_that_is_no_regular_file_could_not_be_read(gate, make, again):
+    """A named pipe held both stops without end, and a device passed for an empty transcript. Of a socket and a
+    directory the answer is the one from before."""
+    make(gate.transcript)
+    body = json.dumps(gate.payload(None, stop_hook_active=again))
+    try:
+        proc = subprocess.run([sys.executable, str(gate.hook)], input=body, env=gate.env({}), capture_output=True,
+                              text=True, timeout=20)
+    except subprocess.TimeoutExpired:
+        pytest.fail("the stop waited for a writer")
+    assert (proc.returncode, proc.stderr) == (0, "")
+    assert json.loads(gate.stage_log.read_text(encoding="utf-8"))["reason_code"] == "TP_UNREADABLE"
+    if again:
+        assert proc.stdout == ""
+    else:
+        assert json.loads(proc.stdout)["reason"].startswith("CANNOT CHECK — Transcript could not be read.")
+
+
+def test_control_a_link_to_a_transcript_is_read(gate):
+    """Green before and after."""
+    gate.payload([H(), U(), R()])
+    gate.transcript.rename(gate.root / "real.jsonl")
+    gate.transcript.symlink_to("real.jsonl")
+    assert gate.run().stage["reason_code"] == "PASS"
 
 
 def test_it_never_blocks_again_and_keeps_nothing(gate):
