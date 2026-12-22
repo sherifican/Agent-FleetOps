@@ -18,12 +18,14 @@ Use CPython 3.12 or newer for the fetch-gate teeth and the `guard/tests` run bel
 Point `python3` at that interpreter and install pytest there. Follow the
 [canonical C8 scope and invocation rules](../guard/README.md#fetch-gate-c8-scope-clarification)
 and retain the printed result together with the exit status.
-The guard tests also import PyYAML. The environment from [10_tui.md](10_tui.md) has both, so when
-the system interpreter refuses `pip install`, put that environment first on `PATH` for the shell in
-which you run steps 2 and 3:
+The guard tests also import PyYAML. The environment from [10_tui.md](10_tui.md) has both. If it was made
+with Python 3.12 or newer and the system interpreter refuses `pip install`, put that environment first
+on `PATH` for the shell in which you run steps 2 and 3. The monitor also runs on Python 3.11, so check
+the version that the second line prints; an environment made with 3.11 does not fit here:
 
 ```bash
 export PATH="$PWD/tui/.venv/bin:$PATH"
+python3 --version
 ```
 
 **ADOPTER COMMAND:**
@@ -33,9 +35,11 @@ python3 guard/contract_agreement.py
 python3 -m pytest guard/tests/ -q
 ```
 
-Run time of the second command: about 7 to 14 minutes (10 on GitHub's hosted runner and 7 on a local
-machine for the whole guard step of an earlier revision, 14 on a desktop with an 8-core Ryzen 7 5800XT and
-other work running). The aggregate runner in step 3 runs the same tests again, so allow for that time twice.
+Run time of the second command by itself: 11 minutes on a local machine for an earlier revision, and
+14 minutes on a desktop with an 8-core Ryzen 7 5800XT and other work running. For GitHub's hosted runner
+there is only a time for its whole guard step, 10 minutes for an older revision: that covers this command
+and the shorter checks around it, but not the aggregate runner. The aggregate runner in step 3 starts the
+same tests a second time, so step 3 takes about as long again.
 
 **VERIFY — expected output:** both commands exit `0`. The first prints agreement rows; the second reports the guard test count. Keep the literal output with the adoption record.
 

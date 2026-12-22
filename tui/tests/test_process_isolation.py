@@ -41,7 +41,7 @@ def test_unmocked_processes_are_blocked(tmp_path, _isolate_processes):
      {'synthetic-fixture.service': False}, 'systemctl'),
     ('health', 'read_gpu', (), [], 'nvidia-smi'),
     ('network', 'read_ip_addr', (), '', 'ip'),
-    ('network', 'read_pc_reachable', (), False, 'ping'),
+    ('network', 'read_pc_reachable', ('192.0.2.1',), False, 'ping'),
     ('network', 'read_gateway', (), False, 'systemctl'),
     ('network', 'read_cron_list', (), '', 'hermes'),
     ('modelstate', 'read_gpu_util', (), 0, 'nvidia-smi'),

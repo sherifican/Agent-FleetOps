@@ -306,6 +306,10 @@ def format_health(snap: HealthSnapshot, frame=None, hist=None, net=None) -> str:
         pc, tg, cx = net.get("pc", {}), net.get("telegram", {}), net.get("codex", {})
         okc, failc = anim.color("ok", "green"), anim.color("fail", "red")
         pc_s = f"[{okc}]up[/]" if pc.get("reachable") else (f"[yellow]link-only[/]" if pc.get("link_up") else f"[{failc}]down[/]")
+        if pc.get("reachable", False) is None:   # no FLEET_PC_IP: the PC itself was never asked for
+            pc_s = "[dim]not set[/] (link " + (f"[{okc}]up[/])" if pc.get("link_up") else f"[{failc}]down[/])")
+        elif pc.get("link_up", False) is None:   # no FLEET_LINK_IP
+            pc_s += " (link [dim]not set[/])"
         tg_s = f"[{okc}]up[/]" if tg.get("gateway_up") else f"[{failc}]down[/]"
         _cxst = cx.get("state")
         seg = [s for bridge, s in ((pc, f"PC {pc_s}"), (tg, f"telegram {tg_s}")) if bridge]

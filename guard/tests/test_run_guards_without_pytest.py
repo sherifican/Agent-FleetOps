@@ -17,7 +17,9 @@ INSTALL = "python3 -m pip install pytest PyYAML"
 
 NO_PYTEST = """#!/usr/bin/env bash
 case "$*" in
-  "-c import pytest"|"-m pytest "*) echo "python3: No module named pytest" >&2; exit 1 ;;
+  "-c import pytest"|"-m pytest "*)
+    printf '%s\n' "$*" >> "$NO_PYTEST_LOG"
+    echo "python3: No module named pytest" >&2; exit 1 ;;
 esac
 exec "$STAND_IN_PYTHON3" "$@"
 """
@@ -29,19 +31,23 @@ def test_red_a_missing_pytest_is_unmeasured_and_named_twice(tmp_path, nested):
     front.parent.mkdir()
     front.write_text(NO_PYTEST)
     front.chmod(0o755)
+    log = tmp_path / "no-pytest.log"
     proc, out, calls = _stubbed_runner(tmp_path, extra_env={
         NESTED: nested, "STAND_IN_PYTHON3": str(tmp_path / "shim" / "python3"),
+        "NO_PYTEST_LOG": str(log),
         "PATH": f"{front.parent}{os.pathsep}{os.environ['PATH']}"})
     assert calls, "the stand-in answered nothing, so this run shows nothing:\n" + out
+    # What the front stand-in answered itself never reaches `calls`: the import check and no suite.
+    assert log.read_text().splitlines() == ["-c import pytest"], log.read_text()
     steps, lines = _summary(out), out.splitlines()
     assert steps["violations"] == "0", "a suite that never started is not a finding:\n" + out
     assert steps["unmeasured"] == "1" and proc.returncode == 2, out
     named = [line for line in lines if line.strip().startswith(STEP)]
     assert len(named) == 1 and INSTALL in named[0], out
     # The last line of the run, after the accounting and after the verdict everybody expects.
-    last = proc.stdout.splitlines()[-1]
-    assert last.startswith("NOT THE EXPECTED UNMEASURED: python3 cannot import pytest"), out
-    assert INSTALL in last
+    # It repeats the whole explanation, because it may be the only line a reader sees.
+    explanation = named[0].strip().removeprefix("UNMEASURED — ")
+    assert proc.stdout.splitlines()[-1] == "NOT THE EXPECTED UNMEASURED: " + explanation, out
 
 
 @pytest.mark.parametrize("nested", ["1", None])

@@ -109,9 +109,10 @@ This refusal preserves the kernel process boundary; do not bypass it to run the 
 (cd tui && .venv/bin/python -m pytest -q)
 ```
 
-Run time: about 16 to 25 minutes (16 on GitHub's hosted runner for an earlier revision, 25 on a desktop
-with an 8-core Ryzen 7 5800XT and other work running). Most of it is `tests/test_home_isolation.py`,
-where the progress line can stand still for ten minutes.
+Run time of this one command: 16 minutes on GitHub's hosted runner for an earlier revision, and 25 minutes
+on a desktop with an 8-core Ryzen 7 5800XT and other work running (there I ran the suite in three parts and
+added up the times). Most of it is `tests/test_home_isolation.py`, where the progress line can stand still
+for ten minutes.
 
 **VERIFY — expected output:** pytest must exit `0`. Python 3.12 execution at this revision: 1181 passed, 1 skipped (the unavailable Unicode array typecode w case). Python 3.11, 3.13 and 3.14 execution at this revision is unmeasured; from the skip conditions, Python 3.11 is expected to report `1181 passed, 1 skipped`, baseline Python 3.13 `1181 passed, 1 skipped` (it skips the unwritten Unicode 15.1.0 census), and Python 3.14 `1182 passed`. These versions describe the same 1182 cases. Retain the actual output and interpreter's readline backend. A non-zero exit, or a different count on Python 3.12, is a blocker; on another interpreter, report a different count with its output as a finding. Collection alone does not verify the TUI.
 

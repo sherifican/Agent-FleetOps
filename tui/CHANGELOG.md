@@ -10,7 +10,9 @@
 - **Default changed:** the `bridges:` row probes and shows only bridges that are set up: `PC` with
   `FLEET_PC_IP` or `FLEET_LINK_IP`, `telegram` with `hermes-gateway` in `FLEET_TUI_SERVICES`, `codex`
   with a `codex_link.json` file. Before, a fresh monitor called the first two down and pinged a
-  documentation address to find out. With none set up there is no row.
+  documentation address to find out. With none set up there is no row. With only one of the two `PC`
+  addresses set, only that half is probed, and the row says `not set` for the other.
+- The digest says `services: could not be read` when the health snapshot fails, instead of `all up`.
 - The `dev` extra now brings PyYAML, which the guard tests import.
 
 ## v4.0 — 2026-08-22 — Generalized multi-box fleet monitor

@@ -61,16 +61,14 @@ def build_digest() -> dict:
         pass
 
     down_services: list[str] = []
-    services_configured = True
+    services = None   # None: the snapshot failed, so nothing is known about any service
     disk_free_gb = disk_total_gb = None
     uptime = None
     try:
         snap = health.snapshot()  # HealthSnapshot dataclass — attribute access, NOT .get()
-        services = getattr(snap, "services", {}) or {}
-        services_configured = bool(services)
-        for name, up in services.items():
-            if not up:
-                down_services.append(name)
+        found = getattr(snap, "services", {}) or {}
+        down_services = [name for name, up in found.items() if not up]
+        services = found
         disk_free_gb = getattr(snap, "disk_free_gb", None)
         disk_total_gb = getattr(snap, "disk_total_gb", None)
         uptime = getattr(snap, "uptime", None)
@@ -102,8 +100,10 @@ def build_digest() -> dict:
             lines.append(f"  * [{src}] {title}")
     if down_services:
         lines.append("services DOWN: " + ", ".join(down_services))
+    elif services is None:
+        lines.append("services: could not be read")
     else:
-        lines.append("services: all up" if services_configured else f"services: {NO_SERVICES}")
+        lines.append("services: all up" if services else f"services: {NO_SERVICES}")
     if disk_free_gb is not None and disk_total_gb is not None:
         lines.append(f"disk: {disk_free_gb}/{disk_total_gb} GB free")
     if uptime:

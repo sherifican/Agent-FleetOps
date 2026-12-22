@@ -40,6 +40,7 @@ import re
 import shutil
 import stat
 import subprocess
+import sys
 import unicodedata
 
 import pytest
@@ -1056,14 +1057,39 @@ def test_control_one_term_under_the_shipped_example_is_enough(tmp_path):
     assert IDENTITY_TERM not in combined(r)
 
 
+@pytest.mark.parametrize("terms,a_term", [
+    (f"# {COMMENT}\n", False),
+    (f"  # {COMMENT}\n", True),      # the scanner reads an indented `#` line as a term
+    (IDENTITY_TERM + "\n", True),
+], ids=["column-0-comment", "indented-hash", "real-term"])
+def test_the_installer_and_the_scanner_agree_on_what_a_term_is(tmp_path, terms, a_term):
+    """The installer repeats the scanner's rule. This holds its answer against the scanner's own
+    loader, so that neither can change alone."""
+    fx = make_fixture(tmp_path, identity_terms=terms)
+    loader = subprocess.run(
+        [sys.executable, "-B", "-c", "import sys; sys.path.insert(0, '_tools'); import scan_gate; "
+         "print(bool(scan_gate._load_identity_terms()))"],
+        cwd=fx.repo, capture_output=True, text=True, env=fx.env())
+    assert loader.stdout.strip() == str(a_term), loader.stdout + loader.stderr
+    r = fx.installer("--pre-push-config")
+    if a_term:
+        assert r.returncode == EXIT_OK, combined(r)
+    else:
+        assert_refused(r, "holds no term yet")
+
+
+BRACKETED = "<maintainer@example.test>"  # begins like the placeholder, but it holds an address
+
+
 @ROUTES
-@pytest.mark.parametrize("beside_a_real_one", [False, True])
-def test_red_the_placeholder_is_not_an_identity(tmp_path, args, beside_a_real_one):
+@pytest.mark.parametrize("beside", [[], [IDENTITY_A], [BRACKETED, IDENTITY_A]],
+                         ids=["alone", "beside-an-email", "beside-a-bracketed-address"])
+def test_red_the_placeholder_is_not_an_identity(tmp_path, args, beside):
     """`<owner-email>` pasted as printed. It matches no commit, so a hook installed on it alone
-    refuses every push. The printed remedy has to clear it and leave a real value alone."""
+    refuses every push. The printed remedy has to clear it and leave every other value alone."""
     fx = make_fixture(tmp_path, config_identity="<owner-email>")
-    if beside_a_real_one:
-        fx.git("config", "--local", "--add", TOKEN_CONFIG, IDENTITY_A)
+    for value in beside:
+        fx.git("config", "--local", "--add", TOKEN_CONFIG, value)
     fx.install_by_hand()  # so that parity cannot be what refuses the check route
     before = fx.snapshot()
     r = fx.installer(*args)
@@ -1075,4 +1101,4 @@ def test_red_the_placeholder_is_not_an_identity(tmp_path, args, beside_a_real_on
     assert remedy, r.stderr
     fx.git(*remedy[1].split(), remedy[2])
     left = fx.git("config", "--local", "--get-all", TOKEN_CONFIG, check=False).stdout.split()
-    assert left == ([IDENTITY_A] if beside_a_real_one else [])
+    assert left == beside

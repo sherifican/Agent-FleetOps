@@ -8,6 +8,9 @@ import pytest
 from fleet_tui.sources import network
 
 
+ADDRESSES = {"pc_ip": "192.0.2.1", "link_ip": "192.0.2.2"}
+
+
 def test_build_network_all_up():
     d = network.build_network(
         ip_addr="enp42s0 UP 198.51.100.10/22\nenx02deadbeef01 UP 192.0.2.2/24\n",
@@ -15,6 +18,7 @@ def test_build_network_all_up():
         gateway=True,
         cron_list="  Name:  telegram-inbound\n  Script: telegram_poller_cron.sh\n",
         tg_seen_mtime=1750000000.0,
+        **ADDRESSES,
     )
     assert d["pc"]["link_up"] is True and d["pc"]["reachable"] is True
     assert d["pc"]["ip"] == "192.0.2.1"
@@ -24,9 +28,10 @@ def test_build_network_all_up():
 
 
 def test_build_network_all_down():
-    d = network.build_network(ip_addr="", pc_reachable=False, gateway=False, cron_list="", tg_seen_mtime=0)
+    d = network.build_network(ip_addr="", pc_reachable=False, gateway=False, cron_list="", tg_seen_mtime=0,
+                              **ADDRESSES)
     assert d["pc"]["link_up"] is False and d["pc"]["reachable"] is False
-    assert d["pc"]["ip"] == "192.0.2.1"          # the PC ip is a constant, always reported
+    assert d["pc"]["ip"] == "192.0.2.1"          # the address that was asked for, reported either way
     assert d["telegram"]["gateway_up"] is False and d["telegram"]["poller"] is False
     assert d["telegram"]["last_seen_mtime"] == 0.0
 
@@ -34,7 +39,7 @@ def test_build_network_all_down():
 def test_link_up_but_pc_down():
     # link interface present but the PC itself unreachable (the current real state — PC off)
     d = network.build_network("x 192.0.2.2/24", pc_reachable=False, gateway=True,
-                              cron_list="telegram-inbound", tg_seen_mtime=1.0)
+                              cron_list="telegram-inbound", tg_seen_mtime=1.0, **ADDRESSES)
     assert d["pc"]["link_up"] is True and d["pc"]["reachable"] is False
 
 
@@ -91,8 +96,6 @@ def test_nothing_set_up_is_neither_probed_nor_shown(monkeypatch, tmp_path, empty
 
 
 @pytest.mark.parametrize("name,value,probed,row", [
-    ("FLEET_PC_IP", "192.0.2.1", {"ip", "ping"}, "bridges: PC down"),
-    ("FLEET_LINK_IP", "192.0.2.2", {"ip", "ping"}, "bridges: PC down"),
     ("FLEET_TUI_SERVICES", '["other", "hermes-gateway"]', {"systemctl", "hermes"}, "bridges: telegram down"),
     ("FLEET_TUI_SERVICES", '["other"]', set(), None),
     ("FLEET_TUI_SERVICES", '{"hermes-gateway": 1}', set(), None),
@@ -106,11 +109,46 @@ def test_one_bridge_set_up_probes_and_shows_only_that_one(monkeypatch, tmp_path,
     assert {cmd[0] for cmd in started} == probed
 
 
+# Neither address is one the source could hold as a default.
+PEER, OWN = "198.51.100.7", "198.51.100.8"
+PING, INTERFACES = ["ping", "-c1", "-W1", PEER], ["ip", "-br", "addr"]
+
+
+@pytest.mark.parametrize("peer,own,answers,probed,halves,row", [
+    (PEER, None, True, [PING], (True, None), "bridges: PC up (link not set)"),
+    (PEER, "", False, [PING], (False, None), "bridges: PC down (link not set)"),
+    (None, OWN, True, [INTERFACES], (None, True), "bridges: PC not set (link up)"),
+    ("", OWN, False, [INTERFACES], (None, False), "bridges: PC not set (link down)"),
+    (PEER, OWN, True, [INTERFACES, PING], (True, True), "bridges: PC up"),
+    (PEER, OWN, False, [INTERFACES, PING], (False, False), "bridges: PC down"),
+])
+def test_each_half_of_the_pc_link_is_probed_only_with_its_own_address(
+        monkeypatch, tmp_path, peer, own, answers, probed, halves, row):
+    from types import SimpleNamespace
+    _clear(monkeypatch, tmp_path)
+    for name, value in (("FLEET_PC_IP", peer), ("FLEET_LINK_IP", own)):
+        if value is not None:
+            monkeypatch.setenv(name, value)
+    started = []
+
+    def run(cmd, **kwargs):
+        started.append(cmd)
+        return SimpleNamespace(stdout=f"eth0 UP {OWN}/24\n" if answers else "", returncode=0 if answers else 1)
+
+    monkeypatch.setattr(network.subprocess, "run", run)
+    net = network.status()
+    assert started == probed      # the whole command, so a ping to any other address fails here
+    assert (net["pc"]["reachable"], net["pc"]["link_up"]) == halves
+    assert net["pc"]["ip"] == (peer or None)
+    assert _row(net) == row
+
+
 def test_control_everything_set_up_reads_as_before(monkeypatch, tmp_path):
     from types import SimpleNamespace
     from fleet_tui.sources import codex_link
     _clear(monkeypatch, tmp_path)
     monkeypatch.setenv("FLEET_PC_IP", "192.0.2.1")
+    monkeypatch.setenv("FLEET_LINK_IP", "192.0.2.2")
     monkeypatch.setenv("FLEET_TUI_SERVICES", '["hermes-gateway"]')
     (tmp_path / "absent.json").write_text("{}")
     _record_runs(monkeypatch)

@@ -210,6 +210,15 @@ def test_control_a_configured_service_still_shows_down(monkeypatch, capsys):
     assert "services DOWN: synthetic-worker" in views["digest"]
 
 
+def test_the_digest_does_not_call_unread_services_up(monkeypatch):
+    from fleet_tui.fleet_cli import digest
+    monkeypatch.setattr(health, "snapshot", Mock(side_effect=OSError("fixture")))
+    lines = [line for line in digest.build_digest()["raw"].splitlines() if line.startswith("services")]
+    assert lines == ["services: could not be read"]
+    monkeypatch.setattr(health, "snapshot", lambda: HealthSnapshot(services={"synthetic-worker": True}))
+    assert "services: all up" in digest.build_digest()["raw"].splitlines()   # control: a snapshot that was read
+
+
 @pytest.mark.parametrize("services,warned", [
     ({}, False), ({"hermes-gateway": True}, False), ({"hermes-gateway": False}, True)])
 def test_preflight_warns_only_about_a_gateway_it_probed(monkeypatch, tmp_path, services, warned):

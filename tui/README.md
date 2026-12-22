@@ -155,6 +155,10 @@ set up, and with none set up there is no row.
 | `telegram` | `hermes-gateway` listed in `FLEET_TUI_SERVICES` |
 | `codex↔<host_label>` | a `codex_link.json` file; `"enabled": false` in it turns the bridge off |
 
+The two `PC` addresses are independent. The PC is pinged only when `FLEET_PC_IP` is set, and this
+machine's interfaces are searched only when `FLEET_LINK_IP` is set. The row says `not set` for the half
+without an address, for example `PC not set (link up)` or `PC up (link not set)`.
+
 `FLEET_TUI_CLOUD_MARKERS` is a comma-separated
 classification roster: unset, it selects the authors' defaults, and an empty string
 disables the classifications. Cloud process names and display

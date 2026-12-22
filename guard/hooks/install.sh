@@ -121,7 +121,7 @@ refuse_symlink_dest() {
 # being activated here. Refuse every shadow; require the repo-local config; require the scanner's
 # inputs and self-test. Nothing is written or deleted.
 preflight() {
-  local v l found
+  local v l found placeholder='^<[^@]*>$'
   local -a local_vals=()
 
   if [ -n "${FLEETOPS_APPROVED_IDENTITIES:-}" ]; then
@@ -144,10 +144,11 @@ preflight() {
     refuse "no nonblank fleetops.approvedIdentity in this repository's --local config; provision it with: git config --local --add fleetops.approvedIdentity <identity>"
   fi
   # The documented command carries a placeholder; it can match no commit email, so an installed hook
-  # would refuse every push. Naming the placeholder's form prints no identity.
+  # would refuse every push. Naming the placeholder's form prints no identity. The refusal and the
+  # command it prints use one pattern, so the command removes what was refused and nothing else.
   for v in "${local_vals[@]}"; do
-    if [[ "$v" =~ ^\<[^@]*\>$ ]]; then
-      refuse "fleetops.approvedIdentity still holds a <placeholder> from the documentation, not an email; remove it with: git config --local --unset-all fleetops.approvedIdentity '^<' — then add the email your commits carry: git config --local --add fleetops.approvedIdentity '<your commit email>'"
+    if [[ "$v" =~ $placeholder ]]; then
+      refuse "fleetops.approvedIdentity still holds a <placeholder> from the documentation, not an email; remove it with: git config --local --unset-all fleetops.approvedIdentity '$placeholder' — then add the email your commits carry: git config --local --add fleetops.approvedIdentity '<your commit email>'"
     fi
   done
   # Every value Git would resolve must be one this repository provisioned; an identity inherited
