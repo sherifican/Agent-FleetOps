@@ -15,7 +15,7 @@ license: MIT
 metadata:
   version: 1.0.0
   priority: STANDARD
-  tags: [large-file, chunking, map-reduce, audit, navigation]
+  tags: "large-file, chunking, map-reduce, audit, navigation"
 ---
 
 # Large-File Cartographer

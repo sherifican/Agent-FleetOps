@@ -123,7 +123,7 @@ def test_absent_yaml_ci_integration(tmp_path):
     result = child(tmp_path, "true")
     assert result.returncode == 1, result.stdout + result.stderr
     assert CI_REASON in result.stdout
-    assert re.search(r"\b37 failed, 2 passed\b", result.stdout), result.stdout
+    assert re.search(r"\b89 failed, 2 passed\b", result.stdout), result.stdout
     assert " skipped" not in result.stdout
 
 
@@ -131,7 +131,7 @@ def test_absent_yaml_local_integration(tmp_path, monkeypatch):
     monkeypatch.delenv("CI", raising=False)
     result = child(tmp_path, None)
     assert result.returncode == 0, result.stdout + result.stderr
-    assert re.search(r"\b2 passed, 37 skipped\b", result.stdout), result.stdout
+    assert re.search(r"\b2 passed, 89 skipped\b", result.stdout), result.stdout
     assert LOCAL_REASON in result.stdout
 
 
