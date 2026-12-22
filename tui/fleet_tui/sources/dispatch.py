@@ -44,14 +44,15 @@ Rules:
 """
 
 STALE_SECS = int(os.environ.get("FLEET_TUI_STALE_SECS", "1800"))
-# A time this many seconds later than now is a clock being set, and reads as "now"; a later one measures nothing. A minute,
-# because the views say "just now" up to a minute anyway.
+# A time up to this many seconds later than now is taken for a clock that was set, and is used as it is written; a later
+# one measures nothing. So after the clock is set back by more, what was recorded before reads "not measured" until the
+# clock has caught up. A minute, because the views say "just now" up to a minute anyway.
 CLOCK_TOLERANCE = 60
 
 
 def _seconds_between(start, end, now) -> int | None:
     """Whole seconds from `start` to `end`. None, not measured, if one of them is later than `now` or `end` comes before
-    `start`, by more than CLOCK_TOLERANCE; within it, 0."""
+    `start`, by more than CLOCK_TOLERANCE. A pair that is reversed by less gives 0."""
     if max(start, end) - now > CLOCK_TOLERANCE or start - end > CLOCK_TOLERANCE:
         return None
     return max(0, int(end - start))

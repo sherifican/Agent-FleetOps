@@ -118,7 +118,7 @@ _net_cache = {"t": 0.0, "v": None}
 
 
 def _cached_network() -> dict:
-    """network.status() does up to a ping + 3 subprocesses — cache it ~20s so the 3s refresh loop never
+    """network.status() does up to a ping + 3 subprocesses — cache it ~20s so the refresh loop (REFRESH_SECONDS) never
     hammers them (the 'no heavy probes in the refresh loop' crash-hardening rule)."""
     now = time.time()
     if _net_cache["v"] is None or now - _net_cache["t"] > 20:
@@ -1346,7 +1346,7 @@ class FleetTUI(App):
             line.update(fmt.format_last_read(time.monotonic() - since, clock, STALE_SECONDS, self._read_error))
 
     def _apply(self, data: dict) -> None:
-        """Called on each 3s DATA refresh: cache the raw data, run the once-per-refresh side effects
+        """Called on each DATA refresh (REFRESH_SECONDS): cache the raw data, run the once-per-refresh side effects
         (inbox items + new-item cue + alert notifications), then paint."""
         self._data = data
         self._inbox_items = data["inbox"]
@@ -1394,7 +1394,7 @@ class FleetTUI(App):
 
     def _paint(self) -> None:
         """Format the cached raw data (with the current animation frame) → update panels + titles.
-        Called by _apply (3s data refresh) AND _cosmetic_tick (~8fps). PURE string work, no I/O —
+        Called by _apply (data refresh, REFRESH_SECONDS) AND _cosmetic_tick (~8fps). PURE string work, no I/O —
         so animating never spawns a subprocess (holds the crash-hardening rule). Collapsed panels get
         empty bodies (just their titled bar shows). A panel that raises says so itself, and the others are drawn."""
         d = getattr(self, "_data", None)

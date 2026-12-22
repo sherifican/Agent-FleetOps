@@ -41,7 +41,8 @@
   quoted `"false"` counted as enabled.
 - A time more than a minute in the future is `not measured`: before, a dispatch from such a file was 0 seconds old, and a
   playlist was `checked just now`. The same holds for a dispatch that ended before it began. The dispatch window says
-  `time not measured` for them.
+  `time not measured` for them. After the clock is set back by more than a minute, times from before say so too until it
+  has caught up, and a late job is marked only then; the age of the last read does not depend on the clock.
 - A `codex_link.json` that cannot be read, or whose port is no number, is reported in the `bridges:` row as
   `codex settings could not be read`, and nothing is probed. Before, the default port was probed, even if the file
   said `"enabled": false`. This includes an empty file; write `{}` for the defaults.
@@ -65,8 +66,8 @@
 - The status of a scheduled job is read the same way by the alert, the digest, the JOBS panel and the ops list. `error`,
   `failed`, `delivery_failed` and `blocked_config` are failures, in upper or lower case; before, only `fail` was, so a
   job that ended in `error` raised no alert and had no mark. `delivery_queued` and `cancelled` have marks of their own
-  (`»`, `×`), a status the monitor does not know is shown as `??` with its word (also `false`, `0` or `true`), and a job without a recorded status
-  stays blank.
+  (`»`, `×`), a status the monitor does not know is shown as `??` with its word
+  (also `false`, `0` or `true`), and a job without a recorded status stays blank.
 - The `dev` extra now brings PyYAML, which the guard tests import.
 - One refresh runs at a time. Before, a slow one got a second one beside it every second, and could put its older data
   over the newer. A read that never returns therefore stops all later ones, until a restart; the line above the panels then
@@ -97,8 +98,9 @@
 - `~` in the paths of `boxes.json` stands for the home directory.
 - HEALTH says `critical: could not be read (fleet-doctor --json)` when that program is missing, takes too long, prints no
   JSON or no list of capabilities, or lists one without a name. Its exit status is not looked at. The dot in the title is
-  yellow then, and while the state of a critical capability is unknown, unless an alert makes it red. Before, there was no line at all, as after an answer without a critical capability, and
-  an answer that was a list stopped the monitor.
+  yellow then, and while the state of a critical capability is unknown, unless an alert makes it red.
+  Before, there was no line at all, as after an answer without a critical capability, and an answer that was a list
+  stopped the monitor.
 - A lane, download, model or receipt name that comes from outside keeps its brackets and backslashes, and a line
   break in it no longer starts a new row.
 
