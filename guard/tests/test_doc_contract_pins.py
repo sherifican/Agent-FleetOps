@@ -209,3 +209,9 @@ def test_v0110_count_accounting_contract(destination):
     region = normalized(read("skills/eval-integrity/SKILL.md").split("\n## ", 1)[0])
     expected = {'counts': 'Before accepting a reported total, name the measured population, revision, command and time window, and account for every member with mutually exclusive outcome categories whose counts sum to that total. Report collection failures, deselected cases, skips, expected failures and unmeasured cases explicitly; do not call a collected count a pass count or combine counts from different populations. A numerical sum is only a consistency check: independently verify the denominator and inspect the cases behind each category.', 'fixtures': 'Distinguish absent tests from tests that cannot run because their external fixtures are unavailable; a fixture download returning 404 is not evidence that a repository has no tests.'}[destination]
     assert region.count(expected) == 1
+
+
+def test_reconciliation_says_when_a_later_round_may_change_a_verdict():
+    rules = normalized(section("skills/dual-model-reconciliation/SKILL.md", "## Hard rules"))
+    assert rules.count("A later round changes a verdict only with evidence that was not in the earlier round, "
+                       "and it names that evidence.") == 1

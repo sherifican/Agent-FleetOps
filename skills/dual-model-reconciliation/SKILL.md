@@ -114,6 +114,8 @@ either highly contested or poorly documented — flag it explicitly.
 - **Anti-fabrication** throughout — never invent a source, verdict, or "which model said it."
 - A SPLIT is not resolved until a ground-truth source settles it OR it's explicitly marked
   🔴 HOLD (unresolved) for the user.
+- A later round changes a verdict only with evidence that was not in the earlier round, and it
+  names that evidence.
 - **Record TWO verdicts per resolved claim — the CONCLUSION verdict and the MECHANISM verdict**
   (is the reason sound?), separately. A true conclusion protects a false reason from scrutiny;
   keeping them apart stops a right-answer-wrong-mechanism claim from banking credibility for
