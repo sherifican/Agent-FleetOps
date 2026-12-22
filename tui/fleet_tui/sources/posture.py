@@ -1,6 +1,6 @@
 from fleet_tui.paths import resolve
+from fleet_tui.sources.inbox import read_json
 import os
-import json
 import re
 
 # MODULE-LEVEL path constants
@@ -22,18 +22,10 @@ def _read(path):
         return ""
 
 
-def _read_json(path):
-    """Read JSON dict or return {} on any error."""
-    if path is None:
-        return {}
-    try:
-        data = _read(path)
-        if not data:
-            return {}
-        obj = json.loads(data)
-        return obj if isinstance(obj, dict) else {}   # a valid non-dict JSON (list/scalar) must not crash .get()
-    except Exception:
-        return {}
+def _pending(path):
+    """Whether the flag file at `path` holds a pending alert; None if it is there and could not be read."""
+    flag = read_json(path)
+    return None if getattr(flag, "reason", "") else bool(flag.get("pending"))
 
 
 def _parse_backup(text):
@@ -207,17 +199,14 @@ def snapshot():
     supply_text = _read(SUPPLY_LOG)
     upstream_text = _read(UPSTREAM)
     
-    backup_alert_data = _read_json(BACKUP_ALERT)
-    supply_alert_data = _read_json(SUPPLY_ALERT)
-    
     # Parse each component
     backup_parsed = _parse_backup(backup_text)
     supply_parsed = _parse_supply(supply_text)
     upstream_parsed = _parse_upstream(upstream_text)
     
     # Add alert_pending flags
-    backup_parsed['alert_pending'] = bool(backup_alert_data.get('pending'))
-    supply_parsed['alert_pending'] = bool(supply_alert_data.get('pending'))
+    backup_parsed['alert_pending'] = _pending(BACKUP_ALERT)
+    supply_parsed['alert_pending'] = _pending(SUPPLY_ALERT)
     
     return {
         'backup': backup_parsed,

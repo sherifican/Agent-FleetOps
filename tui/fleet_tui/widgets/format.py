@@ -230,6 +230,8 @@ def format_posture(p: dict) -> str:
         # — backup —
         if b.get("alert_pending"):
             lines.append(f"[{ac}]⚠ backup ALERT pending — clear in INBOX[/]")
+        elif b.get("alert_pending", False) is None:   # a flag file nobody could read is no quiet one
+            lines.append(f"[{ac}]⚠ backup flag could not be read — see INBOX[/]")
         last = b.get("last")
         if last:
             gl = "[green]✓[/]" if last.get("ok") else f"[{ac}]⚠[/]"
@@ -245,6 +247,8 @@ def format_posture(p: dict) -> str:
                          f"{_line(str(ab.get('reason',''))[:60])}[/]")
 
         # — supply-chain —
+        if s.get("alert_pending", False) is None:
+            lines.append(f"[{ac}]⚠ supply flag could not be read — see INBOX[/]")
         if s.get("ts"):
             al = s.get("alerts", 0)
             alc = f"[{ac}]" if al else "[green]"

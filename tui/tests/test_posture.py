@@ -1,6 +1,9 @@
 """orchestrator-authored gate for Wave 3 — backup + supply-chain + upstream POSTURE source.
 Pure headless reader; no textual. Fixtures mirror the REAL log formats on the box (2026-07-07)."""
 import json
+
+import pytest
+
 from fleet_tui.sources import posture
 
 
@@ -106,3 +109,47 @@ def test_snapshot_shape_always_complete(tmp_path, monkeypatch):
         assert k in snap["supply"]
     for k in ("behind", "critical", "checked"):
         assert k in snap["upstream"]
+
+
+DAMAGED = {"cut-off": b'{"pending": tr', "list": b'[{"pending": true}]', "no-text": b'{"pending": true, "detail": "caf\xe9"}'}
+
+
+def _panel(tmp_path, monkeypatch, name, content):
+    """The panel's lines and both flags, with `content` in one flag file (None: it may not be opened)."""
+    from fleet_tui.widgets.format import format_posture
+    _setup(tmp_path, monkeypatch)
+    path = tmp_path / {"backup": ".backup_alert", "supply": ".supply_chain_alert"}[name]
+    if content is None:
+        path.chmod(0)
+    else:
+        path.write_bytes(content)
+    snap = posture.snapshot()
+    return format_posture(snap).split("\n"), {key: snap[key]["alert_pending"] for key in ("backup", "supply")}
+
+
+@pytest.mark.parametrize("name,other", [("backup", "supply"), ("supply", "backup")])
+@pytest.mark.parametrize("content", [*DAMAGED.values(), None], ids=[*DAMAGED, "no-permission"])
+def test_a_flag_file_that_could_not_be_read_is_named_in_the_panel(tmp_path, monkeypatch, name, other, content):
+    """The panel looked as if no alert was pending."""
+    quiet, _ = _panel(tmp_path, monkeypatch, name, b"{}")
+    lines, pending = _panel(tmp_path, monkeypatch, name, content)
+    message = f"[red]⚠ {name} flag could not be read — see INBOX[/]"
+    assert [line for line in lines if line not in quiet] == [message]
+    assert [line for line in lines if line != message] == quiet and pending == {name: None, other: False}
+
+
+def test_an_unreadable_supply_flag_is_named_without_a_scan_log(tmp_path, monkeypatch):
+    from fleet_tui.widgets.format import format_posture
+    _setup(tmp_path, monkeypatch, supply="")
+    (tmp_path / ".supply_chain_alert").write_text("{")
+    lines = format_posture(posture.snapshot()).split("\n")
+    assert "[red]⚠ supply flag could not be read — see INBOX[/]" in lines and "[gray]supply: no scan log[/]" in lines
+
+
+@pytest.mark.parametrize("name", ["backup", "supply"])
+@pytest.mark.parametrize("content,pending", [(b"", False), (b"\n", False), (b'{"pending": false}', False), (b'{"detail": "d"}', False),
+                                             (b'{"pending": true}', True), (b'{"pending": 1}', True)], ids=str)
+def test_control_a_flag_file_that_can_be_read_is_pending_or_not(tmp_path, monkeypatch, name, content, pending):
+    lines, found = _panel(tmp_path, monkeypatch, name, content)
+    assert found[name] is pending and "could not be read" not in "\n".join(lines)
+    assert any("pending" in line for line in lines) is pending

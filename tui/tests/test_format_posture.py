@@ -44,6 +44,7 @@ def test_empty_and_none_never_raise():
     assert isinstance(fmt.format_posture(None), str)
     # partial dicts (missing sub-keys) must not raise
     assert isinstance(fmt.format_posture({"backup": {}, "supply": {}, "upstream": {}}), str)
+    assert "could not be read" not in fmt.format_posture({}) + fmt.format_posture({"backup": {}, "supply": {}, "upstream": {}})
 
 
 def test_pending_alert_surfaces():
