@@ -11,6 +11,7 @@ Tests named test_control_* describe behaviour that was already right and must st
 import os
 import subprocess
 import sys
+import tempfile
 
 import pytest
 
@@ -230,13 +231,33 @@ def test_the_selftest_goes_red_when_a_path_no_lookup_accepts_is_left_out(monkeyp
     assert "every entry without an identity named: nul\\x00path" in capsys.readouterr().out
 
 
-def test_control_a_spelling_too_long_for_the_system_is_still_a_repeat(tmp_path, flagged, clean):
-    """Like the long symlink chain: the system gives up on the length, and the resolved path is the file."""
-    longer = str(tmp_path) + "/." * 2500 + "/clean.txt"
-    with pytest.raises(OSError):
-        os.stat(longer)
-    _assert_refused(review([flagged, clean, longer], EXACT, 0.4, [flagged]),
-                    "corpus path #3 %s is the same file as corpus path #2 %s" % (longer, clean))
+def _long_spelling(tmp_path):
+    return str(tmp_path) + "/." * 2500 + "/clean.txt"
+
+
+def _long_name(tmp_path):
+    return str(tmp_path / ("n" * 300))
+
+
+@pytest.mark.parametrize("spell", [_long_spelling, _long_name], ids=["spelling", "name"])
+def test_a_path_longer_than_the_system_allows_never_reaches_the_candidate(tmp_path, flagged, clean, spell):
+    """A candidate that ignores its input answered "clean" for it, and the share fell."""
+    longer, log = spell(tmp_path), tmp_path / "calls.log"
+    checker = sys.executable + " -c \"import sys; open(sys.argv[2], 'a').write('x')\" {} " + str(log)
+    for corpus in ([flagged, longer], [flagged, longer, clean]):
+        rc, lines = review(corpus, checker, 0.5, [])
+        assert rc == 2 and lines[0].startswith("CANNOT CHECK — 1 of %d corpus entries" % len(corpus)), lines
+        assert lines[1:] == ["  corpus path #2 %s is refused by the system as it is spelled (File name too "
+                             "long), so its identity is unknown" % longer], lines
+    assert not log.exists(), "the candidate ran on a corpus that cannot be measured"
+
+
+@pytest.mark.parametrize("name", ["tab\tdir", "line\ndir", "plain dir"], ids=["tab", "newline", "control-plain"])
+def test_the_selftest_is_green_in_a_directory_whose_name_is_shown_escaped(tmp_path, monkeypatch, capsys, name):
+    """It looked for the raw path in a report that shows it escaped, and called its own rule broken."""
+    (tmp_path / name).mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path / name))
+    assert arm.selftest() == 0, capsys.readouterr().out
 
 
 def test_control_a_trailing_dot_on_a_directory_is_its_name(tmp_path):
