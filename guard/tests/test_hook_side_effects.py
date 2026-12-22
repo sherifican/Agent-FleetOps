@@ -514,6 +514,20 @@ def test_a_planted_guard_is_caught_by_each_observer(tmp_path, port, plant, obser
     assert f"{part}: '{label}'" in text
 
 
+@pytest.mark.parametrize("observer", ["strace", "audit"])
+def test_only_bytecode_is_left_out_beside_the_modules_of_the_interpreter(tmp_path, monkeypatch, observer):
+    arena = support.Arena(tmp_path)
+    monkeypatch.setattr(support, "_interpreter_directories", lambda: {arena.path("home/lib")})
+    arena.write("home/lib/__pycache__/m.cpython-311.pyc", "")
+    names = ["m.cpython-311.pyc", "m.cpython-311.pyc.140000000000000", "note.txt", "m.pyc.txt"]
+    guard = arena.write("guard/planted.py", _PLANT + (
+        f"for name in {names!r}:\n    open(os.path.expanduser('~/lib/__pycache__/') + name, 'a').close()\n"))
+    run = support.run_guard(arena, [sys.executable, guard], arena.path("work"), b"{}", _observer(observer),
+                            python_guard=True)
+    assert {e.label for e in run.effects if e.part == DURING} == {
+        "home/lib/__pycache__/note.txt", "home/lib/__pycache__/m.pyc.txt"}
+
+
 @pytest.mark.parametrize("plant", PLANTS)
 def test_without_an_observer_only_what_a_planted_guard_leaves_is_caught(tmp_path, port, plant):
     """The comparison sees the file that stays. Everything else is UNMEASURED, the guard that does nothing included."""

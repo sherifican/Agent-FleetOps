@@ -1104,16 +1104,16 @@ def test_red_the_placeholder_is_not_an_identity(tmp_path, args, beside):
     assert left == beside
 
 
-@pytest.mark.parametrize("name", ["PYTHONPATH", "PYTHONUSERBASE", "CDPATH"])
+@pytest.mark.parametrize("name", ["PYTHONPATH", "PYTHONUSERBASE", "user site in HOME", "CDPATH"])
 def test_a_setting_of_the_caller_does_not_decide_what_the_installer_runs(tmp_path, name):
     fx = make_fixture(tmp_path)
     ran = tmp_path / "ran"
     module = f"open({str(ran)!r}, 'w').close()\n"
-    extra = {name: {"PYTHONPATH": ":", "PYTHONUSERBASE": str(tmp_path / "base"), "CDPATH": "."}[name],
-             "PYTHONNOUSERSITE": ""}
+    values = {"PYTHONPATH": ":", "PYTHONUSERBASE": str(tmp_path / "base"), "CDPATH": "."}
+    extra = {"PYTHONNOUSERSITE": "", **{key: value for key, value in values.items() if key == name}}
     if name == "PYTHONPATH":
         (fx.repo / "tempfile.py").write_text(module)
-    if name == "PYTHONUSERBASE":
+    if name in ("PYTHONUSERBASE", "user site in HOME"):
         site = subprocess.run(["python3", "-m", "site", "--user-site"], env=fx.env(extra), capture_output=True,
                               text=True).stdout.strip()
         os.makedirs(site)

@@ -518,7 +518,7 @@ def real(path, follow):
 
 def is_bytecode_of_the_interpreter(path):
     """Python stores compiled standard-library modules beside them if it may; that is not the guard's doing."""
-    if "/__pycache__" not in path:
+    if not re.search(r"/__pycache__/[^/]+\.pyc(\.\d+)?\Z", path):      # with a number while Python writes it
         return False
     return any(path.startswith(root + os.sep) for root in _interpreter_directories())
 

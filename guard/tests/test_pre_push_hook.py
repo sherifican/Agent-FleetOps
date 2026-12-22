@@ -209,6 +209,7 @@ CONVERSIONS = {
     "utf-32be": ("*.md working-tree-encoding=UTF-32BE", ""),
     "ibm037": ("*.md working-tree-encoding=IBM037", ""),
     "export-subst": ("*.md export-subst", ""),
+    "export-ignore": ("docs/converted.md export-ignore", ""),
 }
 
 
@@ -237,10 +238,12 @@ def test_the_scanner_is_given_the_committed_bytes(tmp_path, name):
     head = _git(repo, "rev-parse", "HEAD").stdout.strip()
     _user_configuration(configuration)
 
-    # The case is a live one: an ordinary archive of this commit does change the file.
+    # The case is a live one: an ordinary archive of this commit does change the file, or leaves it out.
     packed = subprocess.run(["git", "-C", str(repo), "archive", "--format=tar", head], capture_output=True, check=True)
     with tarfile.open(fileobj=io.BytesIO(packed.stdout)) as tar:
-        assert (tar.extractfile("docs/converted.md").read() == content) is (name == "none")
+        found = [tar.extractfile(member).read() for member in tar if member.name == "docs/converted.md"]
+    assert (found == [content]) is (name == "none")
+    assert (found == []) is (name == "export-ignore")
 
     (repo / "_tools" / "scan_gate.py").write_text(RECORDER)
     seen = tmp_path / "seen"
@@ -261,6 +264,10 @@ def test_a_mode_mask_of_the_user_neither_blocks_a_clean_push_nor_leaves_files(tm
     base = _git(repo, "rev-parse", "HEAD").stdout.strip()
     head = _commit(repo, "docs/ordinary.md", "an ordinary line\n")
     _user_configuration("[tar]\n\tumask = 0777\n")
+    # The case is a live one: an ordinary archive has the file, and nobody may read it.
+    packed = subprocess.run(["git", "-C", str(repo), "archive", "--format=tar", head], capture_output=True, check=True)
+    with tarfile.open(fileobj=io.BytesIO(packed.stdout)) as tar:
+        assert tar.getmember("docs/ordinary.md").mode == 0
     work = tmp_path / "temporary"
     work.mkdir()
     r = _run_hook(repo, head, base, env={"TMPDIR": str(work)})
