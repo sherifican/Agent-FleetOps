@@ -364,6 +364,16 @@ def _shown_pair(value):
     return f"{line.rstrip() if line.endswith(chr(92) + ' ') else line} · {line}"
 
 
+@pytest.mark.parametrize("busy", [False, True])
+@pytest.mark.parametrize("name,shown", [("caf\udce9", "caf? 1.0GB"), ("a\nb", "a b 1.0GB"),
+                                        ("caf\udce9" + "x" * 40, "caf?" + "x" * 24), ("a\nb" + "x" * 40, "a b" + "x" * 25)])
+def test_a_model_name_stays_in_its_cell(name, shown, busy):
+    """The panel has a header and one row for each model, and its text can be encoded, also when a name is cut."""
+    from fleet_tui.models import ModelState
+    rows = _shown(format_models([ModelState(name=name, loaded=True, busy=busy, gb=1.0)])).split("\n")
+    assert len(rows) == 2 and f"{'●' if busy else '◍'} {shown}" == rows[1][0 if busy else 30:][:30].rstrip(" —")
+
+
 @pytest.mark.parametrize("odd", ["[B]", "[/x]", "[link='", "\\"])
 def test_a_long_ops_title_is_cut_and_shown_as_it_is(odd):
     from fleet_tui.models import OpsItem

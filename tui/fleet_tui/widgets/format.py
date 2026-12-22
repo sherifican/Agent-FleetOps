@@ -87,7 +87,7 @@ def _color_model(name: str) -> str:
 
 def _model_cell(name: str) -> str:
     """The name as in _color_model, printed unchanged, and the space after it."""
-    return _tagged(_model_slot(_model_color(name)), _one_line(str(_clean_model_name(name))))
+    return _tagged(_model_slot(_model_color(name)), _one_line(screen_text(_clean_model_name(name))))
 
 
 # uniform temp thresholds (owner 2026-07-03): above 59°C → yellow, above 85°C → red, for ALL components.
@@ -627,7 +627,7 @@ def format_models(states: list, frame=None) -> str:
     W = 30
 
     def cell(mp, mm, s, extra=""):
-        name = _clean_model_name(s.name)
+        name = _one_line(screen_text(_clean_model_name(s.name)))
         plain = f"{mp} {name} {s.gb}GB{extra}"
         if len(plain) > W:   # no colour, as in _pad_markup, which would print the cut text as markup
             return (plain[:W], _literal(plain[:W]))
