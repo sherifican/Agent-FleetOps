@@ -19,6 +19,7 @@ pytest adds every passed subtest to `tests` and writes no record for it.
 
 Failed tests are pytest's own exit status, so call this only after its exit 0. Any status but 0 and 2
 means that this script could not do its work, for example could not print; read it as 2.
+`--selftest` is separate: it exits 1 when one of its cases fails.
 
 WHAT IT DOES NOT SEE: a session that was ended early but in order, for example by
 `pytest.exit(..., returncode=0)`. pytest still writes the report then, with the tests that ran.
