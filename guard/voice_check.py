@@ -25,6 +25,9 @@ Every declaration is CHECKED. A listed file that no longer contains any of these
 is reported as a stale exemption, so the allow-list cannot quietly widen into a blanket
 permission the way a hand-kept exception list usually does.
 
+A line without a path or without a reason declares nothing and exempts nothing. It is
+reported with its number and what is missing, and the status stays the one the prose earns.
+
   0  the published prose is first-person singular
   1  plural voice found in prose, or a stale exemption
   2  UNMEASURED — the file list could not be read, or nothing was scanned
@@ -96,20 +99,27 @@ def _tracked(root):
 
 
 def _allowed(root):
-    """{path: reason}. A declaration without a reason is not a declaration."""
+    """({path: reason}, [(line number, what is missing)]).
+
+    A declaration without a reason is not a declaration, so it is in the second list only.
+    """
     path = os.path.join(root, ALLOW)
-    out = {}
+    out, unfinished = {}, []
     if not os.path.isfile(path):
-        return out
+        return out, unfinished
     with open(path, encoding="utf-8") as fh:
-        for line in fh:
-            line = line.strip()
+        for number, raw in enumerate(fh, 1):
+            line = raw.strip()
             if not line or line.startswith("#"):
                 continue
             rel, _, reason = line.partition("\t")
             if rel.strip() and reason.strip():
                 out[rel.strip()] = reason.strip()
-    return out
+            elif "\t" in raw and not raw.partition("\t")[0].strip():
+                unfinished.append((number, "no path before the tab"))
+            else:
+                unfinished.append((number, "no reason: a tab and the reason must follow the path"))
+    return out, unfinished
 
 
 def scan(root=ROOT):
@@ -141,7 +151,7 @@ def check(root=ROOT):
         return 2, ["UNMEASURED: no text files were scanned, so a clean result would "
                    "mean nothing"]
 
-    allow = _allowed(root)
+    allow, unfinished = _allowed(root)
     hits = scan(root)
     offenders = {p: v for p, v in hits.items() if p not in allow}
     stale = [p for p in allow if p not in hits]
@@ -157,6 +167,8 @@ def check(root=ROOT):
     for p in sorted(stale):
         lines.append(f"   STALE EXEMPTION  {p} no longer contains any — drop its line "
                      f"from {ALLOW}")
+    for number, missing in unfinished:
+        lines.append(f"   UNFINISHED EXEMPTION  {ALLOW} line {number} exempts nothing — {missing}")
 
     if offenders or stale:
         head = []

@@ -182,3 +182,48 @@ def test_an_exemption_for_a_compound_only_file_is_reported_stale(tmp_path):
     readme.write_text(README_LINE_61 + "\nThe word we is quoted here.\n", encoding="utf-8")
     code, report = voice_check.check(str(root))
     assert code == 0, report
+
+
+# --- an unfinished declaration is named, and still exempts nothing ---------------------------------
+
+NO_REASON = "no reason: a tab and the reason must follow the path"
+NO_PATH = "no path before the tab"
+
+
+def _unfinished(report):
+    return [ln.strip() for ln in report if "UNFINISHED" in ln]
+
+
+@pytest.mark.parametrize("text, code", [("We ship.\n", 1), ("It ships.\n", 0)], ids=["plural", "singular"])
+@pytest.mark.parametrize("line, missing", [
+    pytest.param("README.md", NO_REASON, id="path alone"),
+    pytest.param("README.md\t", NO_REASON, id="path and tab"),
+    pytest.param("README.md\t  ", NO_REASON, id="reason of blanks"),
+    pytest.param("README.md    it quotes a phrase", NO_REASON, id="blanks for the tab"),
+    pytest.param("\tit quotes a phrase", NO_PATH, id="no path"),
+    pytest.param("  \tit quotes a phrase", NO_PATH, id="path of blanks"),
+])
+def test_an_unfinished_exemption_is_reported_with_its_line_and_what_is_missing(
+        tmp_path, line, missing, text, code):
+    """The line was dropped without a word, so the reader saw a violation and not that the exemption
+    is unfinished. It still exempts nothing, and the status is the one the prose earns: 1 for the
+    plural, 0 for a file without one."""
+    root = _front_facing_tree(tmp_path)
+    (root / "README.md").write_text(text, encoding="utf-8")
+    (root / voice_check.ALLOW).write_text("# a comment\n\n" + line + "\n", encoding="utf-8")
+    got, report = voice_check.check(str(root))
+    assert _unfinished(report) == [
+        "UNFINISHED EXEMPTION  %s line 3 exempts nothing \u2014 %s" % (voice_check.ALLOW, missing)], report
+    assert got == code, report
+    assert any("PLURAL  README.md" in ln for ln in report) == (code == 1), report
+
+
+def test_a_finished_exemption_a_comment_and_a_blank_line_are_not_unfinished(tmp_path):
+    """Control, green before and after. The indented line has always been read as a path."""
+    root = _front_facing_tree(tmp_path)
+    (root / "README.md").write_text("We ship.\n", encoding="utf-8")
+    (root / voice_check.ALLOW).write_text(
+        "# a comment\n \t# another\n \t \n\n \tREADME.md\tit quotes a phrase\n", encoding="utf-8")
+    code, report = voice_check.check(str(root))
+    assert code == 0 and _unfinished(report) == [], report
+    assert "1 declared exemption(s)" in report[1], report
