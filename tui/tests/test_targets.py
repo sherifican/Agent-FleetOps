@@ -91,6 +91,29 @@ def test_preflight_knows_the_other_targets(tmp_path, monkeypatch):
     assert found["ok"] is False and found["blocks"] == ["target 'rm' is neither a registered id nor an allowed command"]
 
 
+def test_preflight_lets_no_target_pass_if_no_group_is_usable(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from fleet_tui.fleet_cli import preflight
+    _use(monkeypatch, _file(tmp_path, "x", 5))
+    monkeypatch.setattr(preflight.health, "snapshot", lambda: SimpleNamespace(services={}, gpu=[]))
+    (tmp_path / "brief").write_text("b")
+    for target in ("codex-driver", "x"):   # a default command, and the text itself
+        assert len(preflight.preflight(target, str(tmp_path / "brief"))["blocks"]) == 1
+
+
+@pytest.mark.parametrize("ranked", [False, True])
+def test_the_targets_command_lists_the_other_targets_and_names_the_group(tmp_path, monkeypatch, capsys, ranked):
+    """It ended in an error message."""
+    from types import SimpleNamespace
+    from fleet_tui.fleet_cli import __main__ as cli
+    _use(monkeypatch, _file(tmp_path, GOOD[0], "x", GOOD[1]))
+    monkeypatch.setattr(cli.ratings, "summary", lambda: {"b": {"wins": 1}})
+    cli.fleet_targets(SimpleNamespace(ranked=ranked, json=True))
+    found = json.loads(capsys.readouterr().out)
+    assert [target["id"] for target in found["targets"]] == (["b", "a"] if ranked else ["a", "b"])
+    assert [group["name"] for group in found["groups"]] == ["A", _left_out(2, '"x"'), "B"]
+
+
 async def test_the_dispatch_window_names_the_group_and_the_next_button_works(tmp_path, monkeypatch):
     app_module = pytest.importorskip("fleet_tui.app")
     from fleet_tui.fleet_cli import presets

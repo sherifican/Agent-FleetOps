@@ -39,11 +39,10 @@ def _damaged(found, path, reason, quote=""):
 
 
 def _quoted(text: str, limit: int = 200) -> str:
-    """`text` without the whitespace around it, cut to `limit` characters; its ascii() form if none of them is visible."""
+    """`text` from its first visible character on, cut to `limit` characters; its ascii() form if it has none."""
     text = text.strip(BLANK)
-    shown = text.strip()
-    if all(unicodedata.category(char)[0] in "CMZ" for char in shown[:limit - 1]):
-        shown = ascii(text[:limit])
+    first = next((n for n, char in enumerate(text) if unicodedata.category(char)[0] not in "CMZ"), None)
+    shown = ascii((text.strip() or text)[:limit]) if first is None else text[first:].rstrip()
     return shown if len(shown) <= limit else shown[:limit - 1] + "…"
 
 

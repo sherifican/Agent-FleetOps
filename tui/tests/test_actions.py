@@ -79,6 +79,34 @@ def test_a_foreign_last_line_without_a_line_end_gets_one(tmp_path, monkeypatch):
     assert path.read_bytes().startswith(A + b"half a li\n{") and actions.pending_count() == 3
 
 
+@pytest.mark.parametrize("line", [b"note\r", b"note\r" + A[:-1], b"\r\rnote\r\r"], ids=["at-the-end", "before-an-object", "several"])
+@pytest.mark.parametrize("end", [b"", b"\n"], ids=["cut-off", "whole"])
+def test_only_a_line_feed_ends_a_line(tmp_path, monkeypatch, line, end):
+    """A carriage return counted as one too, so the new request was put behind "note" in the same line."""
+    path = _queue(tmp_path, monkeypatch, B + line + end)
+    assert actions.pending_count() == 2 and actions.request_action("n", "new") is True
+    first, second, new, rest = path.read_bytes().split(b"\n")
+    assert (first + b"\n", second, rest) == (B, line, b"") and json.loads(new)["title"] == "new"
+    assert actions.pending_count() == 3
+
+
+def test_two_calls_that_overlap_do_not_share_a_new_file(tmp_path, monkeypatch):
+    """Both wrote to one name, so one could put the empty, half-written file of the other in place of the queue."""
+    path = _queue(tmp_path, monkeypatch, A)
+    replace, names = os.replace, []
+
+    def second_call_first(new, old):
+        names.append(new)
+        if len(names) == 1:
+            assert actions.request_action("n", "second") is True
+        replace(new, old)
+    monkeypatch.setattr(actions.os, "replace", second_call_first)
+    assert actions.request_action("n", "first") is True and len(set(names)) == 2
+    # The call that ends last wins: it does not know of the other's request.
+    assert path.read_bytes().startswith(A) and [json.loads(line)["title"] for line in path.read_bytes().splitlines()] == ["t", "first"]
+    assert [entry.name for entry in tmp_path.iterdir()] == ["queue"]
+
+
 @pytest.mark.parametrize("step", ["write", "replace"])
 def test_an_interrupted_rewrite_leaves_the_old_queue(tmp_path, monkeypatch, step):
     path = _queue(tmp_path, monkeypatch, A + B)

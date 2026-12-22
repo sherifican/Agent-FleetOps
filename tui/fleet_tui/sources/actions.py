@@ -10,6 +10,7 @@ import json
 import os
 import shutil
 import time
+import uuid
 
 ACTION_QUEUE = resolve("curation_dir", ".action_requests")
 BLANK = " \t\r\n"   # JSON's whitespace; a line of nothing else is no line
@@ -27,7 +28,7 @@ def request_action(source: str, title: str, detail: str = "") -> bool:
         rec = {"ts": time.strftime("%Y-%m-%d %H:%M"), "source": str(source),
                "title": str(title)[:200], "detail": str(detail or "")[:500], "status": "requested"}
         queue = os.path.realpath(ACTION_QUEUE)   # a link stays a link
-        as_bytes = {"encoding": "utf-8", "errors": "surrogateescape", "newline": ""}   # any byte comes back unchanged
+        as_bytes = {"encoding": "utf-8", "errors": "surrogateescape", "newline": "\n"}   # any byte comes back unchanged
         existing = []
         if os.path.exists(queue):
             with open(queue, "r+", **as_bytes) as f:   # "+": a queue that may not be written is refused
@@ -42,12 +43,12 @@ def request_action(source: str, title: str, detail: str = "") -> bool:
                             continue
                         existing.append(json.dumps(e) + "\n")
                     except Exception:   # not ours to understand
-                        existing.append(ln if ln.endswith(("\n", "\r")) else ln + "\n")
+                        existing.append(ln if ln.endswith("\n") else ln + "\n")
         existing.append(json.dumps(rec) + "\n")
         os.makedirs(os.path.dirname(queue), exist_ok=True)
-        new = f"{queue}.{os.getpid()}.tmp"
+        new = f"{queue}.{uuid.uuid4().hex}.tmp"   # its own for each call: two may overlap
         try:
-            with open(new, "w", **as_bytes) as f:
+            with open(new, "x", **as_bytes) as f:
                 f.writelines(existing)
                 f.flush()
                 os.fsync(f.fileno())
@@ -70,6 +71,6 @@ def pending_count() -> int:
     try:
         if not os.path.exists(ACTION_QUEUE):
             return 0
-        return sum(1 for ln in open(ACTION_QUEUE, encoding="utf-8", errors="replace") if ln.strip(BLANK))
+        return sum(1 for ln in open(ACTION_QUEUE, encoding="utf-8", errors="replace", newline="\n") if ln.strip(BLANK))
     except Exception:
         return 0

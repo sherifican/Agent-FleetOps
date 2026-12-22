@@ -31,7 +31,7 @@ def _read_config():
     try:
         with open(_config_path()) as f:
             d = json.load(f)
-        if isinstance(d, dict):
+        if isinstance(d, dict) and not isinstance(d.get("port"), bool):   # int(True) is 1
             return (int(d.get("port", 4500)), str(d.get("host_label") or DEFAULT_HOST_LABEL),
                     bool(d.get("enabled", True)))
     except (FileNotFoundError, NotADirectoryError):
