@@ -596,6 +596,7 @@ def _rounds_to(value, text):
 # What a retained run must carry for its row to be checked at all.
 RATE_FIELDS = ('eval_count', 'eval_duration', 'prompt_eval_count', 'prompt_eval_duration',
                'gen_toks_per_s', 'prompt_toks_per_s')
+FLOAT_ENDS = 2 ** 1024 - 2 ** 970       # the first whole number that float() refuses
 RAW_FIELDS = ('model', 't_start', 't_end', 'temp_max') + RATE_FIELDS
 
 
@@ -637,9 +638,12 @@ def _verify_power_against_raw():
             _power_error(f'named raw record is missing: {fname}')
         runs = []
         with open(path, encoding='utf-8') as fh:
-            for line in fh:
+            for number, line in enumerate(fh, 1):
                 if line.strip():
-                    rec = json.loads(line)
+                    try:
+                        rec = json.loads(line)
+                    except ValueError:         # a count with more digits than Python reads ends here too
+                        _power_error(f'{label}: line {number} of {fname} cannot be read')
                     if rec.get('label') == label and not rec.get('warmup'):
                         runs.append(rec)
         if not runs:
@@ -647,14 +651,15 @@ def _verify_power_against_raw():
         if len(runs) != r['n']:
             _power_error(f"n disagrees with the raw record for {label}: csv {r['n']}, file {len(runs)}")
         # A field that is not there is an error, never a check that is skipped. A count, a duration
-        # or a rate that is not a positive number says as little as one that is missing.
+        # or a rate that is not a positive number, or that no float can hold, says as little as one
+        # that is missing.
         for i, x in enumerate(runs, 1):
             for field in RAW_FIELDS:
                 v = x.get(field)
                 if v is None:
                     _power_error(f'{label}: run {i} of {len(runs)} in {fname} has no {field}, so the '
                                  f'row cannot be checked')
-                if field in RATE_FIELDS and (type(v) not in (int, float) or not 0 < v < math.inf):
+                if field in RATE_FIELDS and (type(v) not in (int, float) or not 0 < v < FLOAT_ENDS):
                     _power_error(f'{label}: run {i} of {len(runs)} in {fname} has {field}={v!r}, which '
                                  f'is not a positive number, so the row cannot be checked')
 

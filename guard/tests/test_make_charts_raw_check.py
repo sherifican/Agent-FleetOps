@@ -263,12 +263,23 @@ def test_a_missing_field_is_an_error_that_names_the_row_and_the_field(bench, fie
     _refused(_run(bench), f"{FIRST}: run 3 of 5 in boxa_v2.jsonl has no {field}, ")
 
 
-@pytest.mark.parametrize("value", [0, -5, "256", True, float("nan"), float("inf")])
+@pytest.mark.parametrize("value", [0, -5, "256", True, float("nan"), float("inf"), 10 ** 400],
+                         ids=["zero", "negative", "text", "true", "nan", "infinity", "larger-than-a-float"])
 @pytest.mark.parametrize("field", REQUIRED[4:])
 def test_a_field_that_is_not_a_positive_number_is_an_error(bench, field, value):
     row = _edit_row(bench, FIRST, lambda row: None)
     _edit_runs(bench, row, lambda run: run.update({field: value}), only=2)
     _refused(_run(bench), f"{FIRST}: run 3 of 5 in boxa_v2.jsonl has {field}={value!r}, ")
+
+
+def test_a_count_with_more_digits_than_python_reads_is_an_error(bench):
+    row = _edit_row(bench, FIRST, lambda row: None)
+    _edit_runs(bench, row, lambda run: run.update(eval_count="HERE"), only=2)
+    path = bench / "boxa_v2.jsonl"
+    text = path.read_text(encoding="utf-8")
+    line = 1 + text[:text.index('"HERE"')].count("\n")
+    path.write_text(text.replace('"HERE"', "9" * 5000), encoding="utf-8")
+    _refused(_run(bench), f"{FIRST}: line {line} of boxa_v2.jsonl cannot be read; ")
 
 
 # ---------------------------------------------------------------- the date of a row
