@@ -372,3 +372,34 @@ def test_the_exit_code_reports_a_missing_section(tmp_path, monkeypatch, capsys):
         clc.main()
     assert stop.value.code == 1
     assert "(0 §5 rows)" in capsys.readouterr().out
+
+
+# --- a banned verb is a whole word -----------------------------------------------------------------------
+
+def _finding(tmp_path, cell):
+    path = tmp_path / "RESULT_x.md"
+    path.write_text("\n".join(f"RELEVANCE: {p} = LOW" for p in clc.PROJECTS) + "\n\n## §5 — ACTIONABLE ITEMS\n\n"
+                    f"| Item | Action |\n|---|---|\n| uv | {cell} |\n", encoding="utf-8")
+    rows, violations = clc.check(str(path))
+    assert rows == 1
+    return violations
+
+
+@pytest.mark.parametrize("cell", ["GET the latest", "RETRY", "**GET** the `latest`", "ENTRY", "TESTING", "monitoring",
+                                  "reconsider", "GET/LATEST"])
+def test_a_banned_verb_inside_a_word_is_not_named(tmp_path, cell):
+    """`GET the latest` was called an invented verb TEST. It is still a violation: the contract wants the bare word."""
+    cleaned = clc.clean_cell(cell).upper()
+    assert _finding(tmp_path, cell) == [f"row 'uv': action '{cleaned}' not in the closed vocabulary"]
+
+
+def test_a_banned_verb_beside_a_word_that_holds_another_is_the_one_named(tmp_path):
+    assert _finding(tmp_path, "RETRY, then MONITOR") == ["row 'uv': INVENTED VERB 'MONITOR' — use WATCH"]
+
+
+@pytest.mark.parametrize("shape", ["%s", "%s.", "(%s)", "%s:", "%s, later", "GET/%s", "GET or %s", "%s-first", "**%s**",
+                                   "`%s`", "_%s_", "**GET** or `%s`", "%s2", "\u201c%s\u201d", "<b>%s</b>"])
+@pytest.mark.parametrize("verb", sorted(clc.BANNED))
+def test_control_a_banned_verb_that_stands_alone_is_named(tmp_path, verb, shape):
+    for word in (verb, verb.lower(), verb.capitalize()):
+        assert _finding(tmp_path, shape % word) == [f"row 'uv': INVENTED VERB '{verb}' — use {clc.BANNED[verb]}"]

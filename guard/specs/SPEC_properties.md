@@ -140,14 +140,15 @@ the section they describe is absent (then `ok=False`).
   item but with anything else in it is judged like any other. So is a row directly below a header that has no
   separator.
 - Use every table in §5 that qualifies, each with its own columns. Lines of `|` without a blank line between them
-  are one table in Markdown. So a separator inside a qualifying table only divides its rows, unless it has two
-  hyphens in a row somewhere and the line above it is a header with both columns, or not a row. A row is a line with
-  a priority in PRIOS, or with an action cell that is empty or holds a word of ACTIONS or BANNED. A header with both
-  columns that is not a row starts its own table. Above such a separator, a line that is neither, or that is both
-  with the action in different columns, cannot be told from a broken row or the head of another table: `find_tables`
-  returns it and the lines below it as `(None, rows)`. They are not judged by the columns above and not counted. The
-  contract checker reports that line, and here its action
-  cell makes `actions_in_vocab` fail, whatever it holds.
+  are one table in Markdown. So a separator inside a qualifying table only divides its rows, unless the line above it
+  is a header with the action in another column, or it has two hyphens in a row somewhere and the line above it is a
+  header with both columns, or not a row. A row is a line with a priority in PRIOS, or with an action cell that is
+  empty or holds a word of ACTIONS or BANNED. A header with both columns that is not a row starts its own table above
+  two hyphens in a row. Three lines cannot be told from a broken row or the head of another table: above two hyphens
+  in a row, a line that is neither, or that is both with the action in different columns; above single hyphens, a
+  header with the action in another column. `find_tables` returns such a line and the lines below it as `(None, rows)`.
+  They are not judged by the columns above and not counted. The contract checker reports that line, and here its
+  action cell makes `actions_in_vocab` fail, whatever it holds.
 - A table without an item or an action column is not read. The docstring of `find_tables` says which headers end
   it, and which need no separator. A section is read the same alone and inside its report.
 - Never assume a column exists; a missing optional column means that property has nothing to judge for

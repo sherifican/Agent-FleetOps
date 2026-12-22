@@ -110,6 +110,11 @@ TEXTS = {
     "action-in-another-column": (
         "| Item | Action |\n|---|---|\n| k1 | GET k1 |\n| Item | GET | Action |\n" + RULE + "| n1 | VET | TRY |\n",
         "k1", "", 2, "n1"),
+    "action-in-another-column-above-single-dashes": (
+        "| Item | Action |\n|---|---|\n| k1 | GET k1 |\n| Item | GET | Action |\n|-|-|-|\n| n1 | VET | TRY |\n",
+        "k1", "", 2, "n1"),
+    "swapped-below-above-single-dashes": (
+        HEAD + row("k1") + "| Item | Why | Action |\n|-|-|-|\n| n1 | n1 | GET n1 |\n", "k1", "", 2, "n1"),
     "first-below-the-last-heading": (
         HEAD + row("k1") + "\n### More\n\n| Picks |\n| Item name | Action plan |\n| k2 | GET k2 |\n", "k1 k2"),
     # separators and headers
@@ -144,6 +149,8 @@ CONTROLS = {
     "divided-rows": (HEAD + row("k1") + RULE + row("k2"), "k1 k2"),
     "divided-below-an-empty-row": (HEAD + row("k1") + "|  |  |  |\n" + RULE + row("k2"), "k1 k2"),
     "only-empty-and-dash-rows": (HEAD + "|  |  |  |\n| - | - | - |\n| :-: | -- |  |\n" + row("k1"), "k1"),
+    "same-action-column-above-single-dashes": (
+        "| Action | Item |\n|---|---|\n| GET k1 | k1 |\n|-|-|\n| GET k2 | k2 |\n", "k1 k2"),
     "single-dashes-as-separator": ("| Item | Action | Why |\n| - | - | - |\n" + row("k1"), "k1"),
 }
 
@@ -233,7 +240,7 @@ def test_a_separator_below_a_broken_row_hides_nothing(tmp_path, cells):
                 broken = cells_of(text, columns)
                 known = broken.get("Priority") == "P1" or broken.get("Action", "?") in ("", "GET")
                 two_names = broken.get("Item") == "Item cache" and broken.get("Why") == "Action trace"
-                unread = "--" in rule and (not known or two_names)
+                unread = two_names or "--" in rule and not known
 
                 expected = []                # (item, action, why it is left out) of each row, in order
                 for row_cells in (broken, *(cells_of(t, columns) for t in rest)):
@@ -263,6 +270,20 @@ def test_a_header_with_its_action_elsewhere_is_not_read_by_the_columns_above(tmp
     assert (p.ok, p.value) == (False, ("GET",)) and p.detail.startswith("not judged, directly below a table")
     apart = body.replace("| Item | GET", "\n| Item | GET")
     assert check(tmp_path, apart) == (2, ["row 'pip': INVENTED VERB 'TRY' — use VET or EXPLORE"])
+
+
+@pytest.mark.parametrize("rule", ["|-|-|-|\n", "| - | - | - |\n", "|:-:|:-|-:|\n", "- | - | -\n", "|-|\n"])
+def test_single_dashes_do_not_hide_an_action_that_moved(tmp_path, rule):
+    """The checker called this clean and the rollup harvested pip as VET, although its action is TRY."""
+    body = "| Item | Action |\n|---|---|\n| uv | GET |\n| Item | GET | Action |\n" + rule + "| pip | VET | TRY |\n"
+    assert check(tmp_path, body) == (1, [
+        "line '| Item | GET | Action |' directly below the table, above a separator: a broken row, or another table, "
+        "which needs a blank line above it — 2 line(s) not judged"])
+    p = extract(RELEVANCE + S5 + body)["actions_in_vocab"]
+    assert (p.ok, p.value, p.error) == (False, ("GET",), None)
+    left_out = []
+    assert [r["item"] for r in rollup.parse_tables(body, "RESULT", "v", left_out=left_out)] == ["uv"]
+    assert left_out == [("RESULT", "v", "Item", "GET", UNREAD), ("RESULT", "v", "pip", "VET", UNREAD)]
 
 
 def test_a_header_line_directly_above_a_heading_is_no_table(tmp_path):

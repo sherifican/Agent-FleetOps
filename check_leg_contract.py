@@ -91,21 +91,26 @@ def find_tables(lines):
     a row whose cells are all empty or dashes is not. Known limit: an escaped pipe (`\\|`) still ends a cell.
 
     Lines of `|` without a blank line between them are one table in Markdown. A separator is a line of `|`, `:`,
-    `-`, spaces and tabs; it is never data. Inside a table with both columns it only divides the rows, unless it has two
-    hyphens in a row somewhere and the line above it is a header with both columns, or not a row. A row has P0, P1
-    or P2 as its priority, or an action cell that is empty or holds one of ACTIONS, or one of BANNED in capitals
-    ("Test" can be a name).
+    `-`, spaces and tabs; it is never data. Inside a table with both columns it only divides the rows, unless the line
+    above it is a header with the action in another column, or it has two hyphens in a row somewhere and the line
+    above it is a header with both columns, or not a row. A row has P0, P1 or P2 as its priority, or an action cell
+    that is empty or holds one of ACTIONS, or one of BANNED in capitals ("Test" can be a name).
     - A header that is not a row starts its own table; so does, as a known limit, a broken row with both
       names, such as `| Item cache | SKIP | Action trace |`. A header that is a row too is read as a row.
-    - Neither of the two, or both with the action in different columns: that cannot be told. The line and those
-      below it are returned as (None, rows), right after the table above, for the caller to report.
+    - Neither of the two, or both with the action in different columns, or a header with the action in another
+      column above single dashes: that cannot be told. The line and those below it are returned as (None, rows),
+      right after the table above, for the caller to report.
     Below such a line, and in a table without an item or an action column, only a header with both columns above a
     separator starts a table. Single dashes will do when its cells are just Item and Action, or for the first table.
     Outside any table, a header needs no separator on the first line of a block of `|` lines, or for the first
     table. If the block ends there, the next line is skipped, and the rows may follow; above a heading it is no table.
     "First" counts from the last heading, so a section is read the same alone and inside its report.
     Known limit: a second header is read as a row of the table above it when single dashes divide it from its
-    rows, or when its names are in emphasis. If its action is in another column, that column is not judged.
+    rows and its action is in the same column, or when its names are in emphasis. In emphasis, an action in another
+    column is not judged.
+    Known limit: with longer names, single dashes and no blank line above, a later table directly below one that is
+    not ours is taken for rows of that one, and nothing says so. It cannot be told from a legend: `| Item | Action to
+    take |` above `| - | - |`.
     Known limit: a table in a code fence is read like any other.
     """
     def separator(i, hyphens="-"):
@@ -162,7 +167,7 @@ def find_tables(lines):
         if columns and marked(cells, columns) and not exact(cells, columns) and (above or not ruled):
             columns = None
         row = above and (not long or is_row(cells, above))
-        moved = long and columns and above and columns["action"] != above["action"]
+        moved = ruled and columns and above and columns["action"] != above["action"]
         if separator(i) or all(is_blank(c) for c in cells):
             pass
         elif row and not moved:
@@ -246,7 +251,8 @@ def check(path):
         a_clean = re.sub(r"[^A-Z/]", "", a)
         # The whole cell counts, without its emphasis: "GET." is not one of the words.
         if a.replace("*", "").replace("`", "").strip() not in ACTIONS:
-            hit = next((b for b in BANNED if b in a_clean), None)
+            words = re.findall(r"[^\W\d_]+", a)     # as in find_tables: "LATEST" does not hold TEST
+            hit = next((b for b in BANNED if b in words), None)
             if hit:
                 v.append(f"row '{lbl}': INVENTED VERB '{hit}' — use {BANNED[hit]}")
             elif a_clean:
