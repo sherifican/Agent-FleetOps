@@ -144,7 +144,7 @@ The bridge `host_label` in `codex_link.json` defaults to `peer`. `FLEET_TUI_SERV
 unit names, for example `FLEET_TUI_SERVICES='["my-worker.service"]'`, probed with
 `systemctl --user is-active`. **The default changed:** no service is probed until this
 variable names one, and HEALTH says `none set up`. Earlier revisions probed two services
-of the author's machine, which showed as DOWN everywhere else; to watch those again, name
+by default and showed them as DOWN on a machine that does not run them; to watch those again, name
 them. `[]`, an empty string and a malformed value all mean no services.
 
 The `bridges:` row in HEALTH follows the same rule: a bridge is probed and shown only once it is

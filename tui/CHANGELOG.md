@@ -1,7 +1,7 @@
 ## Unreleased
 
 - **Default changed:** no service is probed unless `FLEET_TUI_SERVICES` names one. The old default
-  listed two services of the author's machine (`hermes-gateway`, `openrgb-server`), so a fresh
+  listed two services (`hermes-gateway`, `openrgb-server`) that most machines do not run, so a fresh
   monitor showed them DOWN. HEALTH, `fleet status`, the context dump and the digest now say
   `none set up` and name the variable. To keep the old rows, set
   `FLEET_TUI_SERVICES='["hermes-gateway", "openrgb-server"]'`.
