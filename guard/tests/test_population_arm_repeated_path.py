@@ -9,6 +9,7 @@ corpus with a spelling the system refuses, although os.path.realpath() finds a f
 Tests named test_control_* describe behaviour that was already right and must stay.
 """
 import os
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -29,7 +30,12 @@ def _logging_checker(log):
     """Answers like EXACT, follows a symlink chain of any length, and leaves a mark when it runs."""
     return (sys.executable + " -c \"import os,sys; open(sys.argv[2], 'a').write('x');"
             "sys.exit(1 if 'PLANTED-DEFECT' in open(os.path.realpath(sys.argv[1])).read() else 0)\""
-            " {} " + str(log))
+            " {} " + shlex.quote(str(log)))
+
+
+def _marking_checker(log):
+    """Answers "clean" without looking at its input, and leaves a mark when it runs."""
+    return sys.executable + " -c \"import sys; open(sys.argv[2], 'a').write('x')\" {} " + shlex.quote(str(log))
 
 
 def _file(directory, name, text):
@@ -133,7 +139,7 @@ def test_a_symlink_chain_too_long_to_resolve_is_refused_before_the_candidate_run
         return real(path, **kw)
     monkeypatch.setattr(os.path, "realpath", realpath)
     log = tmp_path / "calls.log"
-    checker = sys.executable + " -c \"import sys; open(sys.argv[2], 'a').write('x')\" {} " + str(log)
+    checker = _marking_checker(log)
     unknown = ("  corpus path #3 %s has a symlink chain too long to resolve, so its identity is "
                "unknown" % deep.replace("\n", "\\n"))
     rc, lines = review([flagged, clean, deep], checker, 0.4, [])
@@ -243,7 +249,7 @@ def _long_name(tmp_path):
 def test_a_path_longer_than_the_system_allows_never_reaches_the_candidate(tmp_path, flagged, clean, spell):
     """A candidate that ignores its input answered "clean" for it, and the share fell."""
     longer, log = spell(tmp_path), tmp_path / "calls.log"
-    checker = sys.executable + " -c \"import sys; open(sys.argv[2], 'a').write('x')\" {} " + str(log)
+    checker = _marking_checker(log)
     for corpus in ([flagged, longer], [flagged, longer, clean]):
         rc, lines = review(corpus, checker, 0.5, [])
         assert rc == 2 and lines[0].startswith("CANNOT CHECK — 1 of %d corpus entries" % len(corpus)), lines
@@ -281,7 +287,7 @@ def _broken_symlink(tmp_path):
                          ids=lambda f: f.__name__.strip("_"))
 def test_a_missing_file_behind_a_symlink_is_a_repeat(tmp_path, spell):
     gone, other, log = str(tmp_path / "gone.txt"), spell(tmp_path), tmp_path / "calls.log"
-    checker = sys.executable + " -c \"import sys; open(sys.argv[2], 'a').write('x')\" {} " + str(log)
+    checker = _marking_checker(log)
     _assert_refused(review([gone, other], checker, 0.5, []), gone, other)
     assert not log.exists(), "the candidate ran on a corpus that cannot be measured"
 
@@ -295,9 +301,7 @@ def test_a_missing_file_under_two_spellings_is_a_repeat(tmp_path):
 
 def test_every_repeat_is_named_with_both_positions_and_the_checker_never_runs(tmp_path, flagged, clean):
     log = tmp_path / "calls.log"
-    checker = (sys.executable + " -c \"import sys; open(sys.argv[2], 'a').write('x')\" {} "
-               + str(log))
-    rc, lines = review([flagged, clean, clean, flagged], checker, 0.5, [])
+    rc, lines = review([flagged, clean, clean, flagged], _marking_checker(log), 0.5, [])
     assert rc == 2 and len(lines) == 3, lines
     assert "corpus path #3" in lines[1] and "corpus path #2" in lines[1] and clean in lines[1], lines
     assert "corpus path #4" in lines[2] and "corpus path #1" in lines[2] and flagged in lines[2], lines
@@ -328,9 +332,14 @@ def test_the_command_line_exits_2_on_a_repeated_manifest_line(tmp_path, flagged,
 
 # --- controls: these pass on the source before the change too -----------------------------------
 
-def test_control_the_logging_checker_leaves_a_mark_when_it_runs(tmp_path, flagged, clean):
-    log = tmp_path / "calls.log"
-    rc, lines = review([flagged, clean], _logging_checker(log), 0.5, [flagged])
+@pytest.mark.parametrize("directory", ["plain", "with a space", "with 'a quote"])
+@pytest.mark.parametrize("make, positives", [(_logging_checker, True), (_marking_checker, False)],
+                         ids=["logging", "marking"])
+def test_control_the_checkers_leave_a_mark_when_they_run(tmp_path, flagged, clean, make, positives, directory):
+    """Without this, "the log does not exist" could mean that the mark went somewhere else."""
+    log = tmp_path / directory / "calls.log"
+    log.parent.mkdir()
+    rc, lines = review([flagged, clean], make(log), 0.5, [flagged] if positives else [])
     assert rc == 0 and log.read_text() == "xx", lines
 
 

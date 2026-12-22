@@ -14,6 +14,9 @@ class Transaction:
     def __init__(self, *, tmp_suffix=".dl.tmp", prev_suffix=".prev"):
         self.tmp_suffix = tmp_suffix
         self.prev_suffix = prev_suffix
+        # stage() pins each file to one absolute path. Every record below holds pinned paths, so a later
+        # chdir or a second spelling changes nothing; what callers get to read is their own spelling.
+        self._spelling = {}  # path -> how the caller spelled it when it was last staged
         self._staged = {}  # path -> tmp_path
         self._committed = []  # list of paths that have been committed
         self._existed = {}  # path -> whether it existed just before its latest commit
@@ -30,29 +33,36 @@ class Transaction:
         
         # Each file needs its path, tmp name and .prev name for itself: with "a" and "a.dl.tmp" in one
         # transaction, staging or cleaning up the first would overwrite or remove the second.
-        own = self._names(path)
+        pinned = self._pin(path)
+        own = self._names(pinned)
         for other in [*self._staged, *self._committed]:
-            taken = self._names(other)
-            if own[0] != taken[0] and set(own) & set(taken):
-                raise TransactionError(f"Cannot stage {path}: {other} is in this transaction, and the "
-                                       "two share a path, a tmp name or a .prev name")
+            if other != pinned and own & self._names(other):
+                raise TransactionError(f"Cannot stage {path}: {self._spelling[other]} is in this transaction, "
+                                       "and the two share a path, a tmp name or a .prev name")
         
-        tmp_path = path + self.tmp_suffix
+        tmp_path = pinned + self.tmp_suffix
         with open(tmp_path, "w", encoding="utf-8", newline="") as f:
             f.write(content)
-        self._staged[path] = tmp_path
+        self._staged[pinned] = tmp_path
+        self._spelling[pinned] = path
 
-    def _names(self, path: str) -> List[str]:
-        """The path and the names derived from it, spelled one way whatever the caller's spelling."""
-        name = os.path.join(os.path.realpath(os.path.dirname(path)), os.path.basename(path))
-        return [name, name + self.tmp_suffix, name + self.prev_suffix]
+    @staticmethod
+    def _pin(path: str) -> str:
+        """The real directory of path, as seen now, and its last name as given."""
+        return os.path.join(os.path.realpath(os.path.dirname(path)), os.path.basename(path))
+
+    def _names(self, pinned: str) -> set:
+        return {pinned, pinned + self.tmp_suffix, pinned + self.prev_suffix}
 
     def verify(self, path: str, validator: Callable[[str], bool | str]) -> None:
         """Verify the staged content of a file using the provided validator."""
-        if path not in self._staged:
+        # The file that path names now, else the one staged file that was spelled this way before a chdir.
+        pinned = self._pin(path)
+        found = [pinned] if pinned in self._staged else [p for p in self._staged if self._spelling[p] == path]
+        if len(found) != 1:
             raise TransactionError(f"Cannot verify unstaged path: {path}")
         
-        tmp_path = self._staged[path]
+        tmp_path = self._staged[found[0]]
         with open(tmp_path, "r", encoding="utf-8", newline="") as f:
             content = f.read()
         
@@ -66,12 +76,16 @@ class Transaction:
             raise TransactionError(f"Verification failed for {path}: {reason}")
 
     def commit(self) -> List[str]:
-        """Commit all staged files. Returns list of committed paths in sorted order."""
+        """Commit all staged files. Returns list of committed paths in sorted order.
+
+        A .prev holds the state just before the latest commit of its path. What it held before that is
+        replaced by the commit, and a later rollback does not bring it back.
+        """
         if self._rolled_back:
             raise TransactionError("Cannot commit after rollback")
         
         # Sort paths for deterministic ordering
-        sorted_paths = sorted(self._staged.keys())
+        sorted_paths = sorted(self._staged, key=lambda path: (self._spelling[path], path))
         
         try:
             # Snapshot live files to .prev and replace with staged content
@@ -103,7 +117,7 @@ class Transaction:
             
             # Clear staged files after successful commit
             self._staged.clear()
-            return sorted_paths
+            return [self._spelling[path] for path in sorted_paths]
             
         except Exception as e:
             # Roll back any already committed files on failure
@@ -131,10 +145,10 @@ class Transaction:
             try:
                 self._restore(path)
             except Exception as e:
-                problems.append(f"{path} was not returned to its earlier state: {e}")
+                problems.append(f"{self._spelling[path]} was not returned to its earlier state: {e}")
                 first_error = first_error or e
             else:
-                restored_paths.append(path)
+                restored_paths.append(self._spelling[path])
                 self._committed = [p for p in self._committed if p != path]
         
         tmp_error = self._remove_tmps(problems)
@@ -145,11 +159,12 @@ class Transaction:
     def _remove_tmps(self, problems: List[str]) -> Exception | None:
         """Remove all tmp files, and any copy that did not get into place. Returns the first error."""
         first_error = None
+        shown = {tmp: f"{self._spelling[path]}{self.tmp_suffix}" for path, tmp in self._staged.items()}
         for tmp_path in [*self._staged.values(), *self._scratch]:
             try:
                 self._remove(tmp_path)
             except Exception as e:
-                problems.append(f"{tmp_path} was not removed: {e}")
+                problems.append(f"{shown.get(tmp_path, tmp_path)} was not removed: {e}")
                 first_error = first_error or e
             else:
                 self._staged = {p: t for p, t in self._staged.items() if t != tmp_path}
@@ -169,7 +184,7 @@ class Transaction:
     def _copy_beside(self, source: str, target: str) -> str:
         """Copy source to a new file in target's directory. Rollback removes it unless _put is done."""
         fd, scratch = tempfile.mkstemp(
-            prefix="artifact_txn.", suffix=self.tmp_suffix, dir=os.path.dirname(target) or os.curdir)
+            prefix="artifact_txn.", suffix=self.tmp_suffix, dir=os.path.dirname(target))
         self._scratch.append(scratch)
         os.close(fd)
         shutil.copy2(source, scratch)

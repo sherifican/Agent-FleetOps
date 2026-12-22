@@ -134,7 +134,7 @@ the section they describe is absent (then `ok=False`).
 - Use every table in §5 that qualifies, each with its own columns. After the first one, a header must be the
   first line of its block of `|` lines or have the separator below it: a row of another table is not a header.
   A header with a separator below it ends the table above, also without a blank line between them. Inside a
-  block, a separator has two hyphens in a row somewhere; a row of single dashes is data.
+  block, a separator has two hyphens in a row somewhere; a row of single dashes is not one.
 - Never assume a column exists; a missing optional column means that property has nothing to judge for
   that row, not a violation.
 

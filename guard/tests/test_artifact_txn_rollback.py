@@ -4,7 +4,8 @@ Two faults are pinned here. Rollback used to read "is there a .prev file?" as "d
 before the commit?", so a .prev left by an older transaction brought a deleted file back. And it
 copied .prev over the live file in place, although the spec allows only os.replace on a live path.
 Later sections pin a second commit of a path that fails, one path that cannot be restored while the
-others are, which error leaves a `with` block, and what happens to a file staged after the commit.
+others are, which error leaves a `with` block, what happens to a file staged after the commit, and which
+file a relative path or a second spelling means.
 
 Rows marked CONTROL also pass on the source that had both faults. They pin behaviour that the fix
 must keep.
@@ -851,6 +852,164 @@ def test_control_somebody_elses_file_at_the_tmp_name_is_still_overwritten(own_di
     path, foreign = str(own_dir / "a.txt"), _write(own_dir / "a.txt.dl.tmp", V0)
     _commit(path, V1)
     assert _state(path)[0] == V1 and _state(foreign) is None
+
+
+# ── a file is pinned when it is staged ─────────────────────────────────────────────────────────
+
+@pytest.fixture
+def two_dirs(own_dir, monkeypatch):
+    """The working directory is the first. The second holds unrelated files under all three names."""
+    first, second = own_dir / "first", own_dir / "second"
+    for path in (first, second):
+        path.mkdir()
+    for name in ("x", "x.dl.tmp", "x.prev"):
+        _write(second / name, "unrelated " + name)
+    monkeypatch.chdir(first)
+    return first, second
+
+
+def _contents(directory):
+    return {name: _state(os.path.join(directory, name))[0] for name in sorted(os.listdir(directory))}
+
+
+@pytest.mark.parametrize("existed", [True, False], ids=["existed", "new"])
+@pytest.mark.parametrize("end", ["commit", "error", "late-stage", "no-commit"])
+def test_a_chdir_does_not_move_a_relative_path(two_dirs, existed, end):
+    """Commit and rollback looked the path up again: a later error deleted x in the new directory."""
+    first, second = two_dirs
+    if existed:
+        _write(first / "x", V0)
+    before, unrelated = _contents(first), _contents(second)
+    txn = Transaction()
+    try:
+        with txn:
+            txn.stage("x", V1)
+            if end in ("error", "late-stage"):
+                assert txn.commit() == ["x"]
+            if end == "late-stage":
+                txn.stage("x", V2)
+            os.chdir(second)
+            if end == "commit":
+                txn.verify("x", lambda content: content == V1)
+                assert txn.commit() == ["x"]
+            if end == "error":
+                raise ValueError("later error")
+    except ValueError as error:
+        assert str(error) == "later error"
+    assert _contents(second) == unrelated
+    prev = {"x.prev": V0} if existed else {}
+    assert _contents(first) == {"commit": {"x": V1, **prev}, "late-stage": {"x": V1, **prev},
+                                "error": {**before, **prev}, "no-commit": before}[end]
+
+
+def test_the_same_relative_path_in_two_directories_is_two_files(two_dirs):
+    first, second = two_dirs
+    with Transaction() as txn:
+        txn.stage("x", V1)
+        os.chdir(second)
+        txn.stage("x", V2)
+        txn.verify("x", lambda content: content == V2)
+        os.chdir(first)
+        txn.verify("x", lambda content: content == V1)
+        os.chdir("..")
+        with pytest.raises(TransactionError, match="Cannot verify unstaged path: x"):
+            txn.verify("x", lambda content: True)
+        assert txn.commit() == ["x", "x"]
+        assert _state(str(first / "x"))[0] == V1 and _state(str(second / "x"))[0] == V2
+        assert txn.rollback() == ["x", "x"]
+    assert _contents(first) == {} and _contents(second)["x"] == "unrelated x"
+
+
+@pytest.mark.parametrize("second_spelling", ["./a.txt", "absolute", "linked/a.txt"])
+@pytest.mark.parametrize("commit_between", [False, True], ids=["staged-twice", "committed-twice"])
+def test_a_second_spelling_is_the_same_file(own_dir, monkeypatch, second_spelling, commit_between):
+    """The commit failed on the second spelling, and its .prev already held the first one's text."""
+    monkeypatch.chdir(own_dir)
+    a = _write(own_dir / "a.txt", V0, 0o640)
+    os.symlink(str(own_dir), str(own_dir / "linked"))
+    again = a if second_spelling == "absolute" else second_spelling
+
+    def fill(txn):
+        txn.stage("a.txt", V1)
+        if commit_between:
+            assert txn.commit() == ["a.txt"]
+        txn.stage(again, V2)
+        txn.verify("a.txt", lambda content: content == V2)
+        assert txn.commit() == [again]
+
+    before_the_last_commit = V1 if commit_between else V0
+    with pytest.raises(ValueError, match="later error"):
+        with Transaction() as txn:
+            fill(txn)
+            raise ValueError("later error")
+    assert _state(a) == (before_the_last_commit, 0o640), "as after the same spelling twice"
+    _write(own_dir / "a.txt", V0, 0o640)
+    with Transaction() as txn:
+        fill(txn)
+    assert _state(a) == (V2, 0o640) and _state(a + ".prev") == (before_the_last_commit, 0o640)
+    assert sorted(os.listdir(own_dir)) == ["a.txt", "a.txt.prev", "linked"]
+
+
+@pytest.mark.parametrize("committed", [False, True], ids=["staged", "committed"])
+def test_a_shared_name_is_still_seen_after_a_chdir(two_dirs, committed):
+    """The names of a staged file were worked out again in the new directory, so nothing matched and the
+    file at the tmp name was overwritten."""
+    first, second = two_dirs
+    if not committed:
+        _write(first / "a.txt.dl.tmp", V0)
+    txn = Transaction()
+    txn.stage("a.txt.dl.tmp", V1)
+    if committed:
+        txn.commit()
+    before = _contents(first)
+    assert before["a.txt.dl.tmp"] == (V1 if committed else V0)
+    os.chdir(second)
+    with pytest.raises(TransactionError) as caught:
+        txn.stage(str(first / "a.txt"), V2)
+    assert str(caught.value).startswith(f"Cannot stage {first / 'a.txt'}: a.txt.dl.tmp is in this transaction")
+    assert _contents(first) == before
+
+
+def test_messages_keep_the_spelling_of_the_caller(two_dirs, monkeypatch):
+    first, _second = two_dirs
+    _write(first / "x", V0)
+    txn = Transaction()
+    txn.stage("x", V1)
+    txn.commit()
+    txn.stage("y", V1)
+    os.remove("x.prev")
+    monkeypatch.setattr(os, "remove", _refuse_removal)
+    with pytest.raises(TransactionError) as caught:
+        txn.rollback()
+    assert "Rollback incomplete: x was not returned to its earlier state: " in str(caught.value)
+    assert "; y.dl.tmp was not removed: " in str(caught.value)
+
+
+def _refuse_removal(path, *_args, **_kwargs):
+    raise PermissionError(13, "injected removal failure")
+
+
+def test_control_an_ordinary_transaction_returns_the_paths_as_given_and_in_their_order(own_dir, monkeypatch):
+    monkeypatch.chdir(own_dir)
+    (own_dir / "sub").mkdir()
+    paths = ["./b", "a", "sub/../c", str(own_dir / "d")]
+    txn = Transaction()
+    for path in paths:
+        txn.stage(path, V1)
+    assert txn.commit() == sorted(paths) == txn.rollback()
+    assert os.listdir(own_dir) == ["sub"]
+
+
+def test_control_a_path_that_is_a_link_is_replaced_and_its_target_is_not(own_dir):
+    """Only the directory is resolved. The last name stays as given, so the link is the file."""
+    target = _write(own_dir / "target", V0)
+    os.symlink(target, str(own_dir / "link"))
+    with Transaction() as txn:
+        txn.stage(str(own_dir / "link"), V1)
+        txn.stage(target, V2)
+        txn.commit()
+    assert not os.path.islink(own_dir / "link")
+    assert _contents(own_dir) == {"link": V1, "link.prev": V0, "target": V2, "target.prev": V0}
 
 
 # ── the spec's fault table ─────────────────────────────────────────────────────────────────────

@@ -86,12 +86,13 @@ def find_tables(lines):
 
     A header cell counts when it STARTS with the column's name. `columns` maps item, bucket, action and
     priority to an index, or None for a column the table lacks. `rows` holds the raw cells of each data row; a
-    row whose item cell is empty is not data. Known limit: an escaped pipe (`\\|`) still ends a cell.
+    row whose item cell is empty, or only `-`, `:` and spaces, is not data and not counted: its other cells are
+    not judged either. Known limit: an escaped pipe (`\\|`) still ends a cell.
     A header with a separator line below it ends the table above it and starts its own, also without a blank
     line between them. After the first table, a header is the first line of a block of `|` lines or has a
     separator below it, so a row of some other table that starts its cells with these words is not read as one.
     Such a separator is a line of `|`, `:`, `-` and spaces with two hyphens in a row somewhere: a row of single
-    dashes is data. Below a header on the first line of a block, any line is taken for the separator.
+    dashes is not one. Below a header on the first line of a block, any line is taken for the separator.
     Known limit: a table in a code fence is read like any other.
     """
     def split(line):
