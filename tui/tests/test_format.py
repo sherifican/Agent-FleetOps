@@ -364,6 +364,26 @@ def _shown_pair(value):
     return f"{line.rstrip() if line.endswith(chr(92) + ' ') else line} · {line}"
 
 
+@pytest.mark.parametrize("odd", ["[B]", "[/x]", "[link='", "\\"])
+def test_a_long_ops_title_is_cut_and_shown_as_it_is(odd):
+    from fleet_tui.models import OpsItem
+    from fleet_tui.widgets.format import format_ops_list
+    title = f"nightly {odd} sweep of the whole tree"
+    items = [OpsItem("a", "loop", title, "ok", source_ref=Job("1", "j", schedule="[hourly]"))]
+    assert _shown(format_ops_list(items, "a")) == f"▸ ↻ OK  {title[:26]}{'':11}[hourly]"
+    # The cut falls directly behind the backslash.
+    items[0].title = "n" * 25 + "\\" + odd
+    assert _shown(format_ops_list(items)) == f"  ↻ OK  {'n' * 25}\\{'':11}[hourly]"
+
+
+@odd_text
+def test_the_focus_line_shows_text_as_it_is(value, line, block):
+    since = "10:02" if line == "nightly sweep" else value
+    assert _shown(format_focus(FocusState(True, scope=value, since=since))) == (
+        f"FOCUS ON - scope={line} since {'10:02' if since == '10:02' else line}")
+    assert _shown(format_focus(FocusState(True, scope=value))) == f"FOCUS ON - scope={line}"
+
+
 @odd_text
 def test_the_coding_tab_shows_text_as_it_is(value, line, block):
     from fleet_tui.models import ModelState
