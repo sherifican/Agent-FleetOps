@@ -291,7 +291,11 @@ def _hidden_in_submodules(repo, listed):
         except OSError as exc:
             return [], "%s could not be read (%s)" % (quoted(path + "/"), exc.strerror)
         root = repo_root(sub)       # of a repository around it, when its own cannot be used
-        if root is None or not os.path.samefile(root, sub):
+        try:
+            own = root is not None and os.path.samefile(root, sub)
+        except OSError:             # it went away since
+            own = False
+        if not own:
             return [], "%s could not be read (its .git names no repository)" % quoted(path + "/")
         entries, why = _list_dirty(sub)
         if entries is None:

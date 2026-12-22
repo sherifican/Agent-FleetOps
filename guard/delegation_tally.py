@@ -48,8 +48,9 @@ def main():
     if re.fullmatch(r"\d{4}-\d{2}-\d{2}", since):
         since += " 00:00:00"
     # NUL is the one character a message cannot hold. The bytes are decoded here, because `text=True` would
-    # make a line break of a carriage return and fail on a message that is not UTF-8.
-    log = subprocess.run(["git", "-C", repo, "log", "-z", f"--since={since}", "--format=%H%x00%P%x00%B"],
+    # make a line break of a carriage return and fail on a message that is not UTF-8. A byte that is not is
+    # shown as its number, so that two values which differ in one stay two.
+    log = subprocess.run(["git", "-C", repo, "log", "-z", "--encoding=UTF-8", f"--since={since}", "--format=%H%x00%P%x00%B"],
                          capture_output=True)
     if log.returncode != 0:
         print("2 UNMEASURED: could not read the git log", file=sys.stderr)
@@ -58,7 +59,7 @@ def main():
     delegated, direct, untagged = collections.Counter(), collections.Counter(), 0
     total = merges = tagged_merges = 0
     both, repeated = [], []
-    fields = log.stdout.decode("utf-8", "replace").split("\0")
+    fields = log.stdout.decode("utf-8", "backslashreplace").split("\0")
     for commit, parents, body in zip(fields[0::3], fields[1::3], fields[2::3]):
         found = TRAILER.findall(body)
         if len(parents.split()) > 1:

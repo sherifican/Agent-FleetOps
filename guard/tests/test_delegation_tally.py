@@ -167,13 +167,26 @@ def test_no_character_of_a_message_ends_it(tmp_path):
 
 
 def test_a_message_that_is_not_utf8_is_read(tmp_path):
-    """`git commit` writes none, other tools do. The tally ended in a traceback."""
+    """`git commit` writes none, other tools do. The tally ended in a traceback, and later counted every
+    value with such a byte as one."""
     repo = _empty(tmp_path, ["a"])
     raw = subprocess.run(["git", "-C", str(repo), "cat-file", "commit", "HEAD"], capture_output=True, check=True).stdout
-    made = subprocess.run(["git", "-C", str(repo), "hash-object", "-t", "commit", "-w", "--stdin"], check=True,
-                          input=raw + b"\nDelegated-to: \xff\n", capture_output=True).stdout.decode()
-    _git(repo, "update-ref", "HEAD", made.strip())
-    assert "commits: 1   tagged: 1   UNTAGGED: 0" in _lines(repo)
+    head, tip = raw, ""
+    for value in (b"\xff", b"\xfe", b"\xfe", "\ufffd".encode()):
+        first, rest = head.split(b"\n", 1)
+        tip = subprocess.run(["git", "-C", str(repo), "hash-object", "-t", "commit", "-w", "--stdin"], check=True,
+                             input=first + (b"\nparent " + tip.encode() if tip else b"") + b"\n" + rest
+                             + b"\nDelegated-to: " + value + b"\n", capture_output=True).stdout.decode().strip()
+    _git(repo, "update-ref", "HEAD", tip)
+    lines = _lines(repo)
+    assert "commits: 4   tagged: 4   UNTAGGED: 0" in lines, lines
+    assert all(row in lines for row in ("2  \\xfe", "1  \\xff", "1  \ufffd")), lines
+
+
+def test_the_setting_for_the_encoding_of_the_log_changes_no_value(tmp_path):
+    repo = _empty(tmp_path, ["a\n\nDelegated-to: Zo\u00eb"])
+    _git(repo, "config", "i18n.logOutputEncoding", "ISO-8859-1")
+    assert "1  Zo\u00eb" in _lines(repo)
 
 
 def test_the_tally_and_the_hook_agree_on_what_a_trailer_is(tmp_path):

@@ -637,6 +637,13 @@ def test_a_submodule_that_is_listed_is_looked_into_all_the_same():
                    ("mid/leaf/inner", "mid", "mid/leaf"): (once, 2, "in the submodule 'mid': " + inner)}, got
 
 
+def test_a_submodule_that_goes_away_while_it_is_looked_at_is_cannot_check():
+    with tempfile.TemporaryDirectory() as t:
+        d = _nested(os.path.realpath(t))
+        with mock.patch.object(gate.os.path, "samefile", side_effect=FileNotFoundError(errno.ENOENT, "gone")):
+            assert gate.check(d, ["mid"])[0] == 2
+
+
 def test_a_submodule_without_permission_is_cannot_check():
     """NOT MEASURED: git says nothing about a submodule it may not enter, and calls it clean."""
     with tempfile.TemporaryDirectory() as t:

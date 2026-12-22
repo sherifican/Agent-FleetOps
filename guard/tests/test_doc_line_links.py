@@ -130,12 +130,12 @@ def _anchors(text):
     """The anchors a Markdown page gives its headings."""
     found, times, fence = set(), {}, ""
     for line in text.splitlines():
+        # A mark stands at most three blanks from the left; further in it is text.
         if fence:       # it ends with its own character, at least as many, and nothing after them
-            mark = line.strip()
-            if len(mark) >= len(fence) and not mark.strip(fence[0]):
+            if re.fullmatch(r" {0,3}%s{%d,}[ \t]*" % (fence[0], len(fence)), line):
                 fence = ""
             continue
-        opened = re.match(r"\s*(`{3,}(?=[^`]*$)|~{3,})", line)
+        opened = re.match(r" {0,3}(`{3,}(?=[^`]*$)|~{3,})", line)
         fence = opened[1] if opened else ""
         heading = re.match(r"#{1,6} +(.*?)[ #]*$", line)
         if heading:
@@ -147,10 +147,12 @@ def _anchors(text):
 
 
 def test_control_a_heading_inside_a_fence_has_no_anchor():
-    """A fence is not closed by the other character, by fewer of its own, or by a line that says more."""
+    """A fence is not closed by the other character, by fewer of its own, by a line that says more,
+    or by one that is indented like code."""
     text = "\n".join(["# One", "~~~", "```", "# in tildes", "```", "~~~", "# Two", "````sh", "~~~~", "```", "# in backticks",
-                      "```` more", "# still", "`````", "## One", "```inline``` text", "# Three"])
-    assert _anchors(text) == {"one", "two", "one-1", "three"}
+                      "```` more", "# still", "    ````", "# and still", "   `````", "## One", "```inline``` text",
+                      "# Three", "    ````", "    ```", "# Four"])
+    assert _anchors(text) == {"one", "two", "one-1", "three", "four"}
 
 
 def test_every_link_to_a_heading_has_one():
