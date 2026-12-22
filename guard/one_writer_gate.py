@@ -46,17 +46,28 @@ TWO MECHANISMS, AND THE FIRST ONE IS THE GATE
 THE REFUSAL NAMES ONLY REAL PATHS
     Verbatim from the version-control ledger, and never assembled. Blindly splitting every
     porcelain line on " -> " fabricated `bar.txt` — a path that did not exist — out of an
-    untracked file literally named `foo -> bar.txt`; only a rename or copy carries an
-    original path, and in `--porcelain -z` it arrives as its own NUL-terminated field, with
-    no quoting to strip. A refusal that garbles a path teaches its operator to ignore
-    refusals, which is the social off-switch failure all over again. Deletions are named
-    with their status letters, so a path that is dirty-because-absent does not read as a
-    file you can go look at.
+    untracked file literally named `foo -> bar.txt`. `--porcelain -z` gives each path in its
+    own NUL-terminated field, with no quoting to strip. A refusal that garbles a path teaches
+    its operator to ignore refusals, which is the social off-switch failure all over again.
+    Deletions are named with their status letters, so a path that is dirty-because-absent
+    does not read as a file you can go look at.
+
+    Rename detection is turned off, whatever the repository's settings say. A rename is
+    listed as what it does to the tree: the old name deleted, the new one added, and both
+    count. The source of a copy is not touched by it, and counts only if it changed itself.
+
+    Paths and status letters come from one listing. Asked for the letters a second time, git
+    describes a tree that another process may have changed in between.
 
     Every new file is listed by its own path. Git's default collapses a new directory to
     one entry, and a repository setting can hide new files altogether; both hid another
     job's file. Ignored files stay out of scope: a file hidden by ANY ignore rule git
     applies, one from the user's own configuration included, is not listed.
+
+    Git skips what it may not read, prints a warning, and still reports success. Nothing is
+    known about the files there, so such a listing is no listing: CANNOT CHECK, naming the
+    directory. That is also the answer for one that turns out to be empty or this job's own.
+    A directory that is ignored and holds no tracked file is never read and changes nothing.
 
     A name that is not printable text is shown as its bytes, one space after the status
     letters where a printable name has two, so no two names print alike. In a note about a
@@ -76,6 +87,10 @@ THE REPOSITORY IS THE ONE GIVEN
     gate read, and locked, some other repository. Every git call here runs without the
     variables in REPO_LOCAL_ENV. The user's own git configuration still applies.
 
+    The lock is in the git directory and nowhere else. Where git does not say which directory
+    that is, there is no other place to look: a lock taken there would not be the one the
+    next job sees.
+
 Usage: one_writer_gate.py [--repo DIR] [--claim FILE ...] [--owner NAME] [--pid PID]
                           [--acquire | --release | --status | --break-stale] [--selftest]
   no mode flag   preflight only: reports what the gate WOULD say and reserves NOTHING.
@@ -85,10 +100,11 @@ Usage: one_writer_gate.py [--repo DIR] [--claim FILE ...] [--owner NAME] [--pid 
 
 Exit codes: 0 proceed · 1 refuse (lock held elsewhere, a lock file that could not be
 created, with the reason, or foreign dirty files, each named) · 2 CANNOT CHECK (not a
-version-controlled tree, or git could not list its files — absence of the ledger is never a
-pass). `--status`: 0 free · 1 held · 2 CANNOT CHECK (no repository git can read, or a lock
-file that is there and could not be read). A lock file that was read and carries no usable
-record is held, by nobody knows whom.
+version-controlled tree, or git could not list all its changed files, or it did not name
+the git directory for `--acquire` — absence of the ledger is never a pass). `--status`: 0
+free · 1 held · 2 CANNOT CHECK (no repository git can read, or a lock file that is there
+and could not be read). A lock file that was read and carries no usable record is held, by
+nobody knows whom.
 Gate: guard/tests/test_one_writer_gate.py, and guard/tests/test_one_writer_gate_inputs.py
 for the listing, the environment, claims, the lock file and liveness. Red demos: OW1 blinds
 the foreign-file detection; OW2 drops O_EXCL so both contenders acquire; OW3 restores the
@@ -96,8 +112,10 @@ blind " -> " split so a refusal fabricates a path.
 """
 import argparse
 import contextvars
+import errno
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -130,14 +148,15 @@ def _git_env(**extra):
     return env
 
 
-def _git(repo, *args):
-    """(returncode, stdout, stderr) of a git call about `repo`.
+def _git(repo, *args, **env):
+    """(returncode, stdout, stderr) of a git call about `repo`, with `env` in its environment.
 
     The variables in REPO_LOCAL_ENV are removed first. Everything else the caller inherited
     is kept, so the user's own git configuration, ignore rules included, still applies.
     Decoded the way Python decodes file names and arguments, so a name that is not valid
     text still compares equal to the same name given as a claim."""
-    p = subprocess.run(["git", "-C", repo] + list(args), capture_output=True, env=_git_env())
+    p = subprocess.run(["git", "-C", repo] + list(args), capture_output=True,
+                       env=_git_env(**env))
     return p.returncode, os.fsdecode(p.stdout), os.fsdecode(p.stderr)
 
 
@@ -161,33 +180,48 @@ def repo_root(repo):
 
 
 def _parse_porcelain_z(blob):
-    """(xy, path) per entry, from `git status --porcelain -z`.
+    """(xy, path) per entry, from `git status --porcelain -z --no-renames`.
 
-    -z is deliberate: it emits raw bytes with NO quoting, and it puts a rename/copy's
-    ORIGINAL path in its own field. Both are what the naive line parser got wrong."""
-    fields = [f for f in blob.split("\0") if f != ""]
-    entries, i = [], 0
-    while i < len(fields):
-        f = fields[i]
-        i += 1
+    -z is deliberate: it emits raw bytes with NO quoting, which the naive line parser got
+    wrong. Without rename detection every entry is one field with exactly one path, which may
+    itself contain " -> "."""
+    entries = []
+    for f in blob.split("\0"):
         if len(f) < 4:
             continue
         xy, path = f[:2], f[3:]
-        # ONLY a rename or copy carries an original path, and it is the NEXT field. Every
-        # other status has exactly one path, which may itself contain " -> ".
-        if "R" in xy or "C" in xy:
-            if i < len(fields):
-                i += 1
         entries.append((xy, path))
     return entries
 
 
+# What `git status` prints, in the C locale, for something it skips and does not list: a
+# directory it cannot open, and a tracked file it cannot look at because of the directory it
+# is in. The first is cut off, reason and all, when the path is too long. The second is a bare
+# "path: reason"; git's own messages have a prefix.
+_SKIPPED_DIRECTORY = re.compile(
+    r"^warning: could not open directory '(.+?)(?:': ([^\n']*)$|\n?\Z)",
+    re.MULTILINE | re.DOTALL)
+_SKIPPED_FILE = re.compile(r"^(?!warning: |error: )(.+): (%s)$" % "|".join(
+    sorted(re.escape(os.strerror(n)) for n in errno.errorcode)), re.MULTILINE)
+
+
+def _skipped(err):
+    """What git could not read while it listed the files, as one printable line, or ""."""
+    skipped = _SKIPPED_DIRECTORY.findall(err)
+    for path, why in _SKIPPED_FILE.findall(_SKIPPED_DIRECTORY.sub("", err)):
+        parent = os.path.dirname(path)
+        skipped.append((parent + "/" if parent else path, why))
+    return ", ".join("%s could not be read (%s)" % (quoted(path), why or "git gave no reason")
+                     for path, why in dict.fromkeys(skipped))
+
+
 def _list_dirty(repo):
-    """(entries, "") as version control reports them, or (None, git's reason)."""
-    rc, out, err = _git(repo, "status", "--porcelain", "-z", "--untracked-files=all")
-    if rc != 0:
-        return None, _reason(err)
-    return _parse_porcelain_z(out), ""
+    """(entries, "") as version control reports them, or (None, git's reason). A listing
+    that leaves out what git could not read is none."""
+    rc, out, err = _git(repo, "status", "--porcelain", "-z", "--untracked-files=all",
+                        "--no-renames", LC_ALL="C")     # _skipped() reads the messages
+    why = _reason(err) if rc != 0 else _skipped(err)
+    return (None, why) if why else (_parse_porcelain_z(out), "")
 
 
 def dirty_entries(repo):
@@ -290,15 +324,16 @@ def check(repo, claimed, names=None):
 
 
 def _check(repo, claimed, names=None):
-    """What check() returns, and git's reason beside it when the files could not be listed.
-    Both come from one call: a second one can fail differently, or not at all."""
+    """What check() returns, then git's reason when the files could not be listed, then the
+    entries for describe(). All of it comes from one call: a second one can fail differently,
+    or not at all, or find another tree."""
     entries, why = _list_dirty(repo)
     if entries is None:
-        return 2, [], [], why
+        return 2, [], [], why, []
     dirty = [path for _xy, path in entries]
     claimed_set = normalize_claims(repo, claimed) if names is None else names
     foreign = [f for f in dirty if f.replace(os.sep, "/") not in claimed_set]
-    return (1 if foreign else 0), foreign, dirty, ""
+    return (1 if foreign else 0), foreign, dirty, "", entries
 
 
 def shown(name):
@@ -312,19 +347,24 @@ def quoted(name):
     return repr(name if name.isprintable() else os.fsencode(name))
 
 
-def describe(repo, paths):
+def describe(repo, paths, entries=None):
     """Each path with its status letters and whether it is on disk, so a deletion does not
     read as a file the operator can go and look at.
+
+    `entries` is the listing `paths` came from, as dirty_entries() returns it. Without it the
+    files are listed again, and the letters are those of that later moment.
 
     The status letters are followed by two spaces for a printable name and by one for a
     name shown as bytes, so a file literally called `b'x'` cannot pass for the byte form.
 
     Git names files from the top of the repository, and `repo` can be a directory below it."""
-    entries = dict((path, xy) for xy, path in (dirty_entries(repo) or []))
+    letters = {}
+    for xy, path in (dirty_entries(repo) or [] if entries is None else entries):
+        letters.setdefault(path, []).append(xy)     # two for a file deleted and new again
     up = _line(_git(repo, "rev-parse", "--show-cdup")[1])     # "" at the top
     out = []
     for p in paths:
-        xy = entries.get(p, "??")
+        xy = letters[p].pop(0) if letters.get(p) else "??"
         # A link is there whether or not its target is.
         on_disk = os.path.lexists(os.path.join(repo, up, p))
         out.append("%s %s%s%s" % (xy, " " if p.isprintable() else "", shown(p),
@@ -341,9 +381,38 @@ def _git_dir(repo):
     return _line(out), ""
 
 
+def _find_lock(repo):
+    """(the path of the lock file, "") or (None, why there is no such path)."""
+    git_dir, why = _git_dir(repo)
+    if git_dir is None:
+        return None, ("git did not name the git directory of %s, where the lock would be: %s"
+                      % (shown(repo), why))
+    return os.path.join(git_dir, LOCK_NAME), ""
+
+
 def lock_path(repo):
-    """Inside the git directory, so taking the lock never dirties the working tree."""
-    return os.path.join(_git_dir(repo)[0] or os.path.abspath(repo), LOCK_NAME)
+    """Inside the git directory, so taking the lock never dirties the working tree. None when
+    git does not name that directory: any other place would be a second lock."""
+    return _find_lock(repo)[0]
+
+
+def _in_repository(repo):
+    """Whether `repo` or a directory above it has a `.git` that git can use or that cannot be
+    looked into. A directory of that name without a HEAD is no repository."""
+    path = os.path.realpath(repo)
+    while True:
+        dot_git = os.path.join(path, ".git")
+        try:
+            os.lstat(os.path.join(dot_git, "HEAD"))
+            return True
+        except (FileNotFoundError, NotADirectoryError):
+            if os.path.isfile(dot_git):     # it names a git directory somewhere else
+                return True
+        except OSError:
+            return True
+        if path == os.path.dirname(path):
+            return False
+        path = os.path.dirname(path)
 
 
 def _read_lock(path):
@@ -367,9 +436,13 @@ def _read_lock(path):
 def held_by(repo):
     """The holder's record, or None. Only None means free. For a lock file that carries no
     usable record, or that could not be read, it is a record of nobody, `{"owner": None}`,
-    so that `if not held_by(repo)` does not take a held lock for a free one. Where git finds
-    no repository there is no lock file either: that is None too, and not told apart here."""
-    holder = _read_lock(lock_path(repo))[0]
+    so that `if not held_by(repo)` does not take a held lock for a free one. The same goes for
+    a repository whose git directory git does not name. Where there is no repository there is
+    no lock file either: that is None too, and not told apart here."""
+    path = lock_path(repo)
+    if path is None:
+        return {"owner": None} if _in_repository(repo) else None
+    holder = _read_lock(path)[0]
     if holder is None:
         return None
     return holder or {"owner": None}
@@ -415,8 +488,13 @@ def acquire(repo, owner, scope, pid=OWN_PID):
     `pid` is the process that lives as long as the transaction: the caller by default, or
     None when nobody can say, which leaves the holder unknown and the lock never stale.
 
-    A failure once the file exists removes it again and is raised."""
-    return _take(lock_path(repo), owner, scope, pid)
+    A failure once the file exists removes it again and is raised. Without a git directory
+    to put the file in there is no lock to take: (False, record), with the reason under
+    "error", as for a file that cannot be created."""
+    path, why = _find_lock(repo)
+    if path is None:
+        return False, {"owner": "<lock unusable>", "error": why}
+    return _take(path, owner, scope, pid)
 
 
 def _take(path, owner, scope, pid):
@@ -476,7 +554,9 @@ def _add_note(exc, line):
 
 def release(repo, owner):
     """Release a lock THIS owner holds. Returns (True, "") or (False, reason)."""
-    path = lock_path(repo)
+    path, why = _find_lock(repo)
+    if path is None:
+        return False, why
     holder, why = _read_lock(path)
     if holder is None:
         return False, "no lock is held; nothing to release"
@@ -498,7 +578,10 @@ def release(repo, owner):
 
 def break_stale(repo):
     """Clear a lock whose holder is gone. Refuses while it runs, and when nobody can tell."""
-    holder = held_by(repo)
+    path, why = _find_lock(repo)
+    if path is None:
+        return False, why
+    holder = _read_lock(path)[0]
     if holder is None:
         return False, "no lock is held"
     state = _liveness(holder.get("pid"))
@@ -509,9 +592,9 @@ def break_stale(repo):
         return False, ("cannot tell whether the holder (pid %s, owner %r) is gone, so this "
                        "lock is not known to be stale — inspect %s, and remove it by hand "
                        "only if nothing is using it"
-                       % (_pid(holder), holder.get("owner"), shown(lock_path(repo))))
+                       % (_pid(holder), holder.get("owner"), shown(path)))
     try:
-        os.unlink(lock_path(repo))
+        os.unlink(path)
     except OSError as exc:
         return False, "could not remove the lock: %s" % exc
     return True, ""
@@ -535,7 +618,9 @@ def open_transaction(repo, owner, claimed, pid=OWN_PID):
         unusable.extend(not_usable)
         return names
 
-    path = lock_path(repo)
+    path, why = _find_lock(repo)
+    if path is None:
+        return 2, ["CANNOT CHECK — %s" % why], False
     ok, holder = _take(path, owner, resolve, pid)
     if not ok:
         if "stale" not in holder:       # there is no holder: the file could not be created
@@ -548,7 +633,7 @@ def open_transaction(repo, owner, claimed, pid=OWN_PID):
             line += "; that process is gone — inspect it and use --break-stale"
         return 1, [line] + describe_unusable(unusable), False
     try:
-        rc, foreign, dirty, why = _check(repo, claimed, names)
+        rc, foreign, dirty, why, entries = _check(repo, claimed, names)
         if rc == 0:
             return 0, ["proceed — lock held by %r; %d dirty file(s), all claimed"
                        % (owner, len(dirty))] + describe_unusable(unusable), True
@@ -557,7 +642,7 @@ def open_transaction(repo, owner, claimed, pid=OWN_PID):
         else:
             lines = ["REFUSED — the tree carries %d dirty file(s) outside this job's claim; "
                      "commit or stash between passes:" % len(foreign)]
-            lines += ["  " + d for d in describe(repo, foreign)]
+            lines += ["  " + d for d in describe(repo, foreign, entries)]
             lines += describe_unusable(unusable)
     except BaseException as exc:
         _add_note(exc, _give_back(path, holder))
@@ -677,8 +762,8 @@ def _selftest():
 
         git("mv", "a.txt", "renamed.txt")
         rc, foreign, _ = check(d, [])
-        if "renamed.txt" not in foreign or "a.txt" in foreign:
-            failures.append("a rename must be named by its NEW path only (got %r)" % foreign)
+        if sorted(foreign) != ["a.txt", "renamed.txt"]:
+            failures.append("a rename must be named by both its paths (got %r)" % foreign)
     with tempfile.TemporaryDirectory() as empty:
         rc, _, _ = check(empty, [])
         if rc != 2:
@@ -777,15 +862,15 @@ def main():
             raise
         return rc
     if repo_root(args.repo) is None:
-        rc, foreign, dirty, why = 2, [], [], ""
+        rc, foreign, dirty, why, entries = 2, [], [], "", []
     else:
-        rc, foreign, dirty, why = _check(args.repo, args.claim)
+        rc, foreign, dirty, why, entries = _check(args.repo, args.claim)
     if rc == 2:
         print(cannot_check(args.repo, why))
     elif rc == 1:
         print("WOULD REFUSE — the tree carries %d dirty file(s) outside this job's claim; "
               "commit or stash between passes:" % len(foreign))
-        for line in describe(args.repo, foreign):
+        for line in describe(args.repo, foreign, entries):
             print("  %s" % line)
     else:
         print("would proceed — no dirty files outside this job's claim (%d dirty, all "

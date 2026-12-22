@@ -22,9 +22,11 @@ import io
 import json
 import os
 import re
+import struct
 import subprocess
 import sys
 import tempfile
+import unittest
 from concurrent.futures import ThreadPoolExecutor
 from unittest import mock
 
@@ -156,6 +158,231 @@ def test_control_an_ignored_file_stays_out_of_scope():
         _write(d, "build", "out.o")
         rc, foreign, _ = gate.check(d, [])
     assert (rc, foreign) == (0, [])
+
+
+@contextlib.contextmanager
+def _mode(mode, *paths):
+    """`paths` with these permissions, and back afterwards so that they can be removed."""
+    if os.geteuid() == 0:
+        raise unittest.SkipTest("run as root, which may read a directory of any mode")
+    for path in paths:
+        os.chmod(path, mode)
+    try:
+        yield
+    finally:
+        for path in reversed(paths):
+            os.chmod(path, 0o755)
+
+
+def _lock_file(d):
+    return os.path.join(d, ".git", gate.LOCK_NAME)
+
+
+def test_a_directory_git_may_not_read_is_cannot_check_and_is_named():
+    """NOT MEASURED: git warns, lists the rest and reports success, so a changed file below
+    the directory was not counted and the job proceeded."""
+    wrong = {}
+    for name, mode, plant in (
+            ("a new file", 0, lambda d: _write(d, "secret", "theirs.py")),
+            ("a changed file", 0, lambda d: _write(d, "secret", "old.py", text="changed\n")),
+            # Its names can be read and nothing behind them: only the tracked file is skipped.
+            ("a changed file, mode 400", 0o400,
+             lambda d: _write(d, "secret", "old.py", text="changed\n")),
+            # Ignored directories are not opened, and the tracked file is still the ledger's.
+            ("a changed file, directory ignored", 0,
+             lambda d: (_write(d, "secret", "old.py", text="changed\n"),
+                        _write(d, ".git", "info", "exclude", text="secret/\n")))):
+        with tempfile.TemporaryDirectory() as t:
+            d = _repo(t)
+            _write(d, "secret", "old.py")
+            _git(d, "add", "-A")
+            _git(d, "commit", "-qm", "secret")
+            plant(d)
+            _write(d, "theirs too.py")      # a mixed run: what was not measured comes first
+            with _mode(mode, os.path.join(d, "secret")):
+                got = {"preflight": _cli(d), "--acquire": _cli(d, "--acquire"),
+                       "claimed": _cli(d, "--acquire", "--claim", "secret/old.py",
+                                       "secret/theirs.py", "theirs too.py")}
+                three = gate.check(d, [])
+            for call, (rc, out) in got.items():
+                if (rc != 2 or "CANNOT CHECK" not in out
+                        or out.count("'secret/' could not be read (Permission denied)") != 1):
+                    wrong[(name, call)] = (rc, out)
+            if three != (2, [], []) or os.path.lexists(_lock_file(d)):
+                wrong[name] = (three, "lock left: %r" % os.path.lexists(_lock_file(d)))
+    assert not wrong, wrong
+
+
+def test_every_directory_git_may_not_read_is_named_as_it_is_called():
+    """The names git's warning puts into its line as they are, a line break and a quote
+    included, the top of the tree, and a directory below the one given."""
+    names = ["plain", "two\nlines", "it's': odd", os.fsdecode(b"caf\xe9"), "sub/deep"]
+    with tempfile.TemporaryDirectory() as t:
+        d = _repo(t)
+        try:
+            for name in names:
+                os.makedirs(os.path.join(d, name))
+        except OSError:
+            names = [n for n in names if n.isascii()]
+        with _mode(0, *[os.path.join(d, n) for n in names]):
+            for start in (d, os.path.join(d, "sub")):
+                rc, out = _cli(start)
+                missing = [n for n in names if gate.quoted(n + "/") + " could not" not in out]
+                assert rc == 2 and not missing, (start, rc, missing, out)
+        with _mode(0o300, d):
+            rc, out = _cli(d)
+    assert rc == 2 and "'.' could not be read" in out, (rc, out)
+
+
+def test_a_directory_with_too_long_a_path_is_cannot_check():
+    """NOT MEASURED: git cannot open it, and cuts its warning off before the reason."""
+    with tempfile.TemporaryDirectory() as t:
+        d, part = _repo(t), "d" * 250
+        here = os.open(d, os.O_RDONLY)
+        for _ in range(17):         # step by step: the whole path is too long for one call
+            os.mkdir(part, dir_fd=here)
+            below = os.open(part, os.O_RDONLY, dir_fd=here)
+            os.close(here)
+            here = below
+        os.close(os.open("theirs.py", os.O_CREAT | os.O_WRONLY, dir_fd=here))
+        os.close(here)
+        rc, out = _cli(d)
+    assert rc == 2 and "CANNOT CHECK" in out and part + "/" + part in out, (rc, out[:300])
+
+
+def test_a_warning_in_another_language_is_understood():
+    """NOT MEASURED: git translates its warnings. The catalog here is a planted one, because
+    a machine need not have any; the git and the directory are real."""
+    catalog = {b"": b"Content-Type: text/plain; charset=UTF-8\n", b"warning: ": b"Warnung: ",
+               b"could not open directory '%s'": b"nicht lesbar: '%s'"}
+    listed = subprocess.run(["locale", "-a"], capture_output=True, text=True).stdout.split()
+    with tempfile.TemporaryDirectory() as t:
+        d = _repo(t)
+        os.makedirs(os.path.join(d, "secret"))
+        os.makedirs(os.path.join(t, "text", "xx", "LC_MESSAGES"))
+        texts = sorted(catalog.items())
+        tables, data = b"", b""
+        for column in (0, 1):
+            for pair in texts:
+                tables += struct.pack("=2I", len(pair[column]),
+                                      28 + 16 * len(texts) + len(data))
+                data += pair[column] + b"\0"
+        with open(os.path.join(t, "text", "xx", "LC_MESSAGES", "git.mo"), "wb") as fh:
+            fh.write(struct.pack("=7I", 0x950412DE, 0, len(texts), 28, 28 + 8 * len(texts),
+                                 0, 0) + tables + data)
+        env = {"GIT_TEXTDOMAINDIR": os.path.join(t, "text"), "LANGUAGE": "xx"}
+        with _mode(0, os.path.join(d, "secret")):
+            for name in listed:
+                if name.split(".")[0] in ("C", "POSIX"):
+                    continue        # never translated
+                env["LC_ALL"] = name
+                if "nicht lesbar" in subprocess.run(
+                        ["git", "-C", d, "status"], capture_output=True, text=True,
+                        errors="replace", env=dict(_ENV, **env)).stderr:
+                    break
+            else:
+                raise unittest.SkipTest("git does not translate in any locale found here")
+            with mock.patch.dict(os.environ, env):
+                rc, out = _cli(d)
+    assert rc == 2 and "'secret/' could not be read" in out, (name, rc, out)
+
+
+def test_control_what_git_need_not_read_and_other_messages_change_nothing():
+    """An ignored directory without tracked files is not read. Git's other messages, here
+    about an ignore file and from its trace, do not make a listing unusable."""
+    with tempfile.TemporaryDirectory() as t:
+        d = _repo(t)
+        _write(d, ".git", "info", "exclude", text="secret/\n")
+        _write(d, "secret", "out.o")
+        _write(d, "sub", ".gitignore")
+        with _mode(0, os.path.join(d, "secret"), os.path.join(d, "sub", ".gitignore")):
+            with mock.patch.dict(os.environ, {"GIT_TRACE": "1"}):
+                said = subprocess.run(["git", "-C", d, "status"], capture_output=True,
+                                      text=True, env=dict(os.environ, LC_ALL="C")).stderr
+                rc, foreign, _ = gate.check(d, [])
+                claimed = _cli(d, "--claim", "sub/.gitignore")[0]
+    assert "sub/.gitignore': Permission denied" in said and "trace: " in said, said
+    assert (rc, foreign, claimed) == (1, ["sub/.gitignore"], 0)
+
+
+# ── renames, copies and status letters ──────────────────────────────────────────────────
+def _rows(out):
+    return [ln[2:] for ln in out.splitlines() if ln.startswith("  ")]
+
+
+def test_both_paths_of_a_rename_are_counted():
+    """HIDDEN: only the new name was, so a job that claimed it proceeded over another job's
+    file that is gone. In the index and, with an intent to add, in the work tree."""
+    gone = "D   mine.txt   (deleted — not on disk)"
+    for staged, rows in ((True, ["A   moved.txt", gone]),
+                         (False, [" A  moved.txt", " D  mine.txt   (deleted — not on disk)"])):
+        with tempfile.TemporaryDirectory() as t:
+            d = _repo(t)
+            os.rename(os.path.join(d, "mine.txt"), os.path.join(d, "moved.txt"))
+            _git(d, "add", *(["-A"] if staged else ["-N", "moved.txt"]))
+            _git(d, "config", "status.renames", "true")
+            assert "R" in _git(d, "status", "--porcelain")[:2], "git sees no rename here"
+            new, old = gate.check(d, ["moved.txt"]), gate.check(d, ["mine.txt"])
+            both = gate.check(d, ["moved.txt", "mine.txt"])
+            got = {mode: _rows(_cli(d, *mode)[1]) for mode in ((), ("--acquire",))}
+        assert new[:2] == (1, ["mine.txt"]), new
+        assert old[:2] == (1, ["moved.txt"]), old
+        assert both[0] == 0 and sorted(both[2]) == ["mine.txt", "moved.txt"], both
+        assert all(sorted(r) == sorted(rows) for r in got.values()), (rows, got)
+
+
+def test_control_the_source_of_a_copy_is_not_counted():
+    """Git finds a copy only where the source changed too, so the source here changes in the
+    index as a file of its own, and is listed once, for that change."""
+    with tempfile.TemporaryDirectory() as t:
+        d = _repo(t)
+        text = "".join("line %d\n" % i for i in range(50))
+        _write(d, "source", text=text)
+        _git(d, "add", "-A")
+        _git(d, "commit", "-qm", "source")
+        _git(d, "config", "status.renames", "copies")
+        _write(d, "copy", text=text)
+        _write(d, "source", text=text + "more\n")
+        _git(d, "add", "-A")
+        assert "C  source -> copy" in _git(d, "status", "--porcelain"), "git sees no copy here"
+        dirty = gate.check(d, [])[2]
+    assert sorted(dirty) == ["copy", "source"], dirty
+
+
+def test_the_letters_are_those_of_the_listing_the_files_came_from():
+    """The letters were asked for with a second listing. Here another process commits one
+    file and stages another right after the first listing: they were shown as `??` and `A `."""
+    want = [" M  mine.txt", "??  theirs.py"]
+    for mode in ((), ("--acquire",)):
+        with tempfile.TemporaryDirectory() as t:
+            d = _repo(t)
+            _write(d, "mine.txt", text="changed\n")
+            _write(d, "theirs.py")
+            real, seen = subprocess.run, []
+
+            def run(argv, *a, **kw):
+                done = real(argv, *a, **kw)
+                if "status" in argv:
+                    seen.append(argv)
+                    if len(seen) == 1:
+                        for step in (("commit", "-qm", "x", "mine.txt"), ("add", "theirs.py")):
+                            real(["git", "-C", d] + list(step), env=_ENV, check=True)
+                return done
+
+            with mock.patch.object(gate.subprocess, "run", side_effect=run):
+                rc, out = _main(d, *mode)
+        assert (rc, _rows(out), len(seen)) == (1, want, 1), (mode, rc, out, len(seen))
+
+
+def test_a_file_deleted_in_the_index_and_new_on_disk_shows_both_letters():
+    """Git lists such a file twice. The letters were looked up by name, so both rows had the
+    last ones."""
+    with tempfile.TemporaryDirectory() as t:
+        d = _repo(t)
+        _git(d, "rm", "-q", "--cached", "mine.txt")
+        rows = _rows(_cli(d)[1])
+        again = gate.describe(d, gate.dirty_files(d))
+    assert rows == again == ["D   mine.txt", "??  mine.txt"], (rows, again)
 
 
 # ── the inherited environment ───────────────────────────────────────────────────────────
@@ -1100,6 +1327,80 @@ def test_every_mode_can_print_a_directory_name_that_is_not_text():
     assert not wrong, wrong
 
 
+def test_a_repository_git_refuses_has_no_second_lock():
+    """RETARGETED: git refuses a repository that belongs to somebody else, here by its own
+    test switch. The lock was then looked for in the work tree: the holder's was not found,
+    and `acquire()` took another one there."""
+    with tempfile.TemporaryDirectory() as t:
+        d = _repo(t)
+        gate.open_transaction(d, "job-a", [])
+        with mock.patch.dict(os.environ, {"GIT_TEST_ASSUME_DIFFERENT_OWNER": "1"}):
+            said = subprocess.run(["git", "-C", d, "rev-parse", "--absolute-git-dir"],
+                                  capture_output=True, text=True).stderr.splitlines()
+            assert said and "dubious ownership" in said[0], "git did not refuse: %r" % said
+            taken, record = gate.acquire(d, "job-b", [])
+            path, holder = gate.lock_path(d), gate.held_by(d)
+            got = {m: _cli(d, *m) for m in (("--release", "--owner", "job-a"),
+                                            ("--break-stale",), ("--status",), ("--acquire",))}
+        locks = [os.path.join(base, gate.LOCK_NAME) for base, _, files in os.walk(d)
+                 if gate.LOCK_NAME in files]
+        kept = gate.held_by(d)["owner"]
+    assert not taken and said[0] in record["error"], (taken, record)
+    assert locks == [_lock_file(d)] and kept == "job-a", (locks, kept)
+    assert path is None and holder == {"owner": None}, (path, holder)
+    assert [rc for rc, _ in got.values()] == [1, 1, 2, 2], got
+    for mode in (("--release", "--owner", "job-a"), ("--break-stale",)):
+        assert said[0] in got[mode][1] and "no lock is held" not in got[mode][1], got[mode]
+
+
+def test_a_transaction_without_a_git_directory_is_cannot_check():
+    """RETARGETED: when only the call for the git directory fails, the lock was taken in the
+    work tree. That call is a stand-in: no state of a repository makes git fail in it alone."""
+    real = subprocess.run
+
+    def run(argv, *a, **kw):
+        if "--absolute-git-dir" in argv:
+            return subprocess.CompletedProcess(argv, 128, b"", b"fatal: THE REASON\n")
+        return real(argv, *a, **kw)
+
+    with tempfile.TemporaryDirectory() as t:
+        d = _repo(t)
+        _write(d, ".git", "info", "exclude", text="*.lock\n")      # nothing else gives it away
+        with mock.patch.object(gate.subprocess, "run", side_effect=run):
+            rc, out = _main(d, "--acquire", "--owner", "job-a")
+        locks = [base for base, _, files in os.walk(d) if gate.LOCK_NAME in files]
+    assert (rc, locks) == (2, []), (rc, out, locks)
+    assert "CANNOT CHECK" in out and "fatal: THE REASON" in out, out
+
+
+def test_where_there_is_no_repository_there_is_no_lock():
+    """held_by() is None only where there is no repository. A `.git` that cannot be used is
+    one; a directory called `.git` with no HEAD in it is not. No lock is taken in either."""
+    def broken(d):
+        _write(d, ".git", text="gitdir: /nowhere\n")
+
+    plants = {"plain": (os.makedirs, True), "file": (_write, True), "absent": (str, True),
+              "stray": (lambda d: _write(d, ".git", "info", "exclude"), True),
+              "broken link": (broken, False)}
+    got = {}
+    with tempfile.TemporaryDirectory() as t:
+        for name, (plant, _) in plants.items():
+            d = os.path.join(t, name)
+            plant(d)
+            taken, record = gate.acquire(d, "job-a", [])
+            got[name] = (gate.held_by(d) is None, taken, record["owner"],
+                         gate.release(d, "job-a")[0], gate.break_stale(d)[0])
+        left = [base for base, _, files in os.walk(t) if gate.LOCK_NAME in files]
+        want = {n: (free, False, "<lock unusable>", False, False)
+                for n, (_, free) in plants.items()}
+        assert (got, left) == (want, []), (got, left)
+        d = _repo(t)
+        gate.acquire(d, "job-a", [])
+        with _mode(0, os.path.join(d, ".git")):
+            holder = gate.held_by(d)
+    assert holder == {"owner": None}, "a git directory nobody may read looks free: %r" % holder
+
+
 def test_cannot_check_without_a_reason_does_not_deny_the_repository():
     """check() returns no reason, and the line then called a tree whose listing fails "not a
     version-controlled tree"."""
@@ -1151,7 +1452,7 @@ def test_a_listing_git_cannot_make_is_cannot_check_and_leaves_no_lock_behind():
         d = _repo(t)
         _write(d, ".git", "index", text="this is not an index\n")
         why = subprocess.run(["git", "-C", d, "status"], capture_output=True, text=True,
-                             env=_ENV).stderr.strip()
+                             env=dict(_ENV, LC_ALL="C")).stderr.strip()
         acquire = _cli(d, "--acquire", "--owner", "job-a")
         left = os.path.lexists(os.path.join(d, ".git", gate.LOCK_NAME))
         preflight = _cli(d)
@@ -1414,6 +1715,8 @@ if __name__ == "__main__":
         try:
             fn()
             print("  ok    %s" % fn.__name__)
+        except unittest.SkipTest as exc:
+            print("  skip  %s: %s" % (fn.__name__, exc))
         except Exception as exc:  # a crash in one check must not hide the others
             failures += 1
             print("  FAIL  %s: %s: %s" % (fn.__name__, type(exc).__name__, exc))

@@ -49,7 +49,8 @@ ledger and never assembled: only a rename or copy carries an original path, so s
 status line on ` -> ` fabricated a path that did not exist out of a file literally NAMED
 `foo -> bar.txt`. A path that is dirty because it was DELETED is named as a deletion, not as a
 file to go and look at, and a claim given as an absolute path is normalized to the ledger's
-root-relative form instead of being refused as foreign.
+root-relative form instead of being refused as foreign. Paths and status letters come from one
+listing; read a second time, the letters could describe a tree that has changed in between.
 
 What the refusal reads:
 
@@ -57,6 +58,10 @@ What the refusal reads:
   and a repository setting can turn the listing of new files off; either one hid another job's file.
   Ignored files stay out of scope: a file hidden by any ignore rule git applies, one from the user's
   own configuration included, is not listed.
+- **A rename is two changed files, a copy is one.** The listing is made without rename detection,
+  whatever the repository's settings say, so a rename appears as the old name deleted and the new name
+  added. A claim on the new name alone does not cover it: the old file may be another job's. The source
+  of a copy is counted only when it was changed itself.
 - **The repository is the one given.** Git obeys `GIT_DIR` and its relatives before the directory it
   was told to use, so a gate started with one inherited read, and locked, a different repository.
   Every git call drops the variables listed by `git rev-parse --local-env-vars`, and
@@ -76,11 +81,17 @@ What the refusal reads:
   directory.
 - **What could not be read is not an answer.** When git cannot list the changed files, because of a
   damaged index for example, the result is CANNOT CHECK with git's reason, and the lock is given back.
+  The same goes for a directory git may not read: git skips it with a warning and reports success, so
+  the changed files below it would go unnoticed. The output names the directory. If nothing in it
+  belongs to the repository, an ignore rule takes it out of scope.
   `--status` says the same where git finds no repository it can read, and for a lock file that is there
   and cannot be read; only a lock file that is not there is a free lock. A lock file that was read and
   carries no usable record, such as one that is not a JSON object, is held by a holder nobody can name.
   Nobody can release it by name either: `--release` names the file, for a person to inspect. When the
   lock file cannot be created, `--acquire` refuses and prints the system's reason.
+- **There is one place for the lock.** It is in the git directory. When git does not name that directory,
+  `--acquire` is CANNOT CHECK, and `--release` and `--break-stale` do nothing, exit 1, and print git's
+  reason. No lock is taken anywhere else, where the next job would not look for it.
 - **An error gives the lock back.** Whatever fails after the lock was taken, the lock is released before
   the error is raised. If the release fails as well, the output names the lock file, and the first error
   is still the one that is raised.
