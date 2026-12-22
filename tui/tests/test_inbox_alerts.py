@@ -274,6 +274,52 @@ def test_a_file_that_may_not_be_opened_is_damaged_and_not_missing(tmp_path, monk
         assert path.read_text() == ONE
 
 
+TEXTS = {"GITHUB_ALERT": ("github", "crit", "GitHub action alert"), "HIVE_ALERT": ("hive", "normal", "HIVE drift alert"),
+         "REJECTS": ("rejects", "normal", "Curation rejects"), "HF_DIGEST": ("hf", "fyi", "HF-watch digest")}
+PENDING = "### R1 - a reject\nSTATUS: UNREVIEWED\n"      # each of the four readers makes an item of it
+
+
+@pytest.mark.parametrize("name", TEXTS)
+@pytest.mark.parametrize("how", ["no-permission", "directory", "loop"])
+def test_an_alert_text_that_may_not_be_opened_gives_one_item(tmp_path, monkeypatch, name, how):
+    """It gave none, so an alert nobody could read looked like no alert."""
+    path = tmp_path / name
+    if how == "no-permission":
+        path.write_text(PENDING)
+        path.chmod(0o200)
+    elif how == "directory":
+        path.mkdir()
+    else:
+        path.symlink_to(path)
+    monkeypatch.setattr(inbox, name, str(path))
+    source, priority, title = TEXTS[name]
+    reason = {"no-permission": "Permission denied", "directory": "Is a directory", "loop": "Too many levels of symbolic links"}[how]
+    assert [(item.source, item.priority, item.pending, item.title, item.detail, item.body) for item in inbox.list_inbox()] == [
+        (source, priority, True, title + ": unreadable file", f"{name} could not be read: {reason}",
+         f"{path} could not be read: {reason}\nack does not clear it; repair or remove the file")]
+    assert inbox.ack(source) is False
+    if how == "no-permission":
+        path.chmod(0o600)
+        assert path.read_text() == PENDING
+
+
+@pytest.mark.parametrize("name", TEXTS)
+@pytest.mark.parametrize("content", [None, "", " \n"], ids=str)
+def test_control_a_missing_and_an_empty_alert_text_stay_silent(tmp_path, monkeypatch, name, content):
+    if content is not None:
+        (tmp_path / name).write_text(content)
+    monkeypatch.setattr(inbox, name, str(tmp_path / name))
+    assert inbox.list_inbox() == []
+
+
+@pytest.mark.parametrize("name", TEXTS)
+def test_control_an_alert_text_that_can_be_read_gives_its_own_item(tmp_path, monkeypatch, name):
+    (tmp_path / name).write_text(PENDING)
+    monkeypatch.setattr(inbox, name, str(tmp_path / name))
+    item, = inbox.list_inbox()
+    assert item.source == TEXTS[name][0] and "unreadable" not in item.title
+
+
 def test_control_ack_still_clears_an_alert_file_nobody_can_parse(tmp_path, monkeypatch):
     """Its lines were counted and quoted; a missing file is created empty, as before."""
     path = tmp_path / "auto"

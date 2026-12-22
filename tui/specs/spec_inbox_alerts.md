@@ -63,7 +63,8 @@ CHANGE build_inbox to this exact new signature and ordering (crit-class first):
 
 DAMAGED FILES. The builders of BACKUP_ALERT, SUPPLY_ALERT, DEP_TRIGGER, CURATION_TRIGGER and TELEGRAM_TRIGGER return an
 item under their usual source and priority for a file with content that is no JSON object Python can read, and for one
-that may not be opened; automation_item does the latter. It names the file and the reason and quotes at most 200
+that may not be opened; the builders of the five text files (AUTOMATION_ALERT, GITHUB_ALERT, HIVE_ALERT, REJECTS and
+HF_DIGEST) do the latter. It names the file and the reason and quotes at most 200
 characters. A missing file, one that is empty or holds only JSON whitespace, and an object whose `pending` is false or
 missing give no item.
 

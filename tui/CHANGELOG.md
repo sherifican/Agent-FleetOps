@@ -36,8 +36,9 @@
   write no longer loses it.
 - A damaged alert no longer looks like no alert. An automation alert file without one usable line gives an inbox item that
   counts and quotes its lines. A backup, supply-chain, dependency, curation or Telegram flag file that holds no readable
-  JSON object, and any of the six that may not be opened, gives an item that names the file and the reason; ✓ ack leaves
-  such a file as it is. Missing and empty files stay silent. Quotes leave out the spaces around a line.
+  JSON object, and any alert file that may not be opened (the GitHub, hive, rejects and HF ones too), gives an item that
+  names the file and the reason; ✓ ack leaves such a file as it is. Missing and empty files stay silent. Quotes
+  leave out the spaces around a line.
 - The `dev` extra now brings PyYAML, which the guard tests import.
 - The port of the `codex` bridge is compared whole: port 80 is no longer found in 8080.
 - The stated Textual minimum is now 8.2.8, the only version this TUI has been tested with; it was 0.60.

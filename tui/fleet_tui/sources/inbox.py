@@ -153,7 +153,7 @@ def github_item(text: str) -> InboxItem | None:
             detail=text.strip().splitlines()[0][:120],
             body=text.strip()
         )
-    return None
+    return damaged_item(text, "github", "GitHub action alert", "crit")
 
 
 def rejects_item(text: str) -> InboxItem | None:
@@ -167,7 +167,7 @@ def rejects_item(text: str) -> InboxItem | None:
         if re.match(r'^### R\d+', e) and re.search(r'STATUS:\s*UNREVIEWED', e, re.I) and '✓ reviewed' not in e:
             pending.append(e.strip().splitlines()[0])
     if not pending:
-        return None
+        return damaged_item(text, "rejects", "Curation rejects", "normal")
     return InboxItem(
         source="rejects",
         title="Curation rejects to review",
@@ -184,7 +184,7 @@ def hf_item(text: str) -> InboxItem | None:
     `## HF-WATCH <date> — N new models` blocks with `### 🔔 SIGNAL — <model>` entries + JSON bodies;
     dumping its first 25 lines flooded the inbox with stray JSON (fixed 2026-07-07)."""
     if not text.strip():
-        return None
+        return damaged_item(text, "hf", "HF-watch digest", "fyi")
     lines = text.strip().splitlines()
     headers = [ln.strip().lstrip("# ").strip() for ln in lines if ln.strip().startswith("## HF-WATCH")]
     latest = headers[-1] if headers else "HF-watch digest"
@@ -285,7 +285,7 @@ def hive_item(text: str) -> InboxItem | None:
             detail=first_line[:120],
             body=text.strip()
         )
-    return None
+    return damaged_item(text, "hive", "HIVE drift alert", "normal")
 
 
 def telegram_item(d: dict) -> InboxItem | None:
