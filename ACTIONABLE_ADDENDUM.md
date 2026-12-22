@@ -75,6 +75,9 @@ Each verb needs a rule, or the choice is made by feel and the guard can only che
 - ~~`MONITOR`~~ → use **`WATCH`**
 - ~~`ADOPT/TRY`~~, ~~`CONSIDER`~~, ~~`INVESTIGATE`~~, ~~`TBD`~~ → pick one of the seven
 
+A cell that names two actions (`GET or VET`) is a contract violation too, and the rollup leaves the
+row out instead of choosing one of them.
+
 **★ `ADOPT` has an evidence bar. You may NOT use `ADOPT` for something you have not personally run or
 verified this session.** `ADOPT` means "put it into production as-is". If you only read about it, watched
 a demo of it, or reasoned that it looks good, the correct action is **`VET`** (promising, must be tested)

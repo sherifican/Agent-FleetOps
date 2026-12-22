@@ -24,7 +24,7 @@ Usage: python3 actionable_rollup.py [--out <path>]
 """
 import re, os, glob, argparse, collections
 
-from check_leg_contract import LINE_END, find_tables, is_blank
+from check_leg_contract import BANNED, LINE_END, find_tables, is_blank
 
 BASE = os.path.expanduser(os.environ.get("VIDEO_ROOT", "./video-research"))  # EDIT ME or set VIDEO_ROOT
 OUT_DEFAULT = f"{BASE}/ACTIONABLE_ROLLUP.md"
@@ -86,8 +86,10 @@ def parse_tables(text, source_label, video_label, track_headings=False, left_out
 
     The tables and their rows are those of check_leg_contract.find_tables, so a row the contract check judges is
     a row here. That includes a table without a separator, in every section of the report. A row without an
-    item, or without one of the seven actions as a word, is no use in the rollup, and the lines find_tables could
-    not tell apart are not read. They go to the list `left_out`, as (source, video, item cell, action cell, reason).
+    item, or without one of the seven actions as a word, is no use in the rollup. Nor is one whose action cell
+    names two actions, or one of the seven and a word of BANNED, in any case: `GET or TRY` is not a GET. The lines
+    find_tables could not tell apart are not read. They all go to the list `left_out`, as (source, video, item cell,
+    action cell, reason).
     The §2 per-claim VERIFICATION matrix also has an "Item" column, but its judgement column is a VERDICT
     (✅ CORROBORATED / ❌ CONTRADICTED), not an action, so find_tables does not return it. Without that condition
     the rollup swallowed every verification row ("Stars", "License", "Latest commit"). (2026-07-30)
@@ -120,8 +122,10 @@ def parse_tables(text, source_label, video_label, track_headings=False, left_out
         item = g("item")
         words = re.findall(r"\w+", g("action").upper())
         action = next((a for a in ACTIONS if a in words), "")
+        several = action and len({w for w in words if w in ACTIONS or w in BANNED}) > 1
         reason = ("a broken row, or a table that needs a blank line above it" if not readable else
-                  "no item" if is_blank(item) else "" if action else "not one of the seven actions")
+                  "no item" if is_blank(item) else "not one of the seven actions" if not action else
+                  "more than one action" if several else "")
         if reason:
             if left_out is not None:
                 left_out.append((source_label, cur_video, item, g("action"), reason))

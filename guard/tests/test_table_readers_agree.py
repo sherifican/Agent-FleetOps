@@ -275,6 +275,10 @@ def test_a_header_that_is_a_row_with_the_action_in_the_same_column_is_read_as_a_
     body = HEAD + "| uv | GET | r |\n| Item | Action: GET or TRY | Why |\n" + RULE + "| pip | YOINK | r |\n"
     assert check(tmp_path, body) == (3, ["row 'Item': INVENTED VERB 'TRY' — use VET or EXPLORE",
                                          "row 'pip': action 'YOINK' not in the closed vocabulary"])
+    left_out = []
+    assert [r["item"] for r in rollup.parse_tables(body, "RESULT", "v", left_out=left_out)] == ["uv"]
+    assert [(item, why) for _, _, item, _, why in left_out] == [
+        ("Item", "more than one action"), ("pip", "not one of the seven actions")]
 
 
 # --- random texts ------------------------------------------------------------------------------------------
@@ -405,12 +409,39 @@ def test_the_rollup_maps_every_column_in_every_order():
 
 
 @pytest.mark.parametrize("cell, action", [("FORGET", ""), ("ADOPTED", ""), ("Budget", ""), ("get", "GET"), ("**GET**", "GET"),
-                                          ("ADOPT/TRY", "ADOPT"), ("VET (first)", "VET")])
+                                          ("VET (first)", "VET")])
 def test_the_rollup_takes_an_action_only_as_a_whole_word(cell, action):
     left_out = []
     rows = rollup.parse_tables(HEAD + f"| uv | {cell} | r |\n", "RESULT", "v", left_out=left_out)
     assert [r["action"] for r in rows] == ([action] if action else [])
     assert [reason for *_, reason in left_out] == ([] if action else ["not one of the seven actions"])
+
+
+TWO_ACTIONS = ["Action: GET or TRY", "GET or VET", "VET / GET", "ADOPT/TRY", "TRY/ADOPT", "get or try", "GET, then monitor",
+               "**GET** or `WATCH`", "REJECT as default; WATCH on-demand", "ADOPT → REJECT", "VET (test first)"]
+
+
+@pytest.mark.parametrize("cell", TWO_ACTIONS)
+def test_no_reader_takes_a_cell_that_names_two_actions_as_one_of_them(tmp_path, cell):
+    """The rollup took the first word of ACTIONS out of it, so `REJECT; WATCH` became WATCH."""
+    body = HEAD + f"| uv | {cell} | r |\n| ruff | GET | r |\n"
+    rows, violations = check(tmp_path, body)
+    assert rows == 2 and len(violations) == 1 and violations[0].startswith("row 'uv': ")
+    p = extract(RELEVANCE + S5 + body)["actions_in_vocab"]
+    assert (p.ok, len(p.value)) == (False, 1)
+    left_out = []
+    assert [r["item"] for r in rollup.parse_tables(body, "RESULT", "v", left_out=left_out)] == ["ruff"]
+    assert left_out == [("RESULT", "v", "uv", rollup.norm(cell), "more than one action")]
+
+
+@pytest.mark.parametrize("cell, action, reason", [
+    ("GET / GET", "GET", None), ("GET the latest", "GET", None), ("WATCH: retry later", "WATCH", None),
+    ("TRY or MONITOR", "", "not one of the seven actions"), ("TRY", "", "not one of the seven actions")])
+def test_control_a_cell_that_names_one_action_is_read_as_before(cell, action, reason):
+    left_out = []
+    rows = rollup.parse_tables(HEAD + f"| uv | {cell} | r |\n", "RESULT", "v", left_out=left_out)
+    assert [r["action"] for r in rows] == [action] * bool(action)
+    assert [why for *_, why in left_out] == [reason] * bool(reason)
 
 
 # --- a row without an item --------------------------------------------------------------------------------
