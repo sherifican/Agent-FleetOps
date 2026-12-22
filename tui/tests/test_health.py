@@ -383,7 +383,7 @@ def test_control_an_answer_that_was_read_looks_as_before(monkeypatch, answer, li
     assert _critical(monkeypatch, answer) == lines
 
 def test_a_doctor_that_is_not_installed_stays_so_while_the_answer_is_kept(tmp_path, monkeypatch):
-    """The panel is drawn from the kept answer for 30 seconds, and a plain {} would mean a doctor that fails."""
+    """The second answer comes from the cache: one call, and the same two fields."""
     monkeypatch.setenv("PATH", str(tmp_path))
     asked = Mock(side_effect=FileNotFoundError(2, "No such file or directory"))
     monkeypatch.setattr(health.subprocess, "run", asked)
