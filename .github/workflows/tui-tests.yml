@@ -70,6 +70,9 @@ jobs:
       - name: Guard layer — teeth-prover, contract agreement, unit gates
         timeout-minutes: 45
         run: |
+          # Root reads and writes whatever a file's mode says, so tests of a refused access skip under it,
+          # and a skip is no failure. This job is not meant to run as root.
+          [ "$(id -u)" -gt 0 ] || { echo "UNMEASURED: the guard tests skip checks when they run as root" >&2; exit 2; }
           python3 guard/teeth_prover.py
           python3 guard/mutation_harness.py --verify-anchors
           python3 guard/contract_agreement.py

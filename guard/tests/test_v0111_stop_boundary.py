@@ -205,8 +205,7 @@ CONFIG = [
     ("red", "cfg_path_faults-missing", refused(MISSING, [cl("configuration", "PATH_UNAVAILABLE")])),
     ("red", "cfg_path_faults-directory", refused(DIRECTORY, [cl("configuration", "PATH_UNAVAILABLE")])),
     ("red", "cfg_path_faults-read_denied", refused(DENIED, [cl("configuration", "DOCUMENT_UNREADABLE")])),
-    *([("red", "cfg_path_faults-mode000", refused(MODE000, [cl("configuration", "DOCUMENT_UNREADABLE")]))]
-      if os.geteuid() != 0 else []),        # "separate mode-000 real control if applicable": root reads mode 000
+    ("red", "cfg_path_faults-mode000", refused(MODE000, [cl("configuration", "DOCUMENT_UNREADABLE")])),
     *[("red", f"cfg_document_faults-selected-{name}", refused(doc, [cl("configuration", cls)]))
       for name, doc, cls in DOCS],
     *[("red", f"cfg_document_faults-default-{name}",
@@ -319,9 +318,14 @@ def _run_case(gate, case):
         if config == DENIED:
             extra, side = driver(gate, "read-denied", target=str(gate.config_path))
             kw.update(extra)
-        else:
+        elif os.geteuid() != 0:
             gate.config_path.chmod(0)
             restore = gate.config_path
+        elif os.path.isfile("/proc/self/mem"):       # opens, and then fails to read, for root too
+            gate.config_path.unlink()
+            gate.config_path.symlink_to("/proc/self/mem")
+        else:
+            pytest.skip("root reads a file of mode 000, and there is no /proc/self/mem that fails to read")
         config = gate.config_path
     if case["no_config_open"]:
         extra, side = driver(gate, "read-denied", target=str(gate.config_path))

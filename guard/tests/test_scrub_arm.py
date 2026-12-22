@@ -18,6 +18,7 @@ import io
 import json
 import os
 import re
+import socket
 import subprocess
 import sys
 import tempfile
@@ -304,10 +305,18 @@ def test_a_file_that_cannot_be_READ_is_still_unmeasured():
     """The distinction the B4 fix must not blur: a decode failure is not an IO failure.
 
     Bytes that arrive but do not decode get scanned. Bytes that never arrive are UNMEASURED (2),
-    because nobody looked at them.
+    because nobody looked at them. A socket cannot be opened by anybody, root included; root reads a
+    file of mode 000, so that arm is for everybody else.
     """
-    if hasattr(os, "geteuid") and os.geteuid() == 0:
-        return                     # root reads anything; the permission bit proves nothing here
+    with tempfile.TemporaryDirectory() as d:
+        _corpus(d, {"clean.md": "clean\n"})
+        with socket.socket(socket.AF_UNIX) as listener:
+            with contextlib.chdir(d):                # the address of a socket must be short
+                listener.bind("socket.md")
+            rc, out = _run(["--root", d])
+    assert rc == 2 and "? socket.md: UNREADABLE" in out and "UNMEASURED — 1 file(s)" in out, out
+    if os.geteuid() == 0:
+        return
     with tempfile.TemporaryDirectory() as d:
         _corpus(d, {"locked.md": "clean\n"})
         os.chmod(os.path.join(d, "locked.md"), 0)

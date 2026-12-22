@@ -149,12 +149,15 @@ def _pytest_steps(text=None):
                    for line in step.get("run", "").splitlines())]
 
 
-def _run_step(tmp_path, step, report, pytest_rc=0):
+def _run_step(tmp_path, step, report, pytest_rc=0, uid=1001):
     for name in ("python", "python3"):
         fake = tmp_path / "bin" / name
         fake.parent.mkdir(exist_ok=True)
         fake.write_text(STAND_IN)
         fake.chmod(0o755)
+    # The guard step asks for the user id, and this suite may itself run as root.
+    (tmp_path / "bin/id").write_text("#!/bin/sh\necho %s\n" % uid)
+    (tmp_path / "bin/id").chmod(0o755)
     scratch = tmp_path / "scratch"
     scratch.mkdir(exist_ok=True)
     env = dict(os.environ, PATH=str(tmp_path / "bin") + os.pathsep + os.environ["PATH"], REAL_PY=sys.executable,
@@ -204,6 +207,15 @@ def test_a_workflow_step_fails_when_pytest_exits_0_and_no_test_passed(tmp_path, 
         p = _run_step(tmp_path, step, report)
         assert p.returncode == 2, "%s ended %d:\n%s" % (name, p.returncode, p.stdout + p.stderr)
         assert "pytest receipt: UNMEASURED" in p.stdout, name
+
+
+@pytest.mark.parametrize("uid", [0, ""], ids=["root", "unknown"])
+def test_the_guard_step_fails_as_root_because_checks_would_be_skipped(tmp_path, uid):
+    step = dict(_pytest_steps())["Guard layer — teeth-prover, contract agreement, unit gates"]
+    p = _run_step(tmp_path, step, _suite("3", skipped="1"), uid=uid)
+    assert p.returncode == 2 and "root" in p.stderr, p.stdout + p.stderr
+    assert "pytest receipt" not in p.stdout
+    assert _run_step(tmp_path, step, _suite("3", skipped="1")).returncode == 0
 
 
 def test_control_a_workflow_step_passes_with_a_passed_test_and_keeps_a_pytest_failure(tmp_path):
