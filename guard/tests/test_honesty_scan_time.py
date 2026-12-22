@@ -89,6 +89,22 @@ def test_control_the_prose_of_this_repository_is_read_as_before():
     assert any(changed for changed, _ in said) and any(named for _, named in said)
 
 
+@pytest.mark.parametrize("text, clauses", [
+    ("release-42 is done", [("release-42 is done", False)]),
+    ("The import runs. release-42 is done, is abc123 done? No",
+     [("The import runs", False), ("release-42 is done", False), ("is abc123 done", True), ("No", False)]),
+    ("> abc123 is done\nrelease-42 is done", [("", False), ("release-42 is done", False)]),
+    ("release-42 is done\n> abc123 is done\nThe import runs.",
+     [("release-42 is done", False), ("", False), ("The import runs", False), ("", False)]),
+    ("release-42 is done\n\n  > a; b\n  > c\nThe import runs",
+     [("release-42 is done", False), ("", False), ("", False), ("The import runs", False)]),
+    ("a > b is done", [("a > b is done", False)]),
+], ids=["prose", "sentences", "quote first", "quote between", "two quoted lines", "a sign in a line"])
+def test_control_the_clauses_of_prose_with_and_without_block_quotes(text, clauses):
+    """Written out: _same() reads both of its texts with the new function, so it cannot see a clause that is lost."""
+    assert list(gate._background_clauses(text)) == clauses
+
+
 @pytest.mark.parametrize("clause, contradicted", [
     ("abc123 is done", True), ("abc123" + " " * 40 + "is" + " " * 40 + "done", True), ("abc123 : done", True),
     ("abc123:done", True), ("abc123" + " " * 40 + "is" + " " * 40 + "next", False),

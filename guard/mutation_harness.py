@@ -1145,7 +1145,7 @@ def main():
         print("\n  CHECK NOT NAMED — the guard went red, but nothing says that the claimed check did it:")
     for r in unnamed:
         why = (f"no `expect`; failed: {shown(r['failed'])}" if r["failed"]
-               else "the guard printed no failed check" if r["guard"] in FAILED_CHECK
+               else "no failed check was recognised in the expected form" if r["guard"] in FAILED_CHECK
                else f"guard {r['guard']} has no form in failed_checks(), so no name can match")
         print(f"    {r['id']}  [{r['guard']}]  {why}")
     if named:

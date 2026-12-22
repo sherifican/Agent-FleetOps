@@ -104,10 +104,10 @@ def test_some_of_the_named_checks_is_the_same_finding_with_a_label_of_its_own(ru
 @pytest.mark.parametrize("says,expect,why,status", [
     ("  FAIL  alpha", (), "no `expect`; failed: alpha", 0),
     ("  FAIL  a\n  FAIL  b\n  FAIL  c\n  FAIL  d\n  FAIL  e", (), "no `expect`; failed: a | b | c | and 2 more", 0),
-    ("FAIL", (), "the guard printed no failed check", 0),
-    ("FAIL", "alpha", "the guard printed no failed check", 1),
-    ("FAILED (1): alpha", "alpha", "the guard printed no failed check", 1),
-    ("", "alpha", "the guard printed no failed check", 1),
+    ("FAIL", (), "no failed check was recognised in the expected form", 0),
+    ("FAIL", "alpha", "no failed check was recognised in the expected form", 1),
+    ("FAILED (1): alpha", "alpha", "no failed check was recognised in the expected form", 1),
+    ("", "alpha", "no failed check was recognised in the expected form", 1),
 ], ids=["no-expect", "no-expect-many", "no-expect-other-form", "other-form", "summary-only", "silent"])
 def test_check_not_named_is_shown_and_is_a_finding_for_a_named_check(run, says, expect, why, status):
     """A mutation that names no check claims none. One that names a check has not shown that it failed."""
@@ -353,6 +353,12 @@ def test_no_check_name_of_the_prefilter_guard_holds_a_value():
     names = [node.args[0] for node in ast.walk(tree)
              if isinstance(node, ast.Call) and getattr(node.func, "id", "") == "check"]
     assert len(names) > 10 and all(isinstance(name, ast.Constant) for name in names), [ast.unparse(n) for n in names]
+    # The exact names of the checks whose detail gives the distance measured at the limit: it stands nowhere else.
+    limit = [node.args[0].value for node in ast.walk(tree)
+             if isinstance(node, ast.Call) and getattr(node.func, "id", "") == "check"
+             and any(isinstance(part, ast.Name) and part.id == "d_exact" for arg in node.args[2:] for part in ast.walk(arg))]
+    assert limit == ["distance EXACTLY at the threshold is DROPPED (<= is inclusive)", "one below the threshold is KEPT",
+                     "boundary fixture is usable (needs a pair at distance >= 1)"]
 
 
 # --- the sandbox ---------------------------------------------------------------------------------

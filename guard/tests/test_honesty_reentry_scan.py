@@ -59,9 +59,13 @@ def test_a_malformed_transcript(gate):
 
 
 def _socket(path):
+    before = os.getcwd()
     os.chdir(path.parent)                                    # the address may not be long
-    with socket.socket(socket.AF_UNIX) as sock:
-        sock.bind(path.name)
+    try:
+        with socket.socket(socket.AF_UNIX) as sock:
+            sock.bind(path.name)
+    finally:
+        os.chdir(before)
 
 
 @pytest.mark.parametrize("again", [False, True], ids=["first-stop", "second-stop"])
@@ -70,7 +74,9 @@ def _socket(path):
 def test_a_transcript_that_is_no_regular_file_could_not_be_read(gate, make, again):
     """A named pipe held both stops without end, and a device passed for an empty transcript. Of a socket and a
     directory the answer is the one from before."""
+    before = os.getcwd()
     make(gate.transcript)
+    assert os.getcwd() == before                             # the other tests run in this process too
     body = json.dumps(gate.payload(None, stop_hook_active=again))
     try:
         proc = subprocess.run([sys.executable, str(gate.hook)], input=body, env=gate.env({}), capture_output=True,

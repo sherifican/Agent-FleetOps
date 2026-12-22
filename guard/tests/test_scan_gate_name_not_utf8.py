@@ -37,12 +37,15 @@ def test_the_refusal_names_the_path_on_one_line(tmp_path: Path, mode: str, name:
     b"a\xff" + b".".join([b"10", b"20", b"30", b"40"]), b"\xff-" + PHRASE.encode(), PHRASE[:9].encode() + b"\xff" + PHRASE[9:].encode(), AWS.encode() + b"-\xff",
 ], ids=["term", "term around the byte", "address", "word before the byte", "phrase", "phrase around the byte", "key"])
 def test_a_path_that_a_pattern_matches_is_withheld(tmp_path: Path, mode: str, plant: bytes) -> None:
-    """A key is a finding by itself, and the list of findings gives its path, as for every other name."""
+    """The refusal withholds it. A key is a finding by itself, and the line of a finding gives its path, as for every
+    other name: these two lines are all that stands before the refusal, and no other plant has them."""
     tree = _tree(tmp_path, mode, plant)
     tree.scan(code=2)
     *before, last = tree.stderr.splitlines()
     assert (tree.stdout, last) == ("", "scan_gate: REFUSED name-not-utf8 (path withheld)")
-    assert len(before) == (2 if AWS.encode() in plant else 0), before
+    assert before == ([
+        "scan_gate: the scan was refused before it finished; 1 hit(s) found so far follow, and the list is INCOMPLETE",
+        "SECRET\taws-key\t'docs/%s-\\udcff':0" % AWS] if AWS.encode() in plant else []), before
 
 
 @BOTH
