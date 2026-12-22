@@ -15,6 +15,7 @@ class Transaction:
         self.prev_suffix = prev_suffix
         self._staged = {}  # path -> tmp_path
         self._committed = []  # list of paths that have been committed
+        self._existed = {}  # path -> whether it existed just before its latest commit
         self._rolled_back = False
 
     def stage(self, path: str, content: str) -> None:
@@ -61,11 +62,15 @@ class Transaction:
                 tmp_path = self._staged[path]
                 
                 # Snapshot the live file if it exists
-                if os.path.exists(path):
+                existed = os.path.exists(path)
+                if existed:
                     prev_path = path + self.prev_suffix
                     shutil.copy2(path, prev_path)
                     # os.replace hands the live path the TMP's mode; keep the target's bits.
                     os.chmod(tmp_path, stat.S_IMODE(os.stat(path).st_mode))
+                
+                # Recorded here, because a .prev may be left over from an older transaction.
+                self._existed[path] = existed
                 
                 # Atomic replace: move tmp to live
                 os.replace(tmp_path, path)
@@ -81,7 +86,7 @@ class Transaction:
             raise TransactionError(f"Commit failed: {e}")
 
     def rollback(self) -> List[str]:
-        """Rollback all committed files from .prev and remove staged tmp files."""
+        """Return committed files to their state before the commit; remove staged tmp files."""
         if self._rolled_back:
             return []  # Already rolled back
         
@@ -89,13 +94,19 @@ class Transaction:
         
         # Restore committed files from .prev
         for path in self._committed:
-            prev_path = path + self.prev_suffix
-            if os.path.exists(prev_path):
-                # Restore from .prev
-                shutil.copy2(prev_path, path)
+            if self._existed[path]:
+                # Copy .prev beside the live path, then replace: live is never written in place.
+                # A missing .prev raises here; it does not mean the file never existed.
+                restore_tmp = path + self.tmp_suffix
+                try:
+                    shutil.copy2(path + self.prev_suffix, restore_tmp)
+                    os.replace(restore_tmp, path)
+                finally:
+                    if os.path.exists(restore_tmp):
+                        os.remove(restore_tmp)
                 restored_paths.append(path)
             else:
-                # No .prev means the file didn't exist before; remove it
+                # The file did not exist before the commit; remove it
                 if os.path.exists(path):
                     os.remove(path)
                 restored_paths.append(path)
@@ -108,6 +119,7 @@ class Transaction:
         # Clear state
         self._staged.clear()
         self._committed.clear()
+        self._existed.clear()
         self._rolled_back = True
         
         return restored_paths
