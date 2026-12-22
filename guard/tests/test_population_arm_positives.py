@@ -146,11 +146,58 @@ def test_two_entries_without_an_identity_are_not_each_other():
     assert rc == 0 and _positive_lines(lines) == ["labelled positive checked: nul\\x00one -> flagged"], lines
 
 
-def test_names_that_are_no_files_follow_the_same_rule():
+NO_DIRECTORY = ("it names no file and its directory cannot be looked up as it is spelled, so it cannot be "
+                "found in the corpus")
+
+
+def test_a_name_that_is_no_path_is_found_by_equal_text_only():
     names = ["rule/bad", "rule/fine", "rule/plain"]
-    rc, lines = review(names, BY_NAME, 0.5, ["./rule/bad"])
-    assert rc == 0 and "(in the corpus as rule/bad) -> flagged" in _positive_lines(lines)[0], lines
-    _assert_not_measured(review(names, BY_NAME, 0.5, ["rule/bad2"]), "rule/bad2", "it is not in the corpus")
+    rc, lines = review(names, BY_NAME, 0.5, ["rule/bad"])
+    assert rc == 0 and _positive_lines(lines) == ["labelled positive checked: rule/bad -> flagged"], lines
+    for other in ("./rule/bad", "rule/bad2"):
+        _assert_not_measured(review(names, BY_NAME, 0.5, [other]), other, NO_DIRECTORY)
+
+
+@pytest.fixture
+def around(tmp_path, monkeypatch):
+    """The working directory: regular.txt, sub/, linked -> sub. No file is called "bad"."""
+    monkeypatch.chdir(tmp_path)
+    _file(tmp_path, "regular.txt")
+    (tmp_path / "sub").mkdir()
+    os.symlink("sub", "linked")
+    os.symlink("nodir/../bad", "detour")
+    os.symlink("bad", "broken")
+
+
+@pytest.mark.parametrize("refused", ["regular.txt/../bad", "nodir/../bad", "sub/nodir/../../bad", "bad/", "bad/.",
+                                     "detour"])
+def test_a_spelling_refused_before_its_last_name_is_not_the_missing_corpus_entry(around, refused):
+    """The first version took it for the entry its resolved path names, and passed the review. The other
+    way round, the candidate ran on the refused spelling, which says nothing about "bad"."""
+    _assert_not_measured(review(["bad"], BY_NAME, 1.0, [refused]), refused, NO_DIRECTORY)
+    rc, lines = review([refused], BY_NAME, 1.0, ["bad"])
+    assert rc == 2 and _positive_lines(lines) == [
+        "labelled positive NOT MEASURED: bad — it is not in the corpus"], lines
+
+
+@pytest.mark.parametrize("listed, positive", [("bad", "./bad"), ("bad", "sub/../bad"), ("bad", "linked/../bad"),
+                                              ("sub/bad", "linked/bad"), ("bad", "broken"), ("broken", "bad")])
+def test_a_missing_file_under_two_good_spellings_is_one_entry(around, listed, positive):
+    always = sys.executable + " -c \"import sys; sys.exit(1)\" {}"
+    rc, lines = review([listed], always, 1.0, [positive])
+    assert rc == 0 and _positive_lines(lines) == [
+        "labelled positive checked: %s (in the corpus as %s) -> flagged" % (positive, listed)], lines
+
+
+@pytest.mark.parametrize("positive", ["sub/bad", "bad2", "./bad2"])
+def test_another_missing_file_is_another_entry(around, positive):
+    _assert_not_measured(review(["bad"], BY_NAME, 1.0, [positive]), positive, "it is not in the corpus")
+
+
+def test_a_name_below_a_regular_file_is_not_a_missing_file(around):
+    """Both spellings are refused at regular.txt, so neither says which name is missing where."""
+    _assert_not_measured(review(["regular.txt/bad"], BY_NAME, 1.0, ["./regular.txt/bad"]), "./regular.txt/bad",
+                         NO_DIRECTORY)
 
 
 def test_not_measured_dominates_a_miss_and_an_over_broad_candidate_and_hides_neither(tmp_path, corpus):

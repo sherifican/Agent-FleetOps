@@ -55,10 +55,11 @@ missed positive into a caught one. It is reported once per entry.
 A POSITIVE IS FOUND IN THE CORPUS BY THE SAME RULE. The candidate runs on the corpus only, so a
 positive has a result only when it is a corpus entry: the same text, or the same file under another
 spelling, a symlink or a hard link. The corpus cannot list both names of one file, so the entry it
-does list answers for the positive, and the report line shows that entry's spelling. A file that is
-missing, or a name that is no file at all, is the same entry when its resolved path is the same. A
-positive that is no corpus entry was never run: it is NOT MEASURED, exit 2, not a miss. So is a
-positive the system refuses as it is spelled, because nothing shows which file it names. A positive
+does list answers for the positive, and the report line shows that entry's spelling. A missing file
+is the same entry when it is the same name missing from the same directory. A spelling the system
+refuses for any other reason ("file.txt/../gone", "no-dir/gone"), and a name that is no path at all,
+is found by equal text only, because nothing shows which file it names. A positive that is no corpus
+entry was never run: it is NOT MEASURED, exit 2, not a miss. A positive
 that is in the corpus and was not flagged is MISSED, exit 1. An equal copy of a corpus file is
 another file.
 Gates: guard/tests/test_population_arm.py, guard/tests/test_population_arm_repeated_path.py for
@@ -460,20 +461,58 @@ def _repeated_paths(corpus):
     return lines, unresolved if refused else []
 
 
+def _missing_name(path):
+    """(device, inode, name): the directory that a missing file is missing from, and its name there. None
+    when the system refuses `path` for any other reason than that this one name does not exist.
+
+    os.path.realpath(), which _file_key uses for a missing file, cannot answer that. It takes the ".." of
+    "file.txt/../gone" and "no-dir/../gone" away although the system never gets past the name before."""
+    try:
+        os.stat(path)
+        return None
+    except FileNotFoundError:
+        pass
+    except OSError:
+        return None
+    for _ in range(64):                          # the lookup above ended, so the chain of links is short
+        try:
+            path = os.path.join(os.path.dirname(path), os.readlink(path))
+        except OSError:
+            break                                # no link: the missing name itself
+    directory, name = os.path.split(path)
+    try:
+        st = os.stat(directory or ".")           # fails for "gone/" and "gone/..": the name is before the slash
+    except OSError:
+        return None
+    return st.st_dev, st.st_ino, name
+
+
+def _positive_key(path):
+    """(key, None) or (None, why there is none): what a positive and a corpus entry must share.
+
+    It is the identity by which corpus entries repeat each other, except for a path that names no file.
+    There the resolved path is not enough to call a positive measured (see _missing_name)."""
+    key, why, _refuses = _identity(path)
+    if why is None and type(key) is str:
+        key = _missing_name(path)
+        if key is None:
+            why = "names no file and its directory cannot be looked up as it is spelled"
+    return key, why
+
+
 def _positive_entries(corpus, positives):
     """For each positive, (the corpus entry it names, None) or (None, why it has no result).
 
-    Equal text is the same entry, and needs no lookup. Otherwise the file decides, by the rule that
-    already decides which corpus entries repeat each other (_file_key). Call it BEFORE the candidate
-    runs: a candidate that replaces a file would change what the lookup finds."""
+    Equal text is the same entry, and needs no lookup. Otherwise the file decides (_positive_key). Call
+    it BEFORE the candidate runs: a candidate that replaces a file would change what the lookup finds."""
     listed, by_key, found = set(corpus), None, []
     for p in positives:
         if p in listed:
             found.append((p, None))
             continue
         if by_key is None:
-            by_key = {_identity(c)[0]: c for c in corpus}
-        key, why, _refuses = _identity(p)
+            by_key = {_positive_key(c)[0]: c for c in corpus}
+        key, why = _positive_key(p)
         if why is not None:                      # an unknown identity equals no other, so no lookup
             found.append((None, "it %s, so it cannot be found in the corpus" % why))
         elif key in by_key:
