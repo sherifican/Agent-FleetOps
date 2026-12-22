@@ -97,16 +97,27 @@ multi-hop chain for exactly this reason: the failover target can be capped too.
 Prints one line: `<OUTCOME> <signature> <reason>`.
 Exit codes so bash can branch with `if`: **0 = OK · 1 = RETRYABLE · 2 = TERMINAL**.
 
+An exception inside the classifier prints one line, `CRASHED <exception type> <message> - no verdict
+was reached; exit 1 keeps the retry`, and exits 1. `CRASHED` is not an outcome: `classify` never
+returns it. It separates "a retry may help" from "the classifier broke", which the exit status alone
+does not. The line is ASCII only, because a standard output that cannot encode the `—` in a reason is
+itself such an exception.
+
 ## Hard rules
 
 - Pure, deterministic, never raises on odd input (negative or absurd values still return a Verdict).
 - Missing/unparseable CLI args → a clear message and exit 1 (RETRYABLE), never a traceback: a broken
-  classifier must degrade to the existing retry behaviour, not abandon the leg.
+  classifier must degrade to the existing retry behaviour, not abandon the leg. The same holds for an
+  exception anywhere else in the CLI, which says `CRASHED`.
 
 ## Verification
 
 Gate: `../guard/tests/test_leg_failure_class.py` — do NOT edit it.
 
     cd .. && python3 -m pytest guard/tests/test_leg_failure_class.py -q
+
+The bounds (6000 bytes, 60 seconds, 95% of the timeout), the printed words and the crash line are in
+`../guard/tests/test_leg_failure_class_bounds.py`, which `mutation_harness.py` runs against the LF
+mutations.
 
 Must be fully green. Do not finish on red.

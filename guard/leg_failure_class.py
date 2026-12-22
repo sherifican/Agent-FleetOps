@@ -72,6 +72,18 @@ def classify(*, rc: int, stdout_bytes: int, stderr_bytes: int,
 
 
 def main(argv: Optional[list[str]] = None) -> int:
+    """The CLI. A failure inside it says CRASHED, a word no verdict uses, and exits 1.
+
+    1 is also RETRYABLE: a broken classifier keeps the caller's retry. The caller sees which it was by
+    the word. The line is ASCII, because an output that cannot encode a reason is one such failure."""
+    try:
+        return _main(argv)
+    except Exception as exc:
+        print(f"CRASHED {type(exc).__name__} {ascii(str(exc))} - no verdict was reached; exit 1 keeps the retry")
+        return 1
+
+
+def _main(argv: Optional[list[str]]) -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--rc", type=int, required=True)
     parser.add_argument("--stdout-bytes", type=int, required=True)
