@@ -89,7 +89,7 @@ crash='^Traceback \(most recent call last\)|Traceback \(most recent call last\):
 # opened must be found here, where nothing waits. The clean-up does not decide the answer.
 stderr_pipe() {
   mkdir -m 700 "$1" || return 1
-  mkfifo -m 600 "$1/pipe" && [ -p "$1/pipe" ] && true <>"$1/pipe" && return 0
+  mkfifo -m 600 "$1/pipe" && [ -p "$1/pipe" ] && { true <>"$1/pipe"; } 2>/dev/null && return 0
   rm -f "$1/pipe"; rmdir "$1"
   return 1
 }

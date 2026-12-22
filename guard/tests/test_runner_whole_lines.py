@@ -160,7 +160,7 @@ def test_a_full_disk_under_the_copy_of_stderr_costs_the_verdict_and_nothing_else
 def not_run(tmp_path, prefix):
     body = "open(%r, 'w')\n" % str(tmp_path / "ran")
     lines = screen_of(script(tmp_path, body, prefix), 10).decode().splitlines()
-    assert lines[-2:] == ["   UNMEASURED — probe capture creation failed; child not run", UNMEASURED], lines
+    assert lines == ["   UNMEASURED — probe capture creation failed; child not run", UNMEASURED], lines
     assert not (tmp_path / "ran").exists()
 
 
