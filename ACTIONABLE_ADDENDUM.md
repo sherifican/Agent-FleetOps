@@ -39,7 +39,8 @@ software — a *method* ("run the verifier outside the agent loop") is an action
 
 ### Item — every row names one
 A row without an item is a contract violation, also when its action is valid, because the rollup has nothing to
-file it under. Only a row whose cells are all empty or dashes does not count as a row.
+file it under. Only a row whose cells are all empty or dashes does not count as a row. Leave a blank line between
+this table and any other table: without one, Markdown reads them as one table.
 
 ### Bucket — exactly one of these SIX strings, spelled exactly
 `Flagship-App` · `Local-Models` · `Fleet-Ops` · `Tooling-Infra` · `Research-Pipeline` · `Memory`

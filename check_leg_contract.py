@@ -84,24 +84,32 @@ def section5_lines(lines):
 def find_tables(lines):
     """Every table with an item and an action column, as [(columns, rows), ...] in order.
 
-    A header cell counts when it STARTS with the column's name, after its emphasis and brackets. `columns` maps
+    A header cell counts when it STARTS with the column's name. In emphasis or brackets, a longer cell
+    counts only above a separator outside such a table: `**Item cache**` can also be an item. `columns` maps
     item, what, bucket, action, priority, why and time to an index, or None for a column the table lacks. `rows`
     holds the raw cells of each data row. A row with something in any cell is data, also without an item; only
     a row whose cells are all empty or dashes is not. Known limit: an escaped pipe (`\\|`) still ends a cell.
-    A line with a separator below it is a header. It ends the table above it and starts its own, also without a
-    blank line between them; the rows of a table without an item or an action column are left alone.
-    A separator is a line of `|`, `:`, `-` and spaces. Below a table's header it needs two hyphens in a row
-    somewhere, because a row of single dashes can stand inside a table.
-    A separator only divides the rows of a table when the line above it is a row: its priority is P0, P1 or P2,
-    or its action cell is empty or holds one of ACTIONS, or one of BANNED in capitals ("Test" can be a column's
-    name). Known limit: a row with neither, such as `| x | SKIP |`, is read there as the header of another
-    table, and it and the rows below it are not judged.
-    The first line of a block of `|` lines is a header without a separator too, when it has both columns. If
-    the block ends there, the next line is skipped, whatever it is, and the rows may follow below it.
+
+    Lines of `|` without a blank line between them are one table in Markdown. So a separator (a line of `|`, `:`,
+    `-` and spaces) inside a table with both columns only divides its rows, with two exceptions when it has two
+    hyphens in a row somewhere and the line above it is not a row. A row has P0, P1 or P2 as its priority, or an
+    action cell that is empty or holds one of ACTIONS, or one of BANNED in capitals ("Test" can be a name).
+    - The line has both columns itself: it starts its own table.
+    - It does not: it is the head of another table, or a broken row. That cannot be told, so it and the lines
+      below it are returned as (None, rows), right after the table above, for the caller to report.
+    Any other table (no item or no action column) is left out. A line with both columns ends it when a separator
+    follows; single dashes will do before the first table found, or below cells that are just Item and Action.
+    A header needs no separator on the first line of a block of `|` lines, nor when its cells are just Item and
+    Action, nor before the first table when no separator has come yet. If the block ends there, the next line is
+    skipped, whatever it is, and the rows may follow below it.
     Known limit: a table in a code fence is read like any other.
     """
+    def separator(i, hyphens="-"):
+        line = "".join(lines[i:i + 1])
+        return "|" in line and hyphens in line and set(line) <= set("|:- \t")
+
     def piped(i):
-        return 0 <= i < len(lines) and lines[i].lstrip().startswith("|")
+        return 0 <= i < len(lines) and (lines[i].lstrip().startswith("|") or separator(i))
 
     def split(line):
         line = line.strip()
@@ -125,35 +133,49 @@ def find_tables(lines):
                    "time": col("mm:ss", "ts", "time")}
         return None if columns["item"] is None or columns["action"] is None else columns
 
-    def separator(i, hyphens):
-        line = "".join(lines[i:i + 1])
-        return "|" in line and hyphens in line and set(line) <= set("|:- \t")
+    def exact(cells, columns):           # no row of a legend or of a table of items has just these words
+        names = [re.sub(r"[*`_\[\]]", "", cells[columns[n]]).strip().lower() for n in ("item", "action")]
+        return names[0] == "item" and names[1] in ("action", "suggested action")
 
-    def is_row(cells):                   # by the columns of the table above
-        if not table or not table[0] or table[0]["action"] >= len(cells):
-            return False
-        words, prio = re.findall(r"[^\W\d_]+", cells[table[0]["action"]]), table[0]["priority"]
+    def marked(cells, columns):          # in emphasis: "**Item cache**" can be an item
+        return any(cells[columns[n]].strip()[:1] in set("*`_[") for n in ("item", "action"))
+
+    def is_row(cells, columns):          # by the columns of the table above
+        action, prio = columns["action"], columns["priority"]
         if prio is not None and prio < len(cells) and clean_cell(cells[prio]).upper() in PRIOS:
             return True
+        words = re.findall(r"[^\W\d_]+", cells[action]) if action < len(cells) else ["?"]
         return not words or any(w in BANNED or w.upper() in ACTIONS for w in words)
 
-    tables, table, i = [], None, 0       # table: (columns, rows) of the one being read; columns None: not ours
+    tables, table, i = [], None, 0       # table: (columns, rows) being read; columns None: another table
     while i < len(lines):
         if not piped(i):
             table, i = None, i + 1
             continue
-        cells, top = split(lines[i]), not piped(i - 1)
+        cells, top, ours = split(lines[i]), not piped(i - 1), table is not None and table[0] is not None
         columns = header(cells)
-        ruled = separator(i + 1, "-" if top or table is None else "--") and (columns is not None or not is_row(cells))
-        if ruled or (top and columns):
-            table = (columns, [])
-            if columns:
-                tables.append(table)
-            i += 1 if piped(i + 1) and not ruled else 2
-            continue
-        if table and table[0] and not all(is_blank(c) for c in cells):
+        if columns and marked(cells, columns) and not exact(cells, columns) and (ours or not separator(i + 1)):
+            columns = None
+        if all(is_blank(c) for c in cells):
+            i += 1
+        elif ours and (not separator(i + 1, "--") or is_row(cells, table[0])):
             table[1].append(cells)
-        i += 1
+            i += 1
+        elif ours and not columns:
+            table = (None, [cells])
+            tables.append(table)
+            i += 2
+        elif columns and (separator(i + 1, "--") or exact(cells, columns) or (not tables and separator(i + 1))
+                          or (table is None and (top or not tables or separator(i + 1)))):
+            table = (columns, [])
+            tables.append(table)
+            i += 1 if piped(i + 1) and not separator(i + 1) else 2
+        else:
+            if table:                    # the line is in tables already, or in a table nobody asks for
+                table[1].append(cells)
+            elif separator(i + 1):
+                table = (None, [])
+            i += 1
     return tables
 
 
@@ -203,7 +225,7 @@ def check(path):
     # --- §5 tables -----------------------------------------------------------------------------------
     lines = section5_lines(LINE_END.split(t))
     tables = find_tables(lines)
-    rows = [(columns, cells) for columns, table_rows in tables for cells in table_rows]
+    rows = [(columns, cells) for columns, table_rows in tables if columns for cells in table_rows]
     for number, (columns, cells) in enumerate(rows, 1):
         c = [clean_cell(x) for x in cells]
 
@@ -211,7 +233,7 @@ def check(path):
             k = columns[name]
             return c[k] if k is not None and k < len(c) else ""
         lbl = g("item")[:38]
-        if is_blank(lbl):
+        if is_blank(g("item")):
             lbl = f"{number} of §5"
             v.append(f"row '{lbl}': no item")
         a = g("action").upper().strip()
@@ -235,6 +257,10 @@ def check(path):
             p = re.sub(r"[^P012]", "", g("priority").upper())
             if g("priority") and p not in PRIOS:
                 v.append(f"row '{lbl}': priority '{g('priority')}' is not P0/P1/P2")
+    for columns, table_rows in tables:
+        if columns is None:
+            v.append(f"line '|{'|'.join(table_rows[0])[:60]}|' directly below the table, above a separator: a broken "
+                     f"row, or another table, which needs a blank line above it — {len(table_rows)} line(s) not judged")
     if not lines:
         v.append("NO §5 heading found — expected `## §5 — ACTIONABLE ITEMS` or `## ACTIONABLE ITEMS`")
     elif not tables and not declares_none(lines):

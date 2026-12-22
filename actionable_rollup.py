@@ -85,8 +85,9 @@ def parse_tables(text, source_label, video_label, track_headings=False, left_out
     """The dict rows of every actionable-items table in `text`: one with an ITEM and an ACTION column.
 
     The tables and their rows are those of check_leg_contract.find_tables, so a row the contract check judges is
-    a row here. A row without an item, or without one of the seven actions, is no use in the rollup. It goes to
-    the list `left_out` instead, as (source, video, item cell, action cell).
+    a row here. That includes a table without a separator, in every section of the report. A row without an
+    item, or without one of the seven actions as a word, is no use in the rollup, and the lines find_tables could
+    not tell apart are not read. They go to the list `left_out`, as (source, video, item cell, action cell, reason).
     The §2 per-claim VERIFICATION matrix also has an "Item" column, but its judgement column is a VERDICT
     (✅ CORROBORATED / ❌ CONTRADICTED), not an action, so find_tables does not return it. Without that condition
     the rollup swallowed every verification row ("Stars", "License", "Latest commit"). (2026-07-30)
@@ -106,16 +107,24 @@ def parse_tables(text, source_label, video_label, track_headings=False, left_out
         if h and not SECTION_RE.search(h.group(1)) and norm(h.group(1)):
             parts.append((norm(h.group(1)), []))
         parts[-1][1].append(ln)
-    for cur_video, columns, cells in ((video, columns, cells) for video, lines in parts
-                                      for columns, table in find_tables(lines) for cells in table):
+    found = []                               # (video, columns, cells, whether the cells may be read by them)
+    for video, lines in parts:
+        above = None
+        for columns, table in find_tables(lines):
+            above = columns or above
+            found += [(video, above, cells, columns is not None) for cells in table]
+    for cur_video, columns, cells, readable in found:
         def g(name):
             k = columns[name]
             return norm(cells[k]) if k is not None and k < len(cells) else ""
         item = g("item")
-        action = next((a for a in ACTIONS if a in g("action").upper()), "")
-        if is_blank(item) or not action:
+        words = re.findall(r"\w+", g("action").upper())
+        action = next((a for a in ACTIONS if a in words), "")
+        reason = ("a broken row, or a table that needs a blank line above it" if not readable else
+                  "no item" if is_blank(item) else "" if action else "not one of the seven actions")
+        if reason:
             if left_out is not None:
-                left_out.append((source_label, cur_video, item, g("action")))
+                left_out.append((source_label, cur_video, item, g("action"), reason))
             continue
         prio = next((p for p in PRIOS if p in g("priority").upper()), "")
         bucket = next((b for b in BUCKETS if b.lower() == g("bucket").lower()), "")
@@ -261,6 +270,6 @@ if __name__ == "__main__":
     print("  buckets:", dict(bc))
     print("  priority:", dict(pc))
     if left_out:
-        print(f"  left out: {len(left_out)} rows without an item or without one of the seven actions")
-        for source, video, item, action in left_out:
-            print(f"    {source} {video}: item '{item}', action '{action}'")
+        print(f"  left out: {len(left_out)} rows")
+        for source, video, item, action, reason in left_out:
+            print(f"    {source} {video}: item '{item}', action '{action}' ({reason})")

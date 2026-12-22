@@ -2,8 +2,8 @@
 actionable_rollup.parse_tables() see the same rows, each by the columns of its own table, and skip none silently.
 
 Every data row carries a tag, `k1`, in its item and its action cell. The action `GET k1` is not one of the seven
-words, so the checker and the properties name every row they read; the rollup returns the row or lists it as left
-out. Rows that nobody may read are tagged `n1`. Arms named `control_*` pin behaviour that must not change.
+words, so the checker and the properties name every row they read; the rollup harvests the row or lists it as left
+out. Rows of other tables are tagged `n1`. Arms named `control_*` pin behaviour that must not change.
 """
 import itertools
 import os
@@ -43,63 +43,86 @@ def tags(texts):
 
 
 def seen(tmp_path, body):
-    """The tags of the rows each reader saw, after checking each reader's own count."""
+    """What each reader read, and what it says it did not read. For the rollup: harvested, without an item, unread."""
     count, violations = check(tmp_path, body)
+    unread = [re.fullmatch(r"line '\|\s*(.*?)\s*(?:\|.*)?' directly below the table, .* (\d+) line\(s\) not judged", v)
+              for v in violations if v.startswith("line ")]
     checker = tags(v.split(": action ")[1] for v in violations if ": action " in v)
     p = extract(RELEVANCE + S5 + body)
     properties = tags(p["actions_in_vocab"].value)
     left_out = []
     rows = rollup.parse_tables(RELEVANCE + S5 + body, "RESULT", "a-video", left_out=left_out)
-    harvest = tags([r["item"] for r in rows] + [action for _, _, _, action in left_out])
-    assert (count, p["row_count"].value, len(rows) + len(left_out)) == (len(checker), len(properties), len(harvest))
-    return {"checker": checker, "properties": properties, "rollup": harvest}
+    named = {reason: [(item, action) for *_, item, action, why in left_out if why == reason] for *_, reason in left_out}
+    broken = named.pop(UNREAD, [])
+    no_item = tags(action for _, action in named.pop("no item", []))
+    assert named == {}, "every row says GET"
+    harvest = tags(r["item"] for r in rows)
+    assert (count, p["row_count"].value, len(harvest) + len(no_item)) == (len(checker), len(properties), len(rows) + len(no_item))
+    assert ("directly below a table" in p["actions_in_vocab"].detail) == bool(broken)
+    return {"checker": (checker, sum(int(m[2]) for m in unread)), "properties": properties,
+            "rollup": (harvest, no_item, len(broken), sorted(set(tags(cell for cells in broken for cell in cells))))}
 
 
-def everyone(*expected):
-    return dict.fromkeys(("checker", "properties", "rollup"), sorted(expected))
+UNREAD = "a broken row, or a table that needs a blank line above it"
+
+
+def everyone(read, no_item="", lines=0, unread=""):
+    read, no_item, unread = (sorted(x.split()) for x in (read, no_item, unread))
+    both = sorted(read + no_item)
+    return {"checker": (both, lines), "properties": both,
+            "rollup": (read, no_item, lines, unread)}
 
 
 TEXTS = {
-    # rows without an item
-    "empty-item": (HEAD + row("k1") + "|  | GET k2 | because |\n" + row("k3"), "k1 k2 k3"),
-    "dash-item": (HEAD + row("k1") + "| - | GET k2 | because |\n", "k1 k2"),
-    "em-dash-item": (HEAD + row("k1") + "| — | GET k2 | because |\n", "k1 k2"),
-    "double-pipe-item": (HEAD + "|| GET k1 | because |\n", "k1"),
-    # another table directly below or above
-    "notes-below": (HEAD + row("k1") + NOTES, "k1"),
-    "wider-notes-below": (HEAD + row("k1") + "| A | B | C | D |\n|---|---|---|---|\n| n1 | GET n1 | x | y |\n", "k1"),
-    "column-named-test": (HEAD + row("k1") + "| Suite | Test | Result |\n" + RULE + "| n1 | GET n1 | x |\n", "k1"),
-    "notes-below-too-short-for-an-action": (
-        "| Item | What | Action |\n" + RULE + "| k1 | it | GET k1 |\n| Term | Meaning |\n|---|---|\n| n1 | GET n1 |\n", "k1"),
-    "notes-below-too-short-for-a-priority": (
-        "| Item | Action | Priority |\n" + RULE + "| k1 | GET k1 | P1 |\n| Term | Meaning |\n|---|---|\n| n1 | GET n1 |\n", "k1"),
-    "notes-between": (HEAD + row("k1") + NOTES + HEAD + row("k2"), "k1 k2"),
-    "lookalike-above": (WORDS + "| n1 | GET n1 |\n| n2 | GET n2 |\n" + HEAD + row("k1"), "k1"),
-    "lookalike-with-dashes-above": (WORDS + "| - | - |\n| n1 | GET n1 |\n\n" + HEAD + row("k1"), "k1"),
+    # name: (body, rows with an item, rows without one, how many lines are named as not read, the tags in them)
+    "empty-item": (HEAD + row("k1") + "|  | GET k2 | because |\n" + row("k3"), "k1 k3", "k2"),
+    "dash-item": (HEAD + row("k1") + "| - | GET k2 | because |\n", "k1", "k2"),
+    "em-dash-item": (HEAD + row("k1") + "| — | GET k2 | because |\n", "k1", "k2"),
+    "double-pipe-item": (HEAD + "|| GET k1 | because |\n", "", "k1"),
+    # another table directly below: it may be a broken row, so it is named and not judged
+    "notes-below": (HEAD + row("k1") + NOTES, "k1", "", 3, "n1 n2"),
+    "wider-notes-below": (HEAD + row("k1") + "| A | B | C | D |\n|---|---|---|---|\n| n1 | GET n1 | x | y |\n",
+                          "k1", "", 2, "n1"),
+    "column-named-test": (HEAD + row("k1") + "| Suite | Test | Result |\n" + RULE + "| n1 | GET n1 | x |\n",
+                          "k1", "", 2, "n1"),
+    "notes-between": (HEAD + row("k1") + NOTES + HEAD + row("k2"), "k1 k2", "", 3, "n1 n2"),
     "swapped-below": (HEAD + row("k1") + "| Action | Item | Why |\n" + RULE + "| GET k2 | k2 | because |\n", "k1 k2"),
-    "contract-words-in-the-lower-header": (
-        HEAD + row("k1") + "| Item | Action: GET or TRY | Why |\n" + RULE + row("k2"), "k1 k2"),
-    # headers
+    # another table directly above
+    "lookalike-above": (WORDS + "| n1 | GET n1 |\n| n2 | GET n2 |\n" + HEAD + row("k1"), "k1"),
+    "single-dashes-below-notes": (NOTES + "| Item | Action |\n| - | - |\n| k1 | GET k1 |\n\n" + HEAD + row("k2"), "k1 k2"),
+    "single-dashes-below-notes-and-longer-names": (
+        NOTES + "| Item name | Action plan |\n| - | - |\n| k1 | GET k1 |\n", "k1"),
+    "no-separator-below-notes": (NOTES + "| Item | Action |\n| k1 | GET k1 |\n", "k1"),
+    # separators and headers
+    "divider-without-a-leading-pipe": (HEAD + row("k1") + "--- | --- | ---\n" + row("k2"), "k1 k2"),
     "no-separator": ("| Item | Action | Why |\n" + row("k1") + row("k2"), "k1 k2"),
     "two-columns": ("| Item | Action |\n|---|---|\n| k1 | GET k1 |\n", "k1"),
     "bold-header": ("| **Item** | `Action` | Why |\n" + RULE + row("k1"), "k1"),
+    "bold-header-with-longer-names": ("| **Item name** | **Action to take** | Why |\n" + RULE + row("k1"), "k1"),
+    "bold-names-without-a-separator": (HEAD + row("k1") + "\n| **Item name** | **Action to take** |\n| n1 | GET n1 |\n", "k1"),
     "title-row-above-single-dashes": ("| Rejected |\n| Item | Action |\n| - | - |\n| k1 | GET k1 |\n", "k1"),
+    "title-row-without-a-separator": ("| Rejected |\n| Item | Action |\n| k1 | GET k1 |\n\n" + HEAD + row("k2"), "k1 k2"),
+    "title-row-and-longer-names": ("| Rejected |\n| Item name | Action plan |\n| k1 | GET k1 |\n| k2 | GET k2 |\n", "k1 k2"),
+    "later-title-row-and-longer-names": (
+        HEAD + row("k1") + "\n| Rejected |\n| Item name | Action plan |\n| - | - |\n| k2 | GET k2 |\n", "k1 k2"),
 }
 
 
-@pytest.mark.parametrize("body, expected", TEXTS.values(), ids=TEXTS.keys())
+@pytest.mark.parametrize("body, expected", [(t[0], t[1:]) for t in TEXTS.values()], ids=TEXTS.keys())
 def test_all_readers_see_the_same_rows(tmp_path, body, expected):
-    assert seen(tmp_path, body) == everyone(*expected.split())
+    assert seen(tmp_path, body) == everyone(*expected)
 
 
 CONTROLS = {
     "one-table": (HEAD + row("k1") + row("k2"), "k1 k2"),
     "blank-line-between": (HEAD + row("k1") + "\n" + NOTES + "\n" + HEAD + row("k2"), "k1 k2"),
     "only-notes": (NOTES, ""),
+    "later-legend-without-a-separator": (
+        HEAD + row("k1") + "\n| Word | Meaning |\n| Item | Action to take |\n| n1 | GET n1 |\n| n2 | GET n2 |\n", "k1"),
     "notes-above": (NOTES + HEAD + row("k1"), "k1"),
     "same-order-below": (HEAD + row("k1") + HEAD + row("k2"), "k1 k2"),
     "divided-rows": (HEAD + row("k1") + RULE + row("k2"), "k1 k2"),
-    "divided-below-an-empty-action": (HEAD + row("k1") + "|  |  |  |\n" + RULE + row("k2"), "k1 k2"),
+    "divided-below-an-empty-row": (HEAD + row("k1") + "|  |  |  |\n" + RULE + row("k2"), "k1 k2"),
     "only-empty-and-dash-rows": (HEAD + "|  |  |  |\n| - | - | - |\n| :-: | -- |  |\n" + row("k1"), "k1"),
     "single-dashes-as-separator": ("| Item | Action | Why |\n| - | - | - |\n" + row("k1"), "k1"),
 }
@@ -107,7 +130,7 @@ CONTROLS = {
 
 @pytest.mark.parametrize("body, expected", CONTROLS.values(), ids=CONTROLS.keys())
 def test_control_all_readers_see_the_rows_of_plain_tables(tmp_path, body, expected):
-    assert seen(tmp_path, body) == everyone(*expected.split())
+    assert seen(tmp_path, body) == everyone(expected)
 
 
 def test_all_readers_agree_on_every_order_of_tables(tmp_path):
@@ -117,20 +140,24 @@ def test_all_readers_agree_on_every_order_of_tables(tmp_path):
         "swapped": "| Why | Action | Item |\n" + RULE + "| because | GET %s | %s |\n",
         "first-column": "| Action | Priority | Item |\n" + RULE + "| GET %s | P1 | %s |\n",
         "no-item": HEAD + "| - | GET %s | because |\n",
-        "notes": "| Term | Meaning | More |\n" + RULE + "| GET %s | GET %s | GET |\n",
-        "lookalike": WORDS + "| %s | GET %s |\n",
+        "notes": "| Term | Meaning | More |\n" + RULE + "| GET %s | GET %s | GET %s |\n",
+        "lookalike": WORDS + "| %s | GET %s | %s |\n",
     }
     wrong, tried = [], 0
     for n in (1, 2, 3):
         for names in itertools.product(kinds, repeat=n):
             for gap in ("", "\n"):
-                body, expected = [], []
+                body, read, no_item, lines, unread, below = [], "", "", 0, "", False
                 for i, name in enumerate(names):
                     tag = ("n%d" if name in ("notes", "lookalike") else "k%d") % i
                     body.append(kinds[name].replace("%s", tag))
-                    expected += [tag] if tag[0] == "k" else []
+                    if tag[0] == "k":
+                        read, no_item, below = read + (" " + tag) * (name != "no-item"), no_item + (
+                            " " + tag) * (name == "no-item"), not gap
+                    elif below:          # directly below a table of ours, or below lines that are
+                        lines, unread = lines + (2 if name == "notes" else 3), unread + " " + tag
                 tried += 1
-                if seen(tmp_path, gap.join(body)) != everyone(*expected):
+                if seen(tmp_path, gap.join(body)) != everyone(read, no_item, lines, unread):
                     wrong.append((names, gap))
     assert (wrong, tried) == ([], 2 * (6 + 36 + 216))
 
@@ -152,16 +179,101 @@ def test_control_a_valid_priority_marks_a_row_above_a_separator_too(tmp_path, ce
                           "row 'pip': INVENTED VERB 'TRY' — use VET or EXPLORE"]
 
 
+COLUMNS = ["Item", "What it is", "Bucket", "Action", "Priority", "Why", "[MM:SS]"]
+UV = {"Item": "uv", "What it is": "package manager", "Bucket": "Memory", "Action": "GET", "Priority": "P1",
+      "Why": "unlinted scripts", "[MM:SS]": "04:12"}
+BROKEN = {
+    "short-with-a-priority": {"Item": "uv", "Priority": "P1"},
+    "annotated-priority": {"Item": "uv", "Priority": "P1 (soon)", "Action": "SKIP"},
+    "unknown-action": {"Item": "uv", "Action": "SKIP", "Why": "r"},
+    "bad-everything": {"Item": "uv", "Bucket": "DevOps", "Action": "HOLD as fact", "Priority": "P7"},
+    "only-an-item": {"Item": "uv"},
+    "only-a-reason": {"Why": "more of the reason"},
+    "names-like-a-header": {"Item": "**Item cache**", "Action": "SKIP", "Why": "**Action trace**"},
+    "names-like-a-header-and-valid": {"Item": "Item cache", "Action": "GET", "Priority": "P1", "Why": "Action trace"},
+}
+
+
+def line(cells, columns):
+    return "| " + " | ".join(cells.get(c, "") for c in columns) + " |\n"
+
+
+@pytest.mark.parametrize("cells", BROKEN.values(), ids=BROKEN.keys())
+def test_a_separator_below_a_broken_row_hides_nothing(tmp_path, cells):
+    """The row was read as the header of a table nobody asked for, and a bad row below it passed without a word."""
+    for columns in (COLUMNS, COLUMNS[::-1], ["Item", "Action", "Why"], ["Item", "Priority", "Action", "Why"]):
+        for rule in ("|---|\n", "| " + "--- | " * len(columns) + "\n", "| " + "- | " * len(columns) + "\n"):
+            for text in (line(cells, columns), line(cells, columns).rstrip(" |\n") + " |\n"):
+                rest = [line(dict(UV, Item="pip", Action="TRY"), columns), line(dict(UV, Item="ruff"), columns)]
+                body = line(dict(zip(COLUMNS, COLUMNS)), columns) + "|---" * len(columns) + "|\n" + text + rule + "".join(rest)
+                rows, violations = check(tmp_path, body)
+                p, left_out = extract(RELEVANCE + S5 + body), []
+                harvest = rollup.parse_tables(body, "RESULT", "v", left_out=left_out)
+                named = [int(v.split("— ")[1].split()[0]) for v in violations if v.startswith("line ")]
+                assert rows + sum(named) == len(harvest) + len(left_out) == 3, body
+                assert named == [3] or any("'pip': INVENTED VERB" in v for v in violations), body
+                assert not p["actions_in_vocab"].ok and p["row_count"].value == rows, body
+
+
+@pytest.mark.parametrize("above, rule, found", [
+    ("| uv | SKIP | r |\n", "| - | - | - |\n", "row 'uv': action 'SKIP' not in the closed vocabulary"),
+    ("| uv |  | r |\n", RULE, "row 'uv': no action"),
+], ids=["single-dashes", "empty-action"])
+def test_control_a_row_that_is_known_to_be_one_is_judged_and_so_are_those_below(tmp_path, above, rule, found):
+    assert check(tmp_path, HEAD + above + rule + "| pip | TRY | r |\n") == (
+        2, [found, "row 'pip': INVENTED VERB 'TRY' — use VET or EXPLORE"])
+
+
+def test_a_title_of_one_cell_above_a_separator_is_named(tmp_path):
+    rows, violations = check(tmp_path, HEAD + "| uv | GET | r |\n| Notes |\n|---|\n| see above |\n")
+    assert rows == 1 and len(violations) == 1 and violations[0].startswith("line '| Notes |' directly below the table")
+
+
+def test_the_finding_names_the_line_and_the_way_out(tmp_path):
+    body = HEAD + "| uv | GET | r |\n| Term | Meaning | More |\n" + RULE + "| x | y | z |\n"
+    assert check(tmp_path, body) == (1, [
+        "line '| Term | Meaning | More |' directly below the table, above a separator: a broken row, or another table, "
+        "which needs a blank line above it — 2 line(s) not judged"])
+    p = extract(RELEVANCE + S5 + body)["actions_in_vocab"]
+    assert (p.ok, p.value) == (False, ("Meaning",)) and "a blank line above it" in p.detail
+    assert check(tmp_path, body.replace("| Term", "\n| Term")) == (1, [])
+
+
+def test_the_rollup_maps_every_column_in_every_order():
+    full = dict(item="uv", what="package manager", bucket="Memory", bucket_inferred=False, action="GET", prio="P1",
+                why="unlinted scripts", ts="04:12", source="RESULT", video="v")
+    for columns in itertools.permutations(COLUMNS):
+        text = HEAD + "| ruff | VET | r |\n" + line(dict(zip(COLUMNS, COLUMNS)), columns) + "|---" * 7 + "|\n" + line(UV, columns)
+        left_out = []
+        assert rollup.parse_tables(text, "RESULT", "v", left_out=left_out)[1:] == [full] and left_out == [], columns
+
+
+@pytest.mark.parametrize("cell, action", [("FORGET", ""), ("ADOPTED", ""), ("Budget", ""), ("get", "GET"), ("**GET**", "GET"),
+                                          ("ADOPT/TRY", "ADOPT"), ("VET (first)", "VET")])
+def test_the_rollup_takes_an_action_only_as_a_whole_word(cell, action):
+    left_out = []
+    rows = rollup.parse_tables(HEAD + f"| uv | {cell} | r |\n", "RESULT", "v", left_out=left_out)
+    assert [r["action"] for r in rows] == ([action] if action else [])
+    assert [reason for *_, reason in left_out] == ([] if action else ["not one of the seven actions"])
+
+
 # --- a row without an item --------------------------------------------------------------------------------
 
 def test_a_row_without_an_item_is_a_violation_also_with_a_valid_action(tmp_path):
     body = HEAD + "| uv | GET | r |\n|  | VET | r |\n"
     assert check(tmp_path, body) == (2, ["row '2 of §5': no item"])
-    count = extract(RELEVANCE + S5 + body)["row_count"]
-    assert (count.ok, count.value, count.detail) == (True, 2, "1 of them without an item, a contract violation")
+    count = extract(RELEVANCE + S5 + body + "| - | VET | r |\n")["row_count"]
+    assert (count.ok, count.value, count.detail) == (True, 3, "no item, a contract violation, in row 2, 3")
     left_out = []
     assert [r["item"] for r in rollup.parse_tables(body, "RESULT", "v", left_out=left_out)] == ["uv"]
-    assert left_out == [("RESULT", "v", "", "VET")]
+    assert left_out == [("RESULT", "v", "", "VET", "no item")]
+
+
+def test_an_item_is_judged_whole_and_only_then_shortened(tmp_path):
+    item = "-" * 38 + "x"
+    assert check(tmp_path, HEAD + f"| {item} | GET | r |\n") == (1, [])
+    assert check(tmp_path, HEAD + f"| {item} | TRY | r |\n")[1] == [
+        f"row '{'-' * 38}': INVENTED VERB 'TRY' — use VET or EXPLORE"]
 
 
 def test_a_bad_action_without_an_item_is_named_by_both(tmp_path):
@@ -182,9 +294,9 @@ def test_the_rollup_says_which_rows_it_left_out(tmp_path):
                          encoding="utf-8", env=dict(os.environ, VIDEO_ROOT=str(tmp_path), PYTHONIOENCODING="utf-8"))
     assert run.returncode == 0, run.stderr
     assert "rollup: 1 rows -> 1 distinct items" in run.stdout
-    assert run.stdout.endswith("  left out: 2 rows without an item or without one of the seven actions\n"
-                               "    RESULT a-video: item 'ruff', action 'TRY'\n"
-                               "    RESULT a-video: item '', action 'VET'\n")
+    assert run.stdout.endswith("  left out: 2 rows\n"
+                               "    RESULT a-video: item 'ruff', action 'TRY' (not one of the seven actions)\n"
+                               "    RESULT a-video: item '', action 'VET' (no item)\n")
 
 
 LEDGER = ("# First video\n\n## Actionable items\n\n" + HEAD + "| uv | GET | r |\n" + "\n# Second video\n\n" + HEAD
@@ -204,7 +316,7 @@ def test_a_ledger_row_that_is_left_out_is_named_with_its_video(tmp_path, monkeyp
     monkeypatch.setattr(rollup, "BASE", str(tmp_path))
     left_out = []
     assert [r["item"] for r in rollup.collect(left_out)] == ["uv", "ruff"]
-    assert left_out == [("LEDGER", "Second video", "pip", "TRY")]
+    assert left_out == [("LEDGER", "Second video", "pip", "TRY", "not one of the seven actions")]
 
 
 # --- one rule for the priority and the action cell --------------------------------------------------------

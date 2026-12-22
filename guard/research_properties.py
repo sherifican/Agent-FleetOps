@@ -81,7 +81,14 @@ def _table_rows(text):
     tables = find_tables(_section5(text))
     if not tables:
         return None
-    return [([_clean_cell(c) for c in row], cols) for cols, rows in tables for row in rows]
+    return [([_clean_cell(c) for c in row], cols) for cols, rows in tables if cols for row in rows]
+
+
+def _unread_actions(text):
+    """The action cells, by the columns of the table above, of the lines find_tables could not tell apart."""
+    tables = find_tables(_section5(text))
+    return [_cell([_clean_cell(c) for c in rows[0]], above[0]["action"])
+            for above, (cols, rows) in zip(tables, tables[1:]) if cols is None]
 
 
 def _cell(row, idx):
@@ -149,17 +156,22 @@ def extract(text, *, id_registry=None, kind="leg"):
         # REPORTS, does not judge: ok is True whenever the count could be determined at all,
         # including zero. Only the closure checks turn a count into a verdict.
         # No property judges the item cell; the contract checker does. So the rows without one are named here.
-        unnamed = sum(is_blank(_cell(r, cols["item"])) for r, cols in rows)
+        unnamed = [str(n) for n, (r, cols) in enumerate(rows, 1) if is_blank(_cell(r, cols["item"]))]
         return Property("row_count", True, len(rows),
-                        "%d of them without an item, a contract violation" % unnamed if unnamed else "")
+                        "no item, a contract violation, in row " + ", ".join(unnamed) if unnamed else "")
 
     def p_actions_in_vocab():
         # The action is not optional: an empty cell is outside the vocabulary, as in the contract checker.
         bad = sorted({_cell(r, cols.get("action")) for r, cols in _rows()
                       if _cell(r, cols.get("action")).upper() not in ACTIONS})
+        # A line above a separator inside the table: a broken row, or another table without a blank line above it.
+        unread = _unread_actions(text)
+        bad = sorted(set(bad) | set(unread))
         ok = not bad
         return Property("actions_in_vocab", ok, tuple(bad),
-                        "" if ok else "actions outside the vocabulary: " + ", ".join(b or "(empty)" for b in bad))
+                        "" if ok else "actions outside the vocabulary: " + ", ".join(b or "(empty)" for b in bad)
+                        + (" (%d line(s) directly below a table and above a separator: a broken row, or another "
+                           "table, which needs a blank line above it)" % len(unread) if unread else ""))
 
     def p_no_banned_verbs():
         hits = []

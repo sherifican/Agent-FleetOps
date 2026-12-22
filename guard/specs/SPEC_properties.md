@@ -85,7 +85,7 @@ the section they describe is absent (then `ok=False`).
 5. `row_count` — number of data rows parsed from all §5 tables. value = int. **ok is True whenever the
    count could be determined at all**, including zero — this property REPORTS, it does not judge.
    (A count is evidence; only the closure checks turn a count into a verdict.)
-   The detail says how many of the rows have no item. That is a violation in the contract checker; no property
+   The detail gives the numbers of the rows without an item. That is a violation in the contract checker; no property
    judges it.
 
 6. `actions_in_vocab` — every action cell is one of ACTIONS, as a whole: `GET.` is not (the contract
@@ -132,18 +132,21 @@ the section they describe is absent (then `ok=False`).
   the whole text.
 - Locate the tables with `find_tables`, never with a second copy of its test. It takes a header row (a line
   starting with `|`) in which one cell STARTS with "item" and a different one with "action" or
-  "suggested"; "Line item" does not count, a bold `**Item**` does. Data rows start below the
+  "suggested"; "Line item" does not count. `**Item**` counts, and `**Item cache**` only above a
+  separator outside a qualifying table, because it can also be an item. Data rows start below the
   header and its `|:---|` separator. Stop at the first line that does not start with `|`.
 - Only a row whose cells are all empty, or consist of dashes, `:` and spaces, is not data. A row without an
   item but with anything else in it is judged like any other. So is a row directly below a header that has no
   separator.
-- Use every table in §5 that qualifies, each with its own columns. A header must be the first line of its block
-  of `|` lines or have the separator below it: a row of another table is not a header.
-  A header with a separator below it ends the table above, also without a blank line between them and also when
-  it lacks an item or an action column; the rows of such a table are not read. Below a table's header a
-  separator has two hyphens in a row somewhere; a row of single dashes is not one. A separator below a row only
-  divides the rows of the table; a row is told from a header by a priority in PRIOS, or an action cell that is
-  empty or holds a word of ACTIONS or BANNED.
+- Use every table in §5 that qualifies, each with its own columns. Lines of `|` without a blank line between them
+  are one table in Markdown. So a separator inside a qualifying table only divides its rows, unless it has two
+  hyphens in a row somewhere and the line above it is not a row. A row is a line with a priority in PRIOS, or with an
+  action cell that is empty or holds a word of ACTIONS or BANNED. If a line that is not a row is a header with both
+  columns, it starts its own table. If not, it is a broken row or the head of another table: `find_tables` returns
+  it and the lines below it as `(None, rows)`. They are not judged by the columns above and not counted.
+  The contract checker reports that line, and here its action cell makes `actions_in_vocab` fail.
+- A table without an item or an action column is not read. The docstring of `find_tables` says which headers end
+  it, and which need no separator.
 - Never assume a column exists; a missing optional column means that property has nothing to judge for
   that row, not a violation.
 
