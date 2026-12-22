@@ -85,7 +85,7 @@ def test_the_quoted_clause_is_the_one_with_the_claim():
     "# What the worker is\nRunning it takes long.", "- what the worker is\n- running it",
     "The deploy is still `not` running.", "The deploy is still “not”\nrunning.", "The deploy is still\n> no\nrunning late.",
     "The deploy is still\n```\nno\n```\nrunning late.",
-    "He wrote \"the deploy is still\nrunning\" there.", "He wrote “so” and “the deploy is still\nrunning” there.",
+    "The page shows \"the deploy is still\nrunning\" there.", "The page shows “so” and “the deploy is still\nrunning” there.",
     "The words `deploy is still\nrunning` stand there.", "> The deploy is still\n> running.",
 ], ids=ascii)
 def test_control_words_that_do_not_stand_together(text):
