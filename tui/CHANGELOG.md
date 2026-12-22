@@ -49,6 +49,9 @@
 - The `dev` extra now brings PyYAML, which the guard tests import.
 - The port of the `codex` bridge is compared whole: port 80 is no longer found in 8080.
 - The stated Textual minimum is now 8.2.8, the only version this TUI has been tested with; it was 0.60.
+- The passback list marks a file as new when its content has changed since it was last seen, whatever its time says.
+  Before, a file replaced by one of the same or an older time was never marked, and one that was only touched was. The
+  first start after the update shows the same marks as before; opening the list once records the contents.
 - The dispatch list shows how a job ended: `done`, `FAILED` with the exit code, `PARTIAL`, or `unknown`.
   Before, a finished job was `done` whatever its exit code was. A job from before this change has no
   recorded code and shows `unknown (no exit status recorded)`. New jobs also write a `.rc` file.

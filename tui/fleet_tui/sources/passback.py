@@ -3,6 +3,7 @@ Pure headless reader for the peer orchestrator->Fleet passback files.
 """
 from fleet_tui.paths import resolve
 import glob
+import hashlib
 import json
 import os
 import time
@@ -30,6 +31,23 @@ def _save_seen(d):
             json.dump(d, f)
     except Exception:
         pass
+
+
+def _content(path):
+    """The sha256 of the file's content, or None if it cannot be read."""
+    try:
+        with open(path, "rb") as f:
+            return hashlib.file_digest(f, "sha256").hexdigest()
+    except Exception:
+        return None
+
+
+def _is_new(was, mtime, sha256):
+    """Whether a file differs from what the seen file has for it: the sha256 of its content, or a time, which is what
+    earlier versions wrote and what stands for a file that could not be read."""
+    if was is None:
+        return True
+    return sha256 != was if isinstance(was, str) else mtime > was
 
 
 def _title(path):
@@ -88,6 +106,7 @@ def list_passback():
             try:
                 stat = os.stat(path)
                 mtime = stat.st_mtime
+                sha256 = _content(path)
                 
                 item = {
                     "path": path,
@@ -95,7 +114,8 @@ def list_passback():
                     "title": _title(path),
                     "mtime": mtime,
                     "age": _age(mtime),
-                    "new": mtime > seen.get(path, 0)
+                    "sha256": sha256,
+                    "new": _is_new(seen.get(path), mtime, sha256)
                 }
                 items.append(item)
             except Exception:
@@ -129,7 +149,7 @@ def mark_seen(path):
             # File gone, mark with current time
             mtime = time.time()
         
-        seen[path] = mtime
+        seen[path] = _content(path) or mtime
         _save_seen(seen)
     except Exception:
         pass
@@ -141,7 +161,7 @@ def mark_all_seen():
         items = list_passback()
         seen = _load_seen()
         for item in items:
-            seen[item["path"]] = item["mtime"]
+            seen[item["path"]] = item["sha256"] or item["mtime"]
         _save_seen(seen)
     except Exception:
         pass

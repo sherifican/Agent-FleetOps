@@ -10,10 +10,13 @@ MODULE-LEVEL constants (tests monkeypatch these — must be module attributes wi
     PC_GLOB   = "$PASSBACK_PC_GLOB (your inbound-message glob)"
     SEEN_FILE = "~/.fleet_tui/passback_seen.json"
 
-Use `import glob, json, os, time`.
+Use `import glob, hashlib, json, os, time`.
 
 Helpers (all must swallow errors):
-  _load_seen() -> dict     # json.load(SEEN_FILE) mapping {abspath: seen_mtime_float}; {} on any error/corrupt/missing
+  _load_seen() -> dict     # json.load(SEEN_FILE) mapping {abspath: sha256 hex of the content seen}; {} on any error/corrupt/missing
+                           # A number is a seen mtime: earlier versions wrote only these, and a file that cannot be
+                           # read still gets one. The next time the list is opened, the sha256 takes its place.
+  _content(path) -> str | None   # sha256 hex of the whole file; None if it cannot be read
   _save_seen(d) -> None    # os.makedirs(dirname(SEEN_FILE), exist_ok=True); json.dump; swallow any error
   _title(path) -> str      # read the file; return the first Markdown "# heading" text (strip leading '# ');
                            # else the first non-empty stripped line; else the basename without extension.
@@ -34,20 +37,21 @@ FUNCTIONS:
           "title": _title(path),
           "mtime": mtime_float,
           "age": _age(mtime_float),
-          "new": mtime_float > seen.get(abspath, 0) }     # unseen OR modified-since-seen → new
+          "sha256": _content(path),
+          "new": no entry in seen, or the entry is a sha256 and differs, or it is a number and mtime_float is greater }
     - return the list. On ANY top-level error return [] (never raise).
 
   new_count() -> int
     - number of items in list_passback() whose "new" is True. Never raises (return 0 on error).
 
   mark_seen(path) -> None
-    - record this ONE file's current mtime into SEEN_FILE (so it's no longer "new"). If the file is gone,
+    - record this ONE file's current sha256 (its mtime if it cannot be read) into SEEN_FILE (so it's no longer "new"). If the file is gone,
       still store using time.time() so a vanished file doesn't stay perpetually new. Swallow errors.
 
   mark_all_seen() -> None
-    - for every current item, set seen[path] = its mtime; save. Swallow errors. Must not raise when empty.
+    - for every current item, set seen[path] = its sha256 (its mtime if it could not be read); save. Swallow errors. Must not raise when empty.
 
 Notes:
-  - "new" means: mtime strictly greater than the stored seen-mtime (default 0 → brand-new files are new).
+  - "new" means: the content differs from the content seen, whatever the file time says; a file never seen is new.
   - Never write into the passback files or their dirs — only SEEN_FILE under ~/.fleet_tui.
   - No textual, no models.py. The gate is tests/test_passback.py — match it exactly.

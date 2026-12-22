@@ -3,6 +3,9 @@ Pure headless reader (glob + mtime + a small seen-state JSON); no textual. Never
 import os
 import json
 import time
+
+import pytest
+
 from fleet_tui.sources import passback
 
 
@@ -66,3 +69,72 @@ def test_missing_dirs_and_corrupt_seen_never_raise(tmp_path, monkeypatch):
     assert passback.list_passback() == []
     assert passback.new_count() == 0
     passback.mark_all_seen()                        # must not raise even with nothing to mark
+
+
+def _new():
+    return {item["name"]: item["new"] for item in passback.list_passback()}
+
+
+@pytest.fixture(params=["mark_all_seen", "mark_seen"])
+def mark(request):
+    """Both ways to mark the one file as seen."""
+    return passback.mark_all_seen if request.param == "mark_all_seen" else lambda: passback.mark_seen(passback.list_passback()[0]["path"])
+
+
+@pytest.mark.parametrize("shift", [0, -500, 500], ids=["same-time", "older", "newer"])
+def test_other_content_is_new_whatever_the_file_time_says(tmp_path, monkeypatch, mark, shift):
+    """Only a later time counted, so a file replaced by an older one never showed as new."""
+    docs, _, _ = _wire(tmp_path, monkeypatch)
+    now = time.time()
+    _mk(docs / "PASSBACK_x.md", "# X\n" + "a" * 9000 + "1", now)
+    mark()
+    assert _new() == {"PASSBACK_x.md": False} and passback.new_count() == 0
+    _mk(docs / "PASSBACK_x.md", "# X\n" + "a" * 9000 + "2", now + shift)     # same size, same title, one other character
+    assert _new() == {"PASSBACK_x.md": True} and passback.new_count() == 1
+    mark()
+    assert _new() == {"PASSBACK_x.md": False}
+
+
+def test_the_same_content_with_another_time_is_not_new(tmp_path, monkeypatch, mark):
+    docs, _, _ = _wire(tmp_path, monkeypatch)
+    _mk(docs / "PASSBACK_x.md", "# X", 1000)
+    mark()
+    _mk(docs / "PASSBACK_x.md", "# X", 2000)
+    assert _new() == {"PASSBACK_x.md": False}
+
+
+def test_a_file_never_seen_is_new_even_with_the_time_zero(tmp_path, monkeypatch):
+    docs, _, _ = _wire(tmp_path, monkeypatch)
+    _mk(docs / "PASSBACK_x.md", "# X", 0)
+    assert _new() == {"PASSBACK_x.md": True}
+
+
+def test_the_seen_file_of_an_earlier_version_keeps_its_marks_and_takes_the_contents(tmp_path, monkeypatch):
+    """The first time after the update nothing seen comes back as new; once the list was opened, the content decides."""
+    docs, _, seen = _wire(tmp_path, monkeypatch)
+    times = {}
+    for name, was in (("seen", 1000), ("changed-since", 900), ("never-seen", None)):
+        path = docs / f"PASSBACK_{name}.md"
+        _mk(path, "# " + name, 1000)
+        if was is not None:
+            times[str(path)] = was
+    seen.write_text(json.dumps({**times, "/gone.md": 5.5}))
+    assert _new() == {"PASSBACK_seen.md": False, "PASSBACK_changed-since.md": True, "PASSBACK_never-seen.md": True}
+    assert json.loads(seen.read_text()) == {**times, "/gone.md": 5.5}         # looking at the marks writes nothing
+    passback.mark_all_seen()
+    assert set(_new().values()) == {False} and json.loads(seen.read_text())["/gone.md"] == 5.5
+    _mk(docs / "PASSBACK_seen.md", "# replaced", 500)
+    assert _new() == {"PASSBACK_seen.md": True, "PASSBACK_changed-since.md": False, "PASSBACK_never-seen.md": False}
+
+
+def test_a_file_that_cannot_be_read_stays_in_the_list_and_can_be_marked(tmp_path, monkeypatch, mark):
+    docs, _, _ = _wire(tmp_path, monkeypatch)
+    path = docs / "PASSBACK_x.md"
+    _mk(path, "# X", 1000)
+    mark()
+    path.chmod(0)
+    assert _new() == {"PASSBACK_x.md": True}          # nobody knows whether it is still what was seen
+    mark()
+    assert _new() == {"PASSBACK_x.md": False}
+    os.utime(path, (2000, 2000))
+    assert _new() == {"PASSBACK_x.md": True}
