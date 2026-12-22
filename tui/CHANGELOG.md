@@ -104,7 +104,7 @@
   there with its reason and no longer ends the monitor.
 - `~` in the paths of `boxes.json` stands for the home directory.
 - HEALTH says `critical: could not be read (fleet-doctor --json)` when that program is missing, takes too long, prints no
-  JSON or no list of capabilities, or lists one without a name. Its exit status is not looked at. The dot in the title is
+  JSON or no list of capabilities, or lists one without a name or a `kind`. Its exit status is not looked at. The dot in the title is
   yellow then, and while the state of a critical capability is unknown, unless an alert makes it red.
   Before, there was no line at all, as after an answer without a critical capability, and an answer that was a list
   stopped the monitor.

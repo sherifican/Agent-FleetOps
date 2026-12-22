@@ -301,8 +301,30 @@ def test_a_capability_without_a_name_does_not_disappear(monkeypatch, entry, show
     assert _critical(monkeypatch, '{"capabilities": [%s]}' % entry) == ["critical: " + shown]
 
 
+@pytest.mark.parametrize("kind", ["", ', "kind": null', ', "kind": ""', ', "kind": " "', ', "kind": 5', ', "kind": ["CRITICAL"]'])
+def test_a_capability_without_a_kind_could_not_be_read(monkeypatch, kind):
+    """It may be a critical one that is down, and there was no line."""
+    entry = '{"capability": "c", "available": false%s}' % kind
+    assert _critical(monkeypatch, '{"capabilities": [%s]}' % entry) == ["critical: [yellow]could not be read[/] (fleet-doctor --json)"]
+    good = '{"capability": "d", "kind": "CRITICAL", "available": true}'
+    assert _critical(monkeypatch, '{"capabilities": [%s, %s]}' % (good, entry)) == ["critical: d [green]ok[/], " + UNREAD]
+
+
+async def test_the_health_panel_shows_a_capability_without_a_kind(monkeypatch):
+    app_module = pytest.importorskip("fleet_tui.app")
+    monkeypatch.setattr(health.subprocess, "run", Mock(return_value=Mock(stdout='{"capabilities": [{"capability": "c"}]}')))
+    data = {**app_module.gather_data(), "health": build_snapshot(read_fleet_doctor(), [], {})}
+    monkeypatch.setattr(app_module, "gather_data", lambda: data)
+    app = app_module.FleetTUI()
+    async with app.run_test(size=(120, 60)) as pilot:
+        await pilot.pause()
+        app._apply(data)
+        lines, title = str(app.query_one("#health").render()).split("\n"), app.query_one("#health").border_title
+    assert "critical: could not be read (fleet-doctor --json)" in lines and "yellow" in title
+
+
 def test_control_a_named_capability_that_is_not_critical_has_no_line(monkeypatch):
-    assert _critical(monkeypatch, '{"capabilities": [{"capability": "x", "kind": "info"}, {"capability": "y"}]}') == []
+    assert _critical(monkeypatch, '{"capabilities": [{"capability": "x", "kind": "info"}, {"capability": "y", "kind": "leg"}]}') == []
 
 
 def test_the_new_field_stands_behind_the_published_ones():

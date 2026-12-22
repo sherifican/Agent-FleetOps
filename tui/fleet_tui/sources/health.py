@@ -344,11 +344,11 @@ def build_snapshot(doctor: dict, ps: list, services: dict, reliability_tail: str
     capabilities = doctor.get("capabilities")
     listed = capabilities if isinstance(capabilities, list) else []
 
-    def named(c):
-        return isinstance(c, dict) and isinstance(c.get("capability"), str) and bool(c["capability"].strip())
+    def has(c, key):
+        return isinstance(c, dict) and isinstance(c.get(key), str) and bool(c[key].strip())
 
     critical_caps = [
-        {"cap": c["capability"] if named(c) else "(no usable name)",
+        {"cap": c["capability"] if has(c, "capability") else "(no usable name)",
          "ok": c.get("available") if isinstance(c.get("available"), bool) else None,
          "detail": c.get("detail", "")}
         for c in listed
@@ -379,7 +379,7 @@ def build_snapshot(doctor: dict, ps: list, services: dict, reliability_tail: str
         swap_used_gb=meminfo.get("swap_used_gb", 0.0),
         swap_total_gb=meminfo.get("swap_total_gb", 0.0),
         swap_pct=meminfo.get("swap_pct", 0),
-        caps_unread=not isinstance(capabilities, list) or not all(map(named, listed)),
+        caps_unread=not isinstance(capabilities, list) or not all(has(c, "capability") and has(c, "kind") for c in listed),
     )
 
 
