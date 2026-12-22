@@ -66,7 +66,8 @@
   stays blank.
 - The `dev` extra now brings PyYAML, which the guard tests import.
 - One refresh runs at a time. Before, a slow one got a second one beside it every second, and could put its older data
-  over the newer. A panel whose data cannot be drawn says so and names the reason, and the others are updated; before, it
+  over the newer. A read that never returns therefore stops all later ones, until a restart; the line above the panels then
+  says `STALE`. A panel whose data cannot be drawn says so and names the reason, and the others are updated; before, it
   and every panel below it kept the old text without a word.
 - The port of the `codex` bridge is compared whole: port 80 is no longer found in 8080.
 - The stated Textual minimum is now 8.2.8, the only version this TUI has been tested with; it was 0.60.
