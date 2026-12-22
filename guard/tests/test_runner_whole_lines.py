@@ -56,8 +56,9 @@ def next_line(p, limit=20):
     """The next line of output, or a failure when it does not come in time."""
     line, end = b"", time.monotonic() + limit
     while not line.endswith(b"\n"):
-        ready, _, _ = select.select([p.stdout], [], [], max(0, end - time.monotonic()))
-        assert ready, "no whole line within %s seconds, only %r" % (limit, line)
+        left = end - time.monotonic()                                    # when it is up, bytes that are ready do not count
+        assert left > 0 and select.select([p.stdout], [], [], left)[0], \
+            "no whole line within %s seconds, only %r" % (limit, line)
         byte = p.stdout.read(1)
         if not byte:
             break
@@ -227,6 +228,14 @@ def test_control_a_line_appears_before_the_guard_goes_on(tmp_path):
             assert next_line(p) == b"line\n" and p.poll() is None
             p.stdin.write(b"go on\n")
         assert re.fullmatch(CLEAN + "\n", p.communicate(timeout=60)[0].decode())
+
+
+def test_control_a_time_that_has_passed_gives_no_line_although_one_is_ready():
+    with started("echo ready") as p:
+        assert select.select([p.stdout], [], [], 20)[0]
+        with pytest.raises(AssertionError, match="no whole line within -1 seconds, only b''"):
+            next_line(p, -1)
+        assert next_line(p) == b"ready\n"
 
 
 def test_control_a_line_that_does_not_come_fails_in_time_and_the_group_is_stopped():
