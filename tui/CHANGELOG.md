@@ -22,6 +22,7 @@
   a cut file was left. A newer alert that is written meanwhile is kept, and ack clears nothing then; only one written in
   the moment between the last comparison and the replace is lost. Owner, group and mode stay as they were, and if the
   system refuses that, ack clears nothing: a file of another user can no longer be acknowledged. ACLs are not kept.
+  The folder of the flag must be writable too, as the new file is made there; before, a writable file was enough.
 - When ✓ ack leaves an alert as it is, the window says `not cleared` and why: the file cannot be read or written, its folder
   is not writable, its owner cannot be kept, or the alert changed meanwhile. Before, it said `nothing to clear`, which now
   only stands for a file without an alert.
