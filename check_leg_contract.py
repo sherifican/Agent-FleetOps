@@ -31,7 +31,12 @@ RATINGS = {"HIGH", "MED", "LOW", "NONE"}
 LINE_END = re.compile(r"\r\n|\r|\n")
 HEADING = re.compile(r" {0,3}(#{1,6})(?:[ \t]+(.*))?$")
 SECTION_NUMBER = re.compile(r"[\W_]*(?:§|section\b)\s*(\d+)", re.I)   # "§5 — …", "**§4: …**", "Section 4 …"
-SECTION_TITLE = re.compile(r"actionable\s+items", re.I)
+SECTION_TITLE = re.compile(r"(?<![^\W_])actionable\s+items(?![^\W_])", re.I)      # whole words, "_" is emphasis
+# "No …", "Not yet …", "Non-…", "aren't …" or a glued "Nonactionable" in front of the title: not the section.
+NEGATION = re.compile(r"(?<![^\W_])(?:(?:no|not|non|un)(?:actionable|(?![^\W_]))|"
+                      r"(?:none|never|nor|without|zero|cannot)(?![^\W_]))|n['’]t(?![^\W_])", re.I)
+# List and quote marks, then emphasis, then the declaration. The reason has to hold a letter or a digit.
+NONE_LINE = re.compile(r"[ \t]*(?:(?:>|(?:[-*+]|\d{1,9}[.)])(?=[ \t]))[ \t]*)*[*_`]*NONE [—-].*[^\W_]")
 
 
 def section5_lines(lines):
@@ -41,7 +46,12 @@ def section5_lines(lines):
     ITEMS`. So a heading numbered §5 marks the section, and only a report with no such heading falls back to
     the title. A heading without a number belongs to the numbered section around it: "Actionable items"
     under §4 is part of §4. Only `#` headings count, and a `#` line inside a code fence is read as one.
+    A title with a negation anywhere before it ("No further actionable items") does not mark the section.
     Known limit: a combined heading such as `## §3b / §5 — …` is read as §3, so its table is not found.
+    Known limit: a subheading with another number, such as `### Section 6` inside §5, leaves §5. A table there
+    is not read, and is reported as missing only when §5 has no table of its own.
+    Known limit: a title that rejects its items without a negation word, such as "Rejected actionable items",
+    still marks the section.
     """
     kinds, enclosing, kind = [], [], None      # enclosing: (level, kind) of the open headings, outermost first
     for line in lines:
@@ -53,9 +63,11 @@ def section5_lines(lines):
             kind = enclosing[-1][1] if enclosing else None
             number = SECTION_NUMBER.match(title)
             if number:
-                kind = "numbered" if int(number.group(1)) == 5 else "other"
-            elif kind is None and SECTION_TITLE.search(title):
-                kind = "titled"
+                kind = "numbered" if number.group(1).lstrip("0") == "5" else "other"
+            elif kind is None:
+                named = SECTION_TITLE.search(title)
+                if named and not NEGATION.search(title[:named.start()]):
+                    kind = "titled"
             enclosing.append((level, kind))
         kinds.append(kind)
     wanted = "numbered" if "numbered" in kinds else "titled"
@@ -66,10 +78,16 @@ def find_table(lines):
     """The first table with an item and an action column, as (columns, rows); None when there is none.
 
     A header cell counts when it STARTS with the column's name. `columns` maps item, bucket, action and
-    priority to an index, or None for a column the table lacks. `rows` holds the raw cells of each data row.
+    priority to an index, or None for a column the table lacks. `rows` holds the raw cells of each data row; a
+    row whose item cell is empty is not data. Known limit: an escaped pipe (`\\|`) still ends a cell.
     """
     def split(line):
-        return line.strip().strip("|").split("|")
+        line = line.strip()
+        if line.startswith("|"):         # one pipe at each end is the table's edge; a second is an empty cell
+            line = line[1:]
+        if line.endswith("|"):
+            line = line[:-1]
+        return line.split("|")
 
     for i, l in enumerate(lines):
         if not l.lstrip().startswith("|"):
@@ -104,9 +122,14 @@ def clean_cell(cell):
 
 
 def declares_none(lines):
-    """True when the lines carry the explicit `NONE — <why>` that can replace the table."""
-    text = "\n".join(lines)
-    return "NONE —" in text or "NONE -" in text
+    """True when a line declares `NONE — <why>`, which can replace the table.
+
+    The line must begin with it, after list or `>` marks and emphasis, and give a reason on the same line.
+    Known limits, each a visible failure: `**NONE** — why`, `None — why`, `NONE: why`, `NONE – why` (en dash)
+    and `Result: NONE — why` are not declarations. Not caught: whether the reason is true or only the copied
+    `<why>`, and a declaration quoted in a code fence or an HTML comment.
+    """
+    return any(NONE_LINE.match(line) for line in lines)
 
 
 def check(path):

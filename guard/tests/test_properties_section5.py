@@ -90,9 +90,30 @@ def test_what_the_checker_does_not_accept_the_properties_do_not_either(body):
     assert p["row_count"].value == 0
 
 
+SMALL = "| Context | Item | Action |\n| --- | --- | --- |\n"
+LOOKS_RIGHT = {
+    # name: (document, table_present, row_count, the properties that must fail)
+    "negated-none": (S5 + "Status is NOT_NONE — more review needed\n", False, 0, {"table_present"}),
+    "none-without-a-reason": (S5 + "NONE — \n", False, 0, {"table_present"}),
+    "double-pipe-before-the-item": (S5 + SMALL + "|| uv | TRY |\n", True, 1,
+                                    {"actions_in_vocab", "no_banned_verbs"}),
+    "double-pipe-as-the-item": (S5 + "| Item | Action |\n| --- | --- |\n|| TRY |\n", True, 0, set()),
+    "very-long-section-number": ("## §" + "9" * 4301 + "\n\n" + S5 + HEADER + GOOD, True, 1, set()),
+    "glued-negated-title": ("## Nonactionable items\n\n" + HEADER + GOOD, False, 0, {"table_present"}),
+    "negated-title": ("## Non-actionable items\n\n" + HEADER + GOOD, False, 0, {"table_present"}),
+}
+
+
+@pytest.mark.parametrize("body, present, rows, failing", LOOKS_RIGHT.values(), ids=LOOKS_RIGHT.keys())
+def test_a_document_that_only_looks_right_gets_the_right_answer(body, present, rows, failing):
+    p = extract(report(body))
+    assert (p["table_present"].value, p["row_count"].value) == (present, rows)
+    assert {name for name, prop in p.items() if not prop.ok} == failing
+
+
 def test_the_contract_checker_and_the_properties_agree(tmp_path):
     """Same documents, same answer on two questions: is there a §5 table (or NONE), and how many rows."""
-    bodies = dict(NO_SECTION_TABLE, **NOT_A_TABLE_TO_THE_CHECKER, **{
+    bodies = dict(NO_SECTION_TABLE, **NOT_A_TABLE_TO_THE_CHECKER, **{k: v[0] for k, v in LOOKS_RIGHT.items()}, **{
         "filled": S5 + HEADER + GOOD + BAD,
         "empty-table": FILLED_S4 + S5 + HEADER,
         "none-inside": S5 + "NONE — nothing in this video.\n",

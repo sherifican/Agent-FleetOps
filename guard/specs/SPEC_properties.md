@@ -77,8 +77,9 @@ the section they describe is absent (then `ok=False`).
    (Mirrors the existing "everything HIGH is uncalibrated" rule.) value = the sorted distinct ratings.
 
 4. `table_present` — a §5 actionable table was found, OR §5 contains an explicit `NONE —` /
-   `NONE -` no-items declaration. A table or declaration in another section does not count, and a report
-   with no §5 heading has neither. value = True/False.
+   `NONE -` no-items declaration with a reason, at the start of a line (`declares_none`). A table or
+   declaration in another section does not count, and a report with no §5 heading has neither.
+   value = True/False.
 
 5. `row_count` — number of data rows parsed from the §5 table. value = int. **ok is True whenever the
    count could be determined at all**, including zero — this property REPORTS, it does not judge.

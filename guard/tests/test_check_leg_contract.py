@@ -140,6 +140,96 @@ def test_control_the_shipped_addendum_heading_is_recognised(tmp_path):
     assert check(tmp_path, f"{heading}\n\n" + HEADER + GOOD) == (1, [])
 
 
+# --- NONE lines, pipes, section numbers and titles that only look right ---------------------------------
+
+S5 = "## §5 — ACTIONABLE ITEMS\n\n"
+SMALL = "| Context | Item | Action |\n| --- | --- | --- |\n"
+NO_TABLE = "NO §5 actionable table"
+NO_HEADING = "NO §5 heading"
+
+
+@pytest.mark.parametrize("line", [
+    "Status is NOT_NONE — more review needed",
+    "NOT NONE — more review needed",
+    "This is not NONE — see the notes",
+    "Skills: NONE — nothing installable",
+    "~~NONE — nothing here~~",
+    "NONE —",
+    "NONE -   ",
+    "**NONE —**",
+    "NONE ---",
+], ids=["glued-not", "not", "mid-sentence", "other-subject", "struck-out", "blank", "blank-hyphen", "blank-bold", "rule"])
+def test_a_line_that_does_not_declare_none_does_not_excuse_the_table(tmp_path, line):
+    rows, violations = check(tmp_path, S5 + line + "\n")
+    assert rows == 0
+    assert len(violations) == 1 and NO_TABLE in violations[0]
+
+
+@pytest.mark.parametrize("line", [
+    "NONE — nothing in this video.", "NONE - nothing in this video.", "- NONE — nothing in this video.",
+    "  * NONE — nothing in this video.", "1. NONE — nothing in this video.", "> NONE — nothing in this video.",
+    "**NONE — nothing in this video.**", "**NONE —** nothing in this video.", "- **NONE — nothing in this video.**",
+    "`NONE — nothing in this video.`",
+], ids=["plain", "hyphen", "list", "indented-list", "numbered-list", "quote", "bold", "bold-word", "bold-list", "code"])
+def test_control_a_none_line_with_a_reason_is_accepted(tmp_path, line):
+    assert check(tmp_path, S5 + line + "\n") == (0, [])
+
+
+def test_a_double_pipe_is_an_empty_cell_and_does_not_shift_the_row(tmp_path):
+    """Both pipes used to be dropped, so the verb landed one column to the left and was never read."""
+    rows, violations = check(tmp_path, S5 + SMALL + "|| uv | TRY |\n")
+    assert rows == 1
+    assert len(violations) == 1 and "'uv'" in violations[0] and "INVENTED VERB 'TRY'" in violations[0]
+
+
+def test_a_row_whose_item_cell_is_a_double_pipe_is_not_data(tmp_path):
+    table = "| Item | Action |\n| --- | --- |\n"
+    assert check(tmp_path, S5 + table + "|| TRY |\n") == (0, [])
+    assert check(tmp_path, S5 + table + "|| TRY |\n| uv | GET |\n") == (1, [])
+
+
+def test_control_a_spaced_empty_cell_keeps_its_place(tmp_path):
+    rows, violations = check(tmp_path, S5 + SMALL + "|  | uv | TRY |\n| x |  | TRY |\n| x | uv | GET |  |\n")
+    assert rows == 2, "the row with an empty item cell is not data"
+    assert len(violations) == 1 and "'uv'" in violations[0] and "INVENTED VERB 'TRY'" in violations[0]
+
+
+def test_a_section_number_of_any_length_is_read(tmp_path):
+    """Python refuses to turn more than 4,300 digits into an int, so one heading used to stop the check."""
+    long_heading = "## §" + "9" * 4301 + "\n\n"
+    assert check(tmp_path, long_heading + S5 + HEADER + GOOD) == (1, [])
+    rows, violations = check(tmp_path, long_heading + HEADER + GOOD)
+    assert rows == 0 and len(violations) == 1 and NO_HEADING in violations[0]
+
+
+@pytest.mark.parametrize("number, is_five", [("05", True), ("5.1", True), ("50", False), ("15", False), ("0", False)])
+def test_control_other_spellings_of_a_section_number(tmp_path, number, is_five):
+    rows, violations = check(tmp_path, f"## §{number}\n\n" + HEADER + GOOD)
+    assert (rows, len(violations)) == ((1, 0) if is_five else (0, 1))
+
+
+@pytest.mark.parametrize("title", [
+    "Nonactionable items", "NONACTIONABLE ITEMS", "Notactionable items", "Unactionable items",
+    "No actionable items", "Not actionable items", "Non actionable items", "Non-actionable items",
+    "NON-ACTIONABLE ITEMS", "Non\u2011actionable items", "Non_actionable items", "No **actionable items**",
+    "Not yet actionable items", "No further actionable items", "None of the actionable items",
+    "Zero actionable items", "Without actionable items", "Items that aren't actionable items",
+    "Actionable itemsets",
+])
+def test_a_title_that_negates_or_only_contains_the_words_is_not_the_section(tmp_path, title):
+    rows, violations = check(tmp_path, f"## {title}\n\n" + HEADER + GOOD)
+    assert rows == 0
+    assert len(violations) == 1 and NO_HEADING in violations[0]
+
+
+@pytest.mark.parametrize("title", [
+    "ACTIONABLE ITEMS", "Actionable items", "Surviving actionable items", "_Actionable items_",
+    "**Actionable items:**", "5. Actionable items", "Notable actionable items", "Actionable items (none rejected)",
+])
+def test_control_a_title_with_the_whole_words_is_the_section(tmp_path, title):
+    assert check(tmp_path, f"## {title}\n\n" + HEADER + GOOD) == (1, [])
+
+
 def test_the_exit_code_reports_a_missing_section(tmp_path, monkeypatch, capsys):
     path = tmp_path / "RESULT_x.md"
     path.write_text("# RESULT\n\n" + RELEVANCE + "\n" + FILLED_S4, encoding="utf-8")
