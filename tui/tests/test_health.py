@@ -287,6 +287,29 @@ def test_a_capability_that_is_no_object_costs_only_itself_and_is_reported(monkey
     assert _critical(monkeypatch, answer) == ["critical: c [green]ok[/], the rest [yellow]could not be read[/] (fleet-doctor --json)"]
 
 
+UNREAD = "the rest [yellow]could not be read[/] (fleet-doctor --json)"
+
+
+@pytest.mark.parametrize("entry,shown", [
+    ('{}', "[yellow]could not be read[/] (fleet-doctor --json)"),
+    ('{"kind": "info", "available": true}', "[yellow]could not be read[/] (fleet-doctor --json)"),
+    ('{"capability": " ", "kind": "info"}', "[yellow]could not be read[/] (fleet-doctor --json)"),
+    ('{"kind": "CRITICAL", "available": false}', "(no usable name) [red]FAIL[/], " + UNREAD),
+    ('{"capability": null, "kind": "CRITICAL", "available": true}', "(no usable name) [green]ok[/], " + UNREAD)],
+    ids=["empty", "no-name", "blank-name", "critical-without-name", "critical-null-name"])
+def test_a_capability_without_a_name_does_not_disappear(monkeypatch, entry, shown):
+    assert _critical(monkeypatch, '{"capabilities": [%s]}' % entry) == ["critical: " + shown]
+
+
+def test_control_a_named_capability_that_is_not_critical_has_no_line(monkeypatch):
+    assert _critical(monkeypatch, '{"capabilities": [{"capability": "x", "kind": "info"}, {"capability": "y"}]}') == []
+
+
+def test_the_new_field_does_not_move_the_old_ones():
+    import dataclasses
+    assert [field.name for field in dataclasses.fields(HealthSnapshot)][-2:] == ["swap_pct", "caps_unread"]
+
+
 @pytest.mark.parametrize("answer,lines", [
     ('{"capabilities": []}', []), ('{"capabilities": [{"capability": "x", "kind": "info", "available": true}]}', []),
     ('{"capabilities": [{"capability": "c", "kind": "CRITICAL", "available": false}]}', ["critical: c [red]FAIL[/]"])],

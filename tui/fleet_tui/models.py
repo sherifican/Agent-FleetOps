@@ -66,7 +66,6 @@ class HealthSnapshot:
     loaded: List[LoadedModel] = field(default_factory=list)      # models in VRAM now
     vram_note: str = ""                                          # e.g. "1 big model spans both cards"
     critical_caps: List[Dict] = field(default_factory=list)      # [{"cap","ok","detail"}]; ok None = unknown
-    caps_unread: bool = False                                    # fleet-doctor gave no answer, or one with a part missing
     reliability_tail: str = ""                                   # short tail of FLEET_HEALTH_latest.txt
     gpu: List[Dict] = field(default_factory=list)                # per-card [{"used","total","temp"}] (MiB, °C)
     cpu_temp: int = 0                                            # CPU °C (k10temp Tctl); 0 = unknown
@@ -83,6 +82,7 @@ class HealthSnapshot:
     swap_used_gb: float = 0.0                                   # Swap used in GiB
     swap_total_gb: float = 0.0                                  # Swap total in GiB
     swap_pct: int = 0                                           # Swap usage percentage
+    caps_unread: bool = False                                    # fleet-doctor gave no answer, or one with a part missing
 
 
 @dataclass

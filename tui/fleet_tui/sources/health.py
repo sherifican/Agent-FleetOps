@@ -343,8 +343,13 @@ def build_snapshot(doctor: dict, ps: list, services: dict, reliability_tail: str
 
     capabilities = doctor.get("capabilities")
     listed = capabilities if isinstance(capabilities, list) else []
+
+    def named(c):
+        return isinstance(c, dict) and isinstance(c.get("capability"), str) and bool(c["capability"].strip())
+
     critical_caps = [
-        {"cap": c.get("capability", ""), "ok": c.get("available") if isinstance(c.get("available"), bool) else None,
+        {"cap": c["capability"] if named(c) else "(no usable name)",
+         "ok": c.get("available") if isinstance(c.get("available"), bool) else None,
          "detail": c.get("detail", "")}
         for c in listed
         if isinstance(c, dict) and c.get("kind") == "CRITICAL"
@@ -358,7 +363,6 @@ def build_snapshot(doctor: dict, ps: list, services: dict, reliability_tail: str
         loaded=loaded,
         vram_note=vram_note,
         critical_caps=critical_caps,
-        caps_unread=not isinstance(capabilities, list) or not all(isinstance(c, dict) for c in listed),
         reliability_tail=reliability_tail,
         gpu=gpu or [],
         cpu_temp=sensors.get("cpu_temp", 0),
@@ -374,7 +378,8 @@ def build_snapshot(doctor: dict, ps: list, services: dict, reliability_tail: str
         ram_pct=meminfo.get("ram_pct", 0),
         swap_used_gb=meminfo.get("swap_used_gb", 0.0),
         swap_total_gb=meminfo.get("swap_total_gb", 0.0),
-        swap_pct=meminfo.get("swap_pct", 0)
+        swap_pct=meminfo.get("swap_pct", 0),
+        caps_unread=not isinstance(capabilities, list) or not all(map(named, listed)),
     )
 
 
