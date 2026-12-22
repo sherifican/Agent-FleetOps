@@ -1138,7 +1138,7 @@ def _posture_attention(posture) -> bool:
     """Whether POSTURE needs a look: a backup or supply alert, or an upstream CRITICAL that is behind. An alert_pending
     of None says that the flag file is there and could not be read, which counts; a missing key does not."""
     posture = posture or {}
-    alerts = [(posture.get(part) or {}).get("alert_pending", False) for part in ("backup", "supply")]
+    alerts = ((posture.get(part) or {}).get("alert_pending", False) for part in ("backup", "supply"))   # stops at the first
     return any(alert is None or alert for alert in alerts) or bool((posture.get("upstream") or {}).get("critical"))
 
 
@@ -1459,11 +1459,13 @@ class FleetTUI(App):
              lambda: self._title("inbox", f"INBOX ({len(d['inbox'])}) · body / i = detail", False))
         # Ops tab (master-detail) — auto-(re)select a valid item so the detail pane is never stale/blank.
         # The list is FILTERED by the active Ops filter (F); the summary keeps FULL-fleet totals.
-        ops_list = d.get("ops", [])
-        visible = ops.filter_ops(ops_list, getattr(self, "_ops_filter", "all"), getattr(self, "_ops_text", ""))
-        ops_ids = [o.id for o in visible]
-        if getattr(self, "_ops_selected", None) not in ops_ids:
-            self._ops_selected = ops_ids[0] if ops_ids else None
+        try:
+            visible = ops.filter_ops(d.get("ops", []), getattr(self, "_ops_filter", "all"), getattr(self, "_ops_text", ""))
+            ops_ids = [o.id for o in visible]
+            if getattr(self, "_ops_selected", None) not in ops_ids:
+                self._ops_selected = ops_ids[0] if ops_ids else None
+        except Exception:   # the selection stays; from the animation timer it would end the app
+            pass
 
     def _posture_title(self, d, fp) -> str:
         # POSTURE title carries an attention chip when a backup/supply alert is pending or an upstream CRITICAL is behind.

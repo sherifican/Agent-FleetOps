@@ -231,6 +231,36 @@ async def test_a_title_that_cannot_be_drawn_costs_only_its_panel():
     assert SHOWN["posture"] in text["posture"] and SHOWN["inbox"] in text["inbox"]
 
 
+def test_an_alert_is_enough_whatever_the_rest_of_posture_holds():
+    """The tick of the animation asks this outside every try."""
+    from fleet_tui.app import _posture_attention
+    assert _posture_attention({"backup": {"alert_pending": True}, "supply": ["odd"], "upstream": 7}) is True
+
+
+async def test_an_operations_row_without_an_id_ends_nothing():
+    """The timer of the animation called this, and an exception in a timer ends the app."""
+    from types import SimpleNamespace
+    import fleet_tui.app as app_module
+    from fleet_tui.models import OpsItem
+    filled = _filled(app_module)
+    app = app_module.FleetTUI()
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        app._data = {**filled, "ops": [OpsItem("first", "loop", "x", "ok"), OpsItem("second", "loop", "y", "ok")]}
+        app._ops_selected = "gone"
+        app._paint()
+        assert app._ops_selected == "first"   # control
+        app._ops_selected = "second"
+        app._data = {**filled, "ops": [SimpleNamespace(title="no id")]}
+        assert app._anything_active()   # or the tick would paint nothing
+        app._paint()
+        app._cosmetic_tick()
+        text = _panels(app)
+        assert app._ops_selected == "second"
+        app._data = filled
+    assert all(SHOWN[pid] in text[pid] for pid in SHOWN)
+
+
 async def test_a_tick_while_the_app_closes_ends_quietly():
     """The panels go before the timers do."""
     import fleet_tui.app as app_module
