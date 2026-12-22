@@ -24,7 +24,7 @@ Usage: python3 actionable_rollup.py [--out <path>]
 """
 import re, os, glob, argparse, collections
 
-from check_leg_contract import BANNED, LINE_END, find_tables, is_blank
+from check_leg_contract import BANNED, LINE_END, display_value, find_tables, is_blank
 
 BASE = os.path.expanduser(os.environ.get("VIDEO_ROOT", "./video-research"))  # EDIT ME or set VIDEO_ROOT
 OUT_DEFAULT = f"{BASE}/ACTIONABLE_ROLLUP.md"
@@ -159,7 +159,8 @@ def collect(left_out=None):
             b = re.sub(r"\.md$", "", b)
             b = re.sub(r"_(kimi|grok|gemini36|flash|codex-terra|claude-opus48|antigravity)$", "", b)  # EDIT ME: your leg-name suffixes
             b = re.sub(r"_\d{4}-\d{2}-\d{2}$", "", b)
-            rows += parse_tables(open(f, encoding="utf-8", errors="replace").read(), lab, b, left_out=left_out)
+            rows += parse_tables(open(f, encoding="utf-8", errors="replace").read(), lab, display_value(b),
+                                 left_out=left_out)
     return rows
 
 
@@ -268,7 +269,7 @@ if __name__ == "__main__":
     raw = collect(left_out)
     items = dedup(raw)
     open(a.out, "w", encoding="utf-8").write(render(items))
-    print(f"rollup: {len(raw)} rows -> {len(items)} distinct items -> {a.out}")
+    print(f"rollup: {len(raw)} rows -> {len(items)} distinct items -> {display_value(a.out)}")
     bc = collections.Counter(i["bucket"] for i in items)
     pc = collections.Counter(i["prio"] for i in items)
     print("  buckets:", dict(bc))

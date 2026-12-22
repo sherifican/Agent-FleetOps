@@ -1,5 +1,7 @@
 """Gate for actionable_rollup.py's table reader: a row ends only where Markdown ends a line, and an empty
 cell keeps its place."""
+import os
+import subprocess
 import sys
 from pathlib import Path
 
@@ -72,3 +74,23 @@ def test_control_the_plain_table_has_two_full_rows():
 @pytest.mark.parametrize("newline", ["\r\n", "\r"], ids=["CRLF", "CR"])
 def test_control_every_markdown_line_end_still_separates_rows(newline):
     assert parse(TABLE.replace("\n", newline)) == parse(TABLE)
+
+
+@pytest.mark.parametrize("name, video", [
+    (b"RESULT_vid\xffeo_2026-09-01.md", r"'vid\udcffeo'"), (b"RESULT_half\xe2\x82_kimi.md", r"'half\udce2\udc82'"),
+    (b"RESULT_a\n::error::b.md", r"'a\n::error::b'"),
+    ("RESULT_v\u00fcd eo.md".encode(), "v\u00fcd eo"), (b"RESULT_a-video.md", "a-video"),
+], ids=["not UTF-8", "half a character", "line feed", "control UTF-8", "control ASCII"])
+def test_a_report_of_any_file_name_is_in_the_rollup(tmp_path, name, video):
+    """A name that is not UTF-8 ended the run in a traceback, and the rollup from before was gone. A line feed in a
+    name broke the row of the table, and began a line of the output."""
+    results = tmp_path / "research" / "results"
+    results.mkdir(parents=True)
+    (results / os.fsdecode(name)).write_text(TABLE + "| broken | a | Memory | TRY | P1 | b | 00:01 |\n", encoding="utf-8")
+    out = tmp_path / os.fsdecode(b"out-" + name)
+    run = subprocess.run([sys.executable, "-B", rollup.__file__, "--out", str(out)], capture_output=True, timeout=60,
+                         env=dict(os.environ, VIDEO_ROOT=str(tmp_path), PYTHONIOENCODING="utf-8"))
+    assert (run.returncode, run.stderr) == (0, b"")
+    rows = [line for line in out.read_text(encoding="utf-8").splitlines() if line.startswith("| **")]
+    assert len(rows) == 2 and all(line.endswith(f"| RESULT | {video} |") for line in rows), rows
+    assert f"    RESULT {video}: item 'broken', action 'TRY'" in run.stdout.decode("utf-8")
