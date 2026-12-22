@@ -384,12 +384,14 @@ def _replace(path, text: str, before: bytes | None) -> None:
     Raises if it cannot; the old file is whole then. An alert written between the comparison and the replace is still lost."""
     path = os.path.realpath(path)       # a link stays a link
     open(path, "r+").close()            # a file that may not be written is refused
-    mode = os.stat(path).st_mode & 0o777
+    old = os.stat(path)
+    mode = old.st_mode & 0o777
     # its own for each call, as two may overlap; never open to more users than the file is
     new = os.path.join(os.path.dirname(path), f"inbox-ack-{uuid.uuid4().hex}.tmp")
     f = open(new, "x", opener=lambda name, flags: os.open(name, flags, mode))
     try:   # from here on the file is this call's to remove
         with f:
+            os.chown(new, old.st_uid, old.st_gid)   # raises if the system refuses it
             shutil.copymode(path, new)   # what the umask took away
             f.write(text)
             f.flush()

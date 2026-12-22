@@ -421,6 +421,35 @@ def test_the_acknowledged_flag_keeps_its_mode_and_is_never_open_to_more(tmp_path
     assert first == [mode & ~0o027] and path.stat().st_mode & 0o777 == mode
 
 
+def test_the_acknowledged_flag_keeps_its_group(tmp_path, monkeypatch):
+    """The new file had the group of whoever pressed the button, so the group's other users lost the file."""
+    others = [group for group in os.getgroups() if group != os.getgid()]
+    if not others:
+        pytest.skip("this user is in one group only")
+    path = _flag_file(tmp_path, monkeypatch, "BACKUP_ALERT")
+    os.chown(path, -1, others[0])
+    path.chmod(0o660)
+    assert inbox.ack("backup") is True
+    assert (path.stat().st_uid, path.stat().st_gid, path.stat().st_mode & 0o777) == (os.getuid(), others[0], 0o660)
+
+
+@pytest.mark.parametrize("refused", [False, True])
+def test_owner_and_group_are_set_before_the_text_is_in_the_new_file(tmp_path, monkeypatch, refused):
+    """If the system refuses them, the old flag stays."""
+    path = _flag_file(tmp_path, monkeypatch, "BACKUP_ALERT")
+    asked = []
+
+    def chown(new, owner, group):
+        asked.append((os.path.dirname(new), os.path.getsize(new), owner, group))
+        if refused:
+            raise PermissionError(1, "Operation not permitted")
+    with monkeypatch.context() as patch:
+        patch.setattr(inbox.os, "chown", chown)
+        assert inbox.ack("backup") is not refused
+    assert asked == [(str(path.parent), 0, path.stat().st_uid, path.stat().st_gid)] and os.listdir(path.parent) == ["BACKUP_ALERT"]
+    assert json.loads(path.read_text())["pending"] is refused
+
+
 @acked
 def test_control_ack_writes_the_same_text_as_before_and_keeps_a_link(tmp_path, monkeypatch, name):
     path = _flag_file(tmp_path, monkeypatch, name)
