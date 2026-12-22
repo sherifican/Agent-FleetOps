@@ -83,6 +83,11 @@ def guess_bucket(item, what, why):
     return "Unsorted"
 
 
+def split_row(line):
+    """The cells of a table row. One pipe at each end is the table's edge; a second one is an empty cell."""
+    return line.strip().removeprefix("|").removesuffix("|").split("|")
+
+
 def parse_tables(text, source_label, video_label, track_headings=False):
     """Yield dict rows from every markdown table in `text` that looks like an actionable-items table.
 
@@ -107,7 +112,7 @@ def parse_tables(text, source_label, video_label, track_headings=False):
                 if cand:
                     cur_video = cand
         if ln.lstrip().startswith("|") and i + 1 < len(lines) and re.match(r"^\s*\|[\s:\-|]+\|\s*$", lines[i + 1]):
-            hdr = [norm(c) for c in ln.strip().strip("|").split("|")]
+            hdr = [norm(c) for c in split_row(ln)]
             hl = [c.lower() for c in hdr]
             # An actionable-items table needs an ITEM column AND an ACTION column. The §2 per-claim
             # VERIFICATION matrix also has an "Item"/"Entity" column, but its judgement column is a
@@ -139,7 +144,7 @@ def parse_tables(text, source_label, video_label, track_headings=False):
             ct = col(["[mm", "mm:ss", "ts", "time"])
             j = i + 2
             while j < len(lines) and lines[j].lstrip().startswith("|"):
-                cells = [norm(c) for c in lines[j].strip().strip("|").split("|")]
+                cells = [norm(c) for c in split_row(lines[j])]
                 if len(cells) >= 3 and any(cells):
                     def g(k):
                         return cells[k] if k is not None and k < len(cells) else ""
