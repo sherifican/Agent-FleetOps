@@ -1982,6 +1982,18 @@ def _stage_report(dirfd, body, evidence=False):
     raise OSError(errno.EEXIST, "report-staging-name-unavailable") from last
 
 
+def display_value(value):
+    """`value` as part of one report line. A name can hold a line break, and a CI log reads a line that
+    begins with `::error::` as a command, and `##[error]` wherever it stands. So a value with a character
+    that does not print is shown by repr(), and `##[` never as such."""
+    return (value if value.isprintable() else repr(value)).replace("##[", "##\\x5b")
+
+
+def _report_name(rel):
+    """A path in a row of the report. The report keeps the bytes of a name that is not UTF-8 as they are."""
+    return rel if re.sub(r"[\udc80-\udcff]", "", rel).isprintable() else repr(rel)
+
+
 def _emit_unwritten_findings(hits, header=None):
     """Put findings the scanner could not write anywhere in front of the operator.
 
@@ -2019,7 +2031,7 @@ def _emit_unwritten_findings(hits, header=None):
             # path and line stop a publication just as hard and send the operator to the same
             # place (executed review, 8c2ca89). The successful run still prints the surface on the
             # standard stream, where the run completed and a 0600 report exists beside it.
-            sys.stderr.write("%s\t%s\t%s:%d\n" % (cls, name, rel, i))
+            sys.stderr.write("%s\t%s\t%s:%d\n" % (cls, name, display_value(rel), i))
         if len(hits) > 40:
             sys.stderr.write("scan_gate: %d more hit(s) not shown\n" % (len(hits) - 40))
     except (KeyboardInterrupt, SystemExit):
@@ -2134,7 +2146,7 @@ def write_report(staging, hits):
             if not hits:
                 body = "scan_gate: CLEAN\n"
             else:
-                body = "".join(f"{cls}\t{name}\t{surface}\t{rel}:{i}\n"
+                body = "".join(f"{cls}\t{name}\t{surface}\t{_report_name(rel)}:{i}\n"
                                for rel, i, cls, name, surface in hits)
         except BaseException:
             _emit_unwritten_findings(hits)
@@ -3899,7 +3911,7 @@ def main():
         print(note)
     if hits:
         for rel, i, cls, name, surface in hits[:40]:
-            print(f"{cls}\t{name}\t{surface}\t{rel}:{i}")
+            print(f"{cls}\t{name}\t{surface}\t{display_value(rel)}:{i}")
         print(f"scan_gate: {len(hits)} hit(s) — see _reports/scan_report.txt — batch NOT publishable")
         return 1
     print("scan_gate: CLEAN")

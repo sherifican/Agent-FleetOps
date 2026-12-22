@@ -309,13 +309,20 @@ def check(path):
     return len(rows), v
 
 
+def display_value(value):
+    """`value` as part of one report line. A name can hold a line break, and a CI log reads a line that
+    begins with `::error::` as a command, and `##[error]` wherever it stands. So a value with a character
+    that does not print is shown by repr(), and `##[` never as such."""
+    return (value if value.isprintable() else repr(value)).replace("##[", "##\\x5b")
+
+
 def main():
     if len(sys.argv) < 2:
         sys.exit(__doc__)
     bad = 0
     for p in sys.argv[1:]:
         rows, v = check(p)
-        name = os.path.basename(p)
+        name = display_value(os.path.basename(p))
         if v:
             bad = 1
             print(f"⚠ {name}  ({rows if rows is not None else '?'} §5 rows) — {len(v)} violation(s)")

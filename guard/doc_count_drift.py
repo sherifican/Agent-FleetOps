@@ -517,9 +517,11 @@ def _svg_numbered(text):
 def _docs(root):
     try:
         out = subprocess.run(["git", "ls-files", "-z", "*.md", "*.svg"], cwd=root,
-                             capture_output=True, text=True, timeout=60)
-        if out.returncode == 0 and out.stdout.strip("\0"):
-            return [f for f in out.stdout.split("\0") if f]
+                             capture_output=True, timeout=60)
+        # Not text=True: it makes a line feed of a carriage return, and fails on a name that is not UTF-8.
+        names = [f for f in os.fsdecode(out.stdout).split("\0") if f]
+        if out.returncode == 0 and names:
+            return names
     except (OSError, subprocess.SubprocessError):
         pass
     found = []

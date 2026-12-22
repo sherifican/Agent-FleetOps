@@ -811,10 +811,17 @@ MARKS = {"ok": "OK", "gap": "GAP", "cross-try": "CROSS-TRY", "unowned": "UNOWNED
          "unsupported-shape": "UNSUPPORTED"}
 
 
+def display_value(value):
+    """`value` as part of one report line. A name can hold a line break, and a CI log reads a line that
+    begins with `::error::` as a command, and `##[error]` wherever it stands. So a value with a character
+    that does not print is shown by repr(), and `##[` never as such."""
+    return (value if value.isprintable() else repr(value)).replace("##[", "##\\x5b")
+
+
 def report(sites: list[Site]) -> str:
     out = []
     for site in sites:
-        out.append("%-14s %s:%d  %s  %s" % (MARKS[site.verdict], site.path, site.lineno,
+        out.append("%-14s %s:%d  %s  %s" % (MARKS[site.verdict], display_value(str(site.path)), site.lineno,
                                             site.function, site.callee))
         if site.shape:
             out.append("               shape: %s" % site.shape)

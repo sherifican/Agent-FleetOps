@@ -37,6 +37,8 @@ may not be looked up. No such link is followed, because it can lead out of the t
 index holds the link and nothing below it, so with one there is nothing to name. A violation found
 elsewhere keeps status 1; without one the status is 2.
 
+A name that holds a character that does not print is shown in its repr() form, on one line.
+
 Without a readable exemption list no violation can be judged. The status is 2, and the run names the
 list and everything else it could not read, and no violation.
 
@@ -109,9 +111,10 @@ def _tracked(root, unread=None):
     """
     try:
         out = subprocess.run(["git", "ls-files", "-z"], cwd=root,
-                             capture_output=True, text=True, timeout=60)
+                             capture_output=True, timeout=60)
         if out.returncode == 0 and out.stdout:
-            return [f for f in out.stdout.split("\0") if f]
+            # Not text=True: it makes a line feed of a carriage return, and fails on a name that is not UTF-8.
+            return [f for f in os.fsdecode(out.stdout).split("\0") if f]
     except (OSError, subprocess.SubprocessError):
         pass
     found = []
@@ -202,8 +205,15 @@ def _unfinished_lines(unfinished):
             for number, missing in unfinished]
 
 
+def display_value(value):
+    """`value` as part of one report line. A name can hold a line break, and a CI log reads a line that
+    begins with `::error::` as a command, and `##[error]` wherever it stands. So a value with a character
+    that does not print is shown by repr(), and `##[` never as such."""
+    return (value if value.isprintable() else repr(value)).replace("##[", "##\\x5b")
+
+
 def _unread_lines(unread):
-    return [f"   NOT READ  {p}: {why}" for p, why in sorted(unread.items())]
+    return [f"   NOT READ  {display_value(p)}: {why}" for p, why in sorted(unread.items())]
 
 
 def _why(err):
@@ -271,13 +281,13 @@ def check(root=ROOT):
     lines = [f"   scanned {len(scanned)} text file(s) · {len(allow)} declared exemption(s)"]
     total = sum(len(v) for v in offenders.values())
     for p, v in sorted(offenders.items()):
-        lines.append(f"   PLURAL  {p}")
+        lines.append(f"   PLURAL  {display_value(p)}")
         for no, txt in v[:6]:
             lines.append(f"             {no}: {txt.strip()[:96]}")
         if len(v) > 6:
             lines.append(f"             ... and {len(v) - 6} more")
     for p in sorted(stale):
-        lines.append(f"   STALE EXEMPTION  {p} no longer contains any — drop its line "
+        lines.append(f"   STALE EXEMPTION  {display_value(p)} no longer contains any — drop its line "
                      f"from {ALLOW}")
     lines += _unread_lines(unread)
     lines += _unfinished_lines(unfinished)

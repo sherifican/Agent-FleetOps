@@ -223,9 +223,9 @@ def overlay_placement(overlay, root):
     """
     ov, rt = os.path.realpath(overlay), os.path.realpath(root)
     if ov == rt or ov.startswith(rt + os.sep):
-        return "it resolves inside the scanned tree (--root %s)" % rt
+        return "it resolves inside the scanned tree (--root %s)" % display_value(rt)
     p = subprocess.run(["git", "-C", os.path.dirname(ov) or ".", "ls-files", "--error-unmatch",
-                        "--", ov], capture_output=True, text=True)
+                        "--", ov], capture_output=True)
     if p.returncode == 0:
         return "git tracks it, so publishing that repo publishes the denylist"
     return ""
@@ -256,10 +256,11 @@ def corpus(root):
     file that was overwritten afterwards — the scan would be about a version nobody publishes.
     """
     p = subprocess.run(["git", "-C", root, "ls-files", "-s", "-z"],
-                       capture_output=True, text=True)
+                       capture_output=True)
     if p.returncode == 0 and p.stdout.strip():
         entries = []
-        for rec in p.stdout.split("\0"):
+        # Not text=True: it makes a line feed of a carriage return, and fails on a name that is not UTF-8.
+        for rec in os.fsdecode(p.stdout).split("\0"):
             if not rec:
                 continue
             meta, _, rel = rec.partition("\t")
@@ -523,7 +524,7 @@ def main(argv=None):
             return 2
         if not overlay_rules:
             print("CANNOT_CHECK — the overlay at %s compiles to ZERO rules (empty, or nothing but "
-                  "comments)." % args.overlay)
+                  "comments)." % display_value(args.overlay))
             print("The file existing is not the check running: this would quietly degrade the")
             print("maintainer profile to the baseline while the banner still says maintainer.")
             return 2

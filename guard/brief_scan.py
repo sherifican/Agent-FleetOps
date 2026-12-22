@@ -213,7 +213,17 @@ def _occurrences(compiled, line):
             yield name, m
 
 
+def display_value(value):
+    """`value` as part of one report line. A name can hold a line break, and a CI log reads a line that
+    begins with `::error::` as a command, and `##[error]` wherever it stands. So a value with a character
+    that does not print is shown by repr(), and `##[` never as such."""
+    return (value if value.isprintable() else repr(value)).replace("##[", "##\\x5b")
+
+
 def scan_text(text, source="<brief>"):
+    shown = display_value(source)
+    if shown.lstrip().startswith("::"):         # the name is the first thing on its line
+        shown = repr(shown)
     compiled = [(name, re.compile(rx, re.IGNORECASE)) for name, rx in PATTERNS]
     hits = []
     for i, line in enumerate(text.splitlines(), 1):
@@ -228,7 +238,7 @@ def scan_text(text, source="<brief>"):
             if _quoted(line, m.start(), m.end()):
                 continue
             reported.add(name)
-            hits.append("%s:%d: [%s] %s" % (source, i, name, line.strip()))
+            hits.append("%s:%d: [%s] %s" % (shown, i, name, line.strip()))
     return hits
 
 
