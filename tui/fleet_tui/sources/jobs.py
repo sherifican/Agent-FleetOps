@@ -2,7 +2,7 @@
 from fleet_tui.paths import resolve
 
 from fleet_tui.models import Job
-import json
+from fleet_tui.sources.receipts import load_json
 import os
 import subprocess
 import time
@@ -11,13 +11,16 @@ HERMES_JOBS_PATH = resolve("hermes_cron_dir", "jobs.json")
 
 
 def read_hermes_jobs(path=HERMES_JOBS_PATH) -> list:
-    """Read Hermes jobs from JSON file, return safe default on any error."""
+    """Read Hermes jobs from JSON file, return safe default on any error.
+
+    A number too long for Python costs only itself, and an entry that is no object only that entry.
+    """
     if path is None:
         return []
     try:
         with open(path, "r") as f:
-            data = json.load(f)
-        return data.get("jobs", [])
+            data = load_json(f.read())
+        return [job for job in data.get("jobs", []) if isinstance(job, dict)]
     except Exception:
         return []
 

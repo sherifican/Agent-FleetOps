@@ -2,6 +2,7 @@
 
 import os
 import json
+import sys
 import pytest
 from fleet_tui.sources.jobs import (
     read_hermes_jobs,
@@ -104,3 +105,50 @@ def test_human_interval():
     assert _human_interval(180) == "every 3hrs"
     assert _human_interval(1440) == "every 24hrs (1 Day)"   # owner's example
     assert _human_interval(10080) == "every 168hrs (7 Days)"
+
+
+@pytest.fixture
+def digit_limit():
+    """Python's own limit. With PYTHONINTMAXSTRDIGITS=0 a plain json.load() would read 5000 digits too."""
+    before = sys.get_int_max_str_digits()
+    sys.set_int_max_str_digits(4300)
+    yield
+    sys.set_int_max_str_digits(before)
+
+
+FIELDS = ["id", "name", "state", "fire_claim", "schedule", "next_run_at", "last_run_at", "last_status", "something_else"]
+
+
+@pytest.mark.parametrize("field", FIELDS + ["minutes"])
+def test_a_number_too_long_for_python_costs_no_other_job(tmp_path, digit_limit, field):
+    """One such number emptied the whole panel."""
+    from fleet_tui.sources import ops
+    from fleet_tui.widgets.format import format_jobs
+    odd = {"id": "1", "name": "odd", "last_status": "ok", field: "LONG"}
+    if field == "minutes":
+        odd["schedule"] = {"kind": "interval", "minutes": odd.pop("minutes")}
+    path = tmp_path / "jobs.json"
+    path.write_text(json.dumps({"updated": "LONG", "jobs": [{"id": "a", "name": "before"}, odd, {"id": "b", "name": "after"}]})
+                    .replace('"LONG"', "9" * 5000))
+    found = build_jobs(read_hermes_jobs(str(path)), "")
+    assert [job.name for job in found] == ["before", "odd" if field != "name" else float("inf"), "after"]
+    assert found[1].last_status == ("ok" if field != "last_status" else float("inf"))
+    text = format_jobs(found)
+    assert "before" in text and "after" in text
+    assert {"before", "after"} <= {item.title for item in ops.build_ops(found)}
+
+
+@pytest.mark.parametrize("entry", ["7", '"a name"', "null", "[]", '["name"]', "9" * 5000],
+                         ids=["number", "text", "null", "empty-list", "list", "long-number"])
+def test_an_entry_that_is_no_job_costs_no_other_job(tmp_path, digit_limit, entry):
+    path = tmp_path / "jobs.json"
+    path.write_text('{"jobs": [{"name": "before"}, %s, {"name": "after"}]}' % entry)
+    assert [job.name for job in build_jobs(read_hermes_jobs(str(path)), "")] == ["before", "after"]
+
+
+@pytest.mark.parametrize("content", ['{"jobs": null}', '{"jobs": {"a": 1}}', '{"jobs": 5}', "[]", "5", "9" * 5000],
+                         ids=["null", "object", "number", "list", "only-a-number", "long-number"])
+def test_a_jobs_file_without_a_list_of_jobs_has_no_jobs(tmp_path, digit_limit, content):
+    path = tmp_path / "jobs.json"
+    path.write_text(content)
+    assert build_jobs(read_hermes_jobs(str(path)), "") == []

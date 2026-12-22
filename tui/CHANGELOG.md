@@ -23,6 +23,9 @@
   documentation address to find out. With none set up there is no row. With only one of the two `PC`
   addresses set, only that half is probed, and the row says `not set` for the other.
 - The digest says `services: could not be read` when the health snapshot fails, instead of `all up`.
+- One unusable line in the automation alerts, or one unusable entry in `jobs.json`, costs only itself: before, a line
+  without `job` stopped the panels, and a number of more than 4,300 digits emptied the JOBS panel. The inbox detail
+  counts the lines it could not read and quotes the first five, because ✓ ack clears them with the rest.
 - The `dev` extra now brings PyYAML, which the guard tests import.
 - The stated Textual minimum is now 8.2.8, the only version this TUI has been tested with; it was 0.60.
 - The dispatch list shows how a job ended: `done`, `FAILED` with the exit code, `PARTIAL`, or `unknown`.

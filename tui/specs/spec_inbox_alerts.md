@@ -16,7 +16,8 @@ NEW builder functions (same style as the existing ones — take parsed input, re
 automation_item(text: str) -> InboxItem | None
     Input = raw text of AUTOMATION_ALERT: zero or more JSON lines, each like
         {"ts": "2026-07-07 00:41", "job": "supply-chain-scan", "detail": "scanner FAILED rc=1 ..."}
-    Parse each non-blank line with json.loads inside try/except (skip unparseable lines).
+    Parse each non-blank line with json.loads inside try/except. A line that is not JSON, holds a number too
+    long for Python, or is not an object with `ts`, `job` and `detail` is unusable; it costs no other line.
     If zero parsed entries -> None.
     Else return InboxItem(source="automation",
         title=f"{n} automation failure(s)",       # n = number of parsed entries
@@ -24,6 +25,8 @@ automation_item(text: str) -> InboxItem | None
         priority="crit", pending=True,
         detail=", ".join(job names, deduped, in order),
         body=one line per entry: f"• [{ts}] {job}: {detail}")
+    If there are unusable lines, the body goes on with their count and the note that ack clears them too, then
+    the first five as written, each cut to 200 characters. Title and detail do not mention them.
 
 backup_item(d: dict) -> InboxItem | None
     Input = parsed JSON of BACKUP_ALERT (may be {}). If d.get("pending") is truthy ->

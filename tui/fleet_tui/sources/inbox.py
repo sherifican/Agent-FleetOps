@@ -15,6 +15,7 @@ BACKUP_ALERT     = resolve("curation_dir", ".backup_alert")
 SUPPLY_ALERT     = resolve("curation_dir", ".supply_chain_alert")
 HIVE_ALERT       = resolve("hive_alert")
 TELEGRAM_TRIGGER = resolve("curation_dir", ".telegram_trigger")
+UNUSABLE_SHOWN = 5   # lines of AUTOMATION_ALERT that automation_item() could not use and quotes
 
 
 def read_json(path) -> dict:
@@ -30,20 +31,26 @@ def read_json(path) -> dict:
 
 
 def read_text(path) -> str:
-    """Read a text file, return empty string on any error."""
+    """Read a text file, return empty string on any error. A byte that is no text becomes U+FFFD."""
     if path is None:
         return ""
     try:
-        with open(path, 'r') as f:
+        with open(path, 'r', errors='replace') as f:
             return f.read()
     except:
         return ""
 
 
+def _entries(d: dict, key: str) -> list:
+    """The list under `key`; a single value counts as a list of one, and null as none."""
+    value = d.get(key)
+    return value if isinstance(value, list) else [] if value is None else [value]
+
+
 def dep_item(d: dict) -> InboxItem | None:
     """Build an inbox item for dependency updates."""
     if d.get("pending"):
-        updates = d.get("updates", [])
+        updates = [u if isinstance(u, dict) else {"name": u} for u in _entries(d, "updates")]
         return InboxItem(
             source="dep",
             title=f"{len(updates)} dependency update(s)",
@@ -60,7 +67,7 @@ def dep_item(d: dict) -> InboxItem | None:
 def curation_item(d: dict) -> InboxItem | None:
     """Build an inbox item for curation passes."""
     if d.get("pending"):
-        reasons = d.get("reasons", [])
+        reasons = _entries(d, "reasons")
         return InboxItem(
             source="curation",
             title=f"Curation pass {d.get('pass_n','?')} due",
@@ -139,29 +146,41 @@ def hf_item(text: str) -> InboxItem | None:
 
 
 def automation_item(text: str) -> InboxItem | None:
-    """Build an inbox item for automation alerts."""
+    """Build an inbox item for automation alerts.
+
+    A line is unusable if it is no JSON object with a `ts`, a `job` and a `detail`, or holds a number too long
+    for Python. The body ends with the count of these lines and the first of them as written, because ack()
+    clears the whole file.
+    """
     lines = text.strip().splitlines()
-    parsed = []
+    parsed, unusable = [], []
     for line in lines:
         if not line.strip():
             continue
         try:
-            parsed.append(json.loads(line))
-        except json.JSONDecodeError:
-            continue
+            e = json.loads(line)
+            parsed.append((e["ts"], e["job"], e["detail"]))
+        except Exception:
+            unusable.append(line.strip())
     if not parsed:
         return None
     n = len(parsed)
-    first_ts = parsed[0].get("ts", "")
-    jobs = list(dict.fromkeys([e["job"] for e in parsed]))  # deduped, preserve order
+    first_ts = parsed[0][0]
+    jobs = list(dict.fromkeys(str(job) for _, job, _ in parsed))  # deduped, preserve order
+    body = [f"• [{ts}] {job}: {detail}" for ts, job, detail in parsed]
+    if unusable:
+        body.append(f"{len(unusable)} line(s) could not be read; ack clears them too:")
+        body += [line if len(line) <= 200 else line[:199] + "…" for line in unusable[:UNUSABLE_SHOWN]]
+        if len(unusable) > UNUSABLE_SHOWN:
+            body.append(f"… and {len(unusable) - UNUSABLE_SHOWN} more")
     return InboxItem(
         source="automation",
         title=f"{n} automation failure(s)",
         age=first_ts,
         priority="crit",
         pending=True,
-        detail=", ".join(map(str, jobs)),
-        body="\n".join(f"• [{e['ts']}] {e['job']}: {e['detail']}" for e in parsed)
+        detail=", ".join(jobs),
+        body="\n".join(body)
     )
 
 

@@ -1,6 +1,10 @@
 """orchestrator-authored gate for the v3.12 inbox alert-channel extension (spec_inbox_alerts.md).
 Pure-source tests — no textual, no I/O beyond tmp fixtures."""
 import json
+import sys
+
+import pytest
+
 from fleet_tui.sources import inbox
 
 
@@ -104,3 +108,82 @@ def test_hf_item_is_clean_summary_not_raw_dump():
     assert "needs_eval" not in it.body and "```" not in it.body and "{" not in it.body
     assert "2 model(s) flagged" in it.detail
     assert inbox.hf_item("") is None
+
+
+@pytest.fixture
+def digit_limit():
+    """Python's own limit. With PYTHONINTMAXSTRDIGITS=0 a plain json.loads() would read 5000 digits too."""
+    before = sys.get_int_max_str_digits()
+    sys.set_int_max_str_digits(4300)
+    yield
+    sys.set_int_max_str_digits(before)
+
+
+ONE, TWO = AUTO_TWO.splitlines()
+UNUSABLE = {
+    "no-job": '{"ts": "2026-07-07 00:42", "detail": "who failed?"}', "no-time": '{"job": "a", "detail": "b"}',
+    "no-detail": '{"ts": "2026-07-07 00:42", "job": "a"}', "list": '["ts", "job", "detail"]', "number": "5", "text": '"job"',
+    "null": "null", "cut-off": '{"ts": "2026-07-07 00:42", "job": "a", "det', "deeply-nested": "[" * 100_000,
+    "long-number": '{"ts": %s, "job": "a", "detail": "b"}' % ("9" * 5000),
+    "long-number-elsewhere": '{"ts": "2026-07-07 00:42", "job": "a", "detail": "b", "n": %s}' % ("9" * 5000)}
+
+
+@pytest.mark.parametrize("position", [0, 1, 2])
+@pytest.mark.parametrize("line", UNUSABLE.values(), ids=UNUSABLE)
+def test_an_unusable_line_costs_no_other_and_is_quoted(tmp_path, monkeypatch, digit_limit, line, position):
+    """A line without a job stopped every panel, not only the inbox. ack() clears the file, so the body says what is in it."""
+    lines = [ONE, TWO]
+    lines.insert(position, line)
+    path = tmp_path / "auto"
+    path.write_text("\n".join(lines) + "\n")
+    monkeypatch.setattr(inbox, "AUTOMATION_ALERT", str(path))
+    item, = inbox.list_inbox()
+    whole = inbox.automation_item(AUTO_TWO)
+    assert (item.title, item.detail, item.age) == (whole.title, whole.detail, whole.age)
+    quoted = line if len(line) <= 200 else line[:199] + "…"
+    assert item.body == whole.body + "\n1 line(s) could not be read; ack clears them too:\n" + quoted
+    assert path.read_text() == "\n".join(lines) + "\n"          # reading changes nothing
+
+
+def test_many_unusable_lines_are_counted_and_the_first_are_quoted():
+    item = inbox.automation_item("\n".join([ONE] + [f"note {n}" for n in range(7)]))
+    assert item.body.split("\n")[1:] == ["7 line(s) could not be read; ack clears them too:",
+                                         "note 0", "note 1", "note 2", "note 3", "note 4", "… and 2 more"]
+    item = inbox.automation_item("\n".join([ONE] + [f"note {n}" for n in range(5)]))
+    assert item.body.endswith("\nnote 4")
+
+
+def test_control_only_usable_lines_say_nothing_more():
+    assert inbox.automation_item(AUTO_TWO).body == (
+        "• [2026-07-07 00:41] supply-chain-scan: scanner FAILED rc=1\n• [2026-07-07 00:44] hermes-gateway: GATEWAY DOWN")
+
+
+def test_a_file_without_a_usable_line_gives_no_item():
+    """As specs/spec_inbox_alerts.md says."""
+    assert inbox.automation_item("\n".join(UNUSABLE.values())) is None
+
+
+def test_a_job_that_is_a_list_is_shown_as_written():
+    item = inbox.automation_item(ONE + '\n{"ts": "t", "job": ["a", 1], "detail": "d"}')
+    assert item.title == "2 automation failure(s)" and item.detail == "supply-chain-scan, ['a', 1]"
+
+
+def test_one_byte_that_is_no_text_does_not_hide_the_other_alerts(tmp_path, monkeypatch):
+    path = tmp_path / "auto"
+    path.write_bytes(ONE.encode() + b'\n{"ts": "t", "job": "caf\xe9", "detail": "d"}\n')
+    monkeypatch.setattr(inbox, "AUTOMATION_ALERT", str(path))
+    item, = inbox.list_inbox()
+    assert item.title == "2 automation failure(s)" and item.detail == "supply-chain-scan, caf\ufffd"
+
+
+@pytest.mark.parametrize("updates,title,body", [
+    ([1, {"name": "rich", "local": "1", "latest": "2"}], "2 dependency update(s)", "• 1: ? → ?  ()\n• rich: 1 → 2  ()"),
+    ("rich", "1 dependency update(s)", "• rich: ? → ?  ()"), (None, "0 dependency update(s)", "")], ids=["mixed", "text", "null"])
+def test_an_odd_entry_of_a_trigger_costs_no_other(updates, title, body):
+    item = inbox.dep_item({"pending": True, "updates": updates})
+    assert (item.title, item.body) == (title, body)
+
+
+@pytest.mark.parametrize("reasons,detail", [(5, "5"), ("why", "why"), (None, ""), ([1, "b"], "1; b")])
+def test_reasons_that_are_no_list_are_one_reason(reasons, detail):
+    assert inbox.curation_item({"pending": True, "reasons": reasons}).detail == detail
