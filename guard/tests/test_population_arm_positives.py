@@ -150,7 +150,8 @@ NO_DIRECTORY = ("it names no file and its directory cannot be looked up as it is
                 "found in the corpus")
 
 
-def test_a_name_that_is_no_path_is_found_by_equal_text_only():
+def test_a_name_that_is_no_path_is_found_by_equal_text_only(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)                  # no directory "rule" there
     names = ["rule/bad", "rule/fine", "rule/plain"]
     rc, lines = review(names, BY_NAME, 0.5, ["rule/bad"])
     assert rc == 0 and _positive_lines(lines) == ["labelled positive checked: rule/bad -> flagged"], lines
