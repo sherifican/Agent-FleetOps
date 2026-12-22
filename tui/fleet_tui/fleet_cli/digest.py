@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import subprocess
+import time
 import urllib.request
 
 from fleet_tui.models import NO_SERVICES
@@ -22,10 +23,11 @@ def build_digest() -> dict:
     Returns ``{"raw": str, "counts": dict}``.
     """
     job_ok = job_fail = 0
-    other = {"queued": 0, "cancelled": 0, "unrecognised": 0}
+    other = {"queued": 0, "cancelled": 0, "unrecognised": 0, "overdue": 0, "unread": 0}
     job_running: list[str] = []
     failed_jobs: list[str] = []
     try:
+        now = time.time()
         for j in jobs.list_jobs():
             if getattr(j, "running", False):
                 job_running.append(getattr(j, "name", "unnamed"))
@@ -37,6 +39,9 @@ def build_digest() -> dict:
                 failed_jobs.append(getattr(j, "name", "unnamed"))
             elif outcome in other:
                 other[outcome] += 1
+            _, notes = ops.job_state(j, now)   # beside the outcome, as in the JOBS panel; "paused" was somebody's choice
+            other["overdue"] += "overdue" in notes
+            other["unread"] += ops.UNREAD_NOTE in notes
     except Exception:
         pass
 

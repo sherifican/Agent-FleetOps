@@ -440,3 +440,37 @@ def test_a_job_that_could_not_be_read_is_counted_beside_its_status():
 
 def test_control_the_recorded_word_unknown_is_no_status():
     assert _shown_jobs(last_status="unknown") == _shown_jobs(last_status=None) == ("idle", "unknown", "   nightly  [cyan][/]")
+
+
+def _digest_of(tmp_path, monkeypatch, *entries):
+    """The digest's line about jobs, and the alerts, for a jobs.json with these entries."""
+    app = pytest.importorskip("fleet_tui.app")
+    from fleet_tui.fleet_cli import digest
+    from fleet_tui.models import HealthSnapshot
+    from fleet_tui.sources import jobs
+    path = tmp_path / "jobs.json"
+    path.write_text(json.dumps({"jobs": [{"name": str(number), "schedule": {"display": "daily"}, "last_status": "ok", **entry}
+                                         for number, entry in enumerate(entries)]}))
+    monkeypatch.setattr(jobs.read_hermes_jobs, "__defaults__", (str(path),))
+    monkeypatch.setattr(jobs, "read_crontab", lambda: "")
+    monkeypatch.setattr(digest.health, "snapshot", HealthSnapshot)
+    found = digest.build_digest()
+    return found["raw"].splitlines()[1:3], found["counts"]["jobs_ok"], app._compute_alerts(jobs.list_jobs(), HealthSnapshot())
+
+
+LATE, SOON = "2020-01-01T00:00:00Z", "2999-01-01T00:00:00Z"
+
+
+@pytest.mark.parametrize("entries,line,ok", [
+    ([{"next_run_at": LATE}], "ok=1 fail=0 running=0 overdue=1", 1),
+    ([{"enabled": "false"}], "ok=1 fail=0 running=0 unread=1", 1),
+    ([{"next_run_at": LATE, "last_status": "cancelled"}, {"next_run_at": LATE}, {"enabled": None}], "ok=2 fail=0 running=0 cancelled=1 overdue=2 unread=1", 2)],
+    ids=["late", "unread", "both"])
+def test_the_digest_counts_late_and_unread_jobs(tmp_path, monkeypatch, entries, line, ok):
+    """It said only that their last run was good."""
+    assert _digest_of(tmp_path, monkeypatch, *entries) == (["jobs: " + line, "dispatches: recent=0 running=0"], ok, [])
+
+
+def test_control_the_digest_says_nothing_of_paused_and_ordinary_jobs(tmp_path, monkeypatch):
+    entries = [{"enabled": False, "next_run_at": LATE}, {"next_run_at": SOON}, {"next_run_at": LATE, "state": "running"}, {}]
+    assert _digest_of(tmp_path, monkeypatch, *entries) == (["jobs: ok=4 fail=0 running=1", "dispatches: recent=0 running=0"], 4, [])
