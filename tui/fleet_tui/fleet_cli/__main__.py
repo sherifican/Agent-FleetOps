@@ -389,8 +389,12 @@ def fleet_summarize(args):
         return
     if result.get("skipped"):
         print(f"skipped: {result['skipped']} (base={args.id})")
+        if "chars_total" in result:
+            print(f"  none of the {result['chars_total']:,} characters were read")
         return
     print(f"summarized {args.id} [{result.get('status', '')}]")
+    if "chars_total" in result:
+        print(f"  only the first {result['chars_read']:,} of {result['chars_total']:,} characters were read")
     print(f"  summary → {result.get('summary_path')}")
     print(f"  actions → {result.get('actions_path')}")
 

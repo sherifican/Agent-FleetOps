@@ -74,3 +74,36 @@ def test_a_need_that_is_not_true_is_not_known(run, value):
 def test_each_need_of_a_part_answers_for_itself(run, owner, feedback):
     _, _, actions, _ = run(_text(20_000), {**REPLY, "needs_owner": owner, "needs_feedback": feedback})
     assert (actions["needs_owner"], actions["needs_feedback"]) == (owner or None, feedback or None)
+
+
+FEW = "x" * 20_000 + " y"   # more characters than the model gets, and two words
+
+
+@pytest.mark.parametrize("text,result,lines", [
+    (FEW, {"chars_read": 0, "chars_total": 20_002}, ["skipped: short output (base=d)", "  none of the 20,002 characters were read"]),
+    ("a b", {}, ["skipped: short output (base=d)"]), (FEW[:16_000] + "\n \n", {}, ["skipped: short output (base=d)"])],
+    ids=["long", "short", "only-blanks-after"])
+def test_a_long_output_that_is_skipped_says_how_much_was_read(tmp_path, monkeypatch, capsys, text, result, lines):
+    """It was called short, and nothing said that it is long and was not read. The other two are controls."""
+    from types import SimpleNamespace
+    from fleet_tui.fleet_cli import __main__ as cli
+    monkeypatch.setattr(summarize, "DISPATCH_DIR", str(tmp_path))
+    monkeypatch.setattr(summarize.urllib.request, "urlopen", lambda *args, **kw: pytest.fail("a model was asked"))
+    (tmp_path / "d.out").write_text(text)
+    cli.fleet_summarize(SimpleNamespace(id="d", json=False))
+    assert capsys.readouterr().out.splitlines() == lines
+    cli.fleet_summarize(SimpleNamespace(id="d", json=True))
+    assert json.loads(capsys.readouterr().out) == {"ok": True, "skipped": "short output", "summary_path": None, **result}
+
+
+@pytest.mark.parametrize("text,lines", [
+    (_text(25_000), ["summarized d [partial]", "  only the first 16,000 of 25,000 characters were read"]),
+    (_text(2_000), ["summarized d [ok]"])], ids=["cut", "control-whole"])
+def test_the_command_says_how_much_of_a_long_output_was_read(run, tmp_path, capsys, text, lines):
+    """It printed [partial] and not how much that was."""
+    from types import SimpleNamespace
+    from fleet_tui.fleet_cli import __main__ as cli
+    run(text)   # sets the directory and the answer of the model
+    cli.fleet_summarize(SimpleNamespace(id="d", json=False))
+    assert capsys.readouterr().out.splitlines() == [
+        *lines, f"  summary → {tmp_path / 'd.summary.md'}", f"  actions → {tmp_path / 'd.actions.json'}"]

@@ -94,7 +94,9 @@
 - `fleet summarize` says how much it read of an output that is longer than the 16,000 characters the model gets: in the
   first line of the summary, and as `chars_read` and `chars_total` in the `.actions.json` file and the `--json` result.
   Its status is then `partial` or `blocked`, never `ok`; `needs_owner` and `needs_feedback` are `true` or `null` (not
-  known), and the suggested next step is to read the rest. Before, such a summary looked complete.
+  known), and the suggested next step is to read the rest. Before, such a summary looked complete. The command prints how
+  much was read, too. A long output of few words is still skipped as short; the answer says that none of its characters
+  were read, with `chars_read` 0.
 - A line above the panels gives the time of the last good read. When none has come for ten seconds, which is ten refreshes,
   it says `STALE` and how old the values are; before, the panels kept them without a word. A refresh that fails is named
   there with its reason and no longer ends the monitor.

@@ -39,7 +39,8 @@ def summarize_dispatch(base_name: str, min_words: int = 300) -> dict:
     Reads `<DISPATCH_DIR>/<base_name>.out` (falls back to `.log`). If the text is
     shorter than ``min_words`` it returns without hitting Ollama. Otherwise it posts
     the text to gemma4:12b and writes `<base>.summary.md` + `<base>.actions.json`.
-    Returns a result dict; NEVER raises. For an output longer than READ_LIMIT it has `chars_read` and `chars_total`.
+    Returns a result dict; NEVER raises. For an output longer than READ_LIMIT it has `chars_read` (0 if it was
+    skipped) and `chars_total`.
     """
     try:
         out_path = _find_output(base_name)
@@ -50,8 +51,10 @@ def summarize_dispatch(base_name: str, min_words: int = 300) -> dict:
         if not text.strip():
             return {"ok": False, "reason": "no output"}
 
-        if len(text.split()) < min_words:
-            return {"ok": True, "skipped": "short output", "summary_path": None}
+        cut = bool(text[READ_LIMIT:].strip())
+        if len(text.split()) < min_words:   # the model gets nothing of it
+            read = {"chars_read": 0, "chars_total": len(text)} if cut else {}
+            return {"ok": True, "skipped": "short output", "summary_path": None, **read}
 
         # NB: .replace not .format — the prompt contains literal JSON braces { } that
         # str.format would misread as fields.
@@ -74,7 +77,7 @@ def summarize_dispatch(base_name: str, min_words: int = 300) -> dict:
         parsed = _parse_ollama_reply(raw_reply)
         summary_txt = parsed.pop("summary_md", "")
         read = {}
-        if text[READ_LIMIT:].strip():
+        if cut:
             read = {"chars_read": READ_LIMIT, "chars_total": len(text)}
             summary_txt = (f"**Only the first {READ_LIMIT:,} of {len(text):,} characters were read.** "
                            f"The rest of {out_path} is not covered here.\n\n" + summary_txt)
