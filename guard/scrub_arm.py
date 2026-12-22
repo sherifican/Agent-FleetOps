@@ -48,11 +48,13 @@ CORPUS: the INDEX under --root (`git ls-files -s`) supplies the file SET — nam
 
 ENCODED SPELLINGS: each line and each path is matched as written, and again after every decoder in
   each of two passes. A pass undoes JSON string escapes (all the short ones, and u plus four hex
-  digits), then percent encoding, then an IPv4 address written with dashes in a host name. The two
-  passes are run a second time with the escapes for newline, return, tab, backspace and form feed
-  left alone, because in a Windows path the same characters are a separator and a letter. A finding
-  still names the original line and prints it as written, never the decoded text. Overlay rules
-  read the same decoded text.
+  digits), then percent encoding, then an IPv4 address written with dashes in a host name. The
+  dashes are read before the percent step as well, because that step can glue a letter to the
+  address. The two passes are run again with the escapes for newline, return, tab, backspace and
+  form feed left alone, because in a Windows path the same characters are a separator and a letter;
+  and again as this scanner first ran them, because an overlay rule may be written for the text
+  that gave. A finding still names the original line and prints it as written, never the decoded
+  text. Overlay rules read the same decoded text.
   What this does NOT read:
     - what two passes leave encoded. One pass undoes a JSON layer and the percent layer inside it,
       so mixed layers can go deeper than two, but three layers of percent encoding are not read;
@@ -141,6 +143,17 @@ _LABELS = r"(?:\.[a-z0-9_-]{1,63})*"
 _NAME_REST = re.compile(
     _LABELS + r"(?P<ending>\.(?:internal|local|lan|arpa|com|net|io))(?![\w-]|\.\w)|" + _LABELS,
     re.IGNORECASE)
+# The first version of two decoders, kept as they were: an escaped quote, backspace or form feed
+# stays escaped, and a host name has at most eight labels before its ending and no underscore.
+# Overlay rules may be written for the text these give, so do not bring them up to date.
+_FIRST_JSON_ESCAPE = re.compile(r"\\(?:u([0-9a-fA-F]{4})|([\\/nrt]))")
+_FIRST_QUAD = _OCTET + (r"-" + _OCTET) * 3 + r"(?!-?\d)"
+_FIRST_DASHED_ADDRESS = re.compile(
+    r"(?:(?<![a-z])(?P<host>(?:ip|host|node|dhcp)-)"
+    r"|(?<!\d)(?<!\d-)(?=192-168-|172-(?:1[6-9]|2\d|3[01])-"
+    r"|" + _FIRST_QUAD + r"(?:\.[a-z0-9-]{1,63}){0,8}"
+    r"\.(?:internal|local|lan|arpa|com|net|io)(?![\w-]|\.\w)))"
+    r"(?P<quad>" + _FIRST_QUAD + r")", re.IGNORECASE)
 
 
 def _unescape(m):
@@ -168,22 +181,33 @@ def _undash(text):
     return _DASHED_QUAD.sub(dotted, text)
 
 
+def _first_undash(text):
+    return _FIRST_DASHED_ADDRESS.sub(
+        lambda m: (m["host"] or "") + m["quad"].replace("-", "."), text)
+
+
 def _readings(text):
-    """The text as written, then what each decoder made of it, in the order they ran.
+    """The text as written, then what each decoder made of it.
 
     Every result is kept, not only the last of a pass: a value one decoder uncovers may not
     survive the next.
     """
     out = [text]
-    for escape in (_JSON_ESCAPE_NOT_CONTROL, _JSON_ESCAPE):
+    for escape, undash in ((_JSON_ESCAPE_NOT_CONTROL, _undash), (_JSON_ESCAPE, _undash),
+                           (_FIRST_JSON_ESCAPE, _first_undash)):
+        if escape is _JSON_ESCAPE and not any("\\" in r for r in out):
+            continue                    # no escape anywhere, so this round would repeat the last
         decoded = text
         for _ in range(_DECODE_PASSES):
-            for decode in (lambda t: escape.sub(_unescape, t), urllib.parse.unquote, _undash):
-                decoded = decode(decoded)
-                if decoded not in out:
-                    out.append(decoded)
-        if not any("\\" in r for r in out):
-            break                       # no escape anywhere, so the second round would repeat this
+            unescaped = escape.sub(_unescape, decoded)
+            unquoted = urllib.parse.unquote(unescaped)
+            before, decoded = decoded, undash(unquoted)
+            if decoded == before:
+                break                   # nothing to decode, so the next pass would repeat this one
+            dashes_first = undash(unescaped) if unquoted != unescaped else decoded
+            for reading in (unescaped, dashes_first, unquoted, decoded):
+                if reading not in out:
+                    out.append(reading)
     return out
 
 

@@ -504,6 +504,60 @@ def test_a_value_one_decoder_uncovers_survives_the_next():
     _assert_flagged_as_written("private-address-range", _json_unicode(ADDR) + "%41")
 
 
+def test_each_short_json_escape_gives_its_own_character():
+    """The rules cannot tell a backspace from a form feed, so the decoded text is compared."""
+    for escape, char in {'\\"': '"', "\\\\": "\\", "\\/": "/", "\\b": "\b", "\\f": "\f",
+                         "\\n": "\n", "\\r": "\r", "\\t": "\t"}.items():
+        assert "x" + char + "y" in scrub_arm._readings("x" + escape + "y"), escape
+    _assert_flagged_as_written("home-path", "C:" + "\\\\Users" + "\\\\alice")
+
+
+def test_percent_decoding_does_not_hide_a_dashed_address():
+    """Percent-41 is a letter, and glued to the last number or to the ending it hides the address.
+    The last two are controls: those names can only be read after one or two percent steps."""
+    dashed, dashed2 = ADDR.replace(".", "-"), ADDR2.replace(".", "-")
+    missed = []
+    for spelled in (dashed2 + "%41", dashed + ".local%41", "\\u0031" + dashed2[1:] + "%41",
+                    dashed + "%2elocal", dashed + "%252elocal"):
+        try:
+            _assert_flagged_as_written("private-address-range", spelled)
+        except AssertionError:
+            missed.append(spelled)
+    assert not missed, missed
+
+
+def _assert_overlay_flags_as_written(rule, line):
+    rc, out = _overlay_run({"doc.md": "first line\n" + line + "\n"}, rule + "\n")
+    flags = [l for l in out.splitlines() if "\u26d4" in l]
+    assert rc == 1 and flags == ["  \u26d4 doc.md:2 [private-material/overlay:1] " + line], (
+        "%r missed %r\n%s" % (rule, line, out))
+
+
+def test_an_overlay_rule_sees_what_only_one_step_shows():
+    """The percent step, then the JSON step. The dashed step after each puts dots in the address,
+    and the rules are written with dashes."""
+    _assert_overlay_flags_as_written(r"^tag=203-0-113-7\.local$", "tag%3D203-0-113-7.local")
+    _assert_overlay_flags_as_written(r"^tag=203-0-113-7\.local%20x$",
+                                     "tag\\u003d203-0-113-7.local%20x")
+
+
+def test_an_overlay_rule_written_for_the_first_decoder_still_matches():
+    """That decoder left an escaped quote alone and read no underscore in a host name. A private
+    rule may rely on either, and nobody would see it stop matching."""
+    missed = []
+    for rule, line in (
+            (r'^marker=\\"$', 'marker%3D\\"'),
+            (r'^marker=\\"$', 'marker%253D\\"'),                      # after its second pass
+            (r'^one\stwo\\"$', 'one\\ntwo\\"'),                       # it did read a newline
+            (r"^203\.0\.113\.7\.local 203-0-113-9\.a_b\.local$",
+             "203-0-113-7.local 203-0-113-9.a_b.local")):
+        try:
+            _assert_overlay_flags_as_written(rule, line)
+        except AssertionError:
+            missed.append((rule, line))
+    assert not missed, missed
+
+
 def test_a_windows_separator_is_not_lost_to_a_control_escape():
     """Backslash-n and backslash-b are JSON escapes and also a separator and a letter. Here the
     percent step has to run before the path can be read, so the text as written does not help."""
@@ -523,6 +577,26 @@ def test_a_host_name_may_have_any_number_of_labels():
     for labels in (8, 9, 40, 120):
         _assert_flagged_as_written(
             "private-address-range", dashed + ".a" * labels + ".internal")
+
+
+def test_many_addresses_in_one_name_are_looked_up_once():
+    """Reading the rest of the name again for each address gives the same text in quadratic time."""
+    class Counted:
+        calls = 0
+
+        def match(self, *args):
+            self.calls += 1
+            return name_rest.match(*args)
+
+    name_rest = scrub_arm._NAME_REST
+    for ending, separator in (("local", "."), ("txt", "-")):
+        scrub_arm._NAME_REST = counted = Counted()
+        try:
+            text = scrub_arm._undash("203-0-113-7." * 300 + ending)
+        finally:
+            scrub_arm._NAME_REST = name_rest
+        assert text == separator.join(("203", "0", "113", "7.")) * 300 + ending
+        assert counted.calls == 1, (ending, counted.calls)
 
 
 def test_control_a_name_of_eight_full_length_labels_is_flagged():
