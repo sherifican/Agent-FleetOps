@@ -2,7 +2,9 @@
 Pure headless reader (glob + mtime + a small seen-state JSON); no textual. Never raises."""
 import os
 import json
+import signal
 import time
+from contextlib import contextmanager
 
 import pytest
 
@@ -137,4 +139,52 @@ def test_a_file_that_cannot_be_read_stays_in_the_list_and_can_be_marked(tmp_path
     mark()
     assert _new() == {"PASSBACK_x.md": False}
     os.utime(path, (2000, 2000))
+    assert _new() == {"PASSBACK_x.md": True}
+
+
+@contextmanager
+def _at_most(seconds):
+    """Fail instead of waiting for ever. A BaseException, as the readers swallow every other."""
+    class TooLong(BaseException):
+        pass
+
+    def stop(*args):
+        raise TooLong
+    before = signal.signal(signal.SIGALRM, stop)
+    signal.setitimer(signal.ITIMER_REAL, seconds)
+    try:
+        yield
+    except TooLong:
+        pytest.fail(f"still reading after {seconds} s")
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, before)
+
+
+@pytest.mark.parametrize("kind", ["device", "pipe", "link-to-a-pipe"])
+def test_what_is_no_regular_file_is_listed_by_name_and_never_read(tmp_path, monkeypatch, mark, kind):
+    """A link to /dev/zero was read without end, and a pipe waited for a writer."""
+    docs, _, _ = _wire(tmp_path, monkeypatch)
+    path = docs / "PASSBACK_x.md"
+    if kind == "device":
+        path.symlink_to("/dev/zero")
+    elif kind == "pipe":
+        os.mkfifo(path)
+    else:
+        os.mkfifo(tmp_path / "pipe")
+        path.symlink_to(tmp_path / "pipe")
+    with _at_most(2):
+        item, = passback.list_passback()
+        assert (item["title"], item["new"]) == ("PASSBACK_x", True)
+        mark()
+        assert _new() == {"PASSBACK_x.md": False}
+
+
+def test_control_a_link_to_a_regular_file_is_read(tmp_path, monkeypatch, mark):
+    docs, _, _ = _wire(tmp_path, monkeypatch)
+    _mk(tmp_path / "there", "# There", 1000)
+    (docs / "PASSBACK_x.md").symlink_to(tmp_path / "there")
+    assert [item["title"] for item in passback.list_passback()] == ["There"]
+    mark()
+    _mk(tmp_path / "there", "# Then", 1000)
     assert _new() == {"PASSBACK_x.md": True}

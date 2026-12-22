@@ -12,6 +12,9 @@ MODULE-LEVEL constants (tests monkeypatch these — must be module attributes wi
 
 Use `import glob, hashlib, json, os, time`.
 
+Only a regular file is read, for the title and for the digest. That is judged on the open file, opened without waiting
+(O_NONBLOCK); any other kind counts as one that cannot be read.
+
 Helpers (all must swallow errors):
   _load_seen() -> dict     # json.load(SEEN_FILE) mapping {abspath: sha256 hex of the content seen}; {} on any error/corrupt/missing
                            # A number is a seen mtime: earlier versions wrote only these, and a file that cannot be
