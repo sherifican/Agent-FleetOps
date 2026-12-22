@@ -350,7 +350,8 @@ def test_control_a_message_of_git_is_harmless_where_every_file_can_be_looked_at(
 
 def test_a_message_that_cannot_be_settled_is_cannot_check():
     """The tracked files are asked for to settle it. That call is a stand-in: an index git
-    cannot read stops the listing before it."""
+    cannot read stops the listing before it. What a failed call had already printed is no
+    answer either."""
     real, got = subprocess.run, {}
     with tempfile.TemporaryDirectory() as t:
         d = _repo(t)
@@ -358,7 +359,7 @@ def test_a_message_that_cannot_be_settled_is_cannot_check():
         for call in ("ls-files", "--show-toplevel"):
             def run(argv, *a, **kw):
                 if call in argv:
-                    return subprocess.CompletedProcess(argv, 128, b"", b"fatal: NO ANSWER\n")
+                    return subprocess.CompletedProcess(argv, 128, b"part\0", b"fatal: NO ANSWER\n")
                 return real(argv, *a, **kw)
 
             with _mode(0, exclude), mock.patch.object(gate.subprocess, "run", side_effect=run):

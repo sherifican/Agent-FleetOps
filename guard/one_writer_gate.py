@@ -893,7 +893,8 @@ def main():
             lines = ["%s; to release it: %s--release --owner %s"
                      % (lines[0], same, args.owner)] + lines[1:]
         try:
-            # All or nothing: a note that cannot be printed must not follow a "proceed" that was.
+            # In one call: a note that cannot be shown must not follow a "proceed" that was. A pipe
+            # that breaks half way can still have passed the "proceed" on; the usage text says so.
             print("\n".join(lines), flush=True)
         except BaseException as exc:    # nobody was told "proceed", so nobody holds the lock
             if acquired:
