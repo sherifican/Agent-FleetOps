@@ -60,6 +60,20 @@ def _tighten_svg(svg: str) -> str:
         return svg
 
 
+def _read_bg_agents(fleet_boxes):
+    """Agents of the first box whose ledger has any, plus the unusable-row count of every ledger read."""
+    unusable = 0
+    for box in fleet_boxes:
+        ledger = getattr(box, "ledger_path", "")
+        if ledger:
+            # The ledger's model label is already its source of truth; no local name mapping.
+            rows = bg_agents.read_bg_agents(ledger)
+            unusable += rows.unusable
+            if rows:
+                return receipts.Rows(rows, unusable)
+    return receipts.Rows((), unusable)
+
+
 def gather_data() -> dict:
     """Gather RAW fleet data (objects, not formatted strings). Formatting happens in the app's _paint()
     so the fast cosmetic-animation timer can re-render with the current frame WITHOUT re-gathering (no
@@ -70,16 +84,7 @@ def gather_data() -> dict:
     dispatches = dispatch.recent()
     fleet_boxes = boxes.read_boxes()
     models_by_box = {box.name: boxes.read_models(box, models) for box in fleet_boxes}
-    for box in fleet_boxes:
-        ledger = getattr(box, "ledger_path", "")
-        if ledger:
-            cloud_rows = bg_agents.read_bg_agents(ledger)
-            if cloud_rows:
-                # The ledger's model label is already its source of truth; no local name mapping.
-                cloud_rows = cloud_rows
-                break
-    else:
-        cloud_rows = []
+    cloud_rows = _read_bg_agents(fleet_boxes)
     return {
         "path_notices": panel_notices(),
         "jobs": jobs_list,
@@ -1364,9 +1369,10 @@ class FleetTUI(App):
             put("research_playlists", fmt.format_research_playlists(d.get("research_playlists", [])))
             put("health", fmt.format_health(d["health"], fh, net=d.get("network")))
             cloud = list(d.get("cloud", [])) + list(d.get("bg_agents", []))
+            agent_note = fmt.format_unusable(getattr(d.get("bg_agents"), "unusable", 0), "background-agent ")
             put("models", "\n".join((fmt.format_models(d["models"], f),
                                       fmt.format_box_models(d.get("boxes", []), d.get("models_by_box", {}), d.get("throughput", {})),
-                                      fmt.format_cloud_legs(cloud, f),
+                                      fmt.format_cloud_legs(cloud, f) + ("\n" + agent_note if agent_note else ""),
                                       fmt.format_receipt_grid(d.get("receipts", []), d.get("boxes", [])),
                                       fmt.format_lanes(d.get("lanes", []), d.get("boxes", [])),
                                       fmt.format_downloads(d.get("downloads", [])))))

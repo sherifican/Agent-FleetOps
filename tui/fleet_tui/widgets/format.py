@@ -748,6 +748,13 @@ def _receipt_row(row, width=58):
     return body + " " * padding + tail
 
 
+def format_unusable(count, what=""):
+    """One line for ledger rows a reader had to leave out; "" when there are none."""
+    if not count:
+        return ""
+    return f"[yellow]⚠ {count} {what}{'row' if count == 1 else 'rows'} could not be used[/]"
+
+
 def format_receipt_grid(rows, boxes, width=58):
     """Render the first two configured boxes side-by-side; a single box has no phantom right column."""
     boxes = list(boxes or [])
@@ -756,7 +763,8 @@ def format_receipt_grid(rows, boxes, width=58):
     columns = []
     for box in boxes[:2]:
         records = [row for row in (rows or []) if getattr(row, "box", "local") == box.name]
-        columns.append([f"[b]{escape(box.name)} RECEIPTS[/b]"] + [_receipt_row(row, width) for row in records[:6]] or ["[dim]n/a[/]"])
+        note = format_unusable(getattr(rows, "by_box", {}).get(box.name, 0))
+        columns.append([f"[b]{escape(box.name)} RECEIPTS[/b]"] + ([note] if note else []) + [_receipt_row(row, width) for row in records[:6]] or ["[dim]n/a[/]"])
     if len(columns) == 1:
         return "\n".join(columns[0])
     left, right = columns
@@ -817,6 +825,6 @@ def format_lanes(lanes, boxes):
 
 def format_downloads(rows):
     """Acquisition rows retain their explicit box attribution; no path-based host guess is made."""
-    if not rows:
-        return "[dim]downloads: n/a[/]"
-    return "\n".join(f"[gray]{escape(str(row.file))}[/] [cyan]{escape(str(row.agent or '?'))}[/] [gold]{escape(str(row.box))}[/]" for row in rows)
+    lines = [f"[gray]{escape(str(row.file))}[/] [cyan]{escape(str(row.agent or '?'))}[/] [gold]{escape(str(row.box))}[/]" for row in rows or []]
+    note = format_unusable(getattr(rows, "unusable", 0), "download ")
+    return "\n".join((lines or ["[dim]downloads: n/a[/]"]) + ([note] if note else []))

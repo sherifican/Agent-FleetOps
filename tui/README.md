@@ -18,6 +18,52 @@ Also: `fleet_tui/fleet_cli/` (control-plane runners), `tests/` + `tests/fixtures
 
 Optional `~/.fleet_tui/boxes.json` is a list (or `{ "boxes": [...] }`) of box objects. Each has `name`, `kind` (`local` or `remote`), optional relay paths (`receipts_path`, `models_path`, `health_path`, `ledger_path`, `downloads_path`, `throughput_path`), and `device_labels`. A label maps a device key to `{ "badge", "color", "power_cap_w" }`. With no file, the TUI uses one box named `local` and its existing local readers. See [`docs/boxes.example.json`](docs/boxes.example.json).
 
+## Receipt fields
+
+A box's `receipts_path` names a JSONL file: one JSON object per line, UTF-8, each ending in a newline.
+Only a newline ends a row, so other line separators inside a string are safe. Give the full path; `~` is not
+expanded in `boxes.json`.
+
+| Shown | Key | Dispatch wrapper key | If there is no value |
+| --- | --- | --- | --- |
+| Name | `name` | `artifact_path` (its file name) | The row cannot be used |
+| Status | `rc` | `exit_status` | `unknown` |
+| Size | `bytes`, else `size` | `bytes` | 0 |
+| Date, and the newest-first order | `ts` | `timestamp` | Blank, sorted last |
+| Model | `model` | none | Blank |
+| Box | `box` | none | The box whose file it is |
+
+A key that is missing, null or `""` has no value. When both keys of a row have one, the left key wins. Status is
+`ok` for exit code 0, `empty` for exit code 0 with 0 bytes, and `failed` for any other code. `0` and `"0"` mean the
+same. `true`, `false`, a fraction, a list or an object is not an exit code, and that row cannot be used.
+
+[`dispatch-wrapper.sh.template`](../templates/dispatch-wrapper.sh.template) writes one indented
+`<output>.receipt.json` per run, not JSONL. Append each one to the box's file as a single line:
+
+```bash
+python3 -c 'import json, sys; print(json.dumps(json.load(open(sys.argv[1]))))' \
+    out.md.receipt.json >> /path/to/receipts.jsonl
+```
+
+The wrapper records no model that answered, only a `lane` holding what was requested, so the model stays blank
+for its receipts. If your own writer knows both, put the model that served the run in `model`. `lane`, `outcome`,
+`sha256` and any other key are not read: status says how the process exited, not whether its output passed a check.
+
+### Rows that could not be used
+
+The receipt, download and background-agent readers skip a bad row and keep the rest of the file. A bad row is not
+blank and is not valid UTF-8, not a JSON object, or lacks a value its reader needs. The MODELS panel shows how many
+were skipped, for example `2 rows could not be used`, next to that data. The count covers the whole file, not
+only the newest rows on screen. A last row still being written counts until it is complete. A missing or
+unreadable file shows no rows and no count.
+
+- Downloads need `file`; `ts`, if given, must be a number of seconds.
+- Background agents need `key` and a `state` of `running`, `active`, `done`, `finished` or `cancelled`. A running
+  one also needs `ts` in seconds, not in the future. A box's `ledger_path` may instead hold the admission-lane
+  JSON document, which is not counted as bad agent rows.
+
+A character that cannot be encoded, such as part of a file name that is not UTF-8, is shown as `?`.
+
 ## HARD contracts (never violated)
 - **Never crash on a missing/malformed state file** — a source returns a safe default; the panel degrades to a muted cell. Degrade panel-by-panel, never die.
 - **Sources are pure + headless** (no `textual`, unit-testable).
