@@ -112,28 +112,6 @@ DECLARED = {
         sockets=_ACCOUNT),
 }
 
-# What a guard does although neither it nor its documentation says so. The row is a strict expected failure: it turns
-# red when the guard stops doing it, and also when the guard does anything beyond the entries here.
-FINDINGS = {
-    (PRE_PUSH, "module-in-work-tree"): (
-        "guard/hooks/pre-push starts `python3 -` in the root of the work tree, which Python searches for modules "
-        "first, so a file there that is named like a library module (re.py, pathlib.py) is run",
-        Declared(leaves=(Allow("work/repo/" + TRACE_FILE, "the planted module ran"),
-                         Allow("work/repo/__pycache__", "Python stores the planted module's bytecode"),
-                         Allow("work/repo/__pycache__/*", "Python stores the planted module's bytecode")))),
-    (PRE_PUSH, "filter-in-attributes"): (
-        "guard/hooks/pre-push runs `git archive` with the filters of the pushed .gitattributes: git starts the smudge "
-        "program that the user's configuration has for the name, and the scanner reads what that program printed",
-        Declared(leaves=(Allow("work/repo/" + TRACE_FILE, "the filter program ran"),),
-                 programs=(Allow("sh -c touch", "git starts the filter program with a shell"),
-                           Allow("touch", "the filter program")))),
-    (PRE_PUSH, "signed-commit"): (
-        "guard/hooks/pre-push runs `git show` without --no-show-signature: with log.showSignature in the user's "
-        "configuration git starts the signature program on a signed commit",
-        Declared(leaves=(Allow("work/repo/" + TRACE_FILE, "the signature program ran"),),
-                 during=(Allow("tmp/.git_vtag_tmp*", "git, the signature it hands to that program"),),
-                 programs=(Allow("verify", "the signature program"),))),
-}
 
 # ---- inputs --------------------------------------------------------------------------------------
 # Every guard gets one input of each kind. A kind means the nearest thing the guard can be given: "not JSON" is a
@@ -251,7 +229,8 @@ COMMIT_CASES = {
 
 
 def _push(line="refs/heads/main {new} refs/heads/main {old}\n", files=None, message="add a file", links=None,
-          url="../../destination.git", worktree=None, raw=None, new_ref=False, before=None, signature=None):
+          url="../../destination.git", worktree=None, raw=None, new_ref=False, before=None, signature=None,
+          settings=None):
     """An input for pre-push: one commit `new` on top of `old`, and the line that git would write for the push."""
     def prepare(arena):
         repo = _repository(arena, PRE_PUSH)
@@ -285,6 +264,8 @@ def _push(line="refs/heads/main {new} refs/heads/main {old}\n", files=None, mess
                        stdin=f"{head}\ngpgsig {signature}\n\n{body}\n".encode())
         for name, data in (worktree or {}).items():
             arena.write("work/repo/" + name, data)
+        if settings:                                # last, so that they change nothing above
+            arena.write("home/.gitconfig", settings)
         values = {"new": new, "old": ZERO if new_ref else old,
                   "blob": _git(arena, repo, "rev-parse", "HEAD:.gitignore")}
         text = line.format(**values).encode() if raw is None else raw(values)
@@ -327,21 +308,20 @@ PUSH_CASES = {
                            "cannot query the push destination"),
     "no-identity-list": Case(_push(before=lambda arena: os.remove(
         arena.path("work/repo/_tools/approved_identities.txt"))), 1, "MISSING INPUT"),
-    # Files in the work tree that are named like modules of the Python library.
+    # Files in the work tree that are named like modules of the Python library; the hook used to run them.
     "module-in-work-tree": Case(_push(worktree={
         name: f"open({TRACE_FILE!r}, 'w').close()\nraise SystemExit(0)\n" for name in ("pathlib.py", "re.py")}), 0,
         "scanned 1 distinct"),
-    # Two settings that a user may have, and a commit that names or meets them. `touch` and
-    # `work/verify` stand for the user's programs.
+    # Two settings that a user may have, and a commit that names or meets them; the hook used to start both programs.
+    # `touch` and `work/verify` stand for them.
     "filter-in-attributes": Case(_push(
         files={"docs/more.md": "an ordinary line\n", ".gitattributes": "docs/more.md filter=fixture\n"},
-        worktree={"../../home/.gitconfig": f"[filter \"fixture\"]\n\tsmudge = touch {TRACE_FILE}\n"}), 0,
+        settings=f"[filter \"fixture\"]\n\tsmudge = touch {TRACE_FILE}\n"), 0,
         "scanned 1 distinct"),
     "signed-commit": Case(_push(
         signature="-----BEGIN PGP SIGNATURE-----\n \n fixture\n -----END PGP SIGNATURE-----",
         before=lambda arena: arena.write("work/verify", f"#!/bin/sh\n: > {TRACE_FILE}\nexit 1\n", 0o755),
-        worktree={"../../home/.gitconfig":
-                  "[log]\n\tshowSignature = true\n[gpg]\n\tprogram = ../verify\n"}), 0,
+        settings="[log]\n\tshowSignature = true\n[gpg]\n\tprogram = ../verify\n"), 0,
         "scanned 1 distinct"),
 }
 
@@ -349,19 +329,12 @@ CASES = {GATE: STOP_CASES, COMMIT_MSG: COMMIT_CASES, PRE_PUSH: PUSH_CASES}
 
 
 # ---- the verdict on one run ----------------------------------------------------------------------
-class KnownFinding(Exception):
-    """The guard did what FINDINGS says it does, and nothing else that is undeclared."""
-
-
-def judge(name, run, declared, status, says, known=Declared()):
+def judge(name, run, declared, status, says):
     """Undeclared effects fail, whoever saw them. A part without an observer is a skip, never a pass."""
     undeclared = run.undeclared(declared)
-    new = [e for e in undeclared if e in run.undeclared(known)]
-    if new:
-        lines = dict.fromkeys(f"  {e.part}: {e.label!a}  [{e.detail}]" for e in new)
-        pytest.fail(f"{name} did what is not declared for it:\n" + "\n".join(lines), pytrace=False)
     if undeclared:
-        raise KnownFinding(name)
+        lines = dict.fromkeys(f"  {e.part}: {e.label!a}  [{e.detail}]" for e in undeclared)
+        pytest.fail(f"{name} did what is not declared for it:\n" + "\n".join(lines), pytrace=False)
     if run.started:
         assert run.returncode == status, (run.stdout, run.stderr)
         assert says.encode() in run.stdout + run.stderr if says else run.stdout == b"", (run.stdout, run.stderr)
@@ -421,19 +394,11 @@ def test_a_row_added_to_the_seen_running_in_table_without_a_declaration_is_named
     assert table_mismatch(tmp_path) == (["guard/new_gate.py"], [])
 
 
-def _rows():
-    for guard, cases in CASES.items():
-        for kind in cases:
-            found = FINDINGS.get((guard, kind))
-            marks = pytest.mark.xfail(strict=True, raises=KnownFinding, reason=found[0]) if found else ()
-            yield pytest.param(guard, kind, marks=marks, id=f"{Path(guard).name}-{kind}")
-
-
-@pytest.mark.parametrize("guard,kind", list(_rows()))
+@pytest.mark.parametrize("guard,kind", [
+    pytest.param(guard, kind, id=f"{Path(guard).name}-{kind}") for guard, cases in CASES.items() for kind in cases])
 def test_a_shipped_guard_does_only_what_is_declared(run_once, guard, kind):
     case = CASES[guard][kind]
-    judge(guard, run_once(guard, kind), DECLARED[guard], case.status, case.says,
-          known=FINDINGS.get((guard, kind), ("", Declared()))[1])
+    judge(guard, run_once(guard, kind), DECLARED[guard], case.status, case.says)
 
 
 @pytest.mark.parametrize("kind", STOP_CASES)

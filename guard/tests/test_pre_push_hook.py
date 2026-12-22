@@ -8,10 +8,12 @@ Planted values are built by concatenation at runtime, so this file's own bytes s
 repo's scan gate — a test that plants a literal secret publishes one.
 """
 import hashlib
+import io
 import os
 import shutil
 import subprocess
 import sys
+import tarfile
 import unicodedata
 
 import pytest
@@ -182,3 +184,108 @@ def test_real_scanner_rejects_private_message_surface(tmp_path, payload):
     assert refused.returncode != 0, refused.stdout + refused.stderr
     assert "scanner rejected commit " + dirty + "'s message" in refused.stdout
     assert payload not in refused.stdout + refused.stderr
+
+
+# ---- the scanner reads the committed bytes, and git's configuration changes nothing about it ------
+# `git archive` writes files as a checkout would, so the attributes of the pushed tree and the user's configuration
+# can both change them on the way to the scanner.
+RECORDER = """import os, shutil, sys
+if sys.argv[1] != "--self-test":
+    seen = os.environ["SEEN"]
+    shutil.copytree(sys.argv[1], os.path.join(seen, str(len(os.listdir(seen)))), symlinks=True)
+"""
+CONVERTED = b"an ordinary line $Id$\nand a second one\n"
+CONVERSIONS = {
+    "none": ("", ""),
+    "filter": ("*.md filter=fixture", '[filter "fixture"]\n\tsmudge = tr a-z A-Z\n'),
+    "ident": ("*.md ident", ""),
+    "eol": ("*.md text eol=crlf", ""),
+    "old-name-of-text": ("*.md crlf", "[core]\n\teol = crlf\n"),
+    "autocrlf": ("", "[core]\n\tautocrlf = true\n"),
+    "utf-16le": ("*.md working-tree-encoding=UTF-16LE", ""),
+    "utf-32be": ("*.md working-tree-encoding=UTF-32BE", ""),
+    "ibm037": ("*.md working-tree-encoding=IBM037", ""),
+    "export-subst": ("*.md export-subst", ""),
+}
+
+
+def _user_configuration(text):
+    """The configuration of the user who pushes; conftest gives each test a HOME of its own."""
+    with open(os.path.join(os.environ["HOME"], ".gitconfig"), "w", encoding="utf-8") as fh:
+        fh.write(text)
+
+
+def _blob(repo, spec):
+    return subprocess.run(["git", "-C", str(repo), "cat-file", "blob", spec], capture_output=True, check=True).stdout
+
+
+@pytest.mark.parametrize("name", CONVERSIONS)
+def test_the_scanner_is_given_the_committed_bytes(tmp_path, name):
+    attributes, configuration = CONVERSIONS[name]
+    repo = _fixture(tmp_path)
+    base = _git(repo, "rev-parse", "HEAD").stdout.strip()
+    (repo / ".gitattributes").write_text(attributes + "\n")
+    _git(repo, "add", ".gitattributes")
+    content = CONVERTED + (b"$Format:%H$\n" if name == "export-subst" else b"")
+    made = subprocess.run(["git", "-C", str(repo), "hash-object", "-w", "--no-filters", "--stdin"], input=content,
+                          capture_output=True, check=True).stdout.decode().strip()
+    _git(repo, "update-index", "--add", "--cacheinfo", f"100644,{made},docs/converted.md")
+    _git(repo, "commit", "-q", "--no-verify", "-m", "a file that git may convert")
+    head = _git(repo, "rev-parse", "HEAD").stdout.strip()
+    _user_configuration(configuration)
+
+    # The case is a live one: an ordinary archive of this commit does change the file.
+    packed = subprocess.run(["git", "-C", str(repo), "archive", "--format=tar", head], capture_output=True, check=True)
+    with tarfile.open(fileobj=io.BytesIO(packed.stdout)) as tar:
+        assert (tar.extractfile("docs/converted.md").read() == content) is (name == "none")
+
+    (repo / "_tools" / "scan_gate.py").write_text(RECORDER)
+    seen = tmp_path / "seen"
+    seen.mkdir()
+    r = _run_hook(repo, head, base, env={"SEEN": str(seen)})
+    assert r.returncode == 0, r.stdout + r.stderr
+    paths = _git(repo, "ls-tree", "-r", "-z", "--name-only", head).stdout.split("\0")[:-1]
+    assert "docs/converted.md" in paths
+    changed = [path for path in paths if (seen / "0" / path).read_bytes() != _blob(repo, f"{head}:{path}")]
+    assert changed == []
+
+
+def test_a_mode_mask_of_the_user_neither_blocks_a_clean_push_nor_leaves_files(tmp_path):
+    """tar.umask made the archived files unreadable: the scan refused, and the workspace could not be removed."""
+    repo = _fixture(tmp_path)
+    base = _git(repo, "rev-parse", "HEAD").stdout.strip()
+    head = _commit(repo, "docs/ordinary.md", "an ordinary line\n")
+    _user_configuration("[tar]\n\tumask = 0777\n")
+    work = tmp_path / "temporary"
+    work.mkdir()
+    r = _run_hook(repo, head, base, env={"TMPDIR": str(work)})
+    for left in work.rglob("*"):                        # so that pytest can remove it when the test is red
+        left.chmod(0o700)
+    assert (r.returncode, list(work.iterdir())) == (0, []), r.stdout + r.stderr
+
+
+@pytest.mark.parametrize("author,committer,accepted", [
+    (APPROVED, APPROVED, True), (OUTSIDER, APPROVED, False), (APPROVED, OUTSIDER, False)])
+def test_a_signed_commit_is_judged_by_its_identities_and_starts_no_signature_program(
+        tmp_path, author, committer, accepted):
+    repo = _fixture(tmp_path)
+    base = _git(repo, "rev-parse", "HEAD").stdout.strip()
+    _git(repo, "commit", "-q", "--no-verify", "--allow-empty", "-m", "signed",
+         env={"GIT_AUTHOR_EMAIL": author, "GIT_COMMITTER_EMAIL": committer})
+    headers, message = _git(repo, "cat-file", "commit", "HEAD").stdout.split("\n\n", 1)
+    signature = "gpgsig -----BEGIN PGP SIGNATURE-----\n \n fixture\n -----END PGP SIGNATURE-----"
+    head = subprocess.run(["git", "-C", str(repo), "hash-object", "-t", "commit", "-w", "--stdin"],
+                          input=f"{headers}\n{signature}\n\n{message}", capture_output=True, text=True,
+                          check=True).stdout.strip()
+    program, started = tmp_path / "verify", tmp_path / "started"
+    program.write_text(f"#!/bin/sh\n: > '{started}'\necho 'verify: a line about the signature' >&2\nexit 1\n")
+    program.chmod(0o755)
+    _user_configuration(f"[log]\n\tshowSignature = true\n[gpg]\n\tprogram = {program}\n")
+    _git(repo, "show", "-s", head)
+    assert started.exists(), "the case is a live one: an ordinary git show starts the program"
+    started.unlink()
+
+    r = _run_hook(repo, head, base)
+    assert not started.exists()
+    assert (r.returncode == 0) is accepted, r.stdout + r.stderr
+    assert ("non-approved author or committer identity" in r.stdout) is not accepted
