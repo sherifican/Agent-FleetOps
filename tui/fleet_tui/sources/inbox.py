@@ -7,6 +7,7 @@ import re
 import shutil
 import unicodedata
 import uuid
+from contextlib import contextmanager
 
 DEP_TRIGGER   = resolve("curation_dir", ".dep_update_trigger")
 CURATION_TRIGGER = resolve("curation_dir", ".trigger")
@@ -32,10 +33,14 @@ class DamagedText(str):
     path = reason = quote = ""
 
 
+def _why(error: Exception) -> str:
+    return getattr(error, "strerror", None) or type(error).__name__
+
+
 def _damaged(found, path, reason, quote=""):
     """`found` with what damaged_item() says about it. `reason` is a text or the exception."""
     if isinstance(reason, Exception):
-        reason = getattr(reason, "strerror", None) or type(reason).__name__
+        reason = _why(reason)
     found.path, found.reason, found.quote = str(path), reason, quote
     return found
 
@@ -378,26 +383,49 @@ def _bytes(path) -> bytes | None:
         return None
 
 
+NOTHING = "nothing to clear"
+CHANGED = "the alert changed meanwhile"
+
+
+class NotCleared(Exception):
+    """Why clear() left a file as it is."""
+
+
+@contextmanager
+def _step(what: str):
+    """Say `what` went wrong, and the system's word for it, if the block raises."""
+    try:
+        yield
+    except Exception as error:
+        raise NotCleared(f"{what}: {_why(error)}") from error
+
+
 def _replace(path, text: str, before: bytes | None) -> None:
     """Put a new file with `text` in the place of the one at `path`, unless that no longer holds the bytes `before`.
 
-    Raises if it cannot; the old file is whole then. An alert written between the comparison and the replace is still lost."""
+    Raises NotCleared if it cannot; the old file is whole then. An alert written between the comparison and the replace is still lost."""
     path = os.path.realpath(path)       # a link stays a link
-    open(path, "r+", opener=regular).close()   # a file that may not be written is refused
+    with _step("the file may not be written"):
+        open(path, "r+", opener=regular).close()
     old = os.stat(path)
     mode = old.st_mode & 0o777
     # its own for each call, as two may overlap; never open to more users than the file is
     new = os.path.join(os.path.dirname(path), f"inbox-ack-{uuid.uuid4().hex}.tmp")
-    f = open(new, "x", opener=lambda name, flags: os.open(name, flags, mode))
+    with _step("no new file can be made in its folder"):
+        f = open(new, "x", opener=lambda name, flags: os.open(name, flags, mode))
     try:   # from here on the file is this call's to remove
         with f:
-            os.chown(new, old.st_uid, old.st_gid)   # raises if the system refuses it
+            with _step("its owner and group cannot be kept"):
+                os.chown(new, old.st_uid, old.st_gid)   # raises if the system refuses it
             shutil.copymode(path, new)   # what the umask took away
             f.write(text)
             f.flush()
             os.fsync(f.fileno())
-        if before is None or _bytes(path) != before:   # what could not be read is not known to be the same
-            raise OSError("a newer alert was written")
+        now = _bytes(path)
+        if before is None or now is None:   # what could not be read is not known to be the same
+            raise NotCleared("the file could not be read a second time")
+        if now != before:
+            raise NotCleared(CHANGED)
         os.replace(new, path)
     except BaseException:
         if os.path.exists(new):
@@ -407,34 +435,39 @@ def _replace(path, text: str, before: bytes | None) -> None:
 
 def ack(source: str) -> bool:
     """Owner GATE action — acknowledge/clear a pending inbox item by source (via the existing gated path:
-    truncate the alert / set the trigger's pending=false). Returns True if it cleared something. A file that could not be read stays as it is,
-    and so does a trigger that changed meanwhile or whose new text could not be written."""
+    truncate the alert / set the trigger's pending=false). Returns True if it cleared something; clear() says why not."""
+    return not clear(source)
+
+
+def clear(source: str) -> str:
+    """Do what ack() says. Returns "" if that cleared something, NOTHING if there was no alert to clear, and otherwise why the
+    alert still stands. A file that could not be read stays as it is, and so does a trigger that changed meanwhile or
+    whose new text could not be written."""
     configured = {"github": GITHUB_ALERT, "dep": DEP_TRIGGER,
                   "curation": CURATION_TRIGGER, "automation": AUTOMATION_ALERT,
                   "hive": HIVE_ALERT, "backup": BACKUP_ALERT, "supply": SUPPLY_ALERT}
-    if configured.get(source) is None:
-        return False
+    if source not in configured:
+        return "it is not cleared from here"
+    if configured[source] is None:
+        return NOTHING
     read = read_text if source in ("github", "automation", "hive") else read_json
     before = _bytes(configured[source])              # first, so that a text newer than `found` counts as a change
     found = read(configured[source])
     if getattr(found, "reason", ""):
-        return False                                 # nobody could read what is in it
+        return f"the file could not be read: {found.reason}"   # nobody knows what is in it
     try:
-        if source == "github":
-            open(GITHUB_ALERT, "w", opener=regular).close()   # truncate the alert file
-            return True
         if source in ("dep", "curation", "backup", "supply"):
-            if not found:
-                return not os.path.exists(configured[source])   # an empty file has nothing to clear
+            if not found and not os.path.exists(configured[source]):
+                return ""
+            if not found:                            # an empty file has nothing to clear
+                return NOTHING if before == _bytes(configured[source]) else CHANGED
             found["pending"] = False
             _replace(configured[source], json.dumps(found, indent=2), before)
-            return True
-        if source == "automation":
-            open(AUTOMATION_ALERT, "w", opener=regular).close()   # truncate the alert file
-            return True
-        if source == "hive":
-            open(HIVE_ALERT, "w", opener=regular).close()   # truncate the alert file
-            return True
-    except Exception:
-        pass
-    return False
+        else:
+            with _step("the file may not be written"):
+                open(configured[source], "w", opener=regular).close()   # truncate the alert file
+        return ""
+    except NotCleared as why:
+        return str(why)
+    except Exception as error:
+        return f"the file could not be written: {_why(error)}"

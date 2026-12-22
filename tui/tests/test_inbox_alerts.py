@@ -3,6 +3,7 @@ Pure-source tests — no textual, no I/O beyond tmp fixtures."""
 import json
 import os
 import sys
+from unittest.mock import Mock
 
 import pytest
 
@@ -568,7 +569,7 @@ async def test_the_inbox_panel_shows_damaged_alerts_and_ack_says_what_it_did(tmp
             assert f"{tmp_path / 'BACKUP_ALERT'} could not be read: no readable JSON object\n" + '{"pending": tr\n' in text
             modal.query_one(f"#ack-{index}").press()
             await pilot.pause()
-    assert said[-2:] == ["nothing to clear for backup", "✓ acknowledged: automation (cleared)"]
+    assert said[-2:] == ["not cleared: backup, the file could not be read: no readable JSON object", "✓ acknowledged: automation (cleared)"]
     assert (tmp_path / "BACKUP_ALERT").read_text() == '{"pending": tr' and (tmp_path / "AUTOMATION_ALERT").read_text() == ""
     assert [item.source for item in inbox.list_inbox()] == ["backup"]
 
@@ -597,3 +598,82 @@ def test_an_odd_entry_of_a_trigger_costs_no_other(updates, title, body):
 @pytest.mark.parametrize("reasons,detail", [(5, "5"), ("why", "why"), (None, ""), ([1, "b"], "1; b")])
 def test_reasons_that_are_no_list_are_one_reason(reasons, detail):
     assert inbox.curation_item({"pending": True, "reasons": reasons}).detail == detail
+
+def _spoil(path, how, monkeypatch):
+    """Make ack() refuse the alert at `path`, each time for another reason."""
+    if how == "damaged":
+        path.write_text('{"pend')
+    elif how == "no-read":
+        path.chmod(0)
+    elif how == "no-write":
+        path.chmod(0o444)
+    elif how == "folder":
+        path.parent.chmod(0o555)
+    elif how == "owner":
+        monkeypatch.setattr(inbox.os, "chown", Mock(side_effect=PermissionError(1, "Operation not permitted")))
+    elif how == "disk-full":
+        monkeypatch.setattr(inbox.os, "fsync", Mock(side_effect=OSError(28, "No space left on device")))
+    elif how == "newer":
+        real = inbox.read_json
+        monkeypatch.setattr(inbox, "read_json", lambda name: (real(name), path.write_text(NEWER))[0])
+    elif how == "newer-in-empty":
+        path.write_text("")
+        real = inbox.read_json
+        monkeypatch.setattr(inbox, "read_json", lambda name: (real(name), path.write_text(NEWER))[0])
+    elif how == "no-second-read":
+        monkeypatch.setattr(inbox, "_bytes", lambda name: None)
+    elif how == "empty":
+        path.write_text("")
+    elif how == "missing":
+        path.unlink()
+
+
+@pytest.mark.parametrize("how,said", [
+    ("damaged", "not cleared: backup, the file could not be read: no readable JSON object"),
+    ("no-read", "not cleared: backup, the file could not be read: Permission denied"),
+    ("no-write", "not cleared: backup, the file may not be written: Permission denied"),
+    ("folder", "not cleared: backup, no new file can be made in its folder: Permission denied"),
+    ("owner", "not cleared: backup, its owner and group cannot be kept: Operation not permitted"),
+    ("disk-full", "not cleared: backup, the file could not be written: No space left on device"),
+    ("newer", "not cleared: backup, the alert changed meanwhile"),
+    ("newer-in-empty", "not cleared: backup, the alert changed meanwhile"),
+    ("no-second-read", "not cleared: backup, the file could not be read a second time"),
+    ("empty", "nothing to clear for backup"), ("missing", "✓ acknowledged: backup (cleared)"), ("whole", "✓ acknowledged: backup (cleared)")])
+async def test_ack_says_why_an_alert_still_stands(tmp_path, monkeypatch, how, said):
+    """It was always "nothing to clear". The last three are controls."""
+    app_module = pytest.importorskip("fleet_tui.app")
+    path = _flag_file(tmp_path, monkeypatch, "BACKUP_ALERT")
+    app, notes = app_module.FleetTUI(), []
+    monkeypatch.setattr(app, "notify", lambda message, **kw: notes.append(message))
+    async with app.run_test(size=(120, 40)) as pilot:
+        await app.push_screen(app_module.DetailModal([inbox.backup_item({"pending": True})]))
+        await pilot.pause()
+        with monkeypatch.context() as patch:
+            _spoil(path, how, patch)
+            app.screen.query_one("#ack-0").press()
+            await pilot.pause()
+        path.parent.chmod(0o755)
+    assert notes[-1:] == [said]
+    if how == "whole":
+        assert json.loads(path.read_text())["pending"] is False
+    elif how in ("no-write", "folder", "owner", "disk-full", "no-second-read"):
+        assert path.read_text() == FLAG and os.listdir(path.parent) == ["BACKUP_ALERT"]
+
+
+@pytest.mark.parametrize("name", ["AUTOMATION_ALERT", "GITHUB_ALERT", "HIVE_ALERT"])
+def test_an_alert_text_that_may_not_be_written_is_not_cleared(tmp_path, monkeypatch, name):
+    path = _flag_file(tmp_path, monkeypatch, name, "a line\n")
+    source = ALERTS[name][0]
+    path.chmod(0o444)
+    assert inbox.ack(source) is False and inbox.clear(source) == "the file may not be written: Permission denied" and path.read_text() == "a line\n"
+    path.chmod(0o600)
+    assert inbox.clear(source) == "" and path.read_text() == ""
+
+
+def test_control_ack_stays_a_truth_value(tmp_path, monkeypatch):
+    path = _flag_file(tmp_path, monkeypatch, "BACKUP_ALERT")
+    assert inbox.ack("telegram") is False and inbox.ack("backup") is True
+    path.write_text("")
+    assert inbox.ack("backup") is False
+    monkeypatch.setattr(inbox, "BACKUP_ALERT", None)
+    assert inbox.ack("backup") is False and inbox.clear("backup") == inbox.NOTHING

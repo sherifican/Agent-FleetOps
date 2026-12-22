@@ -201,10 +201,13 @@ class DetailModal(FleetModal):
                             if ok else "hand-off failed", timeout=8)
             # do NOT dismiss — the owner may hand off / ack several items in one visit
         elif bid.startswith("ack-"):
-            if inbox.ack(it.source):
+            why = inbox.clear(it.source)
+            if not why:
                 self.app.notify(f"✓ acknowledged: {it.source} (cleared)", timeout=6)
-            else:
+            elif why == inbox.NOTHING:
                 self.app.notify(f"nothing to clear for {it.source}", severity="warning", timeout=4)
+            else:
+                self.app.notify(f"not cleared: {it.source}, {why}", severity="warning", timeout=8)
             self.dismiss()
 
 

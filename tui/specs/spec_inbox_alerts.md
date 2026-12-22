@@ -78,6 +78,8 @@ EXTEND ack(source) with these cases (same gated-path semantics as the existing o
     "backup"     -> set pending=False in BACKUP_ALERT json (same pattern as dep/curation); return True
     "supply"     -> set pending=False in SUPPLY_ALERT json; return True
     A file that could not be read is never changed: ack returns False.
+    ack(source) is `not clear(source)`. clear() returns "" if it cleared the alert, NOTHING ("nothing to clear") if there was
+    none, and otherwise why the alert still stands; the inbox window shows that as "not cleared: <source>, <why>".
     pending=False is written to a new file beside the old one, which then takes its place (a link stays a link; owner,
     group and mode are kept, ACLs are not). If that fails, the old file is whole and ack returns False. It also does so for an empty flag file, for {}, and if the
     file no longer holds the bytes that were read; an alert written between that comparison and the replace is lost.
