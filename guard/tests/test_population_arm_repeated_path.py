@@ -22,6 +22,13 @@ EXACT = (sys.executable + " -c \"import sys;"
 FLAG_NONE = sys.executable + " -c \"import sys; sys.exit(0)\" {}"
 
 
+def _logging_checker(log):
+    """Answers like EXACT, follows a symlink chain of any length, and leaves a mark when it runs."""
+    return (sys.executable + " -c \"import os,sys; open(sys.argv[2], 'a').write('x');"
+            "sys.exit(1 if 'PLANTED-DEFECT' in open(os.path.realpath(sys.argv[1])).read() else 0)\""
+            " {} " + str(log))
+
+
 def _file(directory, name, text):
     path = directory / name
     path.write_text(text, encoding="utf-8")
@@ -89,7 +96,71 @@ def _hard_link(tmp_path, clean):
 def test_one_file_under_two_spellings_is_a_repeat(tmp_path, flagged, clean, spell):
     other = spell(tmp_path, clean)
     assert other != clean and os.path.samefile(other, clean)
-    _assert_refused(review([flagged, clean, other], EXACT, 0.4, [flagged]), clean, other)
+    log = tmp_path / "calls.log"
+    _assert_refused(review([flagged, clean, other], _logging_checker(log), 0.4, [flagged]),
+                    clean, other)
+    assert not log.exists(), "the candidate ran on a corpus that cannot be measured"
+
+
+def test_a_symlink_chain_too_long_for_the_system_is_still_a_repeat(tmp_path, flagged, clean):
+    """The first lookup fails on the chain, but its resolved path is the listed file. A candidate
+    that resolves the path itself would measure that file twice."""
+    target = "clean.txt"
+    for i in range(41):
+        os.symlink(target, str(tmp_path / ("hop%d" % i)))
+        target = "hop%d" % i
+    chain = str(tmp_path / target)
+    with pytest.raises(OSError):
+        os.stat(chain)
+    log = tmp_path / "calls.log"
+    _assert_refused(review([flagged, clean, chain], _logging_checker(log), 0.4, [flagged]),
+                    clean, chain)
+    assert not log.exists(), "the candidate ran on a corpus that cannot be measured"
+
+
+def test_a_path_whose_resolution_exceeds_the_recursion_limit_does_not_raise(tmp_path, clean, monkeypatch):
+    """Forced, because only some Python versions recurse here. The path has no identity, so the
+    candidate runs on it and its own error is reported."""
+    deep, real = str(tmp_path / "deep.txt"), os.path.realpath
+
+    def realpath(path, **kw):
+        if path == deep:
+            raise RecursionError("maximum recursion depth exceeded")
+        return real(path, **kw)
+    monkeypatch.setattr(os.path, "realpath", realpath)
+    checker = (sys.executable + " -c \"import os,sys;"
+               "sys.exit(0 if os.path.exists(sys.argv[1]) else 3)\" {}")
+    rc, lines = review([clean, deep], checker, 0.5, [])
+    assert rc == 2 and "1 of 2 corpus file(s)" in lines[0], lines
+    assert lines[1].startswith("  %s -> exit 3" % deep), lines
+
+
+@pytest.mark.parametrize("path, shown", [("nul\0path", "nul\\x00path"),
+                                         ("surrogate\ud800path", "surrogate\\ud800path")],
+                         ids=["nul", "surrogate"])
+def test_an_unusable_path_listed_twice_reports_its_own_error(path, shown):
+    rc, lines = review([path, path], EXACT, 0.5, [])
+    assert rc == 2 and not any("same file" in ln for ln in lines), lines
+    assert lines[1].startswith("  %s -> exit None  " % shown), lines
+
+
+def _missing_through_a_linked_directory(tmp_path):
+    os.symlink(str(tmp_path), str(tmp_path / "linked"))
+    return str(tmp_path / "linked" / "gone.txt")
+
+
+def _broken_symlink(tmp_path):
+    os.symlink("gone.txt", str(tmp_path / "broken.txt"))
+    return str(tmp_path / "broken.txt")
+
+
+@pytest.mark.parametrize("spell", [_missing_through_a_linked_directory, _broken_symlink],
+                         ids=lambda f: f.__name__.strip("_"))
+def test_a_missing_file_behind_a_symlink_is_a_repeat(tmp_path, spell):
+    gone, other, log = str(tmp_path / "gone.txt"), spell(tmp_path), tmp_path / "calls.log"
+    checker = sys.executable + " -c \"import sys; open(sys.argv[2], 'a').write('x')\" {} " + str(log)
+    _assert_refused(review([gone, other], checker, 0.5, []), gone, other)
+    assert not log.exists(), "the candidate ran on a corpus that cannot be measured"
 
 
 def test_a_missing_file_under_two_spellings_is_a_repeat(tmp_path):
@@ -110,6 +181,13 @@ def test_every_repeat_is_named_with_both_positions_and_the_checker_never_runs(tm
     assert not log.exists(), "the candidate ran on a corpus that cannot be measured"
 
 
+def test_every_repeat_of_one_file_is_named(flagged, clean):
+    rc, lines = review([flagged] + [clean] * 9, EXACT, 0.4, [flagged])
+    assert rc == 2 and "8 of 10 corpus entries" in lines[0], lines
+    assert lines[1:] == ["  corpus path #%d %s is the same file as corpus path #2 %s"
+                         % (n, clean, clean) for n in range(3, 11)], lines
+
+
 def test_a_repeated_path_is_shown_as_one_printable_line(tmp_path):
     odd = _file(tmp_path, "a\nreview pass.txt", "clean line\n")
     rc, lines = review([odd, odd], EXACT, 0.5, [])
@@ -126,6 +204,12 @@ def test_the_command_line_exits_2_on_a_repeated_manifest_line(tmp_path, flagged,
 
 
 # --- controls: these pass on the source before the change too -----------------------------------
+
+def test_control_the_logging_checker_leaves_a_mark_when_it_runs(tmp_path, flagged, clean):
+    log = tmp_path / "calls.log"
+    rc, lines = review([flagged, clean], _logging_checker(log), 0.5, [flagged])
+    assert rc == 0 and log.read_text() == "xx", lines
+
 
 def test_control_the_same_two_files_listed_once_each_fail_the_ceiling(flagged, clean):
     rc, lines = review([flagged, clean], EXACT, 0.4, [flagged])

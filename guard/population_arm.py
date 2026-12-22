@@ -374,28 +374,37 @@ def _path_texts(values, what, each):
 
 
 def _file_key(path):
-    """What makes two corpus entries the same file. Never raises for a str.
+    """What makes two corpus entries the same file, or None. Never raises for a str.
 
-    The file system's own identity (device, inode) when the file can be looked up, as
-    os.path.samefile() uses. Otherwise the resolved path, so that a missing file under two
-    spellings still matches. A path that cannot be looked up at all (a NUL, or a character the
-    file system encoding cannot encode) is its own text; run_checker() reports it as an error."""
+    The file system's own identity (device, inode), as os.path.samefile() uses. The system gives up
+    on a long chain of symlinks that os.path.realpath() can still follow (Linux stops after 40), so
+    when the first lookup fails the resolved path is looked up too. When that fails as well, the
+    resolved path is the key, so that a missing file under two spellings still matches.
+
+    None means no identity, so the entry is never called a repeat: a path no lookup accepts (a NUL,
+    or a character the file system encoding cannot encode), which run_checker() reports as that
+    file's own error, and a chain so long that os.path.realpath() exceeds the recursion limit
+    (seen on Python 3.11 and 3.12 with 1,100 links), which is then measured like any other entry."""
     try:
-        st = os.stat(path)
-        return st.st_dev, st.st_ino
-    except (OSError, ValueError):
-        pass
-    try:
-        return os.path.realpath(path)
-    except (OSError, ValueError):
-        return path
+        try:
+            st = os.stat(path)
+        except OSError:
+            real = os.path.realpath(path)
+            try:
+                st = os.stat(real)
+            except OSError:
+                return real
+    except (OSError, ValueError, RecursionError):
+        return None
+    return st.st_dev, st.st_ino
 
 
 def _repeated_paths(corpus):
     """One report line for each corpus entry that names a file an earlier entry already named."""
     first, lines = {}, []
     for i, path in enumerate(corpus):
-        j = first.setdefault(_file_key(path), i)
+        key = _file_key(path)
+        j = i if key is None else first.setdefault(key, i)
         if j != i:
             lines.append("  corpus path #%d %s is the same file as corpus path #%d %s"
                          % (i + 1, _shown(path), j + 1, _shown(corpus[j])))
@@ -519,6 +528,19 @@ def selftest():
         rc, _ = review(corpus[:2] + [corpus[1]] * 8, exact, 0.4, positives)
         if rc != 2:
             failures.append("a corpus that lists one file again must be CANNOT CHECK (got rc=%d)" % rc)
+        alias = os.path.join(d, "alias.txt")
+        os.symlink(corpus[1], alias)
+        rc, _ = review([corpus[0], corpus[1], alias], exact, 0.4, positives)
+        if rc != 2:
+            failures.append("a symlink to a listed file must be CANNOT CHECK (got rc=%d)" % rc)
+        twins = [os.path.join(d, "twin%d.txt" % i) for i in range(2)]
+        for p in twins:
+            with open(p, "w", encoding="utf-8") as fh:
+                fh.write("same bytes\n")
+        rc, out = review([corpus[0]] + twins, exact, 0.5, positives)
+        if rc != 0 or "scanned 3 " not in out[0]:
+            failures.append("separate files with equal bytes must both count (got rc=%d %r)"
+                            % (rc, out))
         crash_on_positive = (sys.executable + " -c \"import sys;"
                              "sys.exit(70 if 'PLANTED-DEFECT' in open(sys.argv[1]).read() "
                              "else 0)\" {}")
