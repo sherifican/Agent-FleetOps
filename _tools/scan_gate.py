@@ -31,7 +31,7 @@ Mutation proof (--self-test): a planted fake API key and a planted identity stri
 must each go red; a clean fixture must pass.
 """
 import sys, os, re, stat, errno, subprocess, tempfile, shutil
-import hashlib, unicodedata
+import hashlib, io, unicodedata
 
 SECRET_PATTERNS = [
     ("anthropic-key",      re.compile(r"sk-ant-[A-Za-z0-9_\-]{20,}")),
@@ -304,7 +304,10 @@ def _allowlist(staging: str, entries=None, from_index=None):
         if oid is None:
             return []                                 # no staged policy: no exemptions
         raw = _git(staging, ["cat-file", "blob", oid], "allowlist-unreadable", _ALLOW_REL)
-        return _parse_allow(raw.decode("utf8", "surrogateescape").splitlines())
+        # LINES END WHERE THEY END IN AN EXPORT: at LF, CRLF and CR. `str.splitlines` also breaks at a
+        # vertical tab, a U+2028 and others, so the same bytes gave other rows here than there: a
+        # row out of the middle of a comment, a refusal, or the wrong line number.
+        return _parse_allow(io.StringIO(raw.decode("utf8", "surrogateescape"), newline=None))
     handle = _open_untrusted_text(os.path.join(staging, *_ALLOW_REL.split("/")))
     if handle is None:
         return []                                     # absent, or not a regular file: fail closed
@@ -405,7 +408,8 @@ def _publishable_files(staging: str, skip_dirs, from_index=None, skipped=None):
     A local .git directory/file selects Git, including linked worktrees. An export nested in
     another checkout has no such marker and must not accidentally scan the ancestor's index.
     A selected Git failure never falls back to worktree bytes; an empty index stays empty.
-    A list passed as SKIPPED receives the index paths that are left out of the answer.
+    A list passed as SKIPPED receives what is left out of the answer: the index paths, or the
+    directories the walk does not enter.
     """
     if from_index is None:
         from_index = _index_selected(staging)
@@ -442,6 +446,9 @@ def _publishable_files(staging: str, skip_dirs, from_index=None, skipped=None):
 
     walked = []
     for root, dirs, files in os.walk(staging, onerror=walk_error):
+        if skipped is not None:
+            skipped.extend(os.path.relpath(os.path.join(root, d), staging) for d in dirs
+                           if d in skip_dirs or os.path.islink(os.path.join(root, d)))
         dirs[:] = [d for d in dirs if d not in skip_dirs]
         for f in files:
             walked.append((os.path.relpath(os.path.join(root, f), staging), None))

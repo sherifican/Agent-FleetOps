@@ -65,7 +65,11 @@ class Tree:
 
     def scan(self, *rows: str, code: int = 0) -> list:
         """The lines about allow rows, without their common start. Row 1 stands on line 1."""
-        self.write("_tools/scan_allow.tsv", "".join(row + "\n" for row in rows))
+        return self.scan_raw("".join(row + "\n" for row in rows), code)
+
+    def scan_raw(self, allow, code: int) -> list:
+        """The same for an allow list given as it stands in the file."""
+        self.write("_tools/scan_allow.tsv", allow)
         if self.mode == "index":
             self.git("add", "-A")
         proc = subprocess.run([sys.executable, str(self.tool / "scan_gate.py"), str(self.root)],
@@ -128,10 +132,14 @@ def test_a_live_name_row_is_not_reported(index: Tree) -> None:
 
 @pytest.mark.parametrize("name", ["aws-key", "owner-phrase", "owner-identity ", "email-address"])
 def test_a_row_for_a_pattern_that_cannot_be_exempted_is_stale(index: Tree, name: str) -> None:
-    """REPAIRED: such a row exempts nothing whatever the file holds. The misspelt name is not shown."""
-    index.write("docs/a.md", "ask nobody\n")
+    """REPAIRED: such a row exempts nothing whatever the file holds, here a key and a phrase, which
+    stay hits. The misspelt name is not shown."""
+    index.write("docs/a.md", AWS + "\n" + PHRASE + "\n")
     shown = "(not the name of a pattern)" if name == "email-address" else repr(name)
-    assert index.scan("docs/a.md\t" + name) == ["line 1: 'docs/a.md' %s content: %s" % (shown, NO_PATTERN)]
+    assert index.scan("docs/a.md\t" + name, code=1) == [
+        "line 1: 'docs/a.md' %s content: %s" % (shown, NO_PATTERN)]
+    assert index.report() == ("SECRET\taws-key\tcontent\tdocs/a.md:1\n"
+                              "BANNED\towner-phrase\tcontent\tdocs/a.md:2\n")
 
 
 def test_a_path_missing_from_the_index_is_stale(index: Tree) -> None:
@@ -183,6 +191,59 @@ def test_a_tracked_path_the_scanner_skips_is_not_known(index: Tree) -> None:
         "line 2: 'sub' 'email' name: " + SKIPPED,
         "line 3: 'sub/a.md' 'email' content: " + SKIPPED,
         "line 4: 'sub-a.md' 'email' content: " + NO_PATH]
+
+
+def test_a_directory_the_walk_does_not_enter_is_not_called_absent(export: Tree) -> None:
+    """REPAIRED: the directory is there and the scanner does not look into it. The last row names a
+    neighbour, which is not there."""
+    export.write("node_modules/x.js", MAIL + "\n")
+    export.write("docs/.venv/y.py", MAIL + "\n")
+    export.write("docs/a.md", "ask nobody\n")
+    (export.root / "link").symlink_to("docs")
+    rows = ["node_modules/x.js\temail", "docs/.venv/y.py\temail", "link/a.md\temail",
+            "node_modules-x.js\temail"]
+    assert export.scan(*rows) == [
+        "line 1: 'node_modules/x.js' 'email' content: " + SKIPPED,
+        "line 2: 'docs/.venv/y.py' 'email' content: " + SKIPPED,
+        "line 3: 'link/a.md' 'email' content: " + SKIPPED,
+        "line 4: 'node_modules-x.js' 'email' content: " + ABSENT]
+
+
+@pytest.mark.parametrize("raw, code, line", [
+    pytest.param("# left\x0b# right\nREADME.md\temail\n", 0, 2, id="vertical tab in a comment"),
+    pytest.param("# x\x0bdocs/a.md\temail\n", 1, None, id="a row behind a vertical tab in a comment"),
+    pytest.param("# a\u2028b\nREADME.md\temail\n", 0, 2, id="U+2028 in a comment"),
+])
+def test_an_index_and_an_export_read_the_same_rows(tmp_path: Path, raw: str, code: int, line) -> None:
+    """REPAIRED: a checkout broke lines at characters that end no line in an export. It counted one
+    line too many, took an exemption out of a comment, and refused a list the export accepted."""
+    _same_in_both(tmp_path, raw, code, line)
+
+
+@pytest.mark.parametrize("raw, code, line", [
+    pytest.param("# rows\r\nREADME.md\temail\r\ndocs/a.md\temail\r\n", 0, 2, id="CRLF"),
+    pytest.param("# rows\rREADME.md\temail\rdocs/a.md\temail\r", 0, 2, id="CR"),
+    pytest.param("# rows\nREADME.md\temail\ndocs/a.md\temail", 0, 2, id="LF, none at the end"),
+])
+def test_the_usual_line_ends_are_read_alike(tmp_path: Path, raw: str, code: int, line) -> None:
+    """CONTROL for how they are split; the stale row and its number are as old as the row lines."""
+    _same_in_both(tmp_path, raw, code, line)
+
+
+def _same_in_both(tmp_path: Path, raw: str, code: int, line) -> None:
+    """Scan one tree as a checkout and as a directory. docs/a.md holds an address when a row for it
+    is meant to count (or, with code 1, not to count); README.md holds none, so its row is stale."""
+    want = [] if line is None else ["line %d: 'README.md' 'email' content: %s" % (line, NO_MATCH)]
+    seen = {}
+    for mode in ("index", "export"):
+        (tmp_path / mode).mkdir()
+        tree = Tree(tmp_path / mode, mode)
+        tree.write("README.md", "ask nobody\n")
+        tree.write("docs/a.md", MAIL + "\n" if "docs/a.md" in raw else "ask nobody\n")
+        seen[mode] = (tree.scan_raw(raw.encode("utf8"), code), tree.report())
+    assert seen["index"] == seen["export"] and seen["index"][0] == want
+    found = "PERSONAL\temail\tcontent\tdocs/a.md:1\n"
+    assert seen["index"][1] == (found if code else CLEAN)
 
 
 def test_an_empty_terms_list_leaves_identity_rows_not_known(tmp_path: Path) -> None:

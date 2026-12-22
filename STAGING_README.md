@@ -41,7 +41,8 @@ not find, with the row's line number, path, pattern and surface:
   - `not known`: the scan cannot say. The content of the file was not read, the scanner skips the
     path, the terms list has no term, or the tree is a plain directory without that file. The
     pre-push hook scans such directories, a commit's tree and a commit's message, so a missing file
-    is never called stale there.
+    is no reason to call a row stale there. A pattern name that can never be exempted still is one:
+    no file could make that row live.
 
 A path cell that itself matches a pattern is withheld, and so is a pattern cell that names no
 pattern. The line number is always there. For `owner-identity` the answer depends on the terms list
