@@ -142,6 +142,20 @@ def test_a_list_behind_a_link_exempts_nothing(tmp_path: Path, mode: str, target:
     assert tree.report() == tree.expected
 
 
+@pytest.mark.parametrize("target", ["../../elsewhere.tsv", "../docs/list.tsv"])
+@pytest.mark.parametrize("mode, code", [("index", 2), ("export", 1)])
+def test_a_list_that_is_a_link_exempts_nothing(tmp_path: Path, mode: str, code: int, target: str) -> None:
+    """REPAIRED, for the plain directory: the list itself is a link, out of the tree or inside it. An
+    index holds the text of the link, which is no row, and refuses. Neither exempts."""
+    tree = Tree(tmp_path, mode)
+    tree.write("docs/a.md", "ask " + TERM + "\n")
+    (tree.root / "_tools").mkdir()
+    (tree.root / "_tools" / "scan_allow.tsv").symlink_to(target)
+    tree.scan("docs/a.md\towner-identity", code=code)
+    if mode == "export":
+        assert tree.report() == "PERSONAL\towner-identity\tcontent\tdocs/a.md:1\n"
+
+
 @BOTH
 def test_the_same_list_in_the_tree_itself_exempts(tmp_path: Path, mode: str) -> None:
     """CONTROL: the same row in a real `_tools`."""

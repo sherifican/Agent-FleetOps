@@ -433,7 +433,9 @@ A symbolic link to a directory is content: git stores the text of its target. Th
 directory therefore scans the name of the link and that text, as the scan of an index does, and
 nothing behind the link. When `_tools` itself is such a link, the allow list behind it exempts
 nothing, in both. The scan of a plain directory still reads that list and refuses the tree when the
-list does not parse; the scan of an index does not look at it. A link whose name is one of the
+list does not parse; the scan of an index does not look at it. When only the list itself is a link,
+the scan of a plain directory exempts nothing too, and the scan of an index refuses the tree: it
+finds the text of the link there, which is no row. A link whose name is one of the
 skipped directories, such as `node_modules`, is skipped in both. Until this was added, a private
 value in the name of such a link passed the scan of a plain directory, which is the one the pre-push
 hook runs. A link to a file still differs between the two: a plain directory gives the bytes of the
