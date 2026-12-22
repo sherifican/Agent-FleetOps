@@ -236,7 +236,7 @@ def check(root=ROOT):
     try:
         allow, unfinished = _allowed(root)
     except (OSError, UnicodeError) as err:
-        return 2, [f"UNMEASURED: {ALLOW} could not be read: {_why(err)}"]
+        return 2, [f"UNMEASURED: {ALLOW} could not be read: {_why(err)}"] + _unread_lines(unread)
     hits = scan(root, unread)
     scanned = [f for f in files if f not in unread]
     offenders = {p: v for p, v in hits.items() if p not in allow}

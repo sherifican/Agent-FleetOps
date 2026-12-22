@@ -561,6 +561,14 @@ def test_a_tree_without_prose_names_the_folder_too(shut_folder):
     assert voice_check.check(str(shut_folder)) == (2, [UNMEASURED, "   NOT READ  tools/x/: Permission denied"])
 
 
+def test_a_list_that_cannot_be_read_does_not_hide_the_folder(shut_folder):
+    """Only the list was named."""
+    _not_utf8(shut_folder / voice_check.ALLOW)
+    assert voice_check.check(str(shut_folder)) == (2, [
+        "UNMEASURED: %s could not be read: it is not valid UTF-8" % voice_check.ALLOW,
+        "   NOT READ  tools/x/: Permission denied"])
+
+
 def test_control_with_an_index_the_folders_are_not_walked(shut_folder):
     """Green before and after. The index lists every file, also below a folder that nobody may list."""
     for args in (("init", "-q"), ("add", "README.md", "docs")):
