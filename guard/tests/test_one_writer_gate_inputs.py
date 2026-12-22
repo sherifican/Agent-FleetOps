@@ -687,6 +687,21 @@ def test_a_refusal_from_a_subdirectory_looks_for_the_files_at_the_top():
     assert locks == [os.path.join(".git", gate.LOCK_NAME)], locks
 
 
+def test_a_link_to_nothing_is_there_and_a_removed_one_is_deleted():
+    """A new link whose target is missing was printed as deleted."""
+    with tempfile.TemporaryDirectory() as t:
+        d = _claims_fixture(t)
+        os.symlink("nowhere", os.path.join(d, "nested", "dangling"))
+        os.symlink("nowhere", os.path.join(d, "dangling"))
+        os.unlink(os.path.join(d, "lnk"))
+        got = {}
+        for start in (".", "nested", "nested/dir"):
+            out = _cli(os.path.join(d, start))[1]
+            got[start] = [ln[2:] for ln in out.splitlines() if ln.startswith("  ")]
+    want = [" D  lnk   (deleted — not on disk)", "??  dangling", "??  nested/dangling"]
+    assert got == {start: want for start in got}, got
+
+
 # ── what could not be read ──────────────────────────────────────────────────────────────
 def test_a_lock_file_that_cannot_be_read_is_not_a_free_lock():
     """NOT MEASURED: `--status` said "free", exit 0, and `--release` and `--break-stale` said
@@ -714,6 +729,8 @@ def test_a_lock_file_that_cannot_be_read_is_not_a_free_lock():
         for mode in ("release", "break-stale"):
             if got[mode][0] != 1 or path not in got[mode][1]:
                 wrong.append("%s: --%s must name the file: %r" % (name, mode, got[mode]))
+        if "could not be read" not in got["release"][1]:
+            wrong.append("%s: --release must say what failed: %r" % (name, got["release"]))
         if got["acquire"][0] != 1 or not kept or free:
             wrong.append("%s: %r, still there: %r, read as free: %r"
                          % (name, got["acquire"], kept, free))
@@ -733,9 +750,62 @@ def test_status_where_git_finds_no_repository_is_cannot_check():
             rc, out = _cli(where, "--status")
             if rc != 2 or "CANNOT CHECK" not in out or not why:
                 wrong.append((name, rc, out))
-            elif name.isprintable() and any(line.strip() not in out for line in
-                                            os.fsdecode(why).splitlines()):
+                continue
+            reason = b"; ".join(ln.strip() for ln in why.splitlines() if ln.strip())
+            text = os.fsdecode(reason)
+            if (text if text.isprintable() else repr(reason)) not in out:
                 wrong.append((name, "git's reason is missing", out))
+    assert not wrong, wrong
+
+
+def test_a_read_error_on_the_lock_file_is_not_a_free_lock():
+    """The file opens and the read fails, as on a damaged disk."""
+    with tempfile.TemporaryDirectory() as t:
+        d = _repo(t)
+        path = _plant_lock(d)
+        failing = mock.MagicMock()
+        failing.__enter__.return_value.read.side_effect = OSError(5, "Input/output error", path)
+        with mock.patch.object(gate, "open", return_value=failing, create=True):
+            got = {m: _main(d, *m) for m in (("--status",), ("--release", "--owner", "job-a"),
+                                             ("--break-stale",))}
+            holder = gate.held_by(d)
+        kept = os.path.exists(path)
+    assert [rc for rc, _ in got.values()] == [2, 1, 1] and kept, (got, kept)
+    assert all(path in out for _, out in got.values()), got
+    assert "Input/output error" in got[("--status",)][1], got
+    assert holder, "a lock that could not be read must not look free: %r" % (holder,)
+
+
+def test_a_held_lock_never_looks_free_to_a_python_caller():
+    """NOT MEASURED: `held_by()` gave `{}` for a lock file without a usable record, and
+    `if not held_by(repo)` read that as free."""
+    got = {}
+    for raw in ("[]", "null", "{}", "", "a directory"):
+        with tempfile.TemporaryDirectory() as t:
+            d = _repo(t)
+            free = gate.held_by(d)
+            if raw == "a directory":
+                os.mkdir(os.path.join(d, ".git", gate.LOCK_NAME))
+            else:
+                _plant_lock(d, raw=raw)
+            holder = gate.held_by(d)
+        got[raw] = (free is None, bool(holder), holder is None)
+    assert set(got.values()) == {(True, True, False)}, got
+
+
+def test_a_lock_without_an_owner_cannot_be_released_by_name():
+    """BROKEN LOCK: `release(repo, None)` matched the owner that was not recorded, said
+    released, and removed the file."""
+    wrong = {}
+    for raw in ("null", "{}", "[]", '{"owner": null, "pid": 1}', "not JSON"):
+        for owner in (None, "job-a"):
+            with tempfile.TemporaryDirectory() as t:
+                d = _repo(t)
+                path = _plant_lock(d, raw=raw)
+                ok, why = gate.release(d, owner)
+                kept = os.path.exists(path)
+            if ok or not kept or path not in why or "no owner" not in why:
+                wrong[(raw, owner)] = (ok, kept, why)
     assert not wrong, wrong
 
 
@@ -781,6 +851,241 @@ def test_a_record_that_is_not_an_object_is_a_held_lock():
         if (got, kept) != (want, True):
             wrong[raw[:24]] = (kept, {m: (got[m][0], got[m][1][-80:])
                                       for m in got if got[m] != want[m]})
+    assert not wrong, wrong
+
+
+def _listing_fails(fail, times=1):
+    """`git status` calls answered by `fail()`, the first `times` of them; the rest are real."""
+    real, seen = subprocess.run, []
+
+    def run(argv, *a, **kw):
+        if "status" in argv:
+            seen.append(argv)
+            if len(seen) <= times:
+                return fail(argv)
+        return real(argv, *a, **kw)
+
+    return mock.patch.object(gate.subprocess, "run", side_effect=run), seen
+
+
+def _refused_once(argv):
+    return subprocess.CompletedProcess(argv, 128, b"", b"fatal: THE FIRST REASON\n")
+
+
+def test_the_reason_printed_is_that_of_the_listing_that_failed():
+    """The reason was asked for with a second listing. When only the first one fails, that
+    one has no reason to give, and the first reason was lost."""
+    got = {}
+    for name, call in (("transaction", lambda d: gate.open_transaction(d, "job-a", [])[:2]),
+                       ("--acquire", lambda d: _main(d, "--acquire")),
+                       ("preflight", _main)):
+        with tempfile.TemporaryDirectory() as t:
+            d = _repo(t)
+            _write(d, "theirs.py")
+            patch, seen = _listing_fails(_refused_once)
+            with patch:
+                rc, out = call(d)
+            got[name] = (rc, "fatal: THE FIRST REASON" in str(out), len(seen),
+                         os.path.lexists(os.path.join(d, ".git", gate.LOCK_NAME)))
+    with tempfile.TemporaryDirectory() as t:
+        d = _repo(t)
+        patch, _ = _listing_fails(_refused_once)
+        with patch:
+            three = gate.check(d, [])
+    assert set(got.values()) == {(2, True, 1, False)}, got
+    assert three == (2, [], [])
+
+
+def test_an_error_under_the_lock_gives_it_back_and_is_the_one_raised():
+    """BROKEN LOCK: an error of the listing itself, or while the record was written, left
+    the lock file behind. If it cannot be removed, the error says where it is."""
+    def no_listing(argv):
+        raise OSError(11, "THE FIRST ERROR")
+
+    def stopped(argv):
+        raise KeyboardInterrupt("THE FIRST ERROR")
+
+    def in_the_listing(fail):
+        return lambda: _listing_fails(fail)[0]
+
+    def in_the_record():
+        return mock.patch.object(gate.json, "dump", side_effect=OSError(28, "THE FIRST ERROR"))
+
+    wrong = []
+    for name, plant in (("listing", in_the_listing(no_listing)),
+                        ("interrupted", in_the_listing(stopped)), ("record", in_the_record)):
+        for removable in (True, False):
+            with tempfile.TemporaryDirectory() as t:
+                d = _repo(t)
+                path = os.path.join(d, ".git", gate.LOCK_NAME)
+                denied = mock.patch.object(gate.os, "unlink", side_effect=PermissionError(
+                    13, "Permission denied", path))
+                with plant(), (contextlib.nullcontext() if removable else denied):
+                    try:
+                        raised = gate.open_transaction(d, "job-a", [])
+                    except BaseException as exc:
+                        raised = exc
+                left = os.path.exists(path)
+            notes = " ".join(getattr(raised, "__notes__", []))
+            if "THE FIRST ERROR" not in str(raised) or left == removable:
+                wrong.append((name, removable, raised, "lock left: %r" % left))
+            elif (path in notes) == removable:
+                wrong.append((name, removable, "notes: %r" % notes))
+    assert not wrong, wrong
+
+
+def test_a_refusal_that_cannot_give_the_lock_back_says_so():
+    with tempfile.TemporaryDirectory() as t:
+        d = _repo(t)
+        _write(d, "theirs.py")
+        path = os.path.join(d, ".git", gate.LOCK_NAME)
+        with mock.patch.object(gate.os, "unlink", side_effect=PermissionError(13, "no", path)):
+            rc, lines, acquired = gate.open_transaction(d, "job-a", [])
+    assert (rc, acquired) == (1, False) and any("theirs.py" in ln for ln in lines), lines
+    assert path in lines[-1], "the lock is still there and nobody was told: %r" % lines
+
+
+def test_a_transaction_only_gives_back_the_lock_it_took():
+    """BROKEN LOCK: if a person removed the lock and the next job took it meanwhile, the
+    refusal must leave that one alone, also when both jobs use one name."""
+    for owner in ("job-a", "job-b"):
+        with tempfile.TemporaryDirectory() as t:
+            d = _repo(t)
+            _write(d, "theirs.py")
+            path = os.path.join(d, ".git", gate.LOCK_NAME)
+
+            def describe(*_a):
+                os.unlink(path)
+                gate.acquire(d, owner, ["the next job"])
+                return ["row"]
+
+            with mock.patch.object(gate, "describe", side_effect=describe):
+                rc, lines, _ = gate.open_transaction(d, "job-a", [])
+            holder = gate.held_by(d) or {}
+        assert holder.get("scope") == ["the next job"], (
+            "the lock of the next job, %r, was removed: %r" % (owner, holder))
+        assert rc == 1 and path in lines[-1], lines
+
+
+def test_a_proceed_that_cannot_be_printed_gives_the_lock_back():
+    """BROKEN LOCK: the command failed, so its job did not start, and the lock stayed."""
+    with tempfile.TemporaryDirectory() as t:
+        d = _repo(t)
+        p = subprocess.run([sys.executable, CLI, "--repo", d, "--acquire"],
+                           capture_output=True, env=dict(_ENV, PYTHONIOENCODING="ascii"))
+        left = os.path.exists(os.path.join(d, ".git", gate.LOCK_NAME))
+    assert p.returncode != 0 and b"UnicodeEncodeError" in p.stderr, p
+    assert not left, "a command that failed left its lock behind"
+
+
+def test_a_lock_file_that_cannot_be_created_is_refused_with_the_reason():
+    """The refusal said the lock is held by '<lock unusable>' and kept the reason back."""
+    with tempfile.TemporaryDirectory() as t:
+        d = _repo(t)
+        path = os.path.join(d, ".git", gate.LOCK_NAME)
+        with mock.patch.object(gate.os, "open", side_effect=OSError(
+                30, "Read-only file system", path)):
+            rc, out = _main(d, "--acquire")
+    assert rc == 1 and "REFUSED" in out, (rc, out)
+    assert "Read-only file system" in out and path in out and "held by" not in out, out
+
+
+def test_a_directory_name_may_end_in_white_space():
+    """RETARGETED: the end of a path git printed was stripped. The lock of a git directory
+    called `meta ` was looked for in `meta`, here another repository's, and the claims of a
+    tree called `w ` were compared from `w`."""
+    wrong, tried = [], []
+    for end, meta_end in ((" ", " "), ("\t", "\t"), ("\n", " "), (" \n", "")):
+        # Git itself drops a line break from the end of a git directory's name.
+        with tempfile.TemporaryDirectory() as t:
+            t = os.path.realpath(t)
+            _git(t, "init", "-q", "--separate-git-dir", os.path.join(t, "meta"),
+                 os.path.join(t, "other"))
+            d, meta = os.path.join(t, "w" + end), os.path.join(t, "meta" + meta_end)
+            try:
+                os.mkdir(d)
+            except OSError:
+                continue        # this filesystem has no such names
+            if meta_end:
+                _git(t, "init", "-q", "--separate-git-dir", meta, d)
+            else:
+                _git(t, "init", "-q", d)
+                meta = os.path.join(d, ".git")
+            _write(d, "mine.txt")
+            got = (gate.repo_root(d), gate.lock_path(d))
+            if got != (d, os.path.join(meta, gate.LOCK_NAME)):
+                wrong.append(("w" + end, got))
+            claimed = _main(d, "--acquire", "--owner", "job-a", "--claim", "mine.txt")
+            again = _main(d, "--acquire", "--owner", "job-b", "--claim", "mine.txt")
+            other = _main(os.path.join(t, "other"), "--status")
+            if (claimed[0], again[0], other[0]) != (0, 1, 0) or "job-a" not in again[1]:
+                wrong.append(("w" + end, claimed, again, other))
+            tried.append(end)
+    assert not wrong, wrong
+    assert tried or os.name == "nt"
+
+
+def test_a_lock_held_through_one_spelling_of_the_repository_is_held_through_all():
+    with tempfile.TemporaryDirectory() as t:
+        d = _claims_fixture(t)
+        os.symlink(d, os.path.join(t, "link"))
+        places = [d, os.path.join(d, "nested"), os.path.join(d, "jump"),
+                  os.path.join(t, "link"), os.path.join(t, "link", "nested", "dir"),
+                  os.path.join(d, "a", "..")]
+        wrong = []
+        for first in places:
+            taken = gate.open_transaction(first, "job-a", [])
+            for second in places:
+                rc, lines, _ = gate.open_transaction(second, "job-b", [])
+                status = _main(second, "--status")
+                if rc != 1 or "job-a" not in lines[0] or status[0] != 1:
+                    wrong.append((first, second, rc, lines, status))
+            released = gate.release(places[-1], "job-a")
+            if taken[0] != 0 or not released[0]:
+                wrong.append((first, taken, released))
+    assert not wrong, wrong
+
+
+def test_every_mode_can_print_a_directory_name_that_is_not_text():
+    """`--break-stale` printed the path of the lock as it is, and raised instead of giving
+    the reason. Every mode, for each state of the lock, in a clean and in a dirty tree."""
+    wrong = []
+    with tempfile.TemporaryDirectory() as t:
+        raw = os.path.join(os.fsencode(os.path.realpath(t)), b"r\xff")
+        try:
+            os.mkdir(raw)
+        except OSError:
+            return      # this filesystem only stores UTF-8 names; nothing to exercise
+        d = _repo(os.fsdecode(raw))
+        path = os.path.join(d, ".git", gate.LOCK_NAME)
+        states = {"free": None, "no record": "[]", "held": json.dumps({"owner": "job-a"}),
+                  "running": json.dumps({"owner": "job-a", "pid": os.getpid()}),
+                  "pid not text": json.dumps({"owner": "job-a", "pid": "\ud800"}),
+                  "a directory": None}
+        for tree in ("clean", "dirty", "no listing"):
+            if tree == "dirty":
+                _write(d, os.fsdecode(b"theirs\xff"))
+            elif tree == "no listing":
+                _write(d, ".git", "index", text="this is not an index\n")
+            for state, record in states.items():
+                for mode in ((), ("--acquire",), ("--status",), ("--release",),
+                             ("--break-stale",), ("--claim", os.fsdecode(b"n\xff/../f"))):
+                    if state == "a directory":
+                        os.mkdir(path)
+                    elif record is not None:
+                        _plant_lock(d, raw=record)
+                    p = subprocess.run([sys.executable, CLI, "--repo", d, "--owner", "me"]
+                                       + list(mode), capture_output=True,
+                                       env=dict(_ENV, PYTHONIOENCODING="utf-8:strict"))
+                    if p.stderr or not p.stdout or p.returncode not in (0, 1, 2):
+                        wrong.append((tree, state, mode, p.stderr[-120:]))
+                    if state == "no record" and mode in (("--release",), ("--break-stale",)) \
+                            and repr(os.fsencode(path)).encode() not in p.stdout:
+                        wrong.append((tree, state, mode, "path missing", p.stdout))
+                    if os.path.isdir(path):
+                        os.rmdir(path)
+                    elif os.path.exists(path):
+                        os.unlink(path)
     assert not wrong, wrong
 
 
@@ -879,6 +1184,15 @@ def _cli(d, *args):
     p = subprocess.run([sys.executable, CLI, "--repo", d] + list(args),
                        capture_output=True, text=True)
     return p.returncode, p.stdout + p.stderr
+
+
+def _main(d, *args):
+    """The command line in this process, so that a call can be patched."""
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out), \
+            mock.patch.object(sys, "argv", [CLI, "--repo", d] + list(args)):
+        rc = gate.main()
+    return rc, out.getvalue()
 
 
 def test_a_lock_taken_by_a_command_that_has_exited_is_not_stale():

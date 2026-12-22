@@ -27,6 +27,10 @@ TWO MECHANISMS, AND THE FIRST ONE IS THE GATE
     inspect. (Pids are reused; the check is a heuristic, and the record carries the creation
     time so an operator can judge.)
 
+    Only the recorded owner can release a lock by name. A record without an owner has none
+    who can, so that lock is a person's to inspect and remove. A transaction that ends in an
+    error gives its lock back first; when that fails too, the output names the lock file.
+
     WHOSE PID. The `--acquire` command exits before the work starts, so its own pid says
     nothing about the transaction: recording it made every lock read as stale at once, and
     the next job was told to break it. `--pid PID` names the process that lives as long as
@@ -77,11 +81,12 @@ Usage: one_writer_gate.py [--repo DIR] [--claim FILE ...] [--owner NAME] [--pid 
                  --pid PID names the process that holds it for the transaction.
   --release      release a lock this owner holds.
 
-Exit codes: 0 proceed · 1 refuse (lock held elsewhere, or foreign dirty files, each
-named) · 2 CANNOT CHECK (not a version-controlled tree, or git could not list its files —
-absence of the ledger is never a pass). `--status`: 0 free · 1 held · 2 CANNOT CHECK (no
-repository git can read, or a lock file that is there and could not be read). A lock file
-that was read and carries no usable record is held, by nobody knows whom.
+Exit codes: 0 proceed · 1 refuse (lock held elsewhere, a lock file that could not be
+created, with the reason, or foreign dirty files, each named) · 2 CANNOT CHECK (not a
+version-controlled tree, or git could not list its files — absence of the ledger is never a
+pass). `--status`: 0 free · 1 held · 2 CANNOT CHECK (no repository git can read, or a lock
+file that is there and could not be read). A lock file that was read and carries no usable
+record is held, by nobody knows whom.
 Gate: guard/tests/test_one_writer_gate.py, and guard/tests/test_one_writer_gate_inputs.py
 for the listing, the environment, claims, the lock file and liveness. Red demos: OW1 blinds
 the foreign-file detection; OW2 drops O_EXCL so both contenders acquire; OW3 restores the
@@ -140,12 +145,17 @@ def _reason(err):
     return shown("; ".join(lines)) or "git gave no reason"
 
 
+def _line(out):
+    """A path git printed, without the newline git adds. A name may end in white space."""
+    return out.removesuffix("\n")
+
+
 def repo_root(repo):
     """The repository root, or None when this is not a version-controlled tree."""
     rc, out, _ = _git(repo, "rev-parse", "--show-toplevel")
     if rc != 0:
         return None
-    return out.strip() or None
+    return _line(out) or None
 
 
 def _parse_porcelain_z(blob):
@@ -183,13 +193,14 @@ def dirty_entries(repo):
     return _list_dirty(repo)[0]
 
 
-def cannot_check(repo):
-    """The line for a tree check() answered 2 about: no repository, or git's own reason."""
-    if repo_root(repo) is None:
-        return ("CANNOT CHECK — %s is not a version-controlled tree; the one-writer rule "
-                "cannot be established here" % shown(repo))
-    return ("CANNOT CHECK — git could not list the changed files of %s: %s"
-            % (shown(repo), _list_dirty(repo)[1] or "it failed once, and not when asked again"))
+def cannot_check(repo, why=""):
+    """The line for exit 2. `why` is the reason git gave when it could not list the files;
+    without one there is no repository to ask about."""
+    if why:
+        return ("CANNOT CHECK — git could not list the changed files of %s: %s"
+                % (shown(repo), why))
+    return ("CANNOT CHECK — %s is not a version-controlled tree; the one-writer rule "
+            "cannot be established here" % shown(repo))
 
 
 def dirty_files(repo):
@@ -270,12 +281,19 @@ def check(repo, claimed, names=None):
 
     `names` is `claimed` as read_claims() already resolved it, for a caller that has done so.
     This is the dirty-tree arm ONLY. On its own it reserves nothing — see acquire()."""
-    dirty = dirty_files(repo)
-    if dirty is None:
-        return 2, [], []
+    return _check(repo, claimed, names)[:3]
+
+
+def _check(repo, claimed, names=None):
+    """What check() returns, and git's reason beside it when the files could not be listed.
+    Both come from one call: a second one can fail differently, or not at all."""
+    entries, why = _list_dirty(repo)
+    if entries is None:
+        return 2, [], [], why
+    dirty = [path for _xy, path in entries]
     claimed_set = normalize_claims(repo, claimed) if names is None else names
     foreign = [f for f in dirty if f.replace(os.sep, "/") not in claimed_set]
-    return (1 if foreign else 0), foreign, dirty
+    return (1 if foreign else 0), foreign, dirty, ""
 
 
 def shown(name):
@@ -298,11 +316,12 @@ def describe(repo, paths):
 
     Git names files from the top of the repository, and `repo` can be a directory below it."""
     entries = dict((path, xy) for xy, path in (dirty_entries(repo) or []))
-    up = _git(repo, "rev-parse", "--show-cdup")[1].rstrip("\n")     # "" at the top
+    up = _line(_git(repo, "rev-parse", "--show-cdup")[1])     # "" at the top
     out = []
     for p in paths:
         xy = entries.get(p, "??")
-        on_disk = os.path.exists(os.path.join(repo, up, p))
+        # A link is there whether or not its target is.
+        on_disk = os.path.lexists(os.path.join(repo, up, p))
         out.append("%s %s%s%s" % (xy, " " if p.isprintable() else "", shown(p),
                                   "" if on_disk else "   (deleted — not on disk)"))
     return out
@@ -312,9 +331,9 @@ def describe(repo, paths):
 def _git_dir(repo):
     """(the git directory, "") or (None, git's reason)."""
     rc, out, err = _git(repo, "rev-parse", "--absolute-git-dir")
-    if rc != 0 or not out.strip():
+    if rc != 0 or not _line(out):
         return None, _reason(err)
-    return out.strip(), ""
+    return _line(out), ""
 
 
 def lock_path(repo):
@@ -323,8 +342,9 @@ def lock_path(repo):
 
 
 def _read_lock(path):
-    """(holder, why): the holder as held_by() returns it, and the reason when the lock file
-    is there and could not be read. Only a file that is not there is a free lock."""
+    """(holder, why): the record in the lock file, {} when it carries none, or None when the
+    file is not there, which alone is a free lock; and the reason when it is there and could
+    not be read."""
     try:
         with open(path, encoding="utf-8") as fh:
             record = json.load(fh)
@@ -340,9 +360,14 @@ def _read_lock(path):
 
 
 def held_by(repo):
-    """The holder's record, {} when the lock file exists but carries no readable record,
-    or None when the lock is free."""
-    return _read_lock(lock_path(repo))[0]
+    """The holder's record, or None. Only None means free. For a lock file that carries no
+    usable record, or that could not be read, it is a record of nobody, `{"owner": None}`,
+    so that `if not held_by(repo)` does not take a held lock for a free one. Where git finds
+    no repository there is no lock file either: that is None too, and not told apart here."""
+    holder = _read_lock(lock_path(repo))[0]
+    if holder is None:
+        return None
+    return holder or {"owner": None}
 
 
 def _liveness(pid):
@@ -362,6 +387,12 @@ def _liveness(pid):
     return "running"
 
 
+def _pid(holder):
+    """The recorded pid as printed. A damaged record can hold any text there."""
+    text = str(holder.get("pid"))
+    return text if text.isprintable() else repr(text)
+
+
 def _alive(pid):
     """False only when the holder is shown to be gone; "unknown" is not dead."""
     return _liveness(pid) != "gone"
@@ -377,8 +408,14 @@ def acquire(repo, owner, scope, pid=OWN_PID):
     once the lock file exists and before its record is written.
 
     `pid` is the process that lives as long as the transaction: the caller by default, or
-    None when nobody can say, which leaves the holder unknown and the lock never stale."""
-    path = lock_path(repo)
+    None when nobody can say, which leaves the holder unknown and the lock never stale.
+
+    A failure once the file exists removes it again and is raised."""
+    return _take(lock_path(repo), owner, scope, pid)
+
+
+def _take(path, owner, scope, pid):
+    """acquire(), for the lock file `path`."""
     record = {"owner": owner, "scope": None if callable(scope) else sorted(scope),
               "pid": os.getpid() if pid is OWN_PID else pid,
               "created": time.time()}
@@ -386,36 +423,69 @@ def acquire(repo, owner, scope, pid=OWN_PID):
     try:
         fd = os.open(path, flags, 0o644)
     except FileExistsError:
-        holder = held_by(repo) or {}
+        holder = _read_lock(path)[0] or {}
         holder.setdefault("owner", "<record not written yet>")
         holder["stale"] = not _alive(holder.get("pid"))
         return False, holder
     except OSError as exc:
         return False, {"owner": "<lock unusable>", "error": str(exc)}
-    with os.fdopen(fd, "w", encoding="utf-8") as fh:
-        if callable(scope):
-            try:
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            if callable(scope):
                 record["scope"] = sorted(scope())
-            except BaseException:
-                os.unlink(path)     # without a record nobody could release it
-                raise
-        json.dump(record, fh)
+            json.dump(record, fh)
+    except BaseException as exc:
+        _add_note(exc, _remove(path))       # without a record nobody could release it
+        raise
     return True, record
+
+
+def _remove(path):
+    """Remove the lock file `path`. Returns "", or a line naming it when it is still there."""
+    try:
+        os.unlink(path)
+    except FileNotFoundError:
+        pass
+    except OSError as exc:
+        return "the one-writer lock is still there and must be removed by hand: %s" % exc
+    return ""
+
+
+def _give_back(path, record):
+    """_remove(), for a lock whose record was written, and only while it is still that one.
+    It asks git nothing and raises nothing, because another error can be on its way."""
+    holder, why = _read_lock(path)
+    if holder is None:
+        return ""
+    if holder != json.loads(json.dumps(record)):
+        return ("the one-writer lock %s was not given back: %s"
+                % (shown(path), why or "it is no longer the one this job took"))
+    return _remove(path)
+
+
+def _add_note(exc, line):
+    """Have `line`, if there is one, printed below `exc` without replacing it."""
+    if line:
+        exc.add_note(line)
 
 
 def release(repo, owner):
     """Release a lock THIS owner holds. Returns (True, "") or (False, reason)."""
-    holder, why = _read_lock(lock_path(repo))
+    path = lock_path(repo)
+    holder, why = _read_lock(path)
     if holder is None:
         return False, "no lock is held; nothing to release"
     if why:
         return False, "the lock could not be read, so its owner is not known: %s" % why
+    if holder.get("owner") is None:
+        return False, ("the lock records no owner, so nobody can release it by name — inspect "
+                       "%s, and remove it by hand only if nothing is using it" % shown(path))
     if holder.get("owner") != owner:
         return False, ("the lock is held by %r, not %r — releasing another owner's lock is "
                        "how a one-writer rule becomes a no-writer rule"
                        % (holder.get("owner"), owner))
     try:
-        os.unlink(lock_path(repo))
+        os.unlink(path)
     except OSError as exc:
         return False, "could not remove the lock: %s" % exc
     return True, ""
@@ -429,12 +499,12 @@ def break_stale(repo):
     state = _liveness(holder.get("pid"))
     if state == "running":
         return False, ("the holder (pid %s, owner %r) is still running — this is a live "
-                       "lock, not a stale one" % (holder.get("pid"), holder.get("owner")))
+                       "lock, not a stale one" % (_pid(holder), holder.get("owner")))
     if state != "gone":
         return False, ("cannot tell whether the holder (pid %s, owner %r) is gone, so this "
                        "lock is not known to be stale — inspect %s, and remove it by hand "
                        "only if nothing is using it"
-                       % (holder.get("pid"), holder.get("owner"), lock_path(repo)))
+                       % (_pid(holder), holder.get("owner"), shown(lock_path(repo))))
     try:
         os.unlink(lock_path(repo))
     except OSError as exc:
@@ -448,8 +518,8 @@ def open_transaction(repo, owner, claimed, pid=OWN_PID):
     The claims are resolved once, after the lock is taken, so the recorded scope, the
     comparison and the notes cannot disagree when the tree changes.
 
-    Returns (rc, lines, acquired). A refusal releases anything it took. `pid` as in
-    acquire()."""
+    Returns (rc, lines, acquired). A refusal releases anything it took, and so does an
+    error, before it is raised. `pid` as in acquire()."""
     if repo_root(repo) is None:
         return 2, [cannot_check(repo)], False
     names, unusable = set(), []
@@ -460,28 +530,34 @@ def open_transaction(repo, owner, claimed, pid=OWN_PID):
         unusable.extend(not_usable)
         return names
 
-    ok, holder = acquire(repo, owner, resolve, pid)
+    path = lock_path(repo)
+    ok, holder = _take(path, owner, resolve, pid)
     if not ok:
-        resolve()       # for the notes only: acquire() did not get as far as calling it
+        resolve()       # for the notes only: _take() did not get as far as calling it
         line = ("REFUSED — the one-writer lock is held by %r (pid %s)"
-                % (holder.get("owner"), holder.get("pid")))
-        if holder.get("stale"):
+                % (holder.get("owner"), _pid(holder)))
+        if "stale" not in holder:       # there is no holder: the file could not be created
+            line = "REFUSED — the one-writer lock could not be taken: %s" % holder["error"]
+        elif holder["stale"]:
             line += "; that process is gone — inspect it and use --break-stale"
         return 1, [line] + describe_unusable(unusable), False
-    rc, foreign, dirty = check(repo, claimed, names)
-    if rc != 0:
-        try:
-            if rc == 2:
-                return 2, [cannot_check(repo)], False
+    try:
+        rc, foreign, dirty, why = _check(repo, claimed, names)
+        if rc == 0:
+            return 0, ["proceed — lock held by %r; %d dirty file(s), all claimed"
+                       % (owner, len(dirty))] + describe_unusable(unusable), True
+        if rc == 2:
+            lines = [cannot_check(repo, why)]
+        else:
             lines = ["REFUSED — the tree carries %d dirty file(s) outside this job's claim; "
                      "commit or stash between passes:" % len(foreign)]
             lines += ["  " + d for d in describe(repo, foreign)]
             lines += describe_unusable(unusable)
-        finally:
-            release(repo, owner)
-        return 1, lines, False
-    return 0, ["proceed — lock held by %r; %d dirty file(s), all claimed"
-               % (owner, len(dirty))] + describe_unusable(unusable), True
+    except BaseException as exc:
+        _add_note(exc, _give_back(path, holder))
+        raise
+    left = _give_back(path, holder)
+    return rc, lines + (["NOTE: " + left] if left else []), False
 
 
 # ── teeth ───────────────────────────────────────────────────────────────────────────────
@@ -659,7 +735,7 @@ def main():
         note = {"gone": " — holder process is GONE (stale)",
                 "unknown": " — cannot tell whether the holder process is running"}
         print("one-writer lock held by %r (pid %s, scope %r)%s"
-              % (holder.get("owner"), holder.get("pid"), holder.get("scope"),
+              % (holder.get("owner"), _pid(holder), holder.get("scope"),
                  note.get(_liveness(holder.get("pid")), "")))
         return 1
     if args.release:
@@ -671,13 +747,25 @@ def main():
         print("stale lock cleared" if ok else "NOT cleared — %s" % why)
         return 0 if ok else 1
     if args.acquire:
-        rc, lines, _ = open_transaction(args.repo, args.owner, args.claim, args.pid)
-        for ln in lines:
-            print(ln)
+        rc, lines, acquired = open_transaction(args.repo, args.owner, args.claim, args.pid)
+        try:
+            for ln in lines:
+                print(ln, flush=True)
+        except BaseException as exc:    # nobody was told "proceed", so nobody holds the lock
+            if acquired:
+                try:
+                    why = release(args.repo, args.owner)[1]
+                except OSError as again:
+                    why = str(again)
+                _add_note(exc, why and "NOT released — %s" % why)
+            raise
         return rc
-    rc, foreign, dirty = check(args.repo, args.claim)
+    if repo_root(args.repo) is None:
+        rc, foreign, dirty, why = 2, [], [], ""
+    else:
+        rc, foreign, dirty, why = _check(args.repo, args.claim)
     if rc == 2:
-        print(cannot_check(args.repo))
+        print(cannot_check(args.repo, why))
     elif rc == 1:
         print("WOULD REFUSE — the tree carries %d dirty file(s) outside this job's claim; "
               "commit or stash between passes:" % len(foreign))

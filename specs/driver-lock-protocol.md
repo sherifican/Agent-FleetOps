@@ -77,6 +77,11 @@ What the refusal reads:
   `--status` says the same where git finds no repository it can read, and for a lock file that is there
   and cannot be read; only a lock file that is not there is a free lock. A lock file that was read and
   carries no usable record, such as one that is not a JSON object, is held by a holder nobody can name.
+  Nobody can release it by name either: `--release` names the file, for a person to inspect. When the
+  lock file cannot be created, `--acquire` refuses and prints the system's reason.
+- **An error gives the lock back.** Whatever fails after the lock was taken, the lock is released before
+  the error is raised. If the release fails as well, the output names the lock file, and the first error
+  is still the one that is raised.
 - **Files are looked for from the top of the repository**, as git names them, also when the gate is
   started for a directory below it.
 - **No two names print alike.** A name that is not printable text is shown as its bytes, one space
