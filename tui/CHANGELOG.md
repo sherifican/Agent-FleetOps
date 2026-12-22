@@ -98,6 +98,9 @@
   first start after the update shows the same marks as before; opening the list once records the contents.
   Only a regular file is read: a link to a device, or a pipe, is listed by its name and cannot hold the monitor up.
   A file is read in full only when it is new to the running monitor or was written since the last refresh.
+  **Going back** to an earlier version: remove `~/.fleet_tui/passback_seen.json` first. An earlier version expects times
+  there and shows an empty passback list when it finds the new entries. Without the file it shows every passback as new
+  once, and opening the list marks them as seen. An update later keeps those marks.
 - The dispatch list shows how a job ended: `done`, `FAILED` with the exit code, `PARTIAL`, or `unknown`.
   Before, a finished job was `done` whatever its exit code was. A job from before this change has no
   recorded code and shows `unknown (no exit status recorded)`. New jobs also write a `.rc` file.
