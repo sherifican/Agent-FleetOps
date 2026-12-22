@@ -33,6 +33,7 @@ def repo(tmp_path, monkeypatch):
     settings = tmp_path / "user-settings"
     settings.write_text("")
     monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(settings))
+    monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
     root = tmp_path / "repo"
     (root / "guard").mkdir(parents=True)
     (root / "guard/tiny.py").write_text("value = 1\n" + BODY)
@@ -96,8 +97,88 @@ def test_a_new_file_is_seen_when_an_inherited_variable_names_another_repository(
     assert m.main() == 3, capsys.readouterr().out
 
 
-def test_a_name_that_is_not_ascii_is_quoted_whatever_the_user_set(repo, tmp_path):
-    (tmp_path / "user-settings").write_text("[core]\n\tquotePath = false\n")
+def own_setting(repo, name, value):
+    subprocess.run(["git", "-C", str(repo), "config", name, value], check=True)
+
+
+@pytest.fixture
+def two_cases(repo):
+    """The repository tracks `Makefile`, on a file system that tells it from `makefile`."""
+    (repo / "Makefile").write_text("")
+    if (repo / "makefile").exists():
+        pytest.skip("this file system does not tell upper from lower case")
+    subprocess.run(["git", "-C", str(repo), "add", "Makefile"], check=True)
+    return repo
+
+
+@pytest.mark.parametrize("scope", ["GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM"])
+def test_a_name_that_differs_only_in_case_is_seen_whatever_the_user_or_the_system_set(
+        two_cases, tmp_path, monkeypatch, capsys, scope):
+    (tmp_path / "case").write_text("[core]\n\tignoreCase = true\n")
+    monkeypatch.setenv(scope, str(tmp_path / "case"))
+    monkeypatch.delenv("GIT_CONFIG_NOSYSTEM", raising=False)
+    monkeypatch.setenv("PLANTED", str(two_cases / "makefile"))
+    assert m.main() == 3
+    assert "?? makefile\n" in capsys.readouterr().out
+
+
+def test_control_the_repository_s_own_answer_about_case_counts(two_cases):
+    """git writes it there itself on a file system that does not tell the two names apart."""
+    (two_cases / "makefile").write_text("")
+    own_setting(two_cases, "core.ignoreCase", "true")
+    assert "makefile" not in m.sh(m.GIT_STATUS, cwd=str(two_cases)).stdout
+
+
+def test_an_ignore_file_that_git_reads_without_any_setting_hides_nothing(repo, tmp_path, monkeypatch, capsys):
+    (tmp_path / "xdg/git").mkdir(parents=True)
+    (tmp_path / "xdg/git/ignore").write_text("new\n")
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
+    monkeypatch.setenv("PLANTED", str(repo / "new"))
+    assert m.main() == 3, capsys.readouterr().out
+
+
+def test_a_repository_that_git_refuses_for_its_owner_is_not_measured(repo, tmp_path, monkeypatch, capsys):
+    """The user trusts every directory, but that is written in a file that these looks leave out."""
+    (tmp_path / "user-settings").write_text("[safe]\n\tdirectory = *\n")
+    monkeypatch.setenv("GIT_TEST_ASSUME_DIFFERENT_OWNER", "1")       # git's own switch for its tests
+    untrusted = dict(os.environ, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_SYSTEM=os.devnull)
+    if subprocess.run(["git", "-C", str(repo), "status"], env=untrusted, capture_output=True).returncode == 0:
+        pytest.skip("this git does not look at the owner")
+    assert m.main() == 2
+    out = capsys.readouterr().out
+    assert "UNMEASURED: initial Git status observation unavailable (exit 128)" in out
+    assert "dubious ownership" in out and "SCOREBOARD" not in out and "unchanged" not in out
+
+
+def test_a_monitor_of_the_repository_s_own_hides_no_change(repo, tmp_path):
+    hook = tmp_path / "monitor"
+    hook.write_text("#!/bin/sh\nprintf 'token\\0'\n")
+    hook.chmod(0o755)
+    own_setting(repo, "core.fsmonitor", str(hook))
+    subprocess.run(["git", "-C", str(repo), "status"], check=True, capture_output=True)
+    (repo / ".gitignore").write_text("changed\n")
+    assert " M .gitignore\n" in m.sh(m.GIT_STATUS, cwd=str(repo)).stdout
+
+
+def test_a_setting_of_the_repository_s_own_does_not_leave_untracked_files_out(repo):
+    own_setting(repo, "status.showUntrackedFiles", "no")
+    assert "?? notes/old\n" in m.sh(m.GIT_STATUS, cwd=str(repo)).stdout
+
+
+def test_a_change_in_a_submodule_that_gitmodules_says_to_ignore_is_seen(repo, tmp_path):
+    who = ["-c", "user.name=a", "-c", "user.email=a@example.invalid", "-c", "protocol.file.allow=always"]
+    inner = tmp_path / "inner"
+    subprocess.run(["git", "init", "-q", str(inner)], check=True)
+    subprocess.run(["git", "-C", str(inner), *who, "commit", "-q", "--allow-empty", "-m", "x"], check=True)
+    subprocess.run(["git", "-C", str(repo), *who, "submodule", "add", "-q", str(inner), "sub"], check=True)
+    subprocess.run(["git", "-C", str(repo), "config", "-f", ".gitmodules", "submodule.sub.ignore", "all"], check=True)
+    subprocess.run(["git", "-C", str(repo), *who, "commit", "-qam", "y"], check=True)
+    (repo / "sub/new").write_text("")
+    assert " M sub\n" in m.sh(m.GIT_STATUS, cwd=str(repo)).stdout
+
+
+def test_a_name_that_is_not_ascii_is_quoted_whatever_the_repository_set(repo):
+    own_setting(repo, "core.quotePath", "false")
     try:
         open(os.fsencode(repo) + b"/\xff", "w").close()
     except OSError:

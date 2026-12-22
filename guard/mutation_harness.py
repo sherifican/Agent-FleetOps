@@ -23,9 +23,11 @@ Integrity rules baked in:
     no final Git status observation. The full mutation-harness run requires a Git worktree;
     `--verify-anchors` does not. An unavailable initial or final Git status observation exits 2; an
     unavailable final observation still prints the scoreboard and any accumulated integrity errors.
-    Both observations list each untracked file by itself, and settings of the user cannot hide one: an
-    ignore file of the user's own is not read. What the repository ignores (.gitignore,
-    .git/info/exclude) stays out.
+    Both observations list each untracked file by itself and leave the user's and the system's git
+    configuration out, so none of it can hide one. The repository's own configuration counts, and what
+    the repository ignores (.gitignore, .git/info/exclude, its own core.excludesFile) stays out. git
+    reads safe.directory from the files left out, so it refuses a repository that belongs to another
+    user; that is an unavailable observation, exit 2.
   * A SURVIVED verdict requires exit 0 AND the guard's own all-pass marker in stdout; exit 0
     without the marker is an ANOMALY (harness/environment bug), never a survivor.
   * test_perceptual_prefilter exits 2 for "UNMEASURED (no corpus)" — that counts as ABSTAINED,
@@ -595,10 +597,11 @@ MUTATIONS = [
 
 
 # ────────────────────────────────────────────────────────────────────────────────────────────
-# Everything a setting of the user could change in the list is given here.
-GIT_STATUS = ["git", "-c", "core.excludesFile=/dev/null", "-c", "core.fsmonitor=false",
-              "-c", "core.quotePath=true", "status", "--porcelain", "--untracked-files=all",
-              "--no-renames", "--ignore-submodules=none"]
+# The user's and the system's configuration are left out (see sh). What is given here holds against the
+# repository's own: a monitor may say that nothing changed, .gitmodules may hide a submodule's changes,
+# and an unquoted name may not be text.
+GIT_STATUS = ["git", "-c", "core.fsmonitor=false", "-c", "core.quotePath=true", "status", "--porcelain",
+              "--untracked-files=all", "--ignore-submodules=none"]
 # Variables that point git at another repository, index or setting: the list in one_writer_gate.py.
 REPO_LOCAL_ENV = (
     "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_COMMON_DIR", "GIT_CONFIG", "GIT_CONFIG_COUNT",
@@ -609,7 +612,10 @@ REPO_LOCAL_ENV = (
 
 
 def sh(cmd, cwd=None):
+    """Run a git command that reads no configuration but the repository's own. git reads an ignore file
+    under XDG_CONFIG_HOME even with no configuration at all, so that name is set as well."""
     env = {k: v for k, v in os.environ.items() if k not in REPO_LOCAL_ENV}
+    env.update(dict.fromkeys(("GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM", "XDG_CONFIG_HOME"), os.devnull))
     return subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, env=env)
 
 
