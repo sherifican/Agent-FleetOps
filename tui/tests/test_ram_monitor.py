@@ -12,7 +12,6 @@ or its thresholds being "tidied" to match RAM's.
 
 Hermetic: every test feeds fixture text; none reads the live /proc/meminfo.
 """
-import pytest
 from fleet_tui.sources import health
 from fleet_tui.widgets import format as fmt
 from fleet_tui.models import HealthSnapshot
@@ -39,6 +38,15 @@ NO_SWAP = """MemTotal:       31733532 kB
 MemAvailable:   23884604 kB
 SwapTotal:             0 kB
 SwapFree:              0 kB
+"""
+
+
+# Whole numbers of GiB, so the expected values can be read off: 24 of 32 in use, 6 of 8 swapped out.
+WHOLE = """MemTotal:       33554432 kB
+MemFree:         1048576 kB
+MemAvailable:    8388608 kB
+SwapTotal:       8388608 kB
+SwapFree:        2097152 kB
 """
 
 
@@ -72,21 +80,27 @@ def test_used_is_total_minus_available_not_minus_free(monkeypatch):
     available. That would fire red constantly and train the owner to ignore the row.
     """
     m = _read(monkeypatch, INCIDENT)
-    assert m["ram_pct"] == pytest.approx(24, abs=2), m
-    assert m["ram_used_gb"] == pytest.approx(7.5, abs=0.4), m
+    assert m["ram_pct"] == 24, m        # 24.7: cut, not rounded
+    assert m["ram_used_gb"] == (31733532 - 23884604) / 1048576, m
 
 
 def test_totals_in_gib(monkeypatch):
     m = _read(monkeypatch, INCIDENT)
-    assert m["ram_total_gb"] == pytest.approx(30.3, abs=0.3), m
-    assert m["swap_total_gb"] == pytest.approx(8.0, abs=0.2), m
+    assert m["ram_total_gb"] == 31733532 / 1048576, m
+    assert m["swap_total_gb"] == 8388604 / 1048576, m
+
+
+def test_every_value_is_exact(monkeypatch):
+    """A window around each value let kB/1000000 and kB/1024000 pass as GiB."""
+    assert _read(monkeypatch, WHOLE) == {"ram_used_gb": 24.0, "ram_total_gb": 32.0, "ram_pct": 75,
+                                         "swap_used_gb": 6.0, "swap_total_gb": 8.0, "swap_pct": 75}
 
 
 def test_swap_used_is_total_minus_free(monkeypatch):
     """Catches reporting SwapFree as if it were swap used."""
     m = _read(monkeypatch, INCIDENT)
-    assert m["swap_used_gb"] == pytest.approx(6.9, abs=0.3), m
-    assert m["swap_pct"] == pytest.approx(86, abs=3), m
+    assert m["swap_used_gb"] == (8388604 - 1195656) / 1048576, m
+    assert m["swap_pct"] == 85, m       # 85.7: cut, not rounded
 
 
 def test_no_swap_configured_does_not_divide_by_zero(monkeypatch):
