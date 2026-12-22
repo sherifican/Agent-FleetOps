@@ -165,13 +165,13 @@ def extract(text, *, id_registry=None, kind="leg"):
         bad = sorted({_cell(r, cols.get("action")) for r, cols in _rows()
                       if _cell(r, cols.get("action")).upper() not in ACTIONS})
         # A line above a separator inside the table: a broken row, or another table without a blank line above it.
-        unread = _unread_actions(text)
-        bad = sorted(set(bad) | set(unread))
-        ok = not bad
-        return Property("actions_in_vocab", ok, tuple(bad),
-                        "" if ok else "actions outside the vocabulary: " + ", ".join(b or "(empty)" for b in bad)
-                        + (" (%d line(s) directly below a table and above a separator: a broken row, or another "
-                           "table, which needs a blank line above it)" % len(unread) if unread else ""))
+        # It fails also when its action cell holds a valid word, because it may be the wrong column.
+        unread = sorted(set(_unread_actions(text)))
+        shown = [", ".join(b or "(empty)" for b in cells) for cells in (bad, unread)]
+        return Property("actions_in_vocab", not bad and not unread, tuple(sorted(set(bad) | set(unread))), "; ".join(
+            ["actions outside the vocabulary: " + shown[0]] * bool(bad)
+            + ["not judged, directly below a table and above a separator: " + shown[1]
+               + " (a broken row, or another table, which needs a blank line above it)"] * bool(unread)))
 
     def p_no_banned_verbs():
         hits = []

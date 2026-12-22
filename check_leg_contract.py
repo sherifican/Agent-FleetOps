@@ -90,18 +90,20 @@ def find_tables(lines):
     holds the raw cells of each data row. A row with something in any cell is data, also without an item; only
     a row whose cells are all empty or dashes is not. Known limit: an escaped pipe (`\\|`) still ends a cell.
 
-    Lines of `|` without a blank line between them are one table in Markdown. So a separator (a line of `|`, `:`,
-    `-` and spaces) inside a table with both columns only divides its rows, with two exceptions when it has two
-    hyphens in a row somewhere and the line above it is not a row. A row has P0, P1 or P2 as its priority, or an
-    action cell that is empty or holds one of ACTIONS, or one of BANNED in capitals ("Test" can be a name).
-    - The line has both columns itself: it starts its own table.
-    - It does not: it is the head of another table, or a broken row. That cannot be told, so it and the lines
+    Lines of `|` without a blank line between them are one table in Markdown. A separator is a line of `|`, `:`,
+    `-` and spaces; it is never data. Inside a table with both columns it only divides the rows, unless it has two
+    hyphens in a row somewhere and the line above it is a header with both columns, or not a row. A row has P0, P1
+    or P2 as its priority, or an action cell that is empty or holds one of ACTIONS, or one of BANNED in capitals
+    ("Test" can be a name).
+    - A header that is not a row starts its own table; so does, as a known limit, a broken row with both
+      names, such as `| Item cache | SKIP | Action trace |`. A header that is a row too is read as a row.
+    - Neither of the two, or both with the action in different columns: that cannot be told. The line and those
       below it are returned as (None, rows), right after the table above, for the caller to report.
-    Any other table (no item or no action column) is left out. A line with both columns ends it when a separator
-    follows; single dashes will do before the first table found, or below cells that are just Item and Action.
-    A header needs no separator on the first line of a block of `|` lines, nor when its cells are just Item and
-    Action, nor before the first table when no separator has come yet. If the block ends there, the next line is
-    skipped, whatever it is, and the rows may follow below it.
+    Below such a line, and in a table without an item or an action column, only a header with both columns above a
+    separator starts a table. Single dashes will do when its cells are just Item and Action, or for the first table.
+    Outside any table, a header needs no separator on the first line of a block of `|` lines, or for the first
+    table. If the block ends there, the next line is skipped, and the rows may follow; above a heading it is no table.
+    "First" counts from the last heading, so a section is read the same alone and inside its report.
     Known limit: a table in a code fence is read like any other.
     """
     def separator(i, hyphens="-"):
@@ -147,35 +149,37 @@ def find_tables(lines):
         words = re.findall(r"[^\W\d_]+", cells[action]) if action < len(cells) else ["?"]
         return not words or any(w in BANNED or w.upper() in ACTIONS for w in words)
 
-    tables, table, i = [], None, 0       # table: (columns, rows) being read; columns None: another table
+    # table: (columns, rows) being read; columns None: not ours. first: none of ours yet below the last heading
+    tables, table, first, i = [], None, True, 0
     while i < len(lines):
         if not piped(i):
-            table, i = None, i + 1
+            table, first, i = None, first or bool(HEADING.match(lines[i])), i + 1
             continue
-        cells, top, ours = split(lines[i]), not piped(i - 1), table is not None and table[0] is not None
-        columns = header(cells)
-        if columns and marked(cells, columns) and not exact(cells, columns) and (ours or not separator(i + 1)):
+        cells, columns, above = split(lines[i]), header(split(lines[i])), table[0] if table else None
+        ruled, long = separator(i + 1), separator(i + 1, "--")
+        if columns and marked(cells, columns) and not exact(cells, columns) and (above or not ruled):
             columns = None
-        if all(is_blank(c) for c in cells):
-            i += 1
-        elif ours and (not separator(i + 1, "--") or is_row(cells, table[0])):
+        row = above and (not long or is_row(cells, above))
+        moved = long and columns and above and columns["action"] != above["action"]
+        if separator(i) or all(is_blank(c) for c in cells):
+            pass
+        elif row and not moved:
             table[1].append(cells)
-            i += 1
-        elif ours and not columns:
+        elif above and (row or not columns):
             table = (None, [cells])
             tables.append(table)
-            i += 2
-        elif columns and (separator(i + 1, "--") or exact(cells, columns) or (not tables and separator(i + 1))
-                          or (table is None and (top or not tables or separator(i + 1)))):
-            table = (columns, [])
+        elif columns and (above or ruled and (long or not table or first or exact(cells, columns))
+                          or not table and (first or not piped(i - 1))
+                          and not HEADING.match("".join(lines[i + 1:i + 2]))):
+            table, first = (columns, []), False
             tables.append(table)
-            i += 1 if piped(i + 1) and not separator(i + 1) else 2
-        else:
-            if table:                    # the line is in tables already, or in a table nobody asks for
-                table[1].append(cells)
-            elif separator(i + 1):
-                table = (None, [])
-            i += 1
+            if not piped(i + 1):
+                i += 1
+        elif table:                      # an unclear line's block, which is in tables, or a table that is not ours
+            table[1].append(cells)
+        elif ruled:
+            table = (None, [])
+        i += 1
     return tables
 
 

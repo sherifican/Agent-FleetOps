@@ -7,6 +7,7 @@ out. Rows of other tables are tagged `n1`. Arms named `control_*` pin behaviour 
 """
 import itertools
 import os
+import random
 import re
 import subprocess
 import sys
@@ -59,7 +60,11 @@ def seen(tmp_path, body):
     harvest = tags(r["item"] for r in rows)
     assert (count, p["row_count"].value, len(harvest) + len(no_item)) == (len(checker), len(properties), len(rows) + len(no_item))
     assert ("directly below a table" in p["actions_in_vocab"].detail) == bool(broken)
-    return {"checker": (checker, sum(int(m[2]) for m in unread)), "properties": properties,
+    unnamed = [int(v.split()[1][1:]) for v in violations if v.endswith("of §5': no item")]
+    detail = p["row_count"].detail
+    assert not detail or detail.startswith("no item, a contract violation, in row ")
+    return {"checker": (checker, unnamed, sum(int(m[2]) for m in unread)),
+            "properties": (properties, [int(n) for n in re.findall(r"\d+", detail)]),
             "rollup": (harvest, no_item, len(broken), sorted(set(tags(cell for cells in broken for cell in cells))))}
 
 
@@ -68,8 +73,9 @@ UNREAD = "a broken row, or a table that needs a blank line above it"
 
 def everyone(read, no_item="", lines=0, unread=""):
     read, no_item, unread = (sorted(x.split()) for x in (read, no_item, unread))
-    both = sorted(read + no_item)
-    return {"checker": (both, lines), "properties": both,
+    both = sorted(read + no_item)            # the tags are numbered in the order of the text
+    unnamed = [n for n, tag in enumerate(both, 1) if tag in no_item]
+    return {"checker": (both, unnamed, lines), "properties": (both, unnamed),
             "rollup": (read, no_item, lines, unread)}
 
 
@@ -92,9 +98,23 @@ TEXTS = {
     "single-dashes-below-notes": (NOTES + "| Item | Action |\n| - | - |\n| k1 | GET k1 |\n\n" + HEAD + row("k2"), "k1 k2"),
     "single-dashes-below-notes-and-longer-names": (
         NOTES + "| Item name | Action plan |\n| - | - |\n| k1 | GET k1 |\n", "k1"),
-    "no-separator-below-notes": (NOTES + "| Item | Action |\n| k1 | GET k1 |\n", "k1"),
+    "no-separator-below-notes": (NOTES + "| Item | Action |\n| n3 | GET n3 |\n", ""),
+    "a-legend-explains-the-word-item": (
+        HEAD + row("k1") + "\n| Field | Alias |\n|---|---|\n| Item | Action |\n| n1 | GET n1 |\n", "k1"),
+    "nor-does-it-end-lines-that-are-not-read": (
+        HEAD + row("k1") + "| Field | Alias |\n|---|---|\n| Item | Action |\n| n1 | GET n1 |\n", "k1", "", 3, "n1"),
+    "a-separator-does-end-them": (
+        HEAD + row("k1") + "| Field | Alias |\n|---|---|\n| n1 | GET n1 |\n| Item | Action |\n| - | - |\n| k2 | GET k2 |\n",
+        "k1 k2", "", 2, "n1"),
+    # a row by the columns above, and a header with the action elsewhere
+    "action-in-another-column": (
+        "| Item | Action |\n|---|---|\n| k1 | GET k1 |\n| Item | GET | Action |\n" + RULE + "| n1 | VET | TRY |\n",
+        "k1", "", 2, "n1"),
+    "first-below-the-last-heading": (
+        HEAD + row("k1") + "\n### More\n\n| Picks |\n| Item name | Action plan |\n| k2 | GET k2 |\n", "k1 k2"),
     # separators and headers
     "divider-without-a-leading-pipe": (HEAD + row("k1") + "--- | --- | ---\n" + row("k2"), "k1 k2"),
+    "divider-with-a-tab": (HEAD + row("k1") + "---\t--- | ---\n" + row("k2"), "k1 k2"),
     "no-separator": ("| Item | Action | Why |\n" + row("k1") + row("k2"), "k1 k2"),
     "two-columns": ("| Item | Action |\n|---|---|\n| k1 | GET k1 |\n", "k1"),
     "bold-header": ("| **Item** | `Action` | Why |\n" + RULE + row("k1"), "k1"),
@@ -198,6 +218,10 @@ def line(cells, columns):
     return "| " + " | ".join(cells.get(c, "") for c in columns) + " |\n"
 
 
+def cells_of(text, columns):
+    return dict(zip(columns, [c.strip() for c in text.strip()[1:-1].split("|")]))
+
+
 @pytest.mark.parametrize("cells", BROKEN.values(), ids=BROKEN.keys())
 def test_a_separator_below_a_broken_row_hides_nothing(tmp_path, cells):
     """The row was read as the header of a table nobody asked for, and a bad row below it passed without a word."""
@@ -206,13 +230,135 @@ def test_a_separator_below_a_broken_row_hides_nothing(tmp_path, cells):
             for text in (line(cells, columns), line(cells, columns).rstrip(" |\n") + " |\n"):
                 rest = [line(dict(UV, Item="pip", Action="TRY"), columns), line(dict(UV, Item="ruff"), columns)]
                 body = line(dict(zip(COLUMNS, COLUMNS)), columns) + "|---" * len(columns) + "|\n" + text + rule + "".join(rest)
+                broken = cells_of(text, columns)
+                known = broken.get("Priority") == "P1" or broken.get("Action", "?") in ("", "GET")
+                two_names = broken.get("Item") == "Item cache" and broken.get("Why") == "Action trace"
+                unread = "--" in rule and (not known or two_names)
+
+                expected = []                # (item, action, why it is left out) of each row, in order
+                for row_cells in (broken, *(cells_of(t, columns) for t in rest)):
+                    item, action = (row_cells.get(c, "").replace("*", "") for c in ("Item", "Action"))
+                    expected.append((item, action, UNREAD if unread else "no item" if not item else
+                                     "" if action == "GET" else "not one of the seven actions"))
+                left_out = []
+                harvest = [(r["item"], r["action"], "") for r in rollup.parse_tables(body, "RESULT", "v", left_out=left_out)]
+                assert harvest == [e for e in expected if not e[2]], body
+                assert [e[2:] for e in left_out] == [e for e in expected if e[2]], body
+
                 rows, violations = check(tmp_path, body)
-                p, left_out = extract(RELEVANCE + S5 + body), []
-                harvest = rollup.parse_tables(body, "RESULT", "v", left_out=left_out)
-                named = [int(v.split("— ")[1].split()[0]) for v in violations if v.startswith("line ")]
-                assert rows + sum(named) == len(harvest) + len(left_out) == 3, body
-                assert named == [3] or any("'pip': INVENTED VERB" in v for v in violations), body
-                assert not p["actions_in_vocab"].ok and p["row_count"].value == rows, body
+                p = extract(RELEVANCE + S5 + body)
+                assert rows == p["row_count"].value == (0 if unread else 3), body
+                assert not p["actions_in_vocab"].ok
+                assert [v.split("— ")[1] for v in violations if v.startswith("line ")] == ["3 line(s) not judged"] * unread
+                assert ("row 'pip': INVENTED VERB 'TRY' — use VET or EXPLORE" in violations) == (not unread), body
+                assert ("row '1 of §5': no item" in violations) == (not unread and not broken.get("Item")), body
+
+
+def test_a_header_with_its_action_elsewhere_is_not_read_by_the_columns_above(tmp_path):
+    """Its own cell says GET where the table above has the action, so TRY was never looked at."""
+    body = "| Item | Action |\n|---|---|\n| uv | GET |\n| Item | GET | Action |\n|---|---|---|\n| pip | VET | TRY |\n"
+    rows, violations = check(tmp_path, body)
+    assert rows == 1 and len(violations) == 1 and violations[0].startswith("line '| Item | GET | Action |' directly below")
+    p = extract(RELEVANCE + S5 + body)["actions_in_vocab"]
+    assert (p.ok, p.value) == (False, ("GET",)) and p.detail.startswith("not judged, directly below a table")
+    apart = body.replace("| Item | GET", "\n| Item | GET")
+    assert check(tmp_path, apart) == (2, ["row 'pip': INVENTED VERB 'TRY' — use VET or EXPLORE"])
+
+
+def test_a_header_line_directly_above_a_heading_is_no_table(tmp_path):
+    """Read on, it would judge rows of the next section; read as an empty table, it would excuse a missing one."""
+    rows, violations = check(tmp_path, "| Item | Action |\n### More\n| pip | TRY |\n")
+    assert rows == 0 and len(violations) == 1 and violations[0].startswith("NO §5 actionable table found")
+
+
+def test_a_header_that_is_a_row_with_the_action_in_the_same_column_is_read_as_a_row(tmp_path):
+    body = HEAD + "| uv | GET | r |\n| Item | Action: GET or TRY | Why |\n" + RULE + "| pip | YOINK | r |\n"
+    assert check(tmp_path, body) == (3, ["row 'Item': INVENTED VERB 'TRY' — use VET or EXPLORE",
+                                         "row 'pip': action 'YOINK' not in the closed vocabulary"])
+
+
+# --- random texts ------------------------------------------------------------------------------------------
+
+OURS = ["| Item | Action | Priority |", "| Action | Item | Priority |", "| Item | Priority | Action |", "| **Item** | **Action** | Why |"]
+LINES = {   # every line that is not a header holds its tag in two of three cells, so in the item or the action cell
+    "data": ["| {t} | GET {t} | P1 |", "| GET {t} | {t} | P1 |", "| {t} | P1 | VET {t} |", "| {t} | TRY {t} | P1 |",
+             "| {t} | SKIP {t} | r |", "| {t} | P1 (soon) | HOLD {t} |", "| - | GET {t} | {t} |", "|  | {t} | {t} |", "| {t} |",
+             "| {t} | {t} |"],
+    "notes": ["| Term {t} | Meaning {t} | x |", "| Title {t} |", "| Item {t} | Verdict {t} | x |"],
+    "maybe": ["| Item name | Action plan | Why |", "| Item | GET | Action |", "| **Item cache** | GET | **Action trace** |"],
+    "rule": ["|---|---|---|", "|---|---|---|", "|---|", "--- | ---", "---\t--- | ---", "| - | - | - |"],
+    "empty": ["|  |  |  |", "| — | — | — |"],
+    "between": ["", "", "Some text.", "### More"],
+}
+
+
+def random_lines(rnd, number):
+    """A mix of tables as (kind, line), the lines numbered from `number`."""
+    out = []
+    for _ in range(rnd.randint(1, 4)):
+        if rnd.random() < .7:
+            out.append(("ours", rnd.choice(OURS)))
+            out += [("rule", rnd.choice(LINES["rule"]))] if rnd.random() < .85 else []
+        for _ in range(rnd.randint(1, 6)):
+            kind = rnd.choice(["data"] * 5 + ["notes"] * 2 + ["maybe", "rule", "rule", "rule", "empty", "between"])
+            out.append((kind, rnd.choice(LINES[kind]).format(t="t%d." % (number + len(out)))))
+        out += [("between", "")] if rnd.random() < .4 else []
+    return out
+
+
+def test_a_section_is_read_the_same_alone_and_inside_its_report(tmp_path):
+    rnd = random.Random(1222)
+
+    def section(title, number):
+        return f"## {title}\n" + "\n".join(text for _, text in random_lines(rnd, number)) + "\n"
+
+    def harvest(text):
+        left_out = []
+        return rollup.parse_tables(text, "RESULT", "v", left_out=left_out), left_out
+
+    def judged(text):
+        path = tmp_path / "RESULT_x.md"
+        path.write_text(RELEVANCE + text, encoding="utf-8")
+        p = extract(RELEVANCE + text)
+        return clc.check(str(path)), [p[n] for n in p if n not in ("word_count", "has_source_link")]
+
+    read = 0
+    for _ in range(400):
+        before, five, after = section("§4 — Earlier", 100), section("§5 — ACTIONABLE ITEMS", 200), section("§6 — Later", 300)
+        assert judged(before + five + after) == judged(five), before + five + after
+        parts, whole = [harvest(x) for x in (before, five, after)], harvest(before + five + after)
+        assert whole == tuple([x for part in parts for x in part[k]] for k in (0, 1)), before + five + after
+        read += any(parts[0]) and any(parts[1])
+    assert read > 100, "most texts must have rows in both sections"
+
+
+def test_no_line_below_a_header_of_ours_disappears(tmp_path):
+    """Lines above the first such header of a block are not meant: a notes table there is no table of items."""
+    rnd, expected_lines = random.Random(2212), 0
+    for _ in range(400):
+        lines = random_lines(rnd, 100)
+        body, wanted, ours = "\n".join(text for _, text in lines) + "\n", [], False
+        for (kind, text), (below, _) in zip(lines, lines[1:] + [("between", "")]):
+            if kind == "between":
+                ours = False
+            elif kind == "ours" and below == "rule" and text != "| **Item** | **Action** | Why |":
+                ours = True
+            elif ours and kind in ("data", "notes"):
+                wanted += set(re.findall(r"t\d+\.", text))
+        found = clc.find_tables(body.split("\n"))
+        texts = ["|".join(cells) for _, rows in found for cells in rows]
+        left_out = []
+        rows = rollup.parse_tables(body, "RESULT", "v", left_out=left_out)
+        named = [r["item"] + r["what"] + r["why"] for r in rows] + [item + action for _, _, item, action, _ in left_out]
+        for tag in wanted:
+            assert sum(tag in text for text in texts) == 1, (tag, body)
+            assert sum(tag in text for text in named) == 1, (tag, body)
+        count, violations = check(tmp_path, body)
+        unread = sum(int(v.split("— ")[1].split()[0]) for v in violations if v.startswith("line "))
+        assert count + unread == len(texts) == len(rows) + len(left_out), body
+        assert count == extract(RELEVANCE + S5 + body)["row_count"].value, body
+        expected_lines += len(wanted)
+    assert expected_lines > 800, "the texts must have such lines"
 
 
 @pytest.mark.parametrize("above, rule, found", [
