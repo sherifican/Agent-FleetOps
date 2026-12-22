@@ -12,7 +12,8 @@ from fleet_tui.models import (Job, InboxItem, HealthSnapshot, LoadedModel, Focus
                               NO_SERVICES)
 from fleet_tui.widgets import anim
 from fleet_tui.sources import codex_link
-from fleet_tui.sources.ops import job_outcome
+from fleet_tui.sources.dispatch import CLOCK_TOLERANCE
+from fleet_tui.sources.ops import is_overdue, job_outcome
 from fleet_tui.sources.receipts import screen_text
 
 
@@ -194,7 +195,7 @@ def format_undrawn(error) -> str:
 def format_jobs(jobs: list, frame=None) -> str:
     """Format a list of jobs into a display string. Status marks are colored (green OK / red !! / a
     yellow ▶ when firing / » queued / × cancelled / ?? with the word for a status this monitor does not know /
-    blank if none was recorded), schedules colored by kind. `frame` (int) animates actively-firing jobs
+    ! and the word overdue / blank if none was recorded), schedules colored by kind. `frame` (int) animates actively-firing jobs
     (pulsing spinner + 'running…' + glowing name); frame=None renders static (no animation)."""
     if not jobs:
         return "(no jobs)"
@@ -202,19 +203,22 @@ def format_jobs(jobs: list, frame=None) -> str:
     lines = []
     for job in jobs:
         outcome, note = job_outcome(job.last_status), ""
+        overdue = is_overdue(job)
         if job.running:
             if frame is not None:
                 rc = anim.color("running", "yellow")
                 lines.append(f"{anim.active('running', rc, frame)}  {anim.glow(_line(job.name), rc, frame)}  {_sched(job)}")
                 continue
             mark = "[yellow]▶ [/]"  # actively firing right now
-        elif outcome == "none":
+        elif outcome == "none" and not overdue:
             mark = "  "  # no status recorded: blank (no noisy marker)
         else:
-            markup, plain = _ops_mark(outcome, None)
+            markup, plain = _ops_mark("overdue" if overdue and outcome != "fail" else outcome, None)
             mark = markup + " " * (2 - len(plain))
             if outcome == "unrecognised":
                 note = f"  [yellow]status: {_line(screen_text(job.last_status)[:40])}[/]"
+        if overdue:
+            note += "  [yellow]overdue[/]"
         lines.append(f"{mark} {_line(job.name)}  {_sched(job)}{note}")
 
     return "\n".join(lines)
@@ -449,11 +453,12 @@ def _ops_status_color(status):
         "queued": anim.color("schedule", "cyan"),
         "cancelled": "gray",
         "unrecognised": "yellow",
+        "overdue": "yellow",
     }.get(status or "", None)
 
 
 def _ops_mark(status, frame):
-    """Status mark as (markup, plain) — colored via anim.color (OK / !! / ~ / » / × / ?? / ▶ / spinner / blank)."""
+    """Status mark as (markup, plain) — colored via anim.color (OK / !! / ~ / » / × / ?? / ! / ▶ / spinner / blank)."""
     if status == "running":
         rc = anim.color("running", "yellow")
         g = anim.spin(frame) if frame is not None else "▶"
@@ -464,16 +469,18 @@ def _ops_mark(status, frame):
         return (f"[{anim.color('fail', 'red')}]!![/]", "!!")
     if status == "scheduled":
         return (f"[{anim.color('schedule', 'cyan')}]~[/]", "~")
-    plain = {"queued": "»", "cancelled": "×", "unrecognised": "??"}.get(status, "")
+    plain = {"queued": "»", "cancelled": "×", "unrecognised": "??", "overdue": "!"}.get(status, "")
     return (f"[{_ops_status_color(status)}]{plain}[/]", plain) if plain else ("", "")  # idle: blank
 
 
 def _ops_ago(ts):
-    """Humanize an epoch timestamp as a relative age; '' if not a usable number."""
+    """Humanize an epoch timestamp as a relative age; '' if not a usable number, "not measured" if it is yet to come."""
     try:
         delta = time.time() - float(ts)
     except (TypeError, ValueError):
         return ""
+    if delta < -CLOCK_TOLERANCE:
+        return "not measured"
     if delta < 60:
         return "just now"
     if delta < 3600:
@@ -611,7 +618,7 @@ def format_ops_summary(ops) -> str:
         ]
         if c("fail"):
             parts.append(f"[{anim.color('fail', 'red')}]{c('fail')} fail[/]")
-        parts.extend(f"[{_ops_status_color(st)}]{c(st)} {st}[/]" for st in ("queued", "cancelled", "unrecognised") if c(st))
+        parts.extend(f"[{_ops_status_color(st)}]{c(st)} {st}[/]" for st in ("overdue", "queued", "cancelled", "unrecognised") if c(st))
         parts.append(f"[dim]{k('loop')} loops · {k('dispatch')} dispatch[/]")
         return "   ".join(parts)
     except Exception:
@@ -619,13 +626,15 @@ def format_ops_summary(ops) -> str:
 
 
 def _ops_dur(started):
-    """Elapsed since an epoch start, compact ('45s' / '2m' / '1h'); '' if not a usable number."""
+    """Elapsed since an epoch start, compact ('45s' / '2m' / '1h'); '' if not a usable number, "not measured" if it is yet to come."""
     try:
         delta = time.time() - float(started)
     except (TypeError, ValueError):
         return ""
+    if delta < -CLOCK_TOLERANCE:
+        return "not measured"
     if delta < 60:
-        return f"{int(delta)}s"
+        return f"{max(0, int(delta))}s"
     if delta < 3600:
         return f"{int(delta // 60)}m"
     return f"{int(delta // 3600)}h"
@@ -755,6 +764,8 @@ def _human_checked(ts: str) -> str:
         if t.tzinfo is None:
             t = t.replace(tzinfo=datetime.timezone.utc)
         secs = (datetime.datetime.now(datetime.timezone.utc) - t).total_seconds()
+        if secs < -CLOCK_TOLERANCE:
+            return "check time not measured"
         if secs < 90:
             return "checked just now"
         if secs < 5400:

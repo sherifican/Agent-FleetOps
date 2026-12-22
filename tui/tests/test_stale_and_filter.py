@@ -26,6 +26,8 @@ Two pieces are under test:
 import os
 import time
 
+import pytest
+
 from fleet_tui.models import Job, OpsItem
 from fleet_tui.sources import dispatch, ops
 from fleet_tui.sources.ops import build_ops, filter_ops
@@ -179,3 +181,78 @@ def test_stale_dispatch_gets_detail_marker():
     assert "STALE" in it.detail
     assert it.status == "running"       # it IS still running, just too long
 
+
+
+# ── 3) a time that is still to come measures nothing ─────────────────────────
+def _timed(monkeypatch, tmp_path, began, ended=None):
+    """The row of one dispatch whose files are `began` and `ended` seconds from now, and its ops item."""
+    monkeypatch.setattr(dispatch, "DISPATCH_DIR", str(tmp_path / "d"))
+    base = _make_dispatch(str(tmp_path / "d"), "20260704-120000-t", running=ended is None, age_secs=-began)
+    if ended is not None:
+        os.utime(base + ".done", (time.time() + ended,) * 2)
+    row, = dispatch.recent()
+    return row, build_ops([], [row])[0]
+
+
+@pytest.mark.parametrize("ahead", [70, 7200])
+def test_a_running_dispatch_from_the_future_has_no_age(monkeypatch, tmp_path, ahead):
+    """It was 0 seconds old, for as long as its file lay in the future."""
+    row, item = _timed(monkeypatch, tmp_path, ahead)
+    assert row["running"] and row["age"] is None and row["stale"] is False
+    assert item.detail == "age not measured · working..."
+
+
+@pytest.mark.parametrize("began,ended", [(-100, 7200), (-100, -7200), (7200, 7300)], ids=["ended-later", "ended-before", "both-later"])
+def test_a_duration_between_impossible_times_is_not_measured(monkeypatch, tmp_path, began, ended):
+    """A run that ended before it began took 0 seconds, and one that ends in two hours took two hours."""
+    row, item = _timed(monkeypatch, tmp_path, began, ended)
+    assert not row["running"] and row["elapsed"] is None and row["age"] is None
+    assert item.detail == "working..."
+
+
+@pytest.mark.parametrize("began,ended,field,seconds", [
+    (50, None, "age", 0), (-600, None, "age", 600), (-100, -40, "elapsed", 60), (-100, 50, "elapsed", 150), (-40, -90, "elapsed", 0)])
+def test_control_an_ordinary_time_or_a_clock_being_set_is_measured(monkeypatch, tmp_path, began, ended, field, seconds):
+    row, item = _timed(monkeypatch, tmp_path, began, ended)
+    assert abs(row[field] - seconds) <= 5
+    assert item.detail == "working..."
+
+
+def test_the_tolerance_is_one_minute():
+    """Beside the tests with files: the exact edges."""
+    assert dispatch.CLOCK_TOLERANCE == 60
+    now = 1000.0
+    assert [dispatch._seconds_between(start, now, now) for start in (1060, 1060.5, 1000, 999)] == [0, None, 0, 1]
+    assert [dispatch._seconds_between(900, end, now) for end in (840, 839.5, 1060, 1060.5)] == [0, None, 160, None]
+
+
+def test_the_views_do_not_call_a_time_to_come_just_now():
+    import datetime
+    from fleet_tui.models import Playlist
+    from fleet_tui.widgets.format import format_cloud_legs, format_ops_detail, format_ops_list, format_research_playlists
+    now = time.time()
+
+    def views(ahead):
+        item = OpsItem(id="a", kind="dispatch", title="t", status="ok", last_run=now + ahead)
+        checked = datetime.datetime.fromtimestamp(now + ahead, datetime.timezone.utc).isoformat()
+        return [format_ops_list([item]).split()[-2:], format_ops_detail(item).split("\n")[3], format_cloud_legs([{"name": "c", "started": now + ahead}]).split("· ")[-1],
+                format_research_playlists([Playlist("p", last_checked=checked)]).split("\n")[0].split("[dim]")[1]]
+
+    assert views(7200) == [["not", "measured"], "last run: not measured", "[dim]not measured[/]", "check time not measured[/]"]
+    assert views(30) == [["just", "now"], "last run: just now", "[dim]0s[/]", "checked just now[/]"]   # control
+
+
+async def test_the_dispatch_window_says_that_a_time_was_not_measured(monkeypatch):
+    app_module = pytest.importorskip("fleet_tui.app")
+    from textual.widgets import Static
+    row = {"leg": "t", "when": "20260704-120000", "brief": "", "base": "b", "rc": 0}
+    done, running = {**row, "running": False, "outcome": "ok"}, {**row, "running": True, "outcome": "running", "elapsed": None}
+    rows = [{**done, "elapsed": 3, "age": 3}, {**done, "elapsed": None, "age": None}, {**running, "age": 5}, {**running, "age": None}]
+    monkeypatch.setattr(app_module.dispatch, "recent", lambda: rows)
+    monkeypatch.setattr(app_module.ratings, "summary", dict)
+    app = app_module.FleetTUI()
+    async with app.run_test() as pilot:
+        await app.push_screen(app_module.DispatchModal())
+        await pilot.pause()
+        titles = [str(widget.render()).split("] t")[1] for widget in app.screen.query(".itemtitle").results(Static)]
+    assert titles == [" · 3s · ✓ done", " · time not measured · ✓ done", " · ▶ running…", " · time not measured · ▶ running…"]

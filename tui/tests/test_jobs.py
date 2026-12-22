@@ -209,3 +209,58 @@ def test_a_job_that_never_ran_is_not_one_with_an_unrecognised_status():
     assert "[yellow]??[/]" in format_ops_list([items["odd"]]) and "??" not in format_ops_list([items["new"]])
     assert "last exit: \\[weird]" in format_ops_detail(items["odd"]) and "last exit" not in format_ops_detail(items["new"])
     assert "1 unrecognised" in format_ops_summary(list(items.values()))
+
+
+def _due(seconds):
+    """A next run this many seconds from now, as the scheduler writes it."""
+    from datetime import datetime, timedelta, timezone
+    return (datetime.now(timezone.utc) + timedelta(seconds=seconds)).isoformat()
+
+
+def _shown_jobs(**entry):
+    from fleet_tui.sources import ops
+    from fleet_tui.widgets.format import format_jobs
+    found = build_jobs([{"id": "1", "name": "nightly", **entry}], "")
+    item, = ops.build_ops(found)
+    return item.status, item.detail, format_jobs(found)
+
+
+@pytest.mark.parametrize("next_run", ["2020-01-01T00:00:00+00:00", "2020-01-01T00:00:00Z", "2020-01-01T00:00:00", -960],
+                         ids=["zone", "z", "no-zone", "16-minutes"])
+@pytest.mark.parametrize("last", ["ok", None])
+def test_a_job_whose_next_run_is_long_past_is_overdue(next_run, last):
+    """It stayed "ok", or scheduled if it never ran."""
+    status, detail, line = _shown_jobs(last_status=last, next_run_at=next_run if isinstance(next_run, str) else _due(next_run))
+    assert status == "overdue" and detail.startswith("⚠ OVERDUE")
+    assert line == "[yellow]![/]  nightly  [cyan][/]  [yellow]overdue[/]"
+
+
+def test_a_failed_job_that_is_overdue_shows_both():
+    status, detail, line = _shown_jobs(last_status="fail", next_run_at=_due(-9999))
+    assert status == "fail" and detail == "⚠ OVERDUE · fail"
+    assert line == "[red]!![/] nightly  [cyan][/]  [yellow]overdue[/]"
+
+
+@pytest.mark.parametrize("entry", [
+    {"due": 3600}, {"due": -600}, {"next_run_at": None}, {}, {"next_run_at": "soon"}, {"next_run_at": 5},
+    {"due": -9999, "enabled": False, "state": "paused"}],
+    ids=["to-come", "within-the-grace", "null", "no-next-run", "no-time", "number", "paused"])
+def test_control_a_job_that_is_not_due_stays_as_it_was(entry):
+    if "due" in entry:   # taken here: a long run of the suite passes between collection and test
+        entry = {**entry, "next_run_at": _due(entry["due"])}
+    status, detail, line = _shown_jobs(last_status="ok", **entry)
+    assert (status, detail, line) == ("ok", "ok", "[green]OK[/] nightly  [cyan][/]")
+
+
+def test_control_a_running_job_and_a_crontab_line_are_not_overdue():
+    from fleet_tui.sources import ops
+    from fleet_tui.widgets.format import format_jobs
+    assert _shown_jobs(last_status="ok", next_run_at=_due(-9999), state="running")[:2] == ("running", "ok")
+    line, = build_jobs([], "0 0 1 1 * /x/yearly.sh")
+    assert ops.build_ops([line])[0].status == "scheduled" and "overdue" not in format_jobs([line])
+
+
+def test_the_grace_is_fifteen_minutes():
+    from fleet_tui.sources import ops
+    assert ops.OVERDUE_SECONDS == 900
+    assert [ops.is_overdue(Job("1", "n", next_run=_due(seconds))) for seconds in (-890, -910)] == [False, True]

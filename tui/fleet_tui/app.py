@@ -451,6 +451,8 @@ class DispatchModal(FleetModal):
                     for j, d in enumerate(self._recents):
                         mark = dispatch.status_markup(d.get("outcome"), d.get("rc"))
                         spd = f" · {d['elapsed']}s" if d.get("elapsed") is not None else ""
+                        if not spd and (not d["running"] or d.get("age", 0) is None):
+                            spd = " · time not measured"
                         s = summ.get(d["leg"])
                         wr = f"  [dim]win {s['win_rate']}% ({s['n']})[/]" if s and s["n"] else ""
                         yield Static(f"{_stamp(d['when'])} {_line(d['leg'])}{spd} · {mark}{wr}", classes="itemtitle")

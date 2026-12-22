@@ -29,6 +29,20 @@ def job_outcome(status) -> str:
     return _JOB_OUTCOMES.get(status.strip().lower(), "unrecognised") if isinstance(status, str) else "unrecognised"
 
 
+# How long after its next run a job counts as overdue: a scheduler looks once a minute or so, runs jobs one after the
+# other, and a script may take ten minutes.
+OVERDUE_SECONDS = 900
+
+
+def is_overdue(job) -> bool:
+    """Whether the job's next run is more than OVERDUE_SECONDS past and it is not running. A job without a next run, such
+    as a crontab line, or with one that is no time, is not overdue. A time without a zone is local time."""
+    try:
+        return not job.running and time.time() - datetime.fromisoformat(job.next_run).timestamp() > OVERDUE_SECONDS
+    except Exception:
+        return False
+
+
 def _job_to_opsitem(job) -> OpsItem | None:
     """Convert a Job to an OpsItem. Returns None for invalid jobs."""
     try:
@@ -50,6 +64,8 @@ def _job_to_opsitem(job) -> OpsItem | None:
         outcome = job_outcome(getattr(job, "last_status", ""))
         if getattr(job, "running", False):
             status = "running"
+        elif outcome != "fail" and is_overdue(job):
+            status = "overdue"
         elif outcome != "none":
             status = outcome
         elif getattr(job, "next_run", "") or getattr(job, "kind", "") == "systemcron":
@@ -77,6 +93,8 @@ def _job_to_opsitem(job) -> OpsItem | None:
             detail = last_line
         else:
             detail = getattr(job, "last_status", "") or ""
+        if is_overdue(job):   # also behind a failure, which keeps its status
+            detail = f"⚠ OVERDUE · {detail}"
 
         return OpsItem(
             id=job_id,
@@ -145,6 +163,8 @@ def _dispatch_to_opsitem(d) -> OpsItem | None:
             mins = int(age // 60) if isinstance(age, (int, float)) else None
             tag = ("STALE " + str(mins) + "m") if mins is not None else "STALE"
             detail = "⚠ " + tag + " · " + detail
+        elif running and d.get("age", 0) is None:
+            detail = "age not measured · " + detail
 
         return OpsItem(
             id=job_id,

@@ -44,6 +44,17 @@ Rules:
 """
 
 STALE_SECS = int(os.environ.get("FLEET_TUI_STALE_SECS", "1800"))
+# A time this many seconds later than now is a clock being set, and reads as "now"; a later one measures nothing. A minute,
+# because the views say "just now" up to a minute anyway.
+CLOCK_TOLERANCE = 60
+
+
+def _seconds_between(start, end, now) -> int | None:
+    """Whole seconds from `start` to `end`. None, not measured, if one of them is later than `now` or `end` comes before
+    `start`, by more than CLOCK_TOLERANCE; within it, 0."""
+    if max(start, end) - now > CLOCK_TOLERANCE or start - end > CLOCK_TOLERANCE:
+        return None
+    return max(0, int(end - start))
 
 
 def revise_brief(brief: str, timeout: int = 180):
@@ -224,7 +235,7 @@ def recent(limit=8) -> list:
             elapsed = None
             if not running:                                  # MEASURED wall-clock: .done mtime − brief mtime
                 try:
-                    elapsed = max(0, int(os.path.getmtime(done) - os.path.getmtime(base + ".brief")))
+                    elapsed = _seconds_between(os.path.getmtime(base + ".brief"), os.path.getmtime(done), time.time())
                 except Exception:
                     elapsed = None
             
@@ -233,9 +244,9 @@ def recent(limit=8) -> list:
             stale = False
             if running:
                 try:
-                    start = os.path.getmtime(base + ".brief")
-                    age = max(0, int(time.time() - start))
-                    stale = age >= STALE_SECS
+                    start, now = os.path.getmtime(base + ".brief"), time.time()
+                    age = _seconds_between(start, now, now)
+                    stale = age is not None and age >= STALE_SECS
                 except Exception:
                     age = None
                     stale = False

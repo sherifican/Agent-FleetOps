@@ -42,7 +42,7 @@ class OpsItem:
     id: str
     kind: str            # 'loop' | 'dispatch' | 'research' | 'job'
     title: str
-    status: str           # 'running' | 'idle' | 'ok' | 'fail' | 'queued' | 'cancelled' | 'unrecognised' | 'scheduled'
+    status: str           # 'running' | 'idle' | 'ok' | 'fail' | 'queued' | 'cancelled' | 'unrecognised' | 'overdue' | 'scheduled'
     last_run: float = None    # epoch seconds, or None if unknown/never run
     detail: str = ""
     source_ref: object = None

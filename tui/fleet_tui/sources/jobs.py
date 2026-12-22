@@ -160,7 +160,8 @@ def build_jobs(hermes_jobs: list, cron_text: str) -> list[Job]:
             name=j.get("name", "?"),
             kind="cron",
             schedule=_hermes_schedule(j.get("schedule", {}) if isinstance(j.get("schedule"), dict) else {}),
-            next_run=j.get("next_run_at", "") or "",
+            # a paused job keeps its old time in the file, but nothing will run it then
+            next_run="" if j.get("enabled") is False else (j.get("next_run_at", "") or ""),
             last_run=j.get("last_run_at", "") or "",
             last_status=(j.get("last_status") or "unknown"),
             running=running,

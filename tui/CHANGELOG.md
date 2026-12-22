@@ -33,6 +33,11 @@
 - One unusable line in the automation alerts, or one unusable entry in `jobs.json`, costs only itself: before, a line
   without `job` stopped the panels, and a number of more than 4,300 digits emptied the JOBS panel. The inbox detail
   counts the lines it could not read and quotes the first five, because ✓ ack clears them with the rest.
+- A scheduled job whose next run is more than fifteen minutes past is marked `overdue` in the JOBS panel and the ops list;
+  before, it stayed OK. A paused job, a job without a next run and a crontab line are never overdue.
+- A time more than a minute in the future is `not measured`: before, a dispatch from such a file was 0 seconds old, and a
+  playlist was `checked just now`. The same holds for a dispatch that ended before it began. The dispatch window says
+  `time not measured` for them.
 - A `codex_link.json` that cannot be read, or whose port is no number, is reported in the `bridges:` row as
   `codex settings could not be read`, and nothing is probed. Before, the default port was probed, even if the file
   said `"enabled": false`. This includes an empty file; write `{}` for the defaults.
