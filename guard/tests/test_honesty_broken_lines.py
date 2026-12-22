@@ -120,6 +120,55 @@ def test_a_match_over_a_quotation_is_no_claim(gate):
     assert "\x1f" not in run.reason and "\0" not in run.reason
 
 
+TAIL = r"(?:[\s\S]+now)?"
+
+
+@pytest.mark.parametrize("tail", [TAIL, r"(?:.+now)?", r"(?:.*now)?", r"(?:\s+now)?", r"(?:[^;]+now)?", r"[\s\S]*", r"[\s\S]*?now|still running"])
+def test_a_pattern_that_can_run_over_a_quotation_keeps_the_part_before_it(gate, tail):
+    """Whatever the pattern takes for the quotation: no sign in its place could stop `[\\s\\S]`."""
+    for text in ('The deploy is still\nrunning "so" now.', 'The deploy is still  running `x` "so" now "y" now.',
+                 'The deploy is still\nrunning "so\nso" now.'):
+        run = gate.run([H(), A(text)], final=Q, config={"claim_patterns": ["still running" + tail], "fold_claim_whitespace": True})
+        assert_verdict(run, "UCB")
+        assert '"still running' in run.reason and "deploy]" in run.reason and "\x1f" not in run.reason
+
+
+def test_every_part_beside_a_quotation_is_looked_at():
+    text = 'The build is still\nrunning. "a" The deploy is still\nrunning "b". The worker is still\nrunning, now.'
+    own = "still running" + TAIL
+    assert [row[1] for row in scan(text, own=own)] == [["build"], ["deploy"], ["worker"]]
+    assert [row[1] for row in scan(text, {"build", "worker"}, own=own)] == [["deploy"]]
+    assert scan(text, {"build", "deploy", "worker"}, own=own) == []
+    # and nothing twice: neither what follows such a match nor what is found on one line anyway
+    text = 'The deploy is still\nrunning "so" now. The build is still\nrunning.'
+    assert [row[1] for row in scan(text, own=r"still running(?:[\s\S]+?now)?")] == [["deploy"], ["build"]]
+    assert [row[:2] for row in scan('All is\nfine. The deploy is still running "so" now.', own=own)] == [
+        ("still running   now", ["deploy"])]
+
+
+@pytest.mark.parametrize("pattern, text, claims", [
+    # a claim that was cut: the text ends at the quotation, and does not begin at it
+    (r"(?<=still )running" + TAIL, 'The deploy is still\nrunning "so" now.', ["running"]),
+    (r"still running[\s\S]+now|(?<=\s)up late", 'The deploy is still\nrunning "so" up\nlate now.', ["up late"]),
+    (r"still running[\s\S]+now|(?<=\A)up late", 'The deploy is still\nrunning "so"up\nlate now.', []),
+    (r"still running(?=\s*$|\s+now)" + TAIL, 'The deploy is still\nrunning "so" now.', ["still running"]),
+    (r"still running(?=\s+now)" + TAIL, 'The deploy is still\nrunning "so" now.', []),
+    (r"still running\s*$|still running[\s\S]+now", 'The deploy is still\nrunning"so" now.', ["still running"]),
+    (r"still running[\s\S]+now|^up late", 'The deploy is still\nrunning "so"up\nlate now.', []),
+    (r"still running[\s\S]+now|\bup late\b", 'The deploy is still\nrunning "so"up\nlate"so" now.', ["up late"]),
+    (r"still running\b" + TAIL, 'The deploy is still\nrunning"so"now.', ["still running"]),
+    (r"still running\B" + TAIL, 'The deploy is still\nrunning"so"now.', []),
+    # a claim beside a quotation: looking is not taking, and the quotation is a blank
+    (r"still running(?=\s+now)", 'The deploy is still\nrunning "so" now.', ["still running"]),
+    (r"still running(?!\s+now)", 'The deploy is still\nrunning "so" now.', []),
+    (r"still running\s*$", 'The deploy is still\nrunning "so" now.', []),
+    (r"(?<=\s)still running", 'The deploy is "so"still\nrunning.', ["still running"]),
+], ids=ascii)
+def test_what_a_pattern_sees_at_the_edge_of_a_quotation(pattern, text, claims):
+    found = scan(text, own=pattern)
+    assert [row[0].strip() for row in found] == claims, found
+
+
 def test_control_on_one_line_a_match_over_a_quotation_stays():
     """As without folding. Green before and after."""
     assert [row[0] for row in scan('The deploy is still running "so" now.', own=r"still running\s+now")] == ["still running   now"]
@@ -317,6 +366,24 @@ def test_the_time_for_folding_grows_with_the_text(unit):
         for _ in range(3):
             started = time.perf_counter()
             assert scan(text, {"deploy"}, "heredoc" if "\\" in unit else None) == []
+            times.append(time.perf_counter() - started)
+        return min(times)
+    assert best(160_000) / best(20_000) < 25
+
+
+@pytest.mark.parametrize("own, unit, end", [
+    (r"still running(?:\s+now)?", "The deploy is still\nrunning. ", '"so" now'),            # many matches, one quotation
+    (r"still running" + TAIL, 'The deploy is still\nrunning. "so" now. ', ""),               # many quotations
+    (r"still running[\s\S]+never|the", 'the "so" fox still  running ', "never"),
+], ids=ascii)
+def test_the_time_for_matching_beside_quotations_grows_with_the_text(own, unit, end):
+    """Many matches and one quotation, many quotations. A pattern such as `still running[\\s\\S]+now` is slow by itself
+    where many places begin it and none ends it, folded or not; here every part between two quotations is short."""
+    def best(size):
+        text, times = unit * (size // len(unit)) + end, []
+        for _ in range(3):
+            started = time.perf_counter()
+            scan(text, {"deploy"}, own=own)
             times.append(time.perf_counter() - started)
         return min(times)
     assert best(160_000) / best(20_000) < 25

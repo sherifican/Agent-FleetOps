@@ -140,7 +140,7 @@ def test_a_file_of_that_very_name_does_not_hide_what_the_shell_wrote(gate, place
 
 
 def test_the_target_of_a_link_is_not_asked_about(gate, place, monkeypatch):
-    """Green before; red as soon as something follows the link."""
+    """One question about a literal name, none about a name that the shell fills in."""
     module, asked, link = gate.module(), [], str(place / "alias.py")
 
     def noting(function):
@@ -156,8 +156,13 @@ def test_the_target_of_a_link_is_not_asked_about(gate, place, monkeypatch):
             patch.setattr("io." + name, noting(open))
         rows = module.file_bodies("Write", {"file_path": link, "content": C}, module.DEFAULT_CONFIG)
         rows += module.file_bodies("Bash", {"command": f"echo '{C}' > {link}"}, module.DEFAULT_CONFIG)
-    assert [row[0] for row in rows] == [link, link]
-    assert asked == [("lstat", link)] * 2
+        literal, asked = asked, []
+        unknown = ["$DEST.py", f"{place}/$DEST.py", f"{place}/`date`.py", "$(cat /a/name).py"]
+        for path in unknown:
+            rows += module.file_bodies("Bash", {"command": f"echo '{C}' > \"{path}\""}, module.DEFAULT_CONFIG)
+    assert [row[0] for row in rows] == [link, link, *unknown]
+    assert literal == [("lstat", link)] * 2
+    assert asked == []
 
 
 def test_control_code_written_below_an_unknown_directory_passes(gate):

@@ -554,13 +554,31 @@ def _fold(text, heredoc):
 
 
 def _claims_beside_quotations(folded, claim_re):
-    """The places of the claims in a folded text. A match over the place of a removed quotation is none; a shorter
-    one that ends before it, or one that starts inside it, still counts."""
-    spans = [m.span() for m in claim_re.finditer(folded) if m.group() and _QUOTED not in m.group()]
-    if _QUOTED not in folded:
-        return spans
-    barred = folded.replace(_QUOTED, "\0")           # no blank, so `\s+` ends there
-    return sorted({*spans, *(m.span() for m in claim_re.finditer(barred) if m.group() and "\0" not in m.group())})
+    r"""(start, stop, limit) of each claim in a folded text; the pattern saw the text up to `limit`.
+
+    To the pattern the place of a removed quotation is a blank, so a match can run over one. That is no claim, but
+    the pattern may be content with less: what stands before, between and after the quotations in such a match is
+    matched again, each for itself. For a claim found that way the text ends at the next quotation: `$` and `\b`
+    match there, and a lookahead sees nothing behind it. The text does not begin at a quotation: a lookbehind and
+    `\b` see the blank in its place and what stands before it, and `^` does not match there. A match that takes no
+    quotation is found in the whole text, so its lookahead still sees past one, as it does on one line."""
+    gaps = [m.span() for m in re.finditer(_QUOTED + "+", folded)] + [(len(folded), len(folded))]
+    ends = [end for _, end in gaps]
+    for m in claim_re.finditer(folded):
+        start, stop = m.span()
+        if _QUOTED not in m.group():
+            if m.group():
+                yield start, stop, len(folded)
+            continue
+        i = bisect.bisect_right(ends, start)
+        while start < stop:
+            limit, behind = gaps[i]
+            for part in claim_re.finditer(folded, start, max(start, limit)):
+                if part.start() >= stop:
+                    break
+                if part.group():
+                    yield (*part.span(), limit)
+            start, i = behind, i + 1
 
 
 def _broken_claims(text, heredoc, claim_re, subj_re, non_subjects):
@@ -574,9 +592,9 @@ def _broken_claims(text, heredoc, claim_re, subj_re, non_subjects):
         return
     folded, place = folded
     read = {}
-    for first, last in _claims_beside_quotations(folded, claim_re):
+    for first, last, limit in _claims_beside_quotations(folded, claim_re):
         claim, start, end = folded[first:last], place(first), place(last - 1) + 1
-        unfolded = claim_re.match(text, start)
+        unfolded = claim_re.match(text, start, place(limit))
         if unfolded and unfolded.end() == end:
             continue                          # the pattern matches here without folding
         written = text[start:end]
