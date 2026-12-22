@@ -98,6 +98,19 @@ def test_control_a_timeout_begins_at_95_percent_of_the_window():
             (dict(rc=1, elapsed=1501.0), TERMINAL, "timeout", 2)])
 
 
+def test_control_the_timeout_bound_moves_with_the_window():
+    for timeout, bound in ((600.0, 570.0), (100.0, 95.0)):
+        assert timeout * 0.95 == bound, "the bound under test is exact in a float"
+        _check([(dict(rc=1, timeout=timeout, elapsed=bound - 1), RETRYABLE, "unclassified", 1),
+                (dict(rc=1, timeout=timeout, elapsed=math.nextafter(bound, 0.0)), RETRYABLE, "unclassified", 1),
+                (dict(rc=1, timeout=timeout, elapsed=bound), TERMINAL, "timeout", 2),
+                (dict(rc=1, timeout=timeout, elapsed=math.nextafter(bound, timeout)), TERMINAL, "timeout", 2),
+                (dict(rc=1, timeout=timeout, elapsed=bound + 1), TERMINAL, "timeout", 2)])
+    # A quick silent failure stays the quota-cap signature, whatever the window: rule 2 comes first.
+    _check([(dict(rc=1, timeout=20.0, elapsed=19.5), TERMINAL, "quota-cap", 2),
+            (dict(rc=0, timeout=20.0, elapsed=19.5), TERMINAL, "timeout", 2)])
+
+
 def _with_a_broken_classifier(exc):
     def broken(**_values):
         raise exc
