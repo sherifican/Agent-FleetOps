@@ -82,6 +82,12 @@ def _color_model(name: str) -> str:
     return f"[{col}]{disp}[/]"
 
 
+def _model_cell(name: str) -> str:
+    """The name as in _color_model, printed unchanged, and the space after it (see _literal for its place)."""
+    disp = _literal(_clean_model_name(name))
+    return f"[{_model_slot(_model_color(name))}]{disp}" + (" [/]" if disp.endswith("\\") else "[/] ")
+
+
 # uniform temp thresholds (owner 2026-07-03): above 59°C → yellow, above 85°C → red, for ALL components.
 TEMP_WARN = 60   # ≥60 (i.e. above 59) → yellow
 TEMP_HOT = 86    # ≥86 (i.e. above 85) → red
@@ -610,11 +616,14 @@ def format_models(states: list, frame=None) -> str:
     loaded = [s for s in states if s.loaded and not s.busy]
     idle = [s for s in states if not s.loaded]
 
+    W = 30
+
     def cell(mp, mm, s, extra=""):
         name = _clean_model_name(s.name)
         plain = f"{mp} {name} {s.gb}GB{extra}"
-        markup = f"{mm} {_color_model(s.name)} {s.gb}GB{extra}"
-        return (plain, markup)
+        if len(plain) > W:   # no colour, as in _pad_markup, which would print the cut text as markup
+            return (plain[:W], _literal(plain[:W]))
+        return (plain, f"{mm} {_model_cell(s.name)}{s.gb}GB{extra}")
 
     if frame is not None:
         g = anim.spin(frame)
@@ -628,7 +637,6 @@ def format_models(states: list, frame=None) -> str:
     cols = [(f"▶ IN-FLIGHT ({len(flight)})", flight_cells),
             (f"◍ LOADED ({len(loaded)})", loaded_cells),
             (f"○ IDLE ({len(idle)})", idle_cells)]
-    W = 30
     n = max(len(c[1]) for c in cols)
     out = ["".join(f"[b]{h}[/b]" + " " * (W - len(h)) for h, _ in cols)]   # header: bold, pad on plain len
     for i in range(n):
@@ -831,7 +839,7 @@ def format_box_models(boxes, models_by_box, throughput=None):
         for row in serving:
             device = str(getattr(row, "device", "") or "")
             label = getattr(box, "device_labels", {}).get(device)
-            badge = f" [{label.color}]{label.badge}[/]" if label and label.badge and label.color else ""
+            badge = f"[{label.color}]{label.badge}[/] " if label and label.badge and label.color else ""
             state = str(getattr(row, "state", "") or "")
             if state == "busy":
                 mark, state_text = "[yellow]▶[/]", "busy"
@@ -845,8 +853,8 @@ def format_box_models(boxes, models_by_box, throughput=None):
             serving = (not getattr(row, "port", 0) and getattr(row, "loaded", False)) or state == "busy"
             rate_text = f" [dim]{rate.tok_s:.1f} tok/s[/]" if serving and rate and rate.tok_s > 0 else ""
             wake = " [dim]wake on use[/]" if getattr(row, "wake_on_use", False) else ""
-            port = f" [dim]:{row.port}[/]" if getattr(row, "port", 0) else ""
-            lines.append(f"{mark} {_color_model(getattr(row, 'name', '?'))}{badge}{port} [dim]{state_text}[/]{rate_text}{wake}")
+            port = f"[dim]:{row.port}[/] " if getattr(row, "port", 0) else ""
+            lines.append(f"{mark} {_model_cell(getattr(row, 'name', '?'))}{badge}{port}[dim]{state_text}[/]{rate_text}{wake}")
     return "\n".join(lines) if lines else "[dim]models: n/a[/]"
 
 
@@ -858,9 +866,9 @@ def format_lanes(lanes, boxes):
         for box in boxes or []:
             count = int((getattr(lane, "admits_by_box", {}) or {}).get(box.name, 0) or 0)
             name = screen_text(box.name)
-            suffix = f" +{count}{name[:1].upper()}" if count else ""
-            cells.append(f"{name}:{count}{suffix}")
-        lines.append(f"{escape(str(getattr(lane, 'lane', '?')))} {getattr(lane, 'live', 0)}  " + "  ".join(cells))
+            suffix = f" +{count}{_literal(name[:1].upper())}" if count else ""
+            cells.append(f"{_literal(name)}:{count}{suffix}")
+        lines.append(f"{_literal(str(getattr(lane, 'lane', '?')))} {getattr(lane, 'live', 0)}  " + "  ".join(cells))
     return "\n".join(lines) if len(lines) > 1 else "[b]LANES[/b]\n[dim]n/a[/]"
 
 

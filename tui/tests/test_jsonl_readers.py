@@ -12,7 +12,8 @@ import pytest
 from rich.cells import cell_len
 from rich.text import Text
 
-from fleet_tui.models import FleetBox, FocusState, HealthSnapshot, LaneState, ReceiptRow
+from fleet_tui.models import (DeviceLabel, FleetBox, FocusState, HealthSnapshot, LaneState, ModelState, ReceiptRow,
+                              ThroughputRow)
 from fleet_tui.sources import bg_agents, downloads, receipts
 from fleet_tui.widgets import format as fmt
 
@@ -562,6 +563,62 @@ def test_a_name_is_not_markup_in_the_rest_of_the_panel(name):
     assert shown(fmt.format_box_models([FleetBox(name=name)], {})) == [f"{name} MODELS", "n/a"]
     row = SimpleNamespace(file=name, agent=name, box=name)
     assert shown(fmt.format_downloads([row, row])) == [f"{name} {name} {name}"] * 2
+
+
+async def _painted_text(markup):
+    return [strip.text.rstrip() for strip in await _painted(markup)]
+
+
+# Written name -> as a model is shown: the part up to the last "/" is dropped as a registry path.
+MARKUP_NAMES = {"[link='": "[link='", "[B]": "[B]", "\\[/]": "]", "a\\": "a\\", "\\[b]x": "\\[b]x"}
+
+
+@pytest.mark.parametrize("name", MARKUP_NAMES)
+async def test_a_name_in_the_lanes_line_is_not_markup(name):
+    boxes = [FleetBox(name=name), FleetBox(name="rack")]
+    lanes = [LaneState("coder", 3, {name: 1, "rack": 2}), LaneState(name, 0, {})]
+    first = name[0].upper()
+    assert await _painted_text(fmt.format_lanes(lanes, boxes)) == [
+        "LANES", f"coder 3  {name}:1 +1{first}  rack:2 +2R", f"{name} 0  {name}:0  rack:0"]
+
+
+@pytest.mark.parametrize("name,shown", MARKUP_NAMES.items())
+async def test_a_model_name_is_not_markup(name, shown):
+    rows = [ModelState(name, loaded=True, gb=5, busy=True), ModelState(name, loaded=True, gb=6, idle_in="4m")]
+    box = FleetBox(name="desk", device_labels={"gpu": DeviceLabel("D", "purple")})
+    down = ModelState(name, device="gpu", port=8123, state="down")
+    assert await _painted_text(fmt.format_box_models([box], {"desk": [rows[1], down]})) == [
+        "desk MODELS", f"◍ {shown} idle", f"× {shown} D :8123 down"]
+    assert (await _painted_text(fmt.format_models(rows)))[1] == f"● {shown} 5GB".ljust(30) + f"◍ {shown} 6GB (4m)".ljust(30) + "—"
+    # A cell too long for its column is cut to 30, here after the name and at its last character.
+    for long, cut in ((name + "n" * 40, (shown + "n" * 40)[:28]), ("n" * 27 + name[-1] + "n", "n" * 27 + name[-1])):
+        both = [ModelState(long, loaded=True, gb=5, busy=busy) for busy in (True, False)]
+        assert (await _painted_text(fmt.format_models(both)))[1] == f"● {cut}◍ {cut}—"
+
+
+async def test_the_model_and_lane_rows_keep_their_text_and_colours():
+    parse = pytest.importorskip("textual.color").Color.parse
+    box = FleetBox(name="desk", device_labels={"gpu": DeviceLabel("D", "purple")})
+    row = ModelState("qwen-x", loaded=True, gb=5, busy=True, device="gpu", port=8123, state="busy", wake_on_use=True)
+    models = [row, ModelState("gemma-y", loaded=True, gb=6, idle_in="4m"), ModelState("on-disk")]
+    markup = "\n".join((fmt.format_models(models),
+                        fmt.format_box_models([box], {"desk": [row]}, {"desk": {"qwen-x": ThroughputRow("qwen-x", 22.5, "desk")}}),
+                        fmt.format_lanes([LaneState("coder", 2, {"desk": 2})], [box])))
+    strips = await _painted(markup)
+    assert [strip.text.rstrip() for strip in strips] == [
+        "▶ IN-FLIGHT (1)".ljust(30) + "◍ LOADED (1)".ljust(30) + "○ IDLE (1)",
+        "● qwen-x 5GB".ljust(30) + "◍ gemma-y 6GB (4m)".ljust(30) + "○ 1 on disk",
+        "desk MODELS", "▶ qwen-x D :8123 busy 22.5 tok/s wake on use", "LANES", "coder 2  desk:2 +2D"]
+    plain = strips[0]._segments[-1].style.color.triplet
+
+    def coloured(strip):
+        return {segment.text.strip(): tuple(segment.style.color.triplet) for segment in strip
+                if segment.text.strip() and segment.style.color.triplet != plain and not segment.style.dim}
+    assert coloured(strips[1]) == {"qwen-x": parse("cyan").rgb, "gemma-y": parse("green").rgb}
+    found = coloured(strips[3])
+    assert {text: found[text] for text in ("▶", "qwen-x", "D")} == {
+        "▶": parse("yellow").rgb, "qwen-x": parse("cyan").rgb, "D": parse("purple").rgb}
+    assert coloured(strips[5]) == {}
 
 
 def test_a_long_right_heading_is_cut_and_the_heading_of_a_single_box_is_not():
