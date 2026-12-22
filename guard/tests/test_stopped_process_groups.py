@@ -23,18 +23,20 @@ import mutation_harness as harness  # noqa: E402
 
 MODULES = ["mutation_harness", "population_arm", "passback_send_check"]
 
-# Writes one byte after another to `beat` until something stops it. The child and the program that
-# starts it each leave their process id and group in a file, for stop_what_is_left().
+# A program that would run on, and the child that it may start, each leave their process id and group
+# in a file before anything else, for stop_what_is_left().
+RECORD = "import os, sys, time\nprint(os.getpid(), os.getpgrp(), file=open('program-id', 'w'))\n"
+SLEEP = "time.sleep(600)\n"
+# Writes one byte after another to `beat` until something stops it.
 CHILD = ("import os, time\n"
          "print(os.getpid(), os.getpgrp(), file=open('child-id', 'w'))\n"
          "while True:\n"
          "    open('beat', 'a').write('x')\n"
          "    time.sleep(0.02)\n")
-START = ("import os, subprocess, sys, time\n"
-         "print(os.getpid(), os.getpgrp(), file=open('program-id', 'w'))\n"
-         "subprocess.Popen([sys.executable, '-c', %r]%%s)\n"
-         "while not os.path.exists('beat'):\n"
-         "    time.sleep(0.01)\n" % CHILD)
+START = RECORD + ("import subprocess\n"
+                  "subprocess.Popen([sys.executable, '-c', %r]%%s)\n"
+                  "while not os.path.exists('beat'):\n"
+                  "    time.sleep(0.01)\n" % CHILD)
 SILENT = ", stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL"
 NO_LIMIT = 60       # longer than any program here needs
 KILLPG = os.killpg  # one test replaces os.killpg until after its box is cleaned
@@ -98,7 +100,7 @@ def module(request):
 
 @pytest.mark.parametrize("output", ["", SILENT], ids=["child-keeps-output", "child-silent"])
 def test_at_the_limit_the_children_are_stopped_too(module, box, output):
-    cmd = write_program(box, START % output + "print('partial', flush=True)\ntime.sleep(600)\n")
+    cmd = write_program(box, START % output + "print('partial', flush=True)\n" + SLEEP)
     p, trouble = module.run_group(cmd, 3, cwd=box)
     assert (p.returncode, trouble) == (None, "")
     assert not writes_on(box)
@@ -114,11 +116,11 @@ def test_a_program_that_ended_in_time_keeps_its_status_and_its_children_are_stop
     assert not writes_on(box)
 
 
-BAD_BYTE = "import sys, time\nsys.stdout.buffer.write(b'\\xff')\nsys.stdout.flush()\n"
+BAD_BYTE = RECORD + "sys.stdout.buffer.write(b'\\xff')\nsys.stdout.flush()\n"
 
 
 def test_the_time_limit_wins_over_output_that_is_not_text(module, box):
-    p, trouble = module.run_group(write_program(box, BAD_BYTE + "time.sleep(600)\n"), 2, text=True, cwd=box)
+    p, trouble = module.run_group(write_program(box, BAD_BYTE + SLEEP), 2, text=True, cwd=box)
     assert (p.returncode, p.stdout, p.stderr, trouble) == (None, None, None, "")
 
 
@@ -156,7 +158,7 @@ def test_a_dead_process_that_nobody_reaped_is_not_waited_for(module):
 
 def driver(module, box):
     """A process that does what the entry blocks do, with a program that has a child and does not end."""
-    program = write_program(box, START % "" + "time.sleep(600)\n")
+    program = write_program(box, START % "" + SLEEP)
     return [sys.executable, "-c",
             "import sys\nsys.path.insert(0, %r)\nimport %s as module\nmodule.end_through_cleanup()\n"
             "module.run_group(%r, 600)\n" % (str(GUARD), module.__name__, program)]
@@ -182,20 +184,39 @@ def test_a_guard_started_with_sighup_ignored_lives_on_after_it(module, box):
         assert not writes_on(box)
 
 
-def test_control_a_failed_test_leaves_neither_the_guard_nor_its_program(box):
-    with pytest.raises(subprocess.TimeoutExpired):
+FAILS = """import os, signal
+from test_stopped_process_groups import box, driver, harness, started, wait_for, writes_on
+
+def test_fails(box):
+    try:
         with started(driver(harness, box), ignore=[signal.SIGHUP], cwd=box) as proc:
             wait_for(box / "beat", proc)
             os.killpg(proc.pid, signal.SIGHUP)
             proc.wait(1)
-    assert proc.returncode == -signal.SIGKILL
-    group = int((box / "program-id").read_text().split()[1])
-    assert can_run(group) and writes_on(box)     # the guard could not stop it any more
-    stop_what_is_left(box)
-    deadline = time.monotonic() + 30
-    while can_run(group) and time.monotonic() < deadline:
-        time.sleep(0.01)
-    assert not can_run(group)
+    finally:
+        print("guard:", proc.returncode, "program writes on:", writes_on(box))
+"""
+
+
+def test_control_a_failed_test_leaves_neither_the_guard_nor_its_program(tmp_path):
+    """A pytest run of its own, whose only test fails, and a look from outside after its end."""
+    (tmp_path / "test_inner.py").write_text(FAILS)
+    env = {k: v for k, v in os.environ.items() if not k.startswith("PYTEST_")}
+    box = tmp_path / "temp/test_fails0/box"
+    try:
+        p = subprocess.run([sys.executable, "-B", "-m", "pytest", "-q", "-p", "no:cacheprovider", "-c", os.devnull,
+                            "--rootdir", str(tmp_path), "--basetemp", str(tmp_path / "temp"), "test_inner.py"],
+                           cwd=tmp_path, env=dict(env, PYTHONPATH=str(GUARD / "tests")),
+                           capture_output=True, text=True, timeout=120)
+        assert p.returncode == 1 and "TimeoutExpired" in p.stdout, p.stdout + p.stderr
+        assert "guard: -9 program writes on: True" in p.stdout, p.stdout     # so the box had to stop it
+        group = int((box / "program-id").read_text().split()[1])
+        deadline = time.monotonic() + 10
+        while can_run(group) and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert not can_run(group)
+    finally:
+        stop_what_is_left(box)
 
 
 def can_run(group):
@@ -260,13 +281,13 @@ def tiny(monkeypatch, root, body, marker="TINY OK"):
 
 
 def test_run_guard_stops_what_a_guard_started_before_the_limit(monkeypatch, box):
-    tiny(monkeypatch, box, START % "" + "time.sleep(600)\n")
+    tiny(monkeypatch, box, START % "" + SLEEP)
     assert harness.run_guard(str(box), "tiny", timeout=3) == (-1, "<TIMEOUT>")
     assert not writes_on(box)
 
 
 def test_run_guard_reports_the_limit_when_the_output_is_not_text(monkeypatch, box):
-    tiny(monkeypatch, box, BAD_BYTE + "time.sleep(600)\n")
+    tiny(monkeypatch, box, BAD_BYTE + SLEEP)
     assert harness.run_guard(str(box), "tiny", timeout=2) == (-1, "<TIMEOUT>")
 
 
@@ -343,7 +364,7 @@ def test_the_harness_itself_ends_through_its_clean_up(tmp_path, box):
     for name in ("mutation_harness.py", "verdict_file.py"):
         shutil.copy(GUARD / name, tree / "guard" / name)
     first = next(iter(harness.GUARDS.values()))[0]
-    (tree / first).write_text("import os\nos.chdir(%r)\n" % str(box) + START % "" + "time.sleep(600)\n")
+    (tree / first).write_text("import os\nos.chdir(%r)\n" % str(box) + START % "" + SLEEP)
     subprocess.run(["git", "init", "-q", str(tree)], check=True)
     temp.mkdir()
     with started([sys.executable, "-B", str(tree / "guard/mutation_harness.py")],
@@ -368,7 +389,7 @@ def test_the_three_guards_carry_the_same_lines():
 
 def test_the_population_arm_stops_a_checker_with_its_children_at_the_limit(monkeypatch, box):
     import population_arm as arm
-    cmd = write_program(box, START % "" + "time.sleep(600)\n")
+    cmd = write_program(box, START % "" + SLEEP)
     monkeypatch.chdir(box)
     monkeypatch.setattr(arm, "TIMEOUT_S", 3)
     assert arm.run_checker(" ".join(cmd) + " {}", "x") == ("error", None, "timed out after 3s")
@@ -389,13 +410,14 @@ def test_the_population_arm_takes_the_answer_of_a_checker_whose_child_keeps_the_
 @pytest.mark.parametrize("body,shown", [
     ("raise SystemExit(0)", "-> exit 0  clean-up failed: planted"),
     ("raise SystemExit(1)", "-> exit 1  clean-up failed: planted"),
-    ("import time; time.sleep(600)", "-> exit None  timed out after 1s; clean-up failed: planted"),
+    (RECORD + SLEEP, "-> exit None  timed out after 1s; clean-up failed: planted"),
 ], ids=["clean", "flagged", "timeout"])
 def test_the_population_arm_cannot_check_after_a_failed_clean_up(monkeypatch, box, body, shown):
     import population_arm as arm
     real = arm._stop_group
     monkeypatch.setattr(arm, "_stop_group", lambda proc: real(proc) or "planted")
     monkeypatch.setattr(arm, "TIMEOUT_S", 60 if "exit" in body.lower() else 1)
+    monkeypatch.chdir(box)
     rc, lines = arm.review([str(box)], " ".join(write_program(box, body)) + " {}", 1.0, [])
     assert rc == 2 and lines[0].startswith("CANNOT CHECK"), lines
     assert lines[1].endswith(shown), lines
@@ -420,7 +442,7 @@ def test_the_passback_check_stops_what_the_recipient_shell_started(monkeypatch, 
 
 
 def test_the_passback_check_reports_no_answer_at_the_limit_when_the_output_is_not_text(monkeypatch, box):
-    check = recipient(monkeypatch, box, BAD_BYTE + "time.sleep(600)\n")
+    check = recipient(monkeypatch, box, BAD_BYTE + SLEEP)
     monkeypatch.setattr(check, "TIMEOUT_S", 2)
     assert check.remote_files() is None
 
@@ -435,7 +457,7 @@ def test_a_failed_clean_up_does_not_change_what_the_recipient_answered(monkeypat
 
 @pytest.mark.parametrize("name", ["population_arm.py", "passback_send_check.py"])
 def test_the_entry_block_ends_through_the_clean_up(name, box):
-    program = write_program(box, START % "" + "time.sleep(600)\n")
+    program = write_program(box, START % "" + SLEEP)
     env, args = dict(os.environ), []
     if name == "population_arm.py":
         (box / "corpus").write_text(str(box / "program.py") + "\n")

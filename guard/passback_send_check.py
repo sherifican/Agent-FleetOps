@@ -161,11 +161,11 @@ def _stop_group(proc):
 def run_group(cmd, timeout, text=False, **popen):
     """Run `cmd` in a session of its own. Returns (CompletedProcess, trouble).
 
-    returncode is None when the time limit passed, and there is no output then. At the limit, and also after a program that ended
-    in time, whatever is still in its process group is stopped and waited for. trouble is "" or says
-    that this failed; it says nothing about the program. The output goes to files, not pipes, so a
-    child that keeps it open delays nothing. Not covered: a child that made a session or a group of
-    its own has left this one, so it is neither stopped nor seen."""
+    returncode is None when the time limit passed, and there is no output then. At the limit, and
+    also after a program that ended in time, whatever is still in its process group is stopped and
+    waited for. trouble is "" or says that this failed; it says nothing about the program. The output
+    goes to files, not pipes, so a child that keeps it open delays nothing. Not covered: a child that
+    made a session or a group of its own has left this one, so it is neither stopped nor seen."""
     mode = "w+" if text else "w+b"
     with tempfile.TemporaryFile(mode) as out, tempfile.TemporaryFile(mode) as err:
         proc = subprocess.Popen(cmd, stdout=out, stderr=err, start_new_session=True, **popen)

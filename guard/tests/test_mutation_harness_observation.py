@@ -125,8 +125,20 @@ def test_a_name_that_differs_only_in_case_is_seen_whatever_the_user_or_the_syste
 def test_control_the_repository_s_own_answer_about_case_counts(two_cases):
     """git writes it there itself on a file system that does not tell the two names apart."""
     (two_cases / "makefile").write_text("")
-    own_setting(two_cases, "core.ignoreCase", "true")
-    assert "makefile" not in m.sh(m.GIT_STATUS, cwd=str(two_cases)).stdout
+    listed = "A  Makefile\n%s?? notes/old\n"
+    for value, line in (("false", "?? makefile\n"), ("true", "")):
+        own_setting(two_cases, "core.ignoreCase", value)
+        p = m.sh(m.GIT_STATUS, cwd=str(two_cases))
+        assert (p.returncode, p.stdout) == (0, listed % line), (value, p.stderr)
+
+
+def test_control_a_file_that_only_the_repository_s_own_excludes_file_names_is_not_counted(repo, tmp_path):
+    (repo / "new").write_text("")
+    (tmp_path / "own-ignore").write_text("new\n")
+    for name, line in ((os.devnull, "?? new\n"), (str(tmp_path / "own-ignore"), "")):
+        own_setting(repo, "core.excludesFile", name)
+        p = m.sh(m.GIT_STATUS, cwd=str(repo))
+        assert (p.returncode, p.stdout) == (0, line + "?? notes/old\n"), (name, p.stderr)
 
 
 def test_an_ignore_file_that_git_reads_without_any_setting_hides_nothing(repo, tmp_path, monkeypatch, capsys):

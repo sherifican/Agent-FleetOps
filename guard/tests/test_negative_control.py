@@ -106,8 +106,11 @@ SAY = "import sys, traceback\nprint(%r)\n" % REAL
     SAY + "sys.stderr.write('checking ')\nraise RuntimeError('real')\n",
     SAY + "raise ExceptionGroup('g', [ValueError('real')])\n",
     SAY + "print('log.txt:3: %s is in the middle')\nsys.exit(1)\n" % HEADER,
+    SAY + "print('log.txt:3: %s and no colon')\nsys.exit(1)\n" % HEADER[:-1],
+    SAY + "sys.stderr.write('log.txt:3: %s and no colon')\nsys.exit(1)\n" % HEADER[:-1],
 ], ids=["caught-and-printed-on-stdout", "caught-and-printed-on-stderr", "crashed", "crashed-in-a-stdout-line",
-        "crashed-in-a-stderr-line", "crashed-with-a-group", "in-the-middle-of-a-stdout-line"])
+        "crashed-in-a-stderr-line", "crashed-with-a-group", "in-the-middle-of-a-stdout-line",
+        "no-colon-in-a-stdout-line", "no-colon-in-a-stderr-line"])
 def test_a_traceback_in_either_stream_is_unmeasured_beside_a_rejection(monkeypatch, tmp_path, capsys, body):
     """A real gate program that prints the marker and the reason. A crash it caught is still a crash."""
     script = tmp_path / "gate.py"
