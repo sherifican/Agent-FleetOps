@@ -161,6 +161,13 @@ def _unfinished_lines(unfinished):
             for number, missing in unfinished]
 
 
+def _why(err):
+    """Why the allow-list could not be read, in a few words."""
+    if isinstance(err, UnicodeError):
+        return "it is not valid UTF-8"
+    return err.strerror or type(err).__name__
+
+
 def scan(root=ROOT):
     """{path: [(lineno, text)]} for every tracked text file."""
     hits = {}
@@ -189,17 +196,15 @@ def check(root=ROOT):
     if not files:
         try:
             also = _unfinished_lines(_allowed(root)[1])
-        except (OSError, UnicodeError):
-            also = [f"   {ALLOW} could not be read"]
+        except (OSError, UnicodeError) as err:
+            also = [f"   {ALLOW} could not be read: {_why(err)}"]
         return 2, ["UNMEASURED: no text files were scanned, so a clean result would "
                    "mean nothing"] + also
 
     try:
         allow, unfinished = _allowed(root)
     except (OSError, UnicodeError) as err:
-        why = "it is not valid UTF-8" if isinstance(err, UnicodeError) else (
-            err.strerror or type(err).__name__)
-        return 2, [f"UNMEASURED: {ALLOW} could not be read: {why}"]
+        return 2, [f"UNMEASURED: {ALLOW} could not be read: {_why(err)}"]
     hits = scan(root)
     offenders = {p: v for p, v in hits.items() if p not in allow}
     stale = [p for p in allow if p not in hits]

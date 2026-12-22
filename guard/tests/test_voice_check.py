@@ -241,7 +241,8 @@ UNMEASURED = "UNMEASURED: no text files were scanned, so a clean result would me
         "UNFINISHED EXEMPTION  %s line 2 exempts nothing \u2014 %s" % (voice_check.ALLOW, NO_REASON),
         "UNFINISHED EXEMPTION  %s line 3 exempts nothing \u2014 %s" % (voice_check.ALLOW, NO_PATH)],
         id="two unfinished lines"),
-    pytest.param(b"README.md \xff\n", [voice_check.ALLOW + " could not be read"], id="not text"),
+    pytest.param(b"README.md \xff\n", [
+        voice_check.ALLOW + " could not be read: it is not valid UTF-8"], id="not text"),
 ])
 def test_unfinished_exemptions_are_named_when_there_is_no_file_to_scan(tmp_path, allow, more):
     """The run stopped before it read the list. Status and first line stay as they were, also when
@@ -302,17 +303,42 @@ def test_a_list_that_cannot_be_read_is_unmeasured_and_named(tmp_path, make, why,
         2, "voice \u2014 UNMEASURED: %s could not be read: %s\n" % (voice_check.ALLOW, why), "")
 
 
+def test_a_tree_without_prose_names_the_reason_too(tmp_path):
+    root = _front_facing_tree(tmp_path)
+    _loop(root / voice_check.ALLOW)
+    assert voice_check.check(str(root)) == (2, [UNMEASURED, "   %s could not be read: %s" % (
+        voice_check.ALLOW, "Too many levels of symbolic links")])
+
+
+# The list is a regular file until something opens it. Whatever tested its name before that saw a file.
+_SWAP_AT_THE_OPEN = """
+import builtins, stat
+LIST = os.path.join(sys.argv[2], voice_check.ALLOW)
+def swapping(real):
+    def opener(path, *args, **kwargs):
+        if path == LIST and stat.S_ISREG(os.stat(LIST).st_mode):
+            os.unlink(LIST)
+            os.mkfifo(LIST)
+        return real(path, *args, **kwargs)
+    return opener
+os.open, builtins.open = swapping(os.open), swapping(builtins.open)
+"""
+
+
 @pytest.mark.parametrize("arrives", [
-    pytest.param("os.path.isfile = lambda path: True\n", id="after a test of the name"),
+    pytest.param(_SWAP_AT_THE_OPEN, id="after a test of the name"),
     pytest.param("", id="before the run"),
 ])
 def test_a_pipe_in_the_place_of_the_list_does_not_block(tmp_path, arrives):
     """The name was tested and then opened, and a pipe that arrived between the two made the open wait
-    for good. In the first case the test of the name answers "a file" although a pipe is there. The
+    for good. In the first case the pipe takes the place of a good list right before the open. The
     second case is a control. Both in a process of their own, so that a wait is a failure."""
     root = _front_facing_tree(tmp_path)
     (root / "README.md").write_text("We ship.\n", encoding="utf-8")
-    os.mkfifo(root / voice_check.ALLOW)
+    if arrives:
+        (root / voice_check.ALLOW).write_text("README.md\tit quotes a phrase\n", encoding="utf-8")
+    else:
+        os.mkfifo(root / voice_check.ALLOW)
     code = ("import os, sys; sys.path.insert(0, sys.argv[1]); import voice_check\n" + arrives +
             "print(voice_check.check(sys.argv[2])[0])")
     try:

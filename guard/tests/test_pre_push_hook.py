@@ -169,12 +169,15 @@ def test_arm5_a_new_ref_has_its_range_enumerated(tmp_path):
 @pytest.mark.parametrize("where", ["name", "target"])
 def test_a_link_to_a_directory_is_scanned_before_a_push(tmp_path, where, payload):
     """The archived tree is a plain directory, where a link to a directory was no entry of the scan:
-    a private value in its name or in its target was pushed. The first push is the control."""
+    a private value in its name or in its target was pushed. The first push is the control: the same
+    kind of link without the value. A link that leads nowhere is refused whatever it says, so an
+    accepted control also shows that the target is where this test takes it to be."""
     repo = _fixture(tmp_path)
     base = _git(repo, "rev-parse", "HEAD").stdout.strip()
     # The target of the second case is a directory outside the archived tree: a name inside it would
     # be a hit by itself. The hook unpacks the tree two levels below TMPDIR, so the link leads there.
     (tmp_path / ("outside-" + payload)).mkdir()
+    (tmp_path / "outside-ordinary").mkdir()
     (tmp_path / "scratch").mkdir()
 
     def push_link(name, target, onto):
@@ -184,7 +187,8 @@ def test_a_link_to_a_directory_is_scanned_before_a_push(tmp_path, where, payload
         head = _git(repo, "rev-parse", "HEAD").stdout.strip()
         return head, _run_hook(repo, head, onto, env={"TMPDIR": str(tmp_path / "scratch")})
 
-    clean, accepted = push_link("see-ordinary", "../docs", base)
+    clean, accepted = push_link(
+        "see-ordinary", "../docs" if where == "name" else "../../../../outside-ordinary", base)
     assert accepted.returncode == 0, accepted.stdout + accepted.stderr
     dirty, refused = (push_link("see-" + payload, "../docs", clean) if where == "name"
                       else push_link("link", "../../../../outside-" + payload, clean))
