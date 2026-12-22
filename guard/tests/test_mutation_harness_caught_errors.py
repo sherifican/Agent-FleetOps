@@ -44,6 +44,15 @@ OTHER = {
                                 "        dx, dy, resid, raw = None\n", "TypeError"),
     "motion-a-name-that-is-gone": ("motion", m.VM, "        dx, dy, resid, raw = motion_verdict(prev, g)\n",
                                    "        dx, dy, resid, raw = no_verdict(prev, g)\n", "NameError"),
+    # The words of the error that MG9 and MG10 raise, but both frames are there.
+    "motion-the-same-words-in-the-sequence": ("motion", m.VM, "        dx, dy, resid, raw = motion_verdict(prev, g)\n",
+                                              "        dx, dy, resid, raw = motion_verdict(prev, g)\n        None * raw\n",
+                                              "TypeError: unsupported operand type(s) for *: 'NoneType' and 'float'"),
+    # In the verdict too, but only when the sequence asks: a direct call ends the guard in any case.
+    "motion-the-same-words-in-the-verdict": ("motion", m.VM, "    return dx, dy, resid, raw\n",
+                                             "    if __import__('sys')._getframe(1).f_code.co_name == 'classify_sequence':\n"
+                                             "        None * raw\n    return dx, dy, resid, raw\n",
+                                             "TypeError: unsupported operand type(s) for *: 'NoneType' and 'float'"),
     "reader-another-value-error": ("reader", "guard/reader_record.py", "    except UnicodeDecodeError as exc:\n",
                                    "    except UnicodeDecodeError as exc:\n        raise ValueError('other')\n",
                                    "ValueError: other"),

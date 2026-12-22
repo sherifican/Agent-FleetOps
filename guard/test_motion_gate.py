@@ -23,13 +23,24 @@ def check(name, cond, detail=""):
         FAILED.append(name)
 
 
+def missing_frame(exc):
+    """Whether EXC was raised in vm.motion_verdict itself, and that call was given a frame that is not there."""
+    tb = exc.__traceback__
+    while tb.tb_next:
+        tb = tb.tb_next
+    code = tb.tb_frame.f_code
+    return (code is vm.motion_verdict.__code__
+            and any(tb.tb_frame.f_locals[name] is None for name in code.co_varnames[:code.co_argcount]))
+
+
 def classify(frames):
     """(vm.classify_sequence(frames), "") or (None, why) when it computes with a frame that is not there. The check
-    that asked then fails by its name. Any other exception ends this guard, so that the harness can tell them apart."""
+    that asked then fails by its name. Any other exception, also one with the same words between two frames that are
+    there, ends this guard, so that the harness can tell them apart."""
     try:
         return vm.classify_sequence(frames), ""
     except TypeError as exc:
-        if not str(exc).startswith("unsupported operand") or "'NoneType'" not in str(exc):
+        if not str(exc).startswith("unsupported operand") or "'NoneType'" not in str(exc) or not missing_frame(exc):
             raise
         return None, f"it computed with a missing frame: {exc}"
 
