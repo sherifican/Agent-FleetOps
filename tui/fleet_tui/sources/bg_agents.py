@@ -4,6 +4,7 @@ import math
 import time
 from pathlib import Path
 
+from fleet_tui.sources.inbox import regular
 from fleet_tui.sources.receipts import Rows, json_rows, screen_text
 
 DEFAULT_LEDGER = Path.home() / ".fleet_tui" / "bg_agents.jsonl"
@@ -43,7 +44,8 @@ def read_bg_agents(path=None, ttl_s=3600):
     """
     running, finished, unusable = {}, set(), 0
     try:
-        data = Path(path or DEFAULT_LEDGER).read_bytes()
+        with open(path or DEFAULT_LEDGER, "rb", opener=regular) as f:
+            data = f.read()
     except Exception:
         return Rows()
     count = _not_agent_rows(data)

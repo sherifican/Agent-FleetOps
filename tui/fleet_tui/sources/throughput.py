@@ -1,7 +1,6 @@
 """Per-box serving throughput records. Identical model names are never merged across boxes."""
-from pathlib import Path
-
 from fleet_tui.models import ThroughputRow
+from fleet_tui.sources.inbox import regular
 from fleet_tui.sources.receipts import amount, load_json
 
 
@@ -11,7 +10,10 @@ def read_throughput(boxes):
         rows = {}
         try:
             path = getattr(box, "throughput_path", "")
-            raw = load_json(Path(path).read_text(encoding="utf-8")) if path else {}
+            raw = {}
+            if path:
+                with open(path, encoding="utf-8", opener=regular) as f:
+                    raw = load_json(f.read())
             if not isinstance(raw, dict):
                 raw = {}
             for name, value in raw.items():

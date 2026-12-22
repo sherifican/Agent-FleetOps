@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 
 from fleet_tui.models import DeviceLabel, FleetBox, ModelState
+from fleet_tui.sources.inbox import regular
 from fleet_tui.sources.receipts import amount, load_json
 
 CONFIG_PATH = Path.home() / ".fleet_tui" / "boxes.json"
@@ -49,7 +50,8 @@ def _box(raw):
 def read_boxes(path=None):
     """Return configured boxes, or a useful zero-config single local box. Never raises."""
     try:
-        raw = load_json(Path(path or CONFIG_PATH).read_text(encoding="utf-8"))
+        with open(path or CONFIG_PATH, encoding="utf-8", opener=regular) as f:
+            raw = load_json(f.read())
         rows = raw.get("boxes", raw) if isinstance(raw, dict) else raw
         out = [_box(row) for row in rows] if isinstance(rows, list) else []
         out = [row for row in out if row is not None]
@@ -67,7 +69,8 @@ def read_models(box, local_models=()):
     if getattr(box, "kind", "local") == "local" and not getattr(box, "models_path", ""):
         return list(local_models or [])
     try:
-        raw = load_json(Path(box.models_path).read_text(encoding="utf-8"))
+        with open(box.models_path, encoding="utf-8", opener=regular) as f:
+            raw = load_json(f.read())
         rows = raw.get("models", raw) if isinstance(raw, dict) else raw
         out = []
         for row in rows if isinstance(rows, list) else []:

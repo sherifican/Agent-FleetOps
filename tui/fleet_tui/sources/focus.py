@@ -5,6 +5,7 @@ import json
 import os
 import datetime
 from fleet_tui.paths import resolve
+from fleet_tui.sources.inbox import regular
 
 
 def _lock_path():
@@ -30,7 +31,7 @@ def read_state() -> FocusState:
         return FocusState(on=False, scope="noisy")
     
     try:
-        with open(_lock_path(), "r") as f:
+        with open(_lock_path(), "r", opener=regular) as f:
             data = json.load(f)
         
         # Handle malformed JSON gracefully

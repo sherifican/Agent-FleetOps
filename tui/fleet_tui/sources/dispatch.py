@@ -15,6 +15,7 @@ import time
 from decimal import Decimal
 
 from fleet_tui.sources import targets
+from fleet_tui.sources.inbox import read_text, regular
 
 DISPATCH_DIR = os.path.expanduser("~/.fleet_tui/dispatches")   # under ~ (codex-fleet trusted-root)
 
@@ -153,7 +154,7 @@ def _outcome_and_rc(base: str) -> tuple[str, int | None]:
             return "running", None
         if _is_partial(base):
             return "partial", None
-        with open(base + ".rc", encoding="utf-8") as f:
+        with open(base + ".rc", encoding="utf-8", opener=regular) as f:
             value = f.read().strip(" \t\n\r\v\f")
         if value == "0":
             return "ok", 0
@@ -197,12 +198,14 @@ def full_output(base_name: str) -> dict:
         text = ""
         for f in (base + ".out", base + ".log"):
             if os.path.exists(f):
-                text = open(f, errors="replace").read()
+                with open(f, errors="replace", opener=regular) as out:
+                    text = out.read()
                 if text.strip():
                     break
         brief = ""
         if os.path.exists(base + ".brief"):
-            brief = open(base + ".brief", errors="replace").read()
+            with open(base + ".brief", errors="replace", opener=regular) as f:
+                brief = f.read()
         return {"text": text or "(no output yet)", "running": outcome == "running", "brief": brief,
                 "partial": _is_partial(base), "outcome": outcome, "rc": rc}
     except Exception:
@@ -218,18 +221,22 @@ def recent(limit=8) -> list:
         for m in metas[:limit]:
             base = m[:-len(".meta")]
             try:
-                meta = json.load(open(m))
+                with open(m, opener=regular) as f:
+                    meta = json.load(f)
             except Exception:
                 meta = {}
             if not isinstance(meta, dict):
                 meta = {}
             tail = ""
             for f in (base + ".out", base + ".log"):
-                if os.path.exists(f):
-                    lines = open(f, errors="replace").read().splitlines()
-                    if lines:
-                        tail = "\n".join(ln.rstrip() for ln in lines[-8:]).strip()
-                        break
+                found = read_text(f)
+                if getattr(found, "reason", ""):   # it costs this row its tail, and the list no row
+                    tail = f"{os.path.basename(f)} could not be read: {found.reason}"
+                    break
+                lines = found.splitlines()
+                if lines:
+                    tail = "\n".join(ln.rstrip() for ln in lines[-8:]).strip()
+                    break
             done = base + ".done"
             outcome, rc = _outcome_and_rc(base)
             running = outcome == "running"

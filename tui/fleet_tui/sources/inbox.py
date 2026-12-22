@@ -1,12 +1,10 @@
 """Source reader for inbox items."""
-from fleet_tui.paths import resolve
+from fleet_tui.paths import regular, resolve
 from fleet_tui.models import InboxItem
-import errno
 import json
 import os
 import re
 import shutil
-import stat
 import unicodedata
 import uuid
 
@@ -52,21 +50,6 @@ def _quoted(text: str, limit: int = 200) -> str:
                   if unicodedata.category(char)[0] not in "CMZ" and char not in LOOKS_BLANK), None)
     shown = ascii((text.strip() or text)[:limit]) if first is None else text[first:].rstrip()
     return shown if len(shown) <= limit else shown[:limit - 1] + "…"
-
-
-def regular(path, flags) -> int:
-    """An opener for open() that takes only a regular file: a pipe cannot make it wait, and a device may never end."""
-    fd = os.open(path, flags | os.O_NONBLOCK, 0o666)     # the mode open() itself creates a file with
-    try:
-        mode = os.fstat(fd).st_mode
-        if stat.S_ISDIR(mode):
-            raise IsADirectoryError(errno.EISDIR, os.strerror(errno.EISDIR))
-        if not stat.S_ISREG(mode):
-            raise OSError(errno.EINVAL, "Not a regular file")
-    except BaseException:
-        os.close(fd)
-        raise
-    return fd
 
 
 def read_json(path) -> dict:

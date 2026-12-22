@@ -2,6 +2,7 @@
 from fleet_tui.paths import resolve
 
 from fleet_tui.models import Job
+from fleet_tui.sources.inbox import regular
 from fleet_tui.sources.receipts import load_json
 import os
 import subprocess
@@ -18,7 +19,7 @@ def read_hermes_jobs(path=HERMES_JOBS_PATH) -> list:
     if path is None:
         return []
     try:
-        with open(path, "r") as f:
+        with open(path, "r", opener=regular) as f:
             data = load_json(f.read())
         return [job for job in data.get("jobs", []) if isinstance(job, dict)]
     except Exception:

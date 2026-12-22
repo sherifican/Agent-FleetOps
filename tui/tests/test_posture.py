@@ -1,10 +1,12 @@
 """orchestrator-authored gate for Wave 3 — backup + supply-chain + upstream POSTURE source.
 Pure headless reader; no textual. Fixtures mirror the REAL log formats on the box (2026-07-07)."""
 import json
+import os
 
 import pytest
 
 from fleet_tui.sources import posture
+from .test_passback import _at_most
 
 
 BACKUP = """\
@@ -189,3 +191,48 @@ async def test_control_without_an_alert_or_with_a_log_the_panel_is_as_before(tmp
     assert await _shown(monkeypatch) == [*NO_BACKUP, NO_SUPPLY, "upstream: all current"]
     _setup(tmp_path, monkeypatch, upstream="", supply_alert={"pending": True})
     assert (await _shown(monkeypatch))[-2] == "supply 2026-07-07 00:45 · alerts:2 · hooks:3 · new:1  ⚠ alert pending"
+
+
+# ---- a log that is there and could not be read is not a missing one ----
+
+LOGS = {"BACKUP_LOG.md": ("backup", "backup: log could not be read"), "SUPPLY_CHAIN_LOG.md": ("supply", "supply: scan log could not be read"),
+        "UPSTREAM_UPDATES.md": ("upstream", "upstream: log could not be read")}
+
+
+def _spoil(path, how):
+    path.unlink()
+    if how == "pipe":
+        os.mkfifo(path)
+    elif how == "directory":
+        path.mkdir()
+    else:
+        path.write_bytes(b"\xff" if how == "no-text" else b"- x")
+        path.chmod(0 if how == "no-permission" else 0o600)
+
+
+@pytest.mark.parametrize("name", LOGS)
+@pytest.mark.parametrize("how", ["pipe", "no-permission", "no-text", "directory"])
+async def test_a_log_that_could_not_be_read_is_named_and_the_others_stay(tmp_path, monkeypatch, name, how):
+    """A pipe stopped the refresh, and any other such log looked like none, or like nothing to update."""
+    _setup(tmp_path, monkeypatch, backup_alert={"pending": True}, supply_alert={"pending": True})
+    whole = await _shown(monkeypatch)
+    _spoil(tmp_path / name, how)
+    part, said = LOGS[name]
+    with _at_most(2):
+        snap = posture.snapshot()
+    assert {key: snap[key]["unread"] for key in snap} == {key: key == part for key in snap}
+    lines = await _shown(monkeypatch)
+    if part == "backup":
+        assert lines == [whole[0], said, *whole[4:]] and whole[4].startswith("supply ")
+    elif part == "supply":
+        assert lines == [*whole[:4], said + "  ⚠ alert pending", *whole[5:]]
+    else:
+        assert lines == [*whole[:5], said]
+
+
+@pytest.mark.parametrize("name", LOGS)
+async def test_control_a_missing_log_is_not_an_unread_one(tmp_path, monkeypatch, name):
+    _setup(tmp_path, monkeypatch)
+    (tmp_path / name).unlink()
+    assert not any(part.get("unread") for part in posture.snapshot().values())
+    assert "could not be read" not in "\n".join(await _shown(monkeypatch))

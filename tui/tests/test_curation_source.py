@@ -1,6 +1,13 @@
 """orchestrator-authored gate for sources/curation.py — pass-log parsing + the trigger control. No textual."""
+import importlib
 import json
+import os
+import sys
+
+import pytest
+
 from fleet_tui.sources import curation
+from .test_passback import _at_most
 
 
 LEDGER = """\
@@ -76,3 +83,51 @@ def test_queue_pass_flips_pending_true_preserving_json(tmp_path, monkeypatch):
     assert d["signal"] == {"x": 1}                 # preserved the rest of the trigger
     assert d["reasons"] == ["manual trigger from TUI"]
     assert curation.trigger_status()["pending"] is True
+
+
+def _spoil(path, how):
+    path.unlink()
+    if how == "pipe":
+        os.mkfifo(path)
+    else:
+        path.write_bytes(b"\xff" if how == "no-text" else b"{}")
+        path.chmod(0 if how == "no-permission" else 0o600)
+
+
+async def _window(size=(120, 60)):
+    app_module = pytest.importorskip("fleet_tui.app")
+    app = app_module.FleetTUI()
+    async with app.run_test(size=size) as pilot:
+        await app.push_screen(app_module.CurationModal())
+        await pilot.pause()
+        return [str(widget.render()) for widget in app.screen.query(".itembody, #modalbody Static")]
+
+
+@pytest.mark.parametrize("name,shown", [("CURATION_LEDGER.md", ["no pass queued right now", "the pass log could not be read"]),
+                                        (".trigger", ["the trigger file could not be read", "no curation passes logged yet."])])
+@pytest.mark.parametrize("how", ["pipe", "no-permission", "no-text"])
+async def test_a_file_that_could_not_be_read_is_not_an_empty_one(tmp_path, monkeypatch, name, shown, how):
+    """A pipe stopped the window, and with it the monitor; the others looked like no log and no pass."""
+    _wire(tmp_path, monkeypatch, ledger="")
+    assert await _window() == ["no pass queued right now", "no curation passes logged yet."]   # control
+    _spoil(tmp_path / name, how)
+    with _at_most(2):
+        status, passes = curation.trigger_status(), curation.recent_passes()
+    assert await _window() == shown
+    assert status["unread"] is (name == ".trigger") and (passes, getattr(passes, "unusable", 0)) == ([], int(name != ".trigger"))
+
+
+def test_no_pass_is_queued_into_a_pipe(tmp_path, monkeypatch):
+    """The reader, and behind it the writer that is used without fleet_state, waited for the other end."""
+    try:
+        with monkeypatch.context() as patch:
+            patch.setitem(sys.modules, "fleet_state", None)
+            importlib.reload(curation)
+        _, trigger = _wire(tmp_path, monkeypatch)
+        assert curation.queue_pass() is True and json.loads(trigger.read_text())["pending"] is True   # control
+        _spoil(trigger, "pipe")
+        with _at_most(2):
+            assert curation.queue_pass() is False
+        assert trigger.is_fifo()
+    finally:
+        importlib.reload(curation)

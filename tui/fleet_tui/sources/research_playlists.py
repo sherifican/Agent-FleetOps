@@ -12,6 +12,7 @@ import os
 import datetime
 
 from fleet_tui.models import Playlist
+from fleet_tui.sources.inbox import regular
 
 CONFIG = os.path.expanduser("~/.fleet_tui/research_playlists.json")
 STATE = os.path.expanduser("~/.fleet_tui/research_playlists_state.json")   # last-checked per playlist
@@ -33,7 +34,7 @@ def _request_dir():
 def _read_state() -> dict:
     """Read the sidecar last-checked state. Safe default {} on any error; never raises."""
     try:
-        with open(_state_path()) as f:
+        with open(_state_path(), opener=regular) as f:
             data = json.load(f)
         return data if isinstance(data, dict) else {}
     except (ValueError, OSError, TypeError):
@@ -44,7 +45,7 @@ def read_playlists() -> list:
     """Read the configured playlists -> list[Playlist], merging last_checked/last_result from the state
     sidecar. Safe default [] on a missing/malformed config; NEVER raises (degrade to an empty panel)."""
     try:
-        with open(_config_path()) as f:
+        with open(_config_path(), opener=regular) as f:
             data = json.load(f)
         state = _read_state()
         out = []

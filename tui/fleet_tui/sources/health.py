@@ -2,6 +2,7 @@
 from fleet_tui.paths import resolve
 
 from fleet_tui.models import HealthSnapshot, LoadedModel
+from fleet_tui.sources.inbox import regular
 from fleet_tui.sources.receipts import amount, load_json
 import glob
 import json
@@ -207,7 +208,8 @@ def read_sensors() -> dict:
         try:
             temp_path = resolve("external_ssd_temp")
             if temp_path is not None:
-                out["ssd_ext_temp"] = int(open(temp_path).read().strip())
+                with open(temp_path, opener=regular) as f:
+                    out["ssd_ext_temp"] = int(f.read().strip())
         except Exception:
             out["ssd_ext_temp"] = 0
         try:
@@ -238,7 +240,8 @@ def read_sensors() -> dict:
 
 
 def read_stability() -> dict:
-    """System uptime + last GPU Xid error (from the gpu_forensics log). Cached ~15s. Safe: defaults on error."""
+    """System uptime + last GPU Xid error (from the gpu_forensics log), "" if that log is there and could not be read.
+    Cached ~15s. Safe: defaults on error."""
     def _do():
         out = {"uptime": "", "xid": "none"}
         try:
@@ -251,11 +254,12 @@ def read_stability() -> dict:
         try:
             log = resolve("gpu_forensics_log")
             if log is not None and os.path.exists(log):
-                hits = [ln for ln in open(log, errors="replace").read().splitlines()
-                        if "xid" in ln.lower() or "gpu has fallen" in ln.lower()]
+                with open(log, errors="replace", opener=regular) as f:
+                    hits = [ln for ln in f.read().splitlines()
+                            if "xid" in ln.lower() or "gpu has fallen" in ln.lower()]
                 out["xid"] = (hits[-1].split("KERR", 1)[-1].strip()[:48]) if hits else "none"
         except Exception:
-            pass
+            out["xid"] = ""
         return out
     return _cached("stability", 15.0, _do)
 
@@ -267,7 +271,8 @@ def read_reliability_tail(path=RELIABILITY_PATH, n=6) -> str:
     if path is None:
         return ""
     try:
-        text = open(path, errors="replace").read()
+        with open(path, errors="replace", opener=regular) as f:
+            text = f.read()
 
         def grab(label):
             m = re.search(re.escape(label) + r"\s+(\d+)", text)

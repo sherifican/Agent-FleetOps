@@ -279,10 +279,11 @@ def format_posture(p: dict) -> str:
             gl = "[green]✓[/]" if last.get("ok") else f"[{ac}]⚠[/]"
             lines.append(f"backup {gl} last {_line(last.get('ts','?'))}")
         else:
-            lines.append("[gray]backup: no log[/]")
+            lines.append("[yellow]backup: log could not be read[/]" if b.get("unread") else "[gray]backup: no log[/]")
         repos, mirror = b.get("last_repos_ok"), b.get("last_mirror_ok")
-        lines.append(f"  repos ✓ {_line(repos)}   mirror ✓ {_line(mirror)}"
-                     if (repos or mirror) else "  [gray]no good push recorded[/]")
+        if not b.get("unread"):
+            lines.append(f"  repos ✓ {_line(repos)}   mirror ✓ {_line(mirror)}"
+                         if (repos or mirror) else "  [gray]no good push recorded[/]")
         ab = b.get("last_abort")
         if ab:
             lines.append(f"  [{ac}]last abort {_line(ab.get('ts','?'))}: "
@@ -298,7 +299,8 @@ def format_posture(p: dict) -> str:
             lines.append(f"supply {_line(s.get('ts'))} · {alc}alerts:{al}[/] · "
                          f"hooks:{s.get('install_hooks',0)} · new:{s.get('new_since_last',0)}" + pending)
         else:
-            lines.append("[gray]supply: no scan log[/]" + pending)
+            lines.append(("[yellow]supply: scan log could not be read[/]" if s.get("unread")
+                          else "[gray]supply: no scan log[/]") + pending)
 
         # — upstream —
         behind = u.get("behind", 0)
@@ -310,6 +312,8 @@ def format_posture(p: dict) -> str:
             for c in crit[:3]:
                 lines.append(f"  [{ac}]‣ {_line(c.get('name','?'))} "
                              f"{_line(c.get('local','?'))}→{_line(c.get('latest','?'))}[/]")
+        elif u.get("unread"):
+            lines.append("[yellow]upstream: log could not be read[/]")
         else:
             lines.append("[green]upstream: all current[/]")
         return "\n".join(lines)
@@ -444,7 +448,7 @@ def format_health(snap: HealthSnapshot, frame=None, hist=None, net=None) -> str:
 
     # stability — uptime + last GPU Xid/hang (from the forensics logger)
     if snap.uptime:
-        lines.append(f"up {snap.uptime}  ·  Xid: {_line(snap.xid)}")
+        lines.append(f"up {snap.uptime}  ·  Xid: {_line(snap.xid) or '[yellow]could not be read[/]'}")
 
     # reliability — the event counts (402s / tool-errors / loop-breaks) over the report window
     if snap.reliability_tail:

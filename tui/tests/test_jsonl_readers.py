@@ -329,14 +329,15 @@ def test_agent_keys_are_matched_as_decoded(tmp_path):
 
 
 def test_a_row_written_just_before_the_read_is_not_in_the_future(tmp_path, monkeypatch):
-    path, clock, read = tmp_path / "agents.jsonl", [1000.0], Path.read_bytes
+    path, clock, real = tmp_path / "agents.jsonl", [1000.0], open
 
-    def written_just_before_the_read(self):
-        if self == path:
+    def written_just_before_the_read(name, mode="r", *more, **options):
+        if name == path and mode == "rb":
             path.write_text(json.dumps(dict(_agent("a"), ts=1001)), encoding="utf-8")
             clock[0] = 1002.0
-        return read(self)
-    monkeypatch.setattr(Path, "read_bytes", written_just_before_the_read)
+        return real(name, mode, *more, **options)
+    for where in ("builtins.open", "io.open"):
+        monkeypatch.setattr(where, written_just_before_the_read)
     monkeypatch.setattr(bg_agents, "time", SimpleNamespace(time=lambda: clock[0]))
     rows = bg_agents.read_bg_agents(path)
     assert [(row["name"], row["age_s"]) for row in rows] == [("a", 1)] and _unusable(rows) == 0

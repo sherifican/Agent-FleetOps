@@ -7,8 +7,10 @@ constants at startup; restart after editing configuration. The TUI's own state
 under ~/.fleet_tui/ and ~/.config/fleet_tui stays application-owned and unchanged.
 OS interfaces such as /proc and /sys are not fleet-layout configuration.
 """
+import errno
 import json
 import os
+import stat
 from pathlib import Path
 
 KEYS = (
@@ -28,10 +30,26 @@ PANEL_KEYS = {
 }
 
 
+def regular(path, flags) -> int:
+    """An opener for open() that takes only a regular file: a pipe cannot make it wait, and a device may never end."""
+    fd = os.open(path, flags | os.O_NONBLOCK, 0o666)     # the mode open() itself creates a file with
+    try:
+        mode = os.fstat(fd).st_mode
+        if stat.S_ISDIR(mode):
+            raise IsADirectoryError(errno.EISDIR, os.strerror(errno.EISDIR))
+        if not stat.S_ISREG(mode):
+            raise OSError(errno.EINVAL, "Not a regular file")
+    except BaseException:
+        os.close(fd)
+        raise
+    return fd
+
+
 def _read_config():
     try:
         root = os.environ.get('XDG_CONFIG_HOME') or os.path.expanduser('~/.config')
-        data = json.loads((Path(root) / 'fleet_tui' / 'paths.json').read_text(encoding='utf-8'))
+        with open(Path(root) / 'fleet_tui' / 'paths.json', encoding='utf-8', opener=regular) as f:
+            data = json.loads(f.read())
         return data if isinstance(data, dict) else {}
     except (OSError, ValueError, RuntimeError):
         return {}

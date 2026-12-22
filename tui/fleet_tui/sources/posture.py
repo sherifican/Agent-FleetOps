@@ -1,5 +1,5 @@
 from fleet_tui.paths import resolve
-from fleet_tui.sources.inbox import read_json
+from fleet_tui.sources.inbox import read_json, regular
 import os
 import re
 
@@ -12,14 +12,16 @@ SUPPLY_ALERT = resolve("curation_dir", ".supply_chain_alert")
 
 
 def _read(path):
-    """Read file text or return "" on any error."""
+    """The text of the file at `path`; "" if there is none, and None if it is there and could not be read."""
     if path is None:
         return ""
     try:
-        with open(path, 'r', encoding='utf-8') as f:
+        with open(path, 'r', encoding='utf-8', opener=regular) as f:
             return f.read()
-    except Exception:
+    except (FileNotFoundError, NotADirectoryError):
         return ""
+    except Exception:
+        return None
 
 
 def _pending(path):
@@ -200,9 +202,13 @@ def snapshot():
     upstream_text = _read(UPSTREAM)
     
     # Parse each component
-    backup_parsed = _parse_backup(backup_text)
-    supply_parsed = _parse_supply(supply_text)
-    upstream_parsed = _parse_upstream(upstream_text)
+    backup_parsed = _parse_backup(backup_text or "")
+    supply_parsed = _parse_supply(supply_text or "")
+    upstream_parsed = _parse_upstream(upstream_text or "")
+    
+    # A log that is there and could not be read is not the same as none
+    for parsed, text in ((backup_parsed, backup_text), (supply_parsed, supply_text), (upstream_parsed, upstream_text)):
+        parsed['unread'] = text is None
     
     # Add alert_pending flags
     backup_parsed['alert_pending'] = _pending(BACKUP_ALERT)

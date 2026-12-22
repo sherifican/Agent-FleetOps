@@ -14,6 +14,8 @@ import os
 import subprocess
 import time
 
+from fleet_tui.sources.inbox import regular
+
 DEFAULT_HOST_LABEL = "peer"
 
 CONFIG = os.path.expanduser("~/.fleet_tui/codex_link.json")
@@ -30,7 +32,7 @@ def _read_config():
     could not be read, its port is no number or its "enabled" no boolean, so nothing may be probed because of it.
     Never raises."""
     try:
-        with open(_config_path()) as f:
+        with open(_config_path(), opener=regular) as f:
             d = json.load(f)
         if isinstance(d, dict) and not isinstance(d.get("port"), bool):   # int(True) is 1
             return (int(d.get("port", 4500)), str(d.get("host_label") or DEFAULT_HOST_LABEL),

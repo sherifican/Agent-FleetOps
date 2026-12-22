@@ -14,6 +14,8 @@ assuming presence is enough.
 ## HARD contracts (never violate)
 1. **Never crash on a missing/malformed state file.** A source returns `[]`/`unavailable`; the widget
    shows a muted "n/a" cell. Degrade panel-by-panel, never die. (This is the #1 trust requirement.)
+   A reader that a refresh calls opens files with `opener=regular` (`fleet_tui/paths.py`): a pipe would hold every later
+   refresh. A log that is there and cannot be read is not shown as a missing one. `tests/test_paths.py` checks the opener.
 2. **Sources are PURE + headless.** `sources/*.py` read files / shell-outs and return the dataclass
    records in `models.py`. **NO `textual` import in `sources/`.** They must be unit-testable with no
    GPU, no Textual, no live fleet — only the fixture files in `tests/fixtures/`.

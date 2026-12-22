@@ -1,7 +1,6 @@
 """Read acquisition rows whose box attribution comes from the ledger, never a personal path heuristic."""
-from pathlib import Path
-
 from fleet_tui.models import DownloadRow
+from fleet_tui.sources.inbox import regular
 from fleet_tui.sources.receipts import Rows, json_rows, screen_text
 
 
@@ -9,7 +8,9 @@ def read_downloads(path, default_box="local", limit=8):
     """Read JSONL downloads newest-first; bad rows are skipped and counted, unavailable paths are empty."""
     try:
         rows, unusable = [], 0
-        for raw in json_rows(Path(path).read_bytes()):
+        with open(path, "rb", opener=regular) as f:
+            data = f.read()
+        for raw in json_rows(data):
             try:
                 if not raw.get("file"):
                     raise ValueError("no file name")

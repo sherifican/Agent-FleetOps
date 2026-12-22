@@ -13,7 +13,7 @@ MODULE-LEVEL constants (tests monkeypatch these — must be module attributes wi
 Use `import glob, hashlib, json, os, time`.
 
 Only a regular file is read, for the title and for the digest. That is judged on the open file, opened without waiting
-(O_NONBLOCK) by the opener `regular` of sources/inbox.py; any other kind counts as one that cannot be read.
+(O_NONBLOCK) by the opener `regular` of paths.py; any other kind counts as one that cannot be read.
 
 Helpers (all must swallow errors):
   _load_seen() -> dict     # json.load(SEEN_FILE) mapping {abspath: _key() of the file when it was seen}; {} on any error/corrupt/missing

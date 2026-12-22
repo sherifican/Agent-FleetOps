@@ -17,7 +17,7 @@ SEEN_FILE = os.path.expanduser("~/.fleet_tui/passback_seen.json")
 def _load_seen():
     """Load seen state from JSON file. Return empty dict on any error."""
     try:
-        with open(SEEN_FILE, "r") as f:
+        with open(SEEN_FILE, "r", opener=regular) as f:
             obj = json.load(f)
         return obj if isinstance(obj, dict) else {}   # a valid non-dict JSON must not break seen.get()
     except Exception:

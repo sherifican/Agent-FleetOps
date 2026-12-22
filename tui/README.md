@@ -70,7 +70,7 @@ A last row still being written counts until it is complete. A missing or unreada
 A character that cannot be encoded, such as part of a file name that is not UTF-8, is shown as `?`.
 
 ## HARD contracts (never violated)
-- **Never crash on a missing/malformed state file** — a source returns a safe default; the panel degrades to a muted cell. Degrade panel-by-panel, never die.
+- **Never crash on a missing/malformed state file** — a source returns a safe default; the panel degrades to a muted cell. Degrade panel-by-panel, never die. A refresh reads configuration and state files only through `regular` in `fleet_tui/paths.py`, so a pipe or a device in the place of one counts as unreadable and is not waited for.
 - **Sources are pure + headless** (no `textual`, unit-testable).
 - **No model calls / no auto-actions in the monitor loop** — it's deterministic status reads only, never an LLM. Controls = the focus semaphore + thin runners over EXISTING gated scripts. It is not a 2nd orchestrator.
 - **Old values say so** — the line above the panels has a timer of its own and says `STALE` when no read has come for 10s. One read runs at a time, so one that never returns stops the later ones until a restart.

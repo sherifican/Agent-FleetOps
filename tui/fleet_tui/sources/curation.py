@@ -4,6 +4,8 @@ existing gated `.trigger` to pending=true so the NEXT orchestrator turn runs a f
 the TUI never runs the pass itself (that's the orchestrator's job), it just queues it (monitor, not orchestrator).
 """
 from fleet_tui.paths import resolve
+from fleet_tui.sources.inbox import read_json, regular
+from fleet_tui.sources.receipts import Rows
 import json
 import os
 import re
@@ -17,31 +19,23 @@ try:
     def _locked_write_json(path, obj): fleet_state.locked_write(path, json.dumps(obj, indent=2))
 except Exception:
     def _locked_write_json(path, obj):
-        with open(path, "w", encoding="utf-8") as f: json.dump(obj, f, indent=2)
+        with open(path, "w", encoding="utf-8", opener=regular) as f: json.dump(obj, f, indent=2)
 
 LEDGER  = resolve("curation_dir", "CURATION_LEDGER.md")
 TRIGGER = resolve("curation_dir", ".trigger")
 
 
-def _read(path) -> str:
+def _read(path) -> str | None:
+    """The text of the file at `path`; "" if there is none, and None if it is there and could not be read."""
     if path is None:
         return ""
     try:
-        with open(path, encoding="utf-8") as f:
+        with open(path, encoding="utf-8", opener=regular) as f:
             return f.read()
-    except Exception:
+    except (FileNotFoundError, NotADirectoryError):
         return ""
-
-
-def _read_json(path) -> dict:
-    if path is None:
-        return {}
-    try:
-        with open(path, encoding="utf-8") as f:
-            obj = json.load(f)
-        return obj if isinstance(obj, dict) else {}
     except Exception:
-        return {}
+        return None
 
 
 def _parse_block(header: str, body: str) -> dict:
@@ -79,8 +73,11 @@ def _date_key(date: str) -> str:
 
 def recent_passes(limit: int = 20) -> list:
     """The most-recent curation passes from the ledger, NEWEST FIRST by DATE (not file order — the ledger
-    isn't strictly chronological because NO-OP and CHANGE passes are appended at different times). [] on error."""
+    isn't strictly chronological because NO-OP and CHANGE passes are appended at different times). [] on error; its
+    `unusable` is 1 if the ledger is there and could not be read."""
     text = _read(LEDGER)
+    if text is None:
+        return Rows(unusable=1)
     if not text.strip():
         return []
     # split into blocks that each start with a '## PASS' header line
@@ -101,13 +98,15 @@ def recent_passes(limit: int = 20) -> list:
 
 
 def trigger_status() -> dict:
-    """Current curation-trigger state. Always a complete dict (safe defaults)."""
-    d = _read_json(TRIGGER)
+    """Current curation-trigger state. Always a complete dict (safe defaults); "unread": the file is there and could not
+    be read."""
+    d = read_json(TRIGGER)
     return {
         "pending": bool(d.get("pending")),
         "pass_n": d.get("pass_n", "?"),
         "reasons": d.get("reasons", []) if isinstance(d.get("reasons"), list) else [],
         "iso": d.get("iso", ""),
+        "unread": bool(getattr(d, "reason", "")),
     }
 
 
@@ -118,7 +117,7 @@ def queue_pass() -> bool:
     if TRIGGER is None:
         return False
     try:
-        d = _read_json(TRIGGER)
+        d = read_json(TRIGGER)
         d["pending"] = True
         d["reasons"] = ["manual trigger from TUI"]
         d["iso"] = time.strftime("%Y-%m-%dT%H:%M:%S")

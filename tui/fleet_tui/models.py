@@ -75,7 +75,7 @@ class HealthSnapshot:
     ssd_temp: int = 0                                            # internal NVMe SSD °C (hwmon Composite); 0 = unknown
     ssd_ext_temp: int = 0                                        # external USB-NVMe SSD °C (via root-cron file); 0 = unknown
     uptime: str = ""                                            # system uptime, e.g. "3d 4h"
-    xid: str = "none"                                          # last GPU Xid/hang error from the forensics log ("none" = clean)
+    xid: str = "none"                                          # last GPU Xid/hang error from the forensics log ("none" = clean, "" = the log could not be read)
     disk_free_gb: float = 0.0                                   # free space on the model/home partition (GB); 0 = unknown
     disk_total_gb: float = 0.0                                  # total space on that partition (GB); 0 = unknown
     ram_used_gb: float = 0.0                                    # RAM used in GiB

@@ -4,6 +4,7 @@ from decimal import Decimal
 from pathlib import Path
 
 from fleet_tui.models import ReceiptRow
+from fleet_tui.sources.inbox import regular
 
 
 class Rows(list):
@@ -161,7 +162,9 @@ def read_receipts(path, box="local", limit=8):
     """
     try:
         rows, unusable = [], 0
-        for raw in json_rows(Path(path).read_bytes()):
+        with open(path, "rb", opener=regular) as f:
+            data = f.read()
+        for raw in json_rows(data):
             try:
                 # The dispatch wrapper records an absolute path; the grid has room for the file name.
                 name = raw.get("name") or Path(str(raw.get("artifact_path") or "")).name

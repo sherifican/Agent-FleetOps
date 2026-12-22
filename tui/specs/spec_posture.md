@@ -12,7 +12,8 @@ MODULE-LEVEL path constants (tests monkeypatch these, so they MUST be module att
     BACKUP_ALERT = resolve("curation_dir", ".backup_alert")
     SUPPLY_ALERT = resolve("curation_dir", ".supply_chain_alert")
 
-Provide a helper `_read(path)` returning the file text or "" on any error, and `_pending(path)` for the two alert files,
+Provide a helper `_read(path)` returning the file text, "" if there is no file, and None if it is there and could not be
+read (it opens with `opener=regular`), and `_pending(path)` for the two alert files,
 which reads them with `read_json` of sources/inbox.py: a bool, or None for a file that is there and could not be read.
 Use these everywhere so nothing raises.
 
@@ -61,6 +62,7 @@ FUNCTIONS:
       backup = _parse_backup(_read(BACKUP_LOG)) PLUS "alert_pending" = _pending(BACKUP_ALERT)
       supply = _parse_supply(_read(SUPPLY_LOG)) PLUS "alert_pending" = _pending(SUPPLY_ALERT)
       upstream = _parse_upstream(_read(UPSTREAM))
+      each PLUS "unread": whether _read() gave None, which is parsed as ""
     snapshot() must NEVER raise; on total failure return the fully-formed empty shape (all safe defaults) so
     every key the tests check is always present.
 

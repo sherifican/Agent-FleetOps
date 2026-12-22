@@ -1103,6 +1103,8 @@ class CurationModal(FleetModal):
                 reasons = ", ".join(str(r) for r in st.get("reasons", []))[:90]
                 yield Static(f"[yellow]● a pass is QUEUED[/] (pass {_line(st.get('pass_n','?'))}) — runs on the next "
                              f"orchestrator turn{('  · ' + _line(reasons)) if reasons else ''}", classes="itembody")
+            elif st.get("unread"):
+                yield Static("[yellow]the trigger file could not be read[/]", classes="itembody")
             else:
                 yield Static("[dim]no pass queued right now[/]", classes="itembody")
             with Horizontal(id="cur_tools"):
@@ -1110,7 +1112,8 @@ class CurationModal(FleetModal):
                              disabled=resolve("curation_dir") is None)
             with VerticalScroll(id="modalbody"):
                 if not self._passes:
-                    yield Static("no curation passes logged yet.")
+                    yield Static("[yellow]the pass log could not be read[/]" if getattr(self._passes, "unusable", 0)
+                                 else "no curation passes logged yet.")
                 else:
                     for p in self._passes:
                         kc = "green" if p.get("kind") == "CHANGE" else "gray"
