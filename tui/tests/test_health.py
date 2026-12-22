@@ -381,3 +381,11 @@ def test_the_new_field_stands_behind_the_published_ones():
     ids=["none", "none-critical", "critical"])
 def test_control_an_answer_that_was_read_looks_as_before(monkeypatch, answer, lines):
     assert _critical(monkeypatch, answer) == lines
+
+def test_a_doctor_that_is_not_installed_stays_so_while_the_answer_is_kept(tmp_path, monkeypatch):
+    """The panel is drawn from the kept answer for 30 seconds, and a plain {} would mean a doctor that fails."""
+    monkeypatch.setenv("PATH", str(tmp_path))
+    asked = Mock(side_effect=FileNotFoundError(2, "No such file or directory"))
+    monkeypatch.setattr(health.subprocess, "run", asked)
+    snaps = [build_snapshot(read_fleet_doctor(), [], {}) for _ in range(2)]
+    assert [(snap.no_doctor, snap.caps_unread) for snap in snaps] == [(True, False)] * 2 and asked.call_count == 1
