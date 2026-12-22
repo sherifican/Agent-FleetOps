@@ -81,12 +81,15 @@ def section5_lines(lines):
     return [line for line, k in zip(lines, kinds) if k == wanted]
 
 
-def find_table(lines):
-    """The first table with an item and an action column, as (columns, rows); None when there is none.
+def find_tables(lines):
+    """Every table with an item and an action column, as [(columns, rows), ...] in order.
 
     A header cell counts when it STARTS with the column's name. `columns` maps item, bucket, action and
     priority to an index, or None for a column the table lacks. `rows` holds the raw cells of each data row; a
     row whose item cell is empty is not data. Known limit: an escaped pipe (`\\|`) still ends a cell.
+    After the first table, a header is the first line of a block of `|` lines or has a separator line below it,
+    so a row of some other table that starts its cells with these words is not read as a header.
+    Known limit: a table in a code fence is read like any other.
     """
     def split(line):
         line = line.strip()
@@ -96,8 +99,14 @@ def find_table(lines):
             line = line[:-1]
         return line.split("|")
 
+    def is_separator(line):
+        return "-" in line and set(line) <= set("|:- \t")
+
+    tables, end = [], 0                  # end: the first line below the last table found
     for i, l in enumerate(lines):
-        if not l.lstrip().startswith("|"):
+        if i < end or not l.lstrip().startswith("|"):
+            continue
+        if tables and lines[i - 1].lstrip().startswith("|") and not is_separator("".join(lines[i + 1:i + 2])):
             continue
         hdr = [c.strip().lower() for c in split(l)]
 
@@ -112,16 +121,17 @@ def find_table(lines):
         ci = columns["item"]
         if ci is None or columns["action"] is None or ci == columns["action"]:
             continue
-        rows = []
+        rows, end = [], i + 2
         for body in lines[i + 2:]:
             if not body.lstrip().startswith("|"):
                 break
+            end += 1
             cells = split(body)
             item = clean_cell(cells[ci]) if ci < len(cells) else ""
             if item and not set(item) <= set(":- "):
                 rows.append(cells)
-        return columns, rows
-    return None
+        tables.append((columns, rows))
+    return tables
 
 
 def clean_cell(cell):
@@ -162,11 +172,11 @@ def check(path):
         v.append(f"every project rated {'/'.join(sorted(set(found.values())))} — uncalibrated "
                  f"(most videos are NONE/LOW for most projects)")
 
-    # --- §5 table ------------------------------------------------------------------------------------
+    # --- §5 tables -----------------------------------------------------------------------------------
     lines = section5_lines(LINE_END.split(t))
-    table = find_table(lines)
-    columns, rows = table if table else ({}, [])
-    for cells in rows:
+    tables = find_tables(lines)
+    rows = [(columns, cells) for columns, table_rows in tables for cells in table_rows]
+    for columns, cells in rows:
         c = [clean_cell(x) for x in cells]
 
         def g(name):
@@ -195,7 +205,7 @@ def check(path):
                 v.append(f"row '{lbl}': priority '{g('priority')}' is not P0/P1/P2")
     if not lines:
         v.append("NO §5 heading found — expected `## §5 — ACTIONABLE ITEMS` or `## ACTIONABLE ITEMS`")
-    elif table is None and not declares_none(lines):
+    elif not tables and not declares_none(lines):
         v.append("NO §5 actionable table found (and no explicit 'NONE — <why>')")
     return len(rows), v
 

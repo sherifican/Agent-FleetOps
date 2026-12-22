@@ -73,6 +73,19 @@ def test_every_cell_property_judges_the_section_table(name, old, new):
     assert extract(report(S4 + HEADER + bad + "\n" + S5 + HEADER + GOOD))[name].ok, "another table is not judged"
 
 
+@pytest.mark.parametrize("name, old, new, found", [
+    ("actions_in_vocab", "| GET |", "| YOINK |", ("YOINK",)),
+    ("no_banned_verbs", "| GET |", "| TRY |", (("uv", "TRY (use VET or EXPLORE)"),)),
+    ("buckets_in_vocab", "| Tooling-Infra |", "| DevOps |", ("DevOps",)),
+    ("priorities_in_vocab", "| P1 |", "| P3 |", ("P3",)),
+])
+def test_every_cell_property_judges_a_later_table_of_the_section(name, old, new, found):
+    p = extract(report(S5 + "| Item | Action |\n| --- | --- |\n| ruff | VET |\n\n### More\n\n"
+                       + HEADER + GOOD.replace(old, new)))
+    assert not p[name].ok and p[name].value == found
+    assert p["row_count"].value == 2
+
+
 NOT_A_TABLE_TO_THE_CHECKER = {
     "item-inside-a-longer-phrase": S5 + HEADER.replace("| Item |", "| Line item |") + GOOD,
     "action-inside-a-longer-phrase": S5 + HEADER.replace("| Action |", "| Recommended action |") + GOOD,
@@ -120,6 +133,7 @@ def test_the_contract_checker_and_the_properties_agree(tmp_path):
     bodies = dict(NO_SECTION_TABLE, **NOT_A_TABLE_TO_THE_CHECKER, **{k: v[0] for k, v in LOOKS_RIGHT.items()}, **{
         "filled": S5 + HEADER + GOOD + BAD,
         "empty-table": FILLED_S4 + S5 + HEADER,
+        "two-tables": S5 + HEADER + GOOD + "\n### More\n\n" + HEADER + BAD,
         "none-inside": S5 + "NONE — nothing in this video.\n",
         "title-only": "## ACTIONABLE ITEMS\n\n" + HEADER + GOOD,
         "number-wins-over-title": "## Actionable items\n\n" + HEADER + GOOD + "\n## §5\n\nSee above.\n",

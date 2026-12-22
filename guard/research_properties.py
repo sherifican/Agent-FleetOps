@@ -16,13 +16,13 @@ import re
 import sys
 from dataclasses import dataclass
 
-# The vocabularies, and the rules for finding §5, its table and its NONE line, have exactly ONE owner:
+# The vocabularies, and the rules for finding §5, its tables and its NONE line, have exactly ONE owner:
 # check_leg_contract.py in the parent directory.
 # If this import fails we raise ImportError at module import time — deliberately. Falling back to
 # a local copy is the exact drift bug this subsystem exists to prevent.
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from check_leg_contract import BUCKETS, ACTIONS, BANNED, PRIOS, PROJECTS, RATINGS  # noqa: E402
-from check_leg_contract import LINE_END, declares_none, find_table, section5_lines  # noqa: E402
+from check_leg_contract import LINE_END, declares_none, find_tables, section5_lines  # noqa: E402
 
 _ID = r"A-Za-z0-9_-"  # a YouTube id is 11 chars from this class (yes, '_' and '-' included)
 
@@ -71,18 +71,17 @@ def _section5(text):
     return section5_lines(LINE_END.split(text))
 
 
-def _find_table(text):
-    """The contract checker's §5 table as (rows, column_map), or None. Cells are cleaned for comparison.
+def _table_rows(text):
+    """The rows of all the contract checker's §5 tables, as (row, column_map); None when there is no table.
 
-    column_map holds the indices of the item/action/bucket/priority columns; a missing optional column
-    maps to None, which means the corresponding property has nothing to judge for that table — never a
-    violation by itself.
+    Cells are cleaned for comparison. column_map holds the indices of the item/action/bucket/priority
+    columns of the row's own table; a missing optional column maps to None, which means the corresponding
+    property has nothing to judge for that row — never a violation by itself.
     """
-    table = find_table(_section5(text))
-    if table is None:
+    tables = find_tables(_section5(text))
+    if not tables:
         return None
-    cols, rows = table
-    return [[_clean_cell(c) for c in row] for row in rows], cols
+    return [([_clean_cell(c) for c in row], cols) for cols, rows in tables for row in rows]
 
 
 def _cell(row, idx):
@@ -136,25 +135,23 @@ def extract(text, *, id_registry=None, kind="leg"):
                         % "/".join(distinct))
 
     def p_table_present():
-        found = _find_table(text) is not None
+        found = _table_rows(text) is not None
         declared = declares_none(_section5(text))
         ok = found or declared
         return Property("table_present", ok, ok,
                         "" if ok else "no §5 actionable table and no explicit NONE declaration")
 
-    def _table():
-        t = _find_table(text)
-        return t if t is not None else ([], {})
+    def _rows():
+        return _table_rows(text) or []
 
     def p_row_count():
-        rows, _ = _table()
+        rows = _rows()
         # REPORTS, does not judge: ok is True whenever the count could be determined at all,
         # including zero. Only the closure checks turn a count into a verdict.
         return Property("row_count", True, len(rows), "")
 
     def p_actions_in_vocab():
-        rows, cols = _table()
-        bad = sorted({_cell(r, cols.get("action")) for r in rows
+        bad = sorted({_cell(r, cols.get("action")) for r, cols in _rows()
                       if _cell(r, cols.get("action"))
                       and _cell(r, cols.get("action")).upper() not in ACTIONS})
         ok = not bad
@@ -162,9 +159,8 @@ def extract(text, *, id_registry=None, kind="leg"):
                         "" if ok else "actions outside the vocabulary: " + ", ".join(bad))
 
     def p_no_banned_verbs():
-        rows, cols = _table()
         hits = []
-        for r in rows:
+        for r, cols in _rows():
             cell = _cell(r, cols.get("action"))
             if not cell:
                 continue
@@ -178,8 +174,7 @@ def extract(text, *, id_registry=None, kind="leg"):
                         + ", ".join("%s -> %s" % h for h in sorted(hits)))
 
     def p_buckets_in_vocab():
-        rows, cols = _table()
-        bad = sorted({_cell(r, cols.get("bucket")) for r in rows
+        bad = sorted({_cell(r, cols.get("bucket")) for r, cols in _rows()
                       if _cell(r, cols.get("bucket"))
                       and _cell(r, cols.get("bucket")) not in BUCKETS})
         ok = not bad
@@ -187,9 +182,8 @@ def extract(text, *, id_registry=None, kind="leg"):
                         "" if ok else "buckets outside the vocabulary: " + ", ".join(bad))
 
     def p_priorities_in_vocab():
-        rows, cols = _table()
         bad = []
-        for r in rows:
+        for r, cols in _rows():
             cell = _cell(r, cols.get("priority"))
             if not cell:
                 continue

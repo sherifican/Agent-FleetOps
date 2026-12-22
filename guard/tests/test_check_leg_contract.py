@@ -197,9 +197,9 @@ def test_control_a_spaced_empty_cell_keeps_its_place(tmp_path):
 
 def test_control_only_one_pipe_is_the_edge_on_the_right_too():
     """A lost last cell changes neither the item nor the action here, so the raw cells are compared."""
-    _, rows = clc.find_table(["| Item | Action |", "| --- | --- |", "| uv | GET ||", "|| uv | GET |"])
+    [(_, rows)] = clc.find_tables(["| Item | Action |", "| --- | --- |", "| uv | GET ||", "|| uv | GET |"])
     assert rows == [[" uv ", " GET ", ""]], "the second row has an empty item cell"
-    _, rows = clc.find_table(SMALL.splitlines() + ["|| uv | GET ||"])
+    [(_, rows)] = clc.find_tables(SMALL.splitlines() + ["|| uv | GET ||"])
     assert rows == [["", " uv ", " GET ", ""]]
 
 
@@ -269,6 +269,47 @@ def test_control_a_title_with_the_whole_words_is_the_section(tmp_path, title):
 ])
 def test_a_number_abbreviation_or_the_name_un_does_not_negate_the_title(tmp_path, title):
     assert check(tmp_path, f"## {title}\n\n" + HEADER + GOOD) == (1, [])
+
+
+# --- every actionable table of §5 is judged --------------------------------------------------------------
+
+TWO = "| Item | Action |\n| --- | --- |\n"
+
+
+@pytest.mark.parametrize("between", ["\nAnd also:\n\n", "\n### More items\n\n", "\n## §5 — ACTIONABLE ITEMS\n\n"],
+                         ids=["text", "subheading", "repeated-section"])
+def test_a_later_table_of_the_section_is_judged_too(tmp_path, between):
+    """Only the first table was read, so an invented verb in a second one passed without a word."""
+    rows, violations = check(tmp_path, S5 + HEADER + GOOD + between + HEADER + BAD)
+    assert rows == 2
+    assert violations == ["row 'ruff': INVENTED VERB 'TRY' — use VET or EXPLORE"]
+
+
+def test_every_table_is_judged_by_its_own_columns(tmp_path):
+    third = "| Action | Item | Priority |\n| --- | --- | --- |\n| GET | pip | P7 |\n| VET | tox | P1 |\n"
+    rows, violations = check(tmp_path, S5 + HEADER + GOOD + "\n" + TWO + "| black | GET |\n\n" + third)
+    assert rows == 4
+    assert violations == ["row 'pip': priority 'P7' is not P0/P1/P2"]
+
+
+@pytest.mark.parametrize("table", ["| Item | Action |\n| --- | --- |\n| pip | TRY |\n",
+                                   "| Rejected |\n| Item | Action |\n| --- | --- |\n| pip | TRY |\n",
+                                   "| Item | Action |\n\n| pip | TRY |\n"],
+                         ids=["plain", "title-row-above", "blank-instead-of-separator"])
+def test_a_later_header_is_found_as_the_first_one_would_be(tmp_path, table):
+    alone, both = check(tmp_path, S5 + table), check(tmp_path, S5 + HEADER + GOOD + "\n" + table)
+    assert alone == (1, ["row 'pip': INVENTED VERB 'TRY' — use VET or EXPLORE"])
+    assert both == (2, alone[1])
+
+
+def test_control_a_row_of_another_table_is_not_taken_for_a_later_header(tmp_path):
+    legend = "\n| Column | Meaning |\n| --- | --- |\n| Item | Action to take |\n| Why | the reason |\n| When | now |\n"
+    assert check(tmp_path, S5 + HEADER + GOOD + legend) == (1, [])
+
+
+def test_control_a_later_table_outside_the_section_or_without_an_action_is_not_judged(tmp_path):
+    claims = "\n| Item | Verdict |\n| --- | --- |\n| uv | TRY |\n"
+    assert check(tmp_path, S5 + HEADER + GOOD + claims + "\n## §6 — APPENDIX\n\n" + HEADER + BAD) == (1, [])
 
 
 def test_the_exit_code_reports_a_missing_section(tmp_path, monkeypatch, capsys):
