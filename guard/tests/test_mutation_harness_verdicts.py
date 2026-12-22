@@ -51,7 +51,7 @@ def tiny_main(monkeypatch, tmp_path, capsys):
     monkeypatch.setattr(sys, "argv", ["mutation_harness.py"])
 
     def status(args, cwd):
-        assert args == ["git", "status", "--porcelain"]
+        assert args == m.GIT_STATUS
         assert cwd == str(source)
         assert queue, "unexpected Git observation"
         result = queue.pop(0)

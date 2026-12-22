@@ -23,6 +23,9 @@ Integrity rules baked in:
     no final Git status observation. The full mutation-harness run requires a Git worktree;
     `--verify-anchors` does not. An unavailable initial or final Git status observation exits 2; an
     unavailable final observation still prints the scoreboard and any accumulated integrity errors.
+    Both observations list each untracked file by itself, and settings of the user cannot hide one: an
+    ignore file of the user's own is not read. What the repository ignores (.gitignore,
+    .git/info/exclude) stays out.
   * A SURVIVED verdict requires exit 0 AND the guard's own all-pass marker in stdout; exit 0
     without the marker is an ANOMALY (harness/environment bug), never a survivor.
   * test_perceptual_prefilter exits 2 for "UNMEASURED (no corpus)" — that counts as ABSTAINED,
@@ -591,8 +594,22 @@ MUTATIONS = [
 
 
 # ────────────────────────────────────────────────────────────────────────────────────────────
+# Everything a setting of the user could change in the list is given here.
+GIT_STATUS = ["git", "-c", "core.excludesFile=/dev/null", "-c", "core.fsmonitor=false",
+              "-c", "core.quotePath=true", "status", "--porcelain", "--untracked-files=all",
+              "--no-renames", "--ignore-submodules=none"]
+# Variables that point git at another repository, index or setting: the list in one_writer_gate.py.
+REPO_LOCAL_ENV = (
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_COMMON_DIR", "GIT_CONFIG", "GIT_CONFIG_COUNT",
+    "GIT_CONFIG_PARAMETERS", "GIT_DIR", "GIT_GRAFT_FILE", "GIT_IMPLICIT_WORK_TREE",
+    "GIT_INDEX_FILE", "GIT_NAMESPACE", "GIT_NO_REPLACE_OBJECTS", "GIT_OBJECT_DIRECTORY",
+    "GIT_PREFIX", "GIT_REPLACE_REF_BASE", "GIT_SHALLOW_FILE", "GIT_WORK_TREE",
+)
+
+
 def sh(cmd, cwd=None):
-    return subprocess.run(cmd, cwd=cwd, capture_output=True, text=True)
+    env = {k: v for k, v in os.environ.items() if k not in REPO_LOCAL_ENV}
+    return subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, env=env)
 
 
 # population_arm.py and passback_send_check.py carry the same lines from here to CleanupFailed, because
@@ -725,7 +742,7 @@ def main():
         print(f"unknown mutation IDs: {sorted(set(args.only) - ids)}"); return 2
 
     try:
-        observation = sh(["git", "status", "--porcelain"], cwd=REPO)
+        observation = sh(GIT_STATUS, cwd=REPO)
     except OSError as exc:
         print(f"UNMEASURED: initial Git status observation unavailable ({type(exc).__name__}: {exc})")
         return 2
@@ -827,7 +844,7 @@ def main():
     # ── the working tree must be untouched ──────────────────────────────────────────────────
     final_unavailable = False
     try:
-        observation = sh(["git", "status", "--porcelain"], cwd=REPO)
+        observation = sh(GIT_STATUS, cwd=REPO)
     except OSError as exc:
         final_unavailable = True
         print(f"UNMEASURED: final Git status observation unavailable ({type(exc).__name__}: {exc})")

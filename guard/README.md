@@ -716,7 +716,10 @@ the run without it; an unavailable final observation is not compared. After a su
 observation, a failed baseline aborts with exit 2 before mutations and takes no final Git status
 observation. The full mutation-harness run requires a Git worktree; `--verify-anchors` does not. An
 unavailable initial or final Git status observation exits 2; an unavailable final observation still
-prints the scoreboard and any accumulated integrity errors.
+prints the scoreboard and any accumulated integrity errors. Both observations list each untracked file by
+itself, also one in a directory that was already untracked, and settings of the user cannot hide one: an
+ignore file of the user's own is not read, and inherited variables such as `GIT_DIR` are left out. What
+the repository ignores (`.gitignore`, `.git/info/exclude`) stays out.
 
 Each guard runs in a session of its own, for 180 seconds at most. At that limit, and also when the
 guard ended in time, the harness stops every process that is still in the guard's process group with
