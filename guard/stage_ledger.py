@@ -1,6 +1,5 @@
 import argparse
 import json
-import os
 import sys
 from dataclasses import dataclass
 from typing import List, Optional, Set, Tuple
@@ -90,15 +89,29 @@ def _record_problem(data: dict) -> Optional[str]:
     return None
 
 
+def _parse(line: str) -> Tuple[object, list, list]:
+    """(value, its top-level (key, value) pairs when it is an object, the keys any one object repeats)."""
+    top: list = []
+    repeated: dict = {}
+
+    def build(pairs: list) -> dict:
+        nonlocal top
+        top = pairs  # inner objects are finished first, so the last call is for the outermost one
+        seen = set()
+        for key, _ in pairs:
+            if key in seen:
+                repeated[key] = None
+            seen.add(key)
+        return dict(pairs)
+
+    return json.loads(line, object_pairs_hook=build), top, list(repeated)
+
+
 class Ledger:
     def __init__(self, path: str, run_id: str, declared_stages: list[str]):
         self.path = path
         self.run_id = run_id
         self.declared_stages = declared_stages
-        # Ensure the file exists
-        if not os.path.exists(path):
-            with open(path, 'w') as f:
-                pass
 
     def record(self, stage, items_in, items_out, dropped=None) -> StageRecord:
         if dropped is None:
@@ -137,43 +150,57 @@ class Ledger:
 
         errors names, by 1-based line number, every line that could not be read and that does not say
         it belongs to another run. unread_stages holds the stage names given by those lines, if any.
+        A ledger that does not exist yet has no records. Any other failure to read it raises.
         """
+        try:
+            return self._read()
+        except FileNotFoundError:
+            return [], [], set()
+
+    def _read(self) -> Tuple[List[StageRecord], List[str], Set[str]]:
+        """read(), but a missing file raises too."""
         records = []
         errors = []
         unread_stages = set()
 
-        try:
-            # Bytes that are not UTF-8 are let through here and refused below, on their own line, so
-            # one undecodable line cannot stop the others.
-            with open(self.path, 'r', encoding='utf-8', errors='surrogateescape') as f:
-                for line_num, line in enumerate(f, 1):
-                    if not line.strip():
-                        continue
-                    try:
-                        line.encode('utf-8', 'surrogateescape').decode('utf-8')
-                        data = json.loads(line)
-                    except (ValueError, RecursionError) as e:
-                        errors.append(f"ledger line {line_num}: unparseable JSON - {str(e)}")
-                        continue
-                    if not isinstance(data, dict):
-                        errors.append(f"ledger line {line_num}: non-dict JSON object")
-                        continue
-                    if isinstance(data.get('run_id'), str) and data['run_id'] != self.run_id:
-                        continue
-                    problem = _record_problem(data)
-                    if problem:
-                        errors.append(f"ledger line {line_num}: unreadable record - {problem}")
-                        if isinstance(data.get('stage'), str):
-                            unread_stages.add(data['stage'])
-                        continue
-                    records.append(StageRecord(**{field: data[field] for field in _FIELDS}))
-        except FileNotFoundError:
-            pass
+        # Bytes that are not UTF-8 are let through here and refused below, on their own line, so
+        # one undecodable line cannot stop the others.
+        with open(self.path, 'r', encoding='utf-8', errors='surrogateescape') as f:
+            for line_num, line in enumerate(f, 1):
+                if not line.strip():
+                    continue
+                try:
+                    line.encode('utf-8', 'surrogateescape').decode('utf-8')
+                    data, pairs, repeated = _parse(line)
+                except (ValueError, RecursionError) as e:
+                    errors.append(f"ledger line {line_num}: unparseable JSON - {str(e)}")
+                    continue
+                if not isinstance(data, dict):
+                    errors.append(f"ledger line {line_num}: non-dict JSON object")
+                    continue
+                # A repeated run_id names another run only when every one of its values does.
+                run_ids = [value for key, value in pairs if key == 'run_id']
+                if run_ids and all(isinstance(r, str) and r != self.run_id for r in run_ids):
+                    continue
+                problems = [f"repeated key {_show(repeated)[1:-1]}"] if repeated else []
+                problems += filter(None, [_record_problem(data)])
+                if problems:
+                    errors.append(f"ledger line {line_num}: unreadable record - {'; '.join(problems)}")
+                    unread_stages.update(v for key, v in pairs if key == 'stage' and isinstance(v, str))
+                    continue
+                records.append(StageRecord(**{field: data[field] for field in _FIELDS}))
 
         return records, errors, unread_stages
 
     def check(self) -> Tuple[List[str], List[str]]:
-        records, violations, unread_stages = self.read()
+        return self._check()[:2]
+
+    def _check(self) -> Tuple[List[str], List[str], List[StageRecord]]:
+        """check(), with the records it checked. The file is read once and never created."""
+        try:
+            records, violations, unread_stages = self._read()
+        except (OSError, ValueError) as e:  # ValueError: a path that open() refuses, such as one with a NUL
+            return [], [f"UNMEASURED: the ledger cannot be read - {e}"], []
 
         # Build a mapping from stage to record
         stage_to_record = {r.stage: r for r in records}
@@ -268,20 +295,21 @@ class Ledger:
                 f"processed nothing must not report success; confirm the input was genuinely empty."
             )
         else:
-            for record in zero:
+            for record in records:
                 closure = _closure(record)
                 if closure is None:
                     continue  # its invalid count is reported above
                 closes, failure = closure
-                if closes and (all_zero or not record.dropped):
+                empty = _is_zero(record.items_in) and _is_zero(record.items_out)
+                if closes and empty and (all_zero or not record.dropped):
                     violations.append(
                         f"{_name(record.stage)}: 0 in / 0 out — this stage contributed no evidence. Its "
                         f"closure holds vacuously; assert it was meant to receive nothing."
                     )
-                elif not closes and all_zero and record.stage not in self.declared_stages:
-                    violations.append(failure)
+                elif not closes and record.stage not in self.declared_stages:
+                    violations.append(failure)  # a declared stage's failure is reported above
 
-        return (violations, unmeasured)
+        return (violations, unmeasured, records)
 
 
 def check_file(path: str, run_id: str, declared_stages: list[str]) -> Tuple[List[str], List[str]]:
@@ -316,9 +344,10 @@ def main(argv=None) -> int:
     # Handle malformed lines in the file
     violations = []
     unmeasured = []
+    records = []
     
     try:
-        violations, unmeasured = check_file(args.path, args.run_id, declared_stages)
+        violations, unmeasured, records = Ledger(args.path, args.run_id, declared_stages)._check()
     except Exception as e:
         # If there's an unexpected error during check, treat it as a violation
         violations.append(f"Unexpected error during check: {str(e)}")
@@ -335,9 +364,7 @@ def main(argv=None) -> int:
             _print(v)
         return 1
     else:
-        # Print the records to show a clean run
-        ledger = Ledger(args.path, args.run_id, declared_stages)
-        records = ledger.records()
+        # Print the records that were checked, to show a clean run
         for record in records:
             _print(f"{_name(record.stage)}: {_show(record.items_in)} in, {_show(record.items_out)} out")
         return 0

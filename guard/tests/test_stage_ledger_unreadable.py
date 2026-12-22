@@ -2,6 +2,9 @@
 
 The checker used to drop such records in three places without printing anything, so a run with an
 unreadable record could exit 0. Tests marked CONTROL also passed before that was fixed.
+
+The same for a stage nobody declared, a repeated key, a ledger that cannot be opened, and a ledger that
+changes while it is checked: none of them may end in a clean answer about counts nobody checked.
 """
 import json
 import os
@@ -353,6 +356,143 @@ def test_control_an_empty_run_is_reported(tmp_path, capsys):
     """CONTROL: integers 0 in, 0 out, nothing dropped."""
     rc, out = run(write(tmp_path, rec("a", 0, 0), rec("b", 0, 0)), "a,b", capsys)
     assert rc == 1 and "EMPTY RUN: all 2 recorded stage(s)" in out
+
+
+# --- a stage that is not declared ----------------------------------------------------------------------
+
+LOST_12 = "zz: 25 in, 13 out + 0 dropped = 13 accounted — 12 items unexplained"
+
+
+def test_an_undeclared_stage_that_lost_items_is_a_violation(tmp_path, capsys):
+    assert run(write(tmp_path, rec("a"), rec("zz", 25, 13)), "a", capsys) == (1, LOST_12 + "\n")
+
+
+def test_an_undeclared_loss_is_reported_when_no_stage_is_declared(tmp_path):
+    assert check_file(write(tmp_path, rec("a"), rec("zz", 25, 13)), "r1", []) == ([LOST_12], [])
+
+
+def test_an_undeclared_loss_is_printed_beside_an_unmeasured_stage(tmp_path, capsys):
+    rc, out = run(write(tmp_path, rec("zz", 25, 13)), "a", capsys)
+    assert (rc, out) == (2, "UNMEASURED: a — declared but never recorded\n" + LOST_12 + "\n")
+
+
+def test_control_a_declared_loss_is_reported_once(tmp_path, capsys):
+    """CONTROL."""
+    assert run(write(tmp_path, rec("a"), rec("zz", 25, 13)), "zz", capsys) == (1, LOST_12 + "\n")
+
+
+def test_control_an_undeclared_stage_that_closes_is_no_finding(tmp_path, capsys):
+    """CONTROL: being undeclared is not a finding, and an undeclared stage has no place in the chain."""
+    path = write(tmp_path, rec("a"), rec("zz", 25, 13, dropped={"late": 12}))
+    assert run(path, "a", capsys) == (0, "a: 5 in, 5 out\nzz: 25 in, 13 out\n")
+
+
+# --- a repeated key ------------------------------------------------------------------------------------
+
+def repeat(row, old, new):
+    """The row as JSON with one piece of its text replaced, because a dict cannot hold a key twice."""
+    text = json.dumps(row)
+    assert text.count(old) == 1
+    return text.replace(old, new).encode()
+
+
+@pytest.mark.parametrize("old, new, key", [
+    ('"items_out": 5', '"items_out": 3, "items_out": 5', "'items_out'"),
+    ('"items_out": 5', '"items_out": 5, "items_out": 5', "'items_out'"),
+    ('"items_out": 5', '"items\\u005fout": 3, "items_out": 5', "'items_out'"),
+    ('"late": 0', '"late": 2, "late": 0', "'late'"),
+    ('"seq": 0', '"seq": 0, "x": [{"y": {"z": 1, "z": 2}}]', "'z'"),
+    ('"stage": "a"', '"stage": "a", "stage": "other"', "'stage'"),
+    ('"run_id": "r1"', '"run_id": "r1", "run_id": "r0"', "'run_id'"),
+    ('"late": 0', '"late": 2, "late": 0, "late": 0, "\\u00fc": 0, "\\u00fc": 0', "'late', '\\xfc'"),
+], ids=["count", "same-value", "escaped", "dropped", "deeper", "stage", "run-id", "two-keys"])
+def test_a_repeated_key_makes_the_record_unreadable(tmp_path, capsys, old, new, key):
+    path = write(tmp_path, rec("b"), repeat(rec("a", dropped={"late": 0}), old, new))
+    assert run(path, "b,a", capsys) == (2, (
+        "UNMEASURED: a — declared, but its record could not be read\n"
+        f"ledger line 2: unreadable record - repeated key {key}\n"))
+
+
+def test_a_repeated_key_and_a_missing_field_are_both_named(tmp_path, capsys):
+    line = repeat(without(rec("extra"), "dropped"), '"items_out": 5', '"items_out": 3, "items_out": 5')
+    rc, out = run(write(tmp_path, rec("a"), line), "a", capsys)
+    assert (rc, out) == (1, "ledger line 2: unreadable record - repeated key 'items_out'; missing 'dropped'\n")
+
+
+def test_control_a_record_of_another_run_with_a_repeated_key_is_ignored(tmp_path, capsys):
+    """CONTROL: every run_id in the line names another run, the repeated one too."""
+    path = write(tmp_path, rec("a"), repeat(rec("b", run_id="r0"), '"items_out": 5', '"items_out": 3, "items_out": 5'),
+                 repeat(rec("b", run_id="r0"), '"run_id": "r0"', '"run_id": "r2", "run_id": "r0"'))
+    assert run(path, "a", capsys) == (0, "a: 5 in, 5 out\n")
+
+
+def test_control_the_same_key_in_different_objects_is_not_repeated(tmp_path, capsys):
+    """CONTROL."""
+    path = write(tmp_path, rec("a", 5, 4, dropped={"stage": 1}, x=[{"run_id": "r0"}, {"run_id": "r0"}]), rec("a2"))
+    assert run(path, "a", capsys) == (0, "a: 5 in, 4 out\na2: 5 in, 5 out\n")
+
+
+# --- a ledger that cannot be read ----------------------------------------------------------------------
+
+@pytest.mark.parametrize("name, reason", [
+    (".", "Is a directory"), ("ledgr.jsonl", "No such file"), ("no/ledger.jsonl", "No such file"),
+    ("ledger.jsonl/x", "Not a directory"), ("locked.jsonl", "Permission denied"), ("nul\0", "null byte"),
+])
+def test_a_ledger_that_cannot_be_opened_is_unmeasured(tmp_path, capsys, name, reason):
+    path = write(tmp_path, rec("a"))
+    if name == "locked.jsonl":
+        if os.geteuid() == 0:
+            pytest.skip("root can read a file without permissions")
+        os.rename(path, tmp_path / name)
+        os.chmod(tmp_path / name, 0)
+    before = sorted(os.listdir(tmp_path))
+    rc, out = run(f"{tmp_path}/{name}", "a", capsys)
+    assert rc == 2
+    assert out.startswith("UNMEASURED: the ledger cannot be read - ") and reason in out and out.count("\n") == 1
+    assert sorted(os.listdir(tmp_path)) == before, "checking must not create a file"
+
+
+def test_a_missing_ledger_is_not_clean_when_no_stage_is_declared(tmp_path):
+    violations, unmeasured = check_file(str(tmp_path / "none"), "r1", [])
+    assert violations == [] and len(unmeasured) == 1 and "cannot be read" in unmeasured[0]
+
+
+def test_checking_through_a_dangling_link_does_not_create_its_target(tmp_path, capsys):
+    os.symlink(tmp_path / "target", tmp_path / "link")
+    assert run(str(tmp_path / "link"), "a", capsys)[0] == 2
+    assert not (tmp_path / "target").exists()
+
+
+def test_control_a_ledger_without_records_yet_can_be_read_and_then_written(tmp_path):
+    """CONTROL: record() creates the file."""
+    ledger = Ledger(str(tmp_path / "new.jsonl"), "r1", ["a"])
+    assert ledger.records() == [] and ledger.read() == ([], [], set())
+    ledger.record("a", 5, 5)
+    assert ledger.check() == ([], []) and [r.stage for r in ledger.records()] == ["a"]
+
+
+def test_control_an_empty_ledger_leaves_its_stages_never_recorded(tmp_path, capsys):
+    """CONTROL: an empty file was read; it holds no record."""
+    assert run(write(tmp_path), "a", capsys) == (2, "UNMEASURED: a — declared but never recorded\n")
+
+
+# --- a ledger that changes while it is checked ---------------------------------------------------------
+
+def test_the_clean_summary_shows_the_records_that_were_checked(tmp_path, capsys, monkeypatch):
+    """The file is replaced as soon as it has been opened once; that reader still sees the old one."""
+    import guard.stage_ledger as sl
+    path, later = write(tmp_path, rec("a")), tmp_path / "later"
+    later.write_text(json.dumps(rec("a", 25, 13)) + "\n")
+
+    def open_then_replace(*args, **kwargs):
+        f = open(*args, **kwargs)
+        if later.exists():
+            os.replace(later, path)
+        return f
+
+    monkeypatch.setattr(sl, "open", open_then_replace, raising=False)
+    assert run(path, "a", capsys) == (0, "a: 5 in, 5 out\n")
+    assert not later.exists(), "the file must have changed after the first read"
 
 
 # --- controls ------------------------------------------------------------------------------------------
