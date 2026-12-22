@@ -98,7 +98,7 @@ def _size(raw):
     if size is None:
         return 0
     size = int(size) if isinstance(size, str) else _whole(size)
-    if size < 0:
+    if not 0 <= size < 10 ** 19:   # the limit of _whole; the grid can neither divide nor fit a number of any length
         raise ValueError("not a size")
     return size
 

@@ -1,5 +1,8 @@
 import json
 import time
+from pathlib import Path
+
+import pytest
 
 from fleet_tui.models import DownloadRow, FleetBox, ModelState, ReceiptRow, ThroughputRow
 from fleet_tui.sources import bg_agents, boxes, downloads, lanes, receipts, throughput
@@ -17,6 +20,45 @@ def test_boxes_config_carries_device_labels(tmp_path):
     result = boxes.read_boxes(path)
     assert [box.name for box in result] == ["desk", "rack"]
     assert result[0].device_labels["dgpu"].badge == "D"
+
+
+PATH_FIELDS = ["receipts_path", "models_path", "health_path", "ledger_path", "downloads_path", "throughput_path"]
+
+
+def _configured(tmp_path, monkeypatch, value):
+    """What each path field holds after `value` was read from boxes.json, with a home directory of its own."""
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    path = tmp_path / "boxes.json"
+    path.write_text(json.dumps([{"name": "desk", "kind": "local", **{field: value for field in PATH_FIELDS}}]))
+    box, = boxes.read_boxes(path)
+    return {field: getattr(box, field) for field in PATH_FIELDS}
+
+
+@pytest.mark.parametrize("value,rest", [("~", ""), ("~/", "/"), ("~/relay/a.jsonl", "/relay/a.jsonl"), ("~/~/$HOME", "/~/$HOME")])
+def test_every_path_field_expands_the_home_directory(tmp_path, monkeypatch, value, rest):
+    found = _configured(tmp_path, monkeypatch, value)
+    assert found == dict.fromkeys(PATH_FIELDS, str(tmp_path / "home") + rest)
+
+
+@pytest.mark.parametrize("value,kept", [
+    ("~root/a", "~root/a"), ("~root", "~root"), ("$HOME/a", "$HOME/a"), ("${HOME}/a", "${HOME}/a"), ("/mnt/~/a", "/mnt/~/a"),
+    ("./~/a", "./~/a"), (" ~/a", " ~/a"), ("/mnt/a", "/mnt/a"), ("a", "a"), ("", ""), (None, ""), (0, ""), (5, "5"),
+    (True, "True"), (["~/a"], "['~/a']"), ({}, "")])
+def test_any_other_path_field_is_kept(tmp_path, monkeypatch, value, kept):
+    assert _configured(tmp_path, monkeypatch, value) == dict.fromkeys(PATH_FIELDS, kept)
+
+
+def test_the_shipped_example_finds_the_files_in_the_home_directory(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    state = tmp_path / ".fleet_tui"
+    state.mkdir()
+    (state / "receipts.jsonl").write_text('{"name":"mine.md","rc":0,"bytes":1}\n')
+    (state / "lanes.json").write_text('{"lanes":[{"lane":"coder","admits":2}]}')
+    (state / "throughput.json").write_text('{"model-alpha":{"tok_s":11}}')
+    found = boxes.read_boxes(Path(__file__).parents[1] / "docs" / "boxes.example.json")
+    assert [(row.name, row.box) for row in receipts.from_boxes(found)] == [("mine.md", "workstation")]
+    assert [(lane.lane, lane.admits_by_box) for lane in lanes.read_lanes(found)] == [("coder", {"workstation": 2})]
+    assert throughput.read_throughput(found)["workstation"]["model-alpha"].tok_s == 11
 
 
 def test_receipts_have_two_columns_model_first_and_right_tail():

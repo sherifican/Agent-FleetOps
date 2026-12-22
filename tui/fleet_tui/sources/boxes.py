@@ -6,6 +6,7 @@ mounted or relayed locally.  The monitor never opens a network connection merely
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 
 from fleet_tui.models import DeviceLabel, FleetBox, ModelState
@@ -24,6 +25,12 @@ def _label(raw):
                        str(raw.get("color", "") or "")[:32], max(0.0, cap))
 
 
+def _path(raw, key):
+    """A path field as text. Only `~` alone or before the first `/` is expanded, never `~name` or a variable."""
+    text = str(raw.get(key, "") or "")
+    return os.path.expanduser(text) if text == "~" or text.startswith("~/") else text
+
+
 def _box(raw):
     if not isinstance(raw, dict):
         return None
@@ -34,12 +41,12 @@ def _box(raw):
     labels = raw.get("device_labels", {})
     labels = {str(key): _label(value) for key, value in labels.items()} if isinstance(labels, dict) else {}
     return FleetBox(name=name, kind=kind,
-                    receipts_path=str(raw.get("receipts_path", "") or ""),
-                    models_path=str(raw.get("models_path", "") or ""),
-                    health_path=str(raw.get("health_path", "") or ""),
-                    ledger_path=str(raw.get("ledger_path", "") or ""),
-                    downloads_path=str(raw.get("downloads_path", "") or ""),
-                    throughput_path=str(raw.get("throughput_path", "") or ""),
+                    receipts_path=_path(raw, "receipts_path"),
+                    models_path=_path(raw, "models_path"),
+                    health_path=_path(raw, "health_path"),
+                    ledger_path=_path(raw, "ledger_path"),
+                    downloads_path=_path(raw, "downloads_path"),
+                    throughput_path=_path(raw, "throughput_path"),
                     device_labels=labels)
 
 

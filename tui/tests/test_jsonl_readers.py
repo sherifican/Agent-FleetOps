@@ -9,6 +9,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from rich.cells import cell_len
 from rich.text import Text
 
 from fleet_tui.models import FleetBox, FocusState, HealthSnapshot, LaneState, ReceiptRow
@@ -453,8 +454,108 @@ def test_the_separator_keeps_its_position(left, right):
             for box, names in (("desk", left), ("rack", right)) for name in names]
     cells, _, positions = _columns(rows, boxes)
     assert len(cells) == 1 + max(len(left), len(right))
-    # A left cell is 58 characters. On a receipt line the separator stands one further right than on the others.
-    assert positions <= {59, 60}
+    # A left cell is 58 characters and a space follows it.
+    assert positions == {59}
+
+
+async def _painted(markup, width=300):
+    """The lines a Textual Static shows for `markup`."""
+    app_module, widgets = pytest.importorskip("textual.app"), pytest.importorskip("textual.widgets")
+
+    class Shown(app_module.App):
+        def compose(self):
+            yield widgets.Static(markup, id="grid")
+
+    app = Shown()
+    async with app.run_test(size=(width, 30)) as pilot:
+        await pilot.pause()
+        grid = app.query_one("#grid")
+        return [grid.render_line(line).text.rstrip() for line in range(grid.size.height)]
+
+
+LEFT_CELLS = {   # receipt name, model, time, box name -> how the left receipt starts, in full or up to the cut
+    "plain": ("a.md", "", "2026-01-01", "desk", "a.md  "),
+    "plain-cut": ("n" * 80, "", "2026-01-01", "desk", "n" * 39 + "…  0.0KB"),
+    "fits-exactly": ("n" * 40, "", "2026-01-01", "desk", "n" * 40 + "  0.0KB"),
+    "wide": ("\u5831\u544a.md", "\u6a21\u578b", "2026-01-01", "desk", "\u6a21\u578b \u5831\u544a.md  "),
+    "wide-cut": ("\u5831" * 25, "", "2026-01-01", "desk", "\u5831" * 19 + " …  0.0KB"),
+    "wide-time": ("a.md", "", "\u5e74" * 10, "desk", "a.md  "),
+    "combining": ("cafe\u0301.md", "", "2026-01-01", "desk", "cafe\u0301.md  "),
+    "tag": ("[b]x[/b].md", "[red]", "[b]", "desk", "[red] [b]x[/b].md  "),
+    "tag-cut": ("[b]" * 30, "", "2026-01-01", "desk", "[b]" * 13 + "…  0.0KB"),
+    "digit-bracket": ("[1].md", "", "2026-01-01", "desk", "[1].md  "),
+    "capital-bracket": ("[B].md", "[Q4]", "2026-01-01", "desk", "[Q4] [B].md  "),
+    "open-bracket": ("a[", "m[", "[", "desk", "m[ a[  "),
+    "not-a-style": ("[link='", "", "2026-01-01", "desk", "[link='  "),
+    "backslash": ("a\\", "m\\", "2026\\", "desk", "m\\ a\\  "),
+    "backslash-bracket": ("\\[b]", "", "2026-01-01", "desk", "\\[b]  "),
+    "line-break": ("a\nb\tc", "", "2026\n01", "desk", "a b c  "),
+    "long-model": ("a.md", "m" * 80, "2026-01-01", "desk", "m" * 34 + "… a.md  0.0KB"),
+    "long-both": ("n" * 80, "m" * 80, "2026-01-01", "desk", "m" * 30 + "… nnnnnnn…  0.0KB"),
+    "ends-in-joiner": ("a\u200d", "", "2026-01-01", "desk", "a\u200d  "),
+    "joiners": ("\u200d\ufe0f" + "\u5831" * 60, "m\u200d", "2026\u200d", "desk\u200d", "m\u200d " + "\u5831" * 22 + " …  0.0KB"),
+    "line-breaks-and-long-model": ("a\n\n\nb", "m" * 80, "2026-01-01", "desk", "m" * 33 + "… a   b  0.0KB"),
+    "no-time": ("a.md", "", "", "desk", "a.md  "),
+    "wide-box": ("a.md", "", "2026-01-01", "\u673a\u5668", "a.md  "),
+    "long-box": ("a.md", "", "2026-01-01", "d" * 80, "a.md  "),
+    "bracket-box": ("a.md", "", "2026-01-01", "[B] [1] [b]\\", "a.md  "),
+}
+
+
+@pytest.mark.parametrize("cell", LEFT_CELLS)
+async def test_the_separator_stands_in_one_cell_on_every_painted_line(cell):
+    name, model, ts, box, starts = LEFT_CELLS[cell]
+    boxes = [FleetBox(name=box), FleetBox(name="rack")]
+    rows = [ReceiptRow(name, box, model, "0", 5, ts, "ok"), ReceiptRow("b.md", box, "", "0", 5, "2026-01-01", "ok")]
+    rows += [ReceiptRow(f"r{n}.md", "rack", "", "0", 5, "2026-01-01", "ok") for n in range(4)]
+    lines = await _painted(fmt.format_receipt_grid(rows, boxes))
+    assert len(lines) == 5   # heading, two receipts on the left, two more on the right
+    assert [cell_len(line.partition("│")[0]) if "│" in line else None for line in lines] == [59] * 5
+    assert lines[1].startswith(starts)
+    assert lines[0].partition("│")[0].rstrip() == ("d" * 48 + "…" if cell == "long-box" else box) + " RECEIPTS"
+
+
+def test_a_long_right_heading_is_cut_and_the_heading_of_a_single_box_is_not():
+    long = FleetBox(name="d" * 80)
+    assert ("d" * 48 + "… RECEIPTS") in fmt.format_receipt_grid([], [FleetBox(name="desk"), long])
+    assert ("d" * 80 + " RECEIPTS") in fmt.format_receipt_grid([], [long])
+
+
+def test_a_box_without_receipts_shows_na_under_its_heading(tmp_path):
+    desk, rack = FleetBox(name="desk"), FleetBox(name="rack")
+    row = ReceiptRow("a.md", "desk", "", "0", 5, "2026-01-01", "ok")
+
+    def shown(rows, boxes):
+        return [Text.from_markup(line).plain.split() for line in fmt.format_receipt_grid(rows, boxes).split("\n")]
+    assert shown([], [desk]) == [["desk", "RECEIPTS"], ["n/a"]]
+    receipt = ["a.md", "0.0KB", "2026-01-01"]
+    heads = ["desk", "RECEIPTS", "│", "rack", "RECEIPTS"]
+    assert shown([row], [desk, rack]) == [heads, [*receipt, "│", "n/a"]]
+    assert shown([], [desk, rack]) == [heads, ["n/a", "│", "n/a"]]
+    # Control: a box with receipts never shows it.
+    assert shown([row], [desk]) == [["desk", "RECEIPTS"], receipt]
+
+
+@pytest.mark.parametrize("key", ["bytes", "size"])
+@pytest.mark.parametrize("size", ["9" * 400, '"' + "9" * 400 + '"', "1" + "0" * 19], ids=["number", "text", "20-digits"])
+def test_a_size_too_long_to_show_costs_its_own_row(tmp_path, key, size):
+    bad = f'{{"name":"bad.md","rc":0,"{key}":{size}}}'.encode()
+    path = _write(tmp_path / "one", bad, json.dumps(_receipt("good.md")).encode())
+    desk = FleetBox(name="desk", receipts_path=path)
+    rows = receipts.from_boxes([desk])
+    assert [row.name for row in rows] == ["good.md"] and rows.by_box == {"desk": 1}
+    text = fmt.format_receipt_grid(rows, [desk])
+    assert "good.md" in text and "desk: 1 receipt row could not be used" in text
+
+
+def test_the_longest_size_and_a_long_exit_code_and_time_are_used(tmp_path):
+    """Neither an exit code nor a time is divided, so 400 digits of them are shown like any other."""
+    path = _write(tmp_path / "one", b'{"name":"size","rc":0,"bytes":' + b"9" * 19 + b"}",
+                  b'{"name":"rc","rc":' + b"9" * 400 + b',"bytes":5}', b'{"name":"ts","rc":0,"bytes":5,"ts":' + b"9" * 400 + b"}")
+    rows = receipts.read_receipts(path, "desk")
+    assert {row.name: row.status for row in rows} == {"size": "ok", "rc": "failed", "ts": "ok"} and rows.unusable == 0
+    text = fmt.format_receipt_grid(rows, [FleetBox(name="desk")])
+    assert "9536743164062.5MB" in text and "9" * 10 in text
 
 
 def test_the_downloads_list_shows_the_count(tmp_path):

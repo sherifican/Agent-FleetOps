@@ -7,6 +7,7 @@ import datetime
 import re
 import time
 import zlib
+from rich.cells import cell_len, set_cell_size
 from rich.markup import escape
 from fleet_tui.models import (Job, InboxItem, HealthSnapshot, LoadedModel, FocusState, ModelState, Playlist,
                               NO_SERVICES)
@@ -737,22 +738,39 @@ def _receipt_size(size):
     return f"[{color}]{kb:.1f}KB[/]"
 
 
+def _cut(text, width):
+    """`text` on one line and in at most `width` terminal cells; a longer one ends in "…"."""
+    # A joiner or variation selector at the start joins nothing, and set_cell_size counts it one cell short.
+    text = re.sub("[\x00-\x1f\x7f-\x9f\u2028\u2029]", " ", text).lstrip("\u200d\ufe0f")
+    return text if cell_len(text) <= width else set_cell_size(text, max(0, width - 1)) + "…"
+
+
+def _literal(text):
+    """`text` as markup that Textual prints unchanged; escape() leaves it "[1]", "[B]" and a lone "[" as tags.
+
+    A "\\" at the end would escape the tag after it, so put a space before that tag.
+    """
+    return text.replace("[", r"\[")
+
+
 def _receipt_row(row, width=58):
-    """One receipt with model reserved before filename and a right-flush size/date tail."""
-    name = escape(str(getattr(row, "name", "?") or "?"))
-    model = escape(str(getattr(row, "model", "") or ""))
-    ts = escape(str(getattr(row, "ts", "") or "")[:10])
+    """One receipt, `width` cells wide: model reserved before filename and a right-flush size/date tail."""
+    name = str(getattr(row, "name", "?") or "?")
+    model = str(getattr(row, "model", "") or "")
+    ts = _cut(str(getattr(row, "ts", "") or "")[:10], 20).rstrip()
     status = str(getattr(row, "status", "unknown") or "unknown")
     color = {"ok": "green", "empty": "yellow", "failed": "red"}.get(status, "gray")
-    model_cell = f"[cyan]{model}[/] " if model else ""
-    tail = f" {_receipt_size(getattr(row, 'bytes', 0))} {ts}".rstrip()
-    plain_tail = re.sub(r"\[/?[^\]]+\]", "", tail)
-    budget = max(8, width - len(re.sub(r"\[/?[^\]]+\]", "", model_cell)) - len(plain_tail) - 1)
-    if len(name) > budget:
-        name = name[: max(1, budget - 1)] + "…"
-    body = f"{model_cell}[{color}]{name}[/]"
-    padding = max(1, width - len(re.sub(r"\[/?[^\]]+\]", "", body)) - len(plain_tail))
-    return body + " " * padding + tail
+    size = _receipt_size(getattr(row, "bytes", 0))
+    plain_size = re.sub(r"\[/?[^\]]+\]", "", size)
+    plain_tail = f" {plain_size} {ts}".rstrip()
+    # Measured with the space that follows: a joiner (U+200D) at the end of a text takes that space into its cell.
+    room = width - cell_len(plain_tail + " ")
+    if model:
+        model = _cut(model, room - 1 - cell_len(_cut(name, 8))) + " "
+    name = _cut(name, room - cell_len(model))
+    padding = " " * (room + 1 - cell_len(model + name + " "))
+    model_cell = f"[cyan]{_literal(model)}[/]" if model else ""
+    return f"{model_cell}[{color}]{_literal(name)} [/]{padding} {size} {_literal(ts)}".rstrip()
 
 
 def format_unusable(count, what="", box=""):
@@ -771,18 +789,22 @@ def format_receipt_grid(rows, boxes, width=58):
     columns = []
     for box in boxes[:2]:
         records = [row for row in (rows or []) if getattr(row, "box", "local") == box.name]
-        columns.append([f"[b]{escape(screen_text(box.name))} RECEIPTS[/b]"] + [_receipt_row(row, width) for row in records[:6]] or ["[dim]n/a[/]"])
+        name = screen_text(box.name)
+        if len(boxes) > 1:
+            name = _cut(name, width - 9)
+        # Each cell with the number of terminal cells it takes.
+        columns.append([(f"[b]{_literal(name)} RECEIPTS[/b]", cell_len(name + " RECEIPTS"))]
+                       + ([(_receipt_row(row, width), width) for row in records[:6]] or [("[dim]n/a[/]", 3)]))
     # Under the grid, so a note never shifts one column and a box without a column is named too.
     notes = [format_unusable(count, "receipt ", name) for name, count in getattr(rows, "by_box", {}).items() if count]
     if len(columns) == 1:
-        return "\n".join(columns[0] + notes)
+        return "\n".join([cell for cell, _ in columns[0]] + notes)
     left, right = columns
     out = []
     for index in range(max(len(left), len(right))):
-        a = left[index] if index < len(left) else ""
-        b = right[index] if index < len(right) else ""
-        av = len(re.sub(r"\[/?[^\]]+\]", "", a))
-        out.append(a + " " * max(1, width - av) + " │ " + b)
+        a, used = left[index] if index < len(left) else ("", 0)
+        b, _ = right[index] if index < len(right) else ("", 0)
+        out.append(a + " " * (width - used) + " │ " + b)
     return "\n".join(out + notes)
 
 

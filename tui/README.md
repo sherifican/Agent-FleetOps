@@ -21,8 +21,9 @@ Optional `~/.fleet_tui/boxes.json` is a list (or `{ "boxes": [...] }`) of box ob
 ## Receipt fields
 
 A box's `receipts_path` names a JSONL file: one JSON object per line, UTF-8, each ending in a newline.
-Only a newline ends a row, so other line separators inside a string are safe. Give the full path; `~` is not
-expanded in `boxes.json`.
+Only a newline ends a row, so other line separators inside a string are safe. Give the full path, or one that
+starts with `~/`: in every path field of `boxes.json`, `~` and `~/...` stand for the home directory. `~name` and
+environment variables are not expanded.
 
 | Shown | Key | Dispatch wrapper key | If there is no value |
 | --- | --- | --- | --- |
@@ -36,8 +37,8 @@ expanded in `boxes.json`.
 A key that is missing, null or `""` has no value. When both keys of a row have one, the left key wins. Status is
 `ok` for exit code 0, `empty` for exit code 0 with 0 bytes, and `failed` for any other code. `0` and `"0"` mean the
 same. `true`, `false`, a fraction, a list or an object is not an exit code, and that row cannot be used. The same
-holds for a size that is not a whole number of 0 or more. A time that is a number is shown as it was written, so 0
-is shown as `0` or `0.0`; `false` and an empty list or object are shown as blank.
+holds for a size that is not a whole number of 0 or more, or has more than 19 digits. A time that is a number is
+shown as it was written, so 0 is shown as `0` or `0.0`; `false` and an empty list or object are shown as blank.
 
 [`dispatch-wrapper.sh.template`](../templates/dispatch-wrapper.sh.template) writes one indented
 `<output>.receipt.json` per run, not JSONL. Append each one to the box's file as a single line:
