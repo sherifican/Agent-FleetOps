@@ -23,6 +23,13 @@ from a real one. If prose is reworded so a pattern stops matching, this guard si
 stops being able to fail — so finding zero claim sites is reported as UNMEASURED, which
 the runner treats as worse than a violation, rather than as a pass.
 
+A NUMBER IN A CLAIM has one grammar, used by every claim finder: ASCII digits, without grouping
+("1175") or with a comma before every group of three ("1,175"). Where a finder's label follows
+something that is shaped like a number and is not one ("170.5", "1,75", "1 175", "1.2k", digits of
+another script), the place is listed and the run is UNMEASURED: the reader sees a claim there, and a
+part of it must not be compared as if it were the count. A name, a date, a time or a commit id that
+ends in a digit ("python3", "utf-8", "#12", "2026-08-03") is no claim. See _numeral().
+
 Breadth is not rigour, either. The first cut matched any "<n> hermetic tests" and
 immediately flagged a changelog line reading "6 hermetic tests" — a true sentence about
 how many tests one change added. A guard that reports true sentences as drift gets
@@ -32,6 +39,7 @@ GUARD-CLASS: guard — a documented count that no longer matches its instrument 
 """
 
 import csv
+import html
 import json
 import os
 import re
@@ -254,47 +262,108 @@ def measure_bench_tags(root):
 
 # ---------------------------------------------------------------- claim sites
 
+class Unreadable(str):
+    """The text of something shaped like a count that is not a number a claim may use."""
+
+
+# The one grammar. [0-9], not \d: \d also matches the digits of every other script.
+_COUNT = re.compile(r"[0-9]+|[1-9][0-9]{0,2}(?:,[0-9]{3})+")
+# Where a label can follow a number: a digit, with the suffixes that make it an approximation.
+_COUNT_END = re.compile(r"\d[kKM]?\+?\Z")
+# Words that start with a digit, joined by anything except white space and the marks that separate two
+# phrases. "28/28", "1.175" and "1e-3" are one run each; the 309 in "tests=309" is a run of its own.
+_RUN = re.compile(r"(?<!\w)\d\w*(?:[^\w\s|()\[\]{}\"“”;=—]+\d\w*)*\+?\Z")
+# What stands before a run that is the tail of a name or of a reference: "utf-8", "v1.2", "#12".
+_NAME_LEAD = re.compile(r"(?:\w[-./]|[#§])\Z")
+# A sign or a decimal mark that belongs to the number: "-5", ".5". Doubled, it is punctuation.
+_SIGN = re.compile(r"(?<![\w\-−.,])[-−.,]\Z")
+# Groups set apart by one white-space character: the "1 " of "1 175".
+_SPACED_GROUPS = re.compile(r"(?<![\w#§])(?<!\w[-./])(?:\d{1,3}\s)+\Z")
+# A date, a time of day or a commit id: the word after it is prose about it, not what it counts.
+_NOT_A_COUNT = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}|[0-9]{1,2}:[0-9]{2}(?::[0-9]{2})?"
+                          r"|(?=[0-9]*[a-f])[0-9a-f]{7,40}")
+
+
+def _numeral(text):
+    """(start, value) of the number that `text` ends with, or None when it ends with no such claim.
+
+    `value` is an int, or an Unreadable holding the text that is shaped like a number and is not one.
+    """
+    if not _COUNT_END.search(text[-3:]):
+        return None
+    word = text.rsplit(None, 1)[-1]
+    found = _RUN.search(word)
+    if found is None:
+        return None                               # the digit ends a word: "python3"
+    lead, run = word[:found.start()], found.group()
+    start = len(text) - len(run)
+    if _NAME_LEAD.search(lead) or _NOT_A_COUNT.fullmatch(run):
+        return None
+    sign = _SIGN.search(lead)
+    if sign:
+        return start - 1, Unreadable(sign.group() + run)
+    if not lead and re.fullmatch(r"\d{3}", run):
+        spaced = _SPACED_GROUPS.search(text[:start])
+        if spaced:
+            return spaced.start(), Unreadable(text[spaced.start():])
+    return start, _value(run)
+
+
+def _value(text):
+    """The int that `text` spells by the one grammar, or `text` as Unreadable."""
+    try:
+        return int(text.replace(",", "")) if _COUNT.fullmatch(text) else Unreadable(text)
+    except ValueError:                            # more digits than int() converts
+        return Unreadable(text)
+
+
+def _counts(line, label, before=None):
+    """Every number in `line` that the regex `label` follows and, when given, `before` precedes."""
+    line, out = html.unescape(line), []           # "1&nbsp;175" is one number to the reader
+    for m in re.finditer(r"(?<!\s)(?:%s)" % label, line, re.I):   # one try for each run of spaces
+        found = _numeral(line[:m.start()])
+        if found and (before is None or re.search(before + r"\Z", line[:found[0]], re.I)):
+            out.append(found[1])
+    return out
+
+
+_LINE_START = r"\A\s*"
+
+
 def _claims_guard_suite(line, rel):
     """A count of THIS suite: the repo's own term for it, or a line that runs it."""
-    out = [int(m.group(1)) for m in
-           re.finditer(r"(\d+)\s+hermetic\s+unit\s+gates?", line, re.I)]
+    out = _counts(line, r"\s+hermetic\s+unit\s+gates?")
     if not out and "guard/tests" in line:
-        out = [int(m.group(1)) for m in re.finditer(r"(\d+)\s+tests?\b", line, re.I)]
+        out = _counts(line, r"\s+tests?\b")
     if not out and rel.endswith(".svg"):
-        m = re.match(r"^\s*(\d+)\s+guard\b", line, re.I)
-        if m:
-            out = [int(m.group(1))]
+        out = _counts(line, r"\s+guard\b", _LINE_START)
     return out
 
 
 def _claims_bench_rows(line, rel):
-    return ([int(m.group(1)) for m in
-             re.finditer(r"(\d+)\s+measure(?:ments|d rows)\b", line, re.I)] +
-            [int(m.group(1)) for m in
-             re.finditer(r"\|\s*Total measurements\s*\|\s*\*{0,2}(\d+)\*{0,2}\s*\|", line, re.I)])
+    out = _counts(line, r"\s+measure(?:ments|d rows)\b")
+    for cell in re.findall(r"\|\s*Total measurements\s*\|([^|]*)\|", html.unescape(line), re.I):
+        if re.search(r"\d", cell):                # a cell without a digit states no number
+            out.append(_value(re.fullmatch(r"\s*\*{0,2}(.*?)\*{0,2}\s*", cell, re.S).group(1)))
+    return out
 
 
 def _claims_bench_tags(line, rel):
-    return [int(m.group(1)) for m in re.finditer(r"(\d+)\s+model tags\b", line, re.I)]
+    return _counts(line, r"\s+model tags\b")
 
 
 def _claims_tui_suite(line, rel):
-    out = [int(m.group(1)) for m in
-           re.finditer(r"(\d+)[- ]test hermetic suite", line, re.I)]
+    out = _counts(line, r"[- ]test hermetic suite")
     # The adoption guides publish a pytest result rather than a suite label, and two of them
     # publish the CURRENT acceptance result in different words. Scope the alternate phrasing to
     # those guides' VERIFY assertion, so a historical result elsewhere in the tree is still not
     # read as a claim about the current TUI suite.
     if rel in ("adopt/10_tui.md", "adopt/90_verify_all.md") and \
             "**VERIFY — expected output:**" in line:
-        out.extend(int(m.group(1)) for m in
-                   re.finditer(r"reports `(\d+) passed`", line, re.I))
-        out.extend(int(m.group(1)) for m in
-                   re.finditer(r"the same (\d+) cases", line, re.I))
+        out.extend(_counts(line, r" passed`", r"reports `"))
+        out.extend(_counts(line, r" cases", r"the same "))
     if rel.endswith(".svg"):
-        m = re.match(r"^\s*\d+\s+guard\s*\+\s*(\d+)\s+TUI\b", line, re.I)
-        if m:
-            out.append(int(m.group(1)))
+        out.extend(_counts(line, r"\s+TUI\b", _LINE_START + r"\d[\d\W]*\s+guard\s*\+\s*"))
     return out
 
 
@@ -356,11 +425,8 @@ def measure_repo_tests(root):
 # Unanchored, "<n> guards" matched a quoted anecdote about a DIFFERENT system's harness
 # ("28/28 guards have teeth") and reported it as this repo's guard count drifting.
 def _stat(label):
-    pat = re.compile(rf"^\s*(\d+)\s+{label}\b", re.I)
-
     def finder(line, rel):
-        m = pat.match(line)
-        return [int(m.group(1))] if m else []
+        return _counts(line, rf"\s+{label}\b", _LINE_START)
     return finder
 
 
@@ -466,6 +532,10 @@ def check(root=ROOT, measured=None, release=False):
     disposition so that listing is possible; a check with zero claim sites stays UNMEASURED
     in both modes, as before.
 
+    A claim site whose number is Unreadable is UNMEASURED in both modes, whatever the instrument
+    said, and is listed by document and line. The readable claims of the same check are still
+    compared, so a drift beside it stays visible.
+
     Inventory note: `_docs()` takes its filenames from `git ls-files`, so release mode
     measures the STAGED/COMMITTED snapshot's file list against WORKING-TREE bytes. Stage
     every intended document before trusting a release-mode verdict; an untracked document
@@ -508,6 +578,17 @@ def check(root=ROOT, measured=None, release=False):
                  for rel, body in docs
                  for i, line in body
                  for c in claimer(line, rel)]
+        unread = [s for s in sites if isinstance(s[2], Unreadable)]
+        sites = [s for s in sites if not isinstance(s[2], Unreadable)]
+        if unread:
+            lines.append(f"   UNMEASURED  {name}: {len(unread)} documented claim(s) do not state a "
+                         f"number this check can read — write ASCII digits, with or without a comma "
+                         f"before every group of three")
+            for rel, i, c in unread:
+                lines.append(f"                  {rel}:{i} says {ascii(str(c))} — not verified")
+            worst = max(worst, 2)
+            if not sites:
+                continue
 
         # Zero claim sites is UNMEASURED in BOTH modes, whether the instrument
         # answered or skipped — a check that has nothing to compare verified nothing, and a
@@ -678,6 +759,10 @@ def _selftest():
              rc_for(doc_for(extra=f"| Total measurements | **{rows + 5}** |\n")) == 1)
         case("a line that RUNS the suite is checked (red)",
              rc_for(doc_for(extra=f"| gates | `pytest guard/tests/ -q` | {g + 7} tests |\n")) == 1)
+        case("a count with comma grouping is read whole (green)",
+             rc_for(doc_for(extra=f"{g:,} hermetic unit gates\n")) == 0)
+        case("a number this grammar does not have is UNMEASURED, never read in part",
+             rc_for(doc_for(extra=f"{g}.5 hermetic unit gates\n")) == 2)
         case("a changelog's per-change test count is not a suite claim",
              rc_for(doc_for(extra="this change adds 6 hermetic tests\n")) == 0)
         case("a tree asserting nothing is UNMEASURED, not a pass",
