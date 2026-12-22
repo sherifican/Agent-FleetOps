@@ -28,10 +28,24 @@ class Transaction:
         if parent_dir and not os.path.exists(parent_dir):
             raise TransactionError(f"Parent directory does not exist: {parent_dir}")
         
+        # Each file needs its path, tmp name and .prev name for itself: with "a" and "a.dl.tmp" in one
+        # transaction, staging or cleaning up the first would overwrite or remove the second.
+        own = self._names(path)
+        for other in [*self._staged, *self._committed]:
+            taken = self._names(other)
+            if own[0] != taken[0] and set(own) & set(taken):
+                raise TransactionError(f"Cannot stage {path}: {other} is in this transaction, and the "
+                                       "two share a path, a tmp name or a .prev name")
+        
         tmp_path = path + self.tmp_suffix
         with open(tmp_path, "w", encoding="utf-8", newline="") as f:
             f.write(content)
         self._staged[path] = tmp_path
+
+    def _names(self, path: str) -> List[str]:
+        """The path and the names derived from it, spelled one way whatever the caller's spelling."""
+        name = os.path.join(os.path.realpath(os.path.dirname(path)), os.path.basename(path))
+        return [name, name + self.tmp_suffix, name + self.prev_suffix]
 
     def verify(self, path: str, validator: Callable[[str], bool | str]) -> None:
         """Verify the staged content of a file using the provided validator."""

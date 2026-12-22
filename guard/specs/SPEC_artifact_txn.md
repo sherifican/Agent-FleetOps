@@ -63,6 +63,12 @@ called. Leaving the block without committing must NOT silently leave staged file
 It returns False so the original exception still propagates (the one exception is an incomplete
 rollback, below): a transaction that swallows the error it rolled back for is worse than no transaction.
 
+**Names in one transaction.** A file uses three names: its path, `path + tmp_suffix` and
+`path + prev_suffix`. `stage()` raises `TransactionError`, before it writes anything, when one of the three is
+already one of the three of another file that this `Transaction` has staged or committed, in either order and
+however the directory is spelled. A file that is not part of the transaction is not looked for: `stage()`
+overwrites what is at the tmp name.
+
 **After a successful commit** the `.prev` files REMAIN on disk. They are the one-step history the hub
 never had. Tmp files are removed. Staging again is allowed, because one `Transaction` may commit more than
 once. If the block is left without an exception, a file staged after the last commit is not committed: its tmp
@@ -125,6 +131,7 @@ What is on disk after each fault. "Not covered" means the module makes no promis
 | A committed path or a tmp cannot be looked up, for example in a directory without access | Counts as not returned or not removed, never as absent. | `test_a_directory_without_access_does_not_make_its_files_absent` |
 | A file is staged after the last `commit()` and the `with` block ends without an exception | Its tmp file is removed. Committed files, their modes and their `.prev` stay as they are. | `test_a_file_staged_after_the_commit_is_cleaned_up_and_nothing_else_changes` |
 | The same, and that tmp cannot be removed | Raises `TransactionError` naming the tmp. The commits stay. | `test_a_late_tmp_that_cannot_be_removed_is_named_and_the_commit_stays` |
+| A path is staged whose tmp or `.prev` name belongs to another file of the transaction, or the reverse | `stage()` raises `TransactionError` naming both and writes nothing. Inside a `with` block that error rolls back like any other. | `test_a_name_another_file_of_the_transaction_uses_is_refused_before_anything_is_written` |
 | A staged tmp cannot be removed during rollback | Everything else is still restored and removed. Raises `TransactionError` naming the tmp; `rollback()` retries it. | `test_a_tmp_that_cannot_be_removed_is_named_and_the_others_are_removed` |
 | The copy for a restore fails, and so does removing that copy | Both errors are named, with the path and the scratch file. `rollback()` retries both. | `test_a_failed_copy_and_a_failed_removal_of_that_copy_are_both_named` |
 | Another file has the tmp name when a path is restored | It is left alone. `stage()` still overwrites that name. | `test_a_restore_leaves_another_file_at_the_tmp_name_alone` |

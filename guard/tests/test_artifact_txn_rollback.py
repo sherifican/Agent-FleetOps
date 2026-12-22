@@ -801,6 +801,58 @@ def test_control_a_file_staged_after_the_commit_can_still_be_committed(tmp_path)
     assert [_state(path)[0] for path in (a, b)] == [V1, V1]
 
 
+# ── two files of one transaction that would share a name ───────────────────────────────────────
+
+@pytest.mark.parametrize("first, second", [
+    ("a.txt.dl.tmp", "a.txt"), ("a.txt", "a.txt.dl.tmp"), ("a.txt.prev", "a.txt"), ("a.txt", "a.txt.prev"),
+], ids=["tmp-then-path", "path-then-tmp", "prev-then-path", "path-then-prev"])
+@pytest.mark.parametrize("committed", [True, False], ids=["committed", "staged"])
+def test_a_name_another_file_of_the_transaction_uses_is_refused_before_anything_is_written(
+        own_dir, first, second, committed):
+    """Staging a.txt wrote over a committed a.txt.dl.tmp, and leaving the block then removed it."""
+    txn = Transaction()
+    txn.stage(str(own_dir / first), V1)
+    if committed:
+        txn.commit()
+    before = {name: _state(str(own_dir / name)) for name in os.listdir(own_dir)}
+    with pytest.raises(TransactionError) as caught:
+        txn.stage(str(own_dir / second), V2)
+    assert str(caught.value).startswith(f"Cannot stage {own_dir / second}: {own_dir / first} is in this")
+    assert {name: _state(str(own_dir / name)) for name in os.listdir(own_dir)} == before
+    assert txn.commit() == ([] if committed else [str(own_dir / first)]), "the refused file is not staged"
+    assert _state(str(own_dir / first))[0] == V1
+
+
+def test_a_shared_name_is_seen_through_another_spelling_of_the_directory(own_dir, monkeypatch):
+    os.symlink(str(own_dir), str(own_dir / "linked"))
+    monkeypatch.chdir(own_dir)
+    txn = Transaction()
+    txn.stage("a.txt.dl.tmp", V1)
+    for spelled in (str(own_dir / "linked" / "a.txt"), "./a.txt", str(own_dir / "a.txt")):
+        with pytest.raises(TransactionError, match="a.txt.dl.tmp is in this transaction"):
+            txn.stage(spelled, V2)
+
+
+def test_control_names_that_only_look_alike_are_staged_together(own_dir):
+    (own_dir / "sub").mkdir()
+    names = ["a.txt", "a.txt.bak", "a.txt.dl", "b.txt.dl.tmp", "b.txt.prev.txt", os.path.join("sub", "a.txt.dl.tmp")]
+    paths = sorted(str(own_dir / name) for name in names)
+    with Transaction() as txn:
+        for path in paths * 2:
+            txn.stage(path, V1)
+        assert txn.commit() == paths
+        txn.stage(paths[0], V2)
+        assert txn.commit() == paths[:1]
+    assert [_state(path)[0] for path in paths] == [V2] + [V1] * 5
+
+
+def test_control_somebody_elses_file_at_the_tmp_name_is_still_overwritten(own_dir):
+    """A documented limit: only the files of this transaction are compared."""
+    path, foreign = str(own_dir / "a.txt"), _write(own_dir / "a.txt.dl.tmp", V0)
+    _commit(path, V1)
+    assert _state(path)[0] == V1 and _state(foreign) is None
+
+
 # ── the spec's fault table ─────────────────────────────────────────────────────────────────────
 
 def test_every_covered_row_of_the_fault_table_names_a_test_that_exists():
