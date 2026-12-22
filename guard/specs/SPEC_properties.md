@@ -53,10 +53,11 @@ there is exactly one definition:
     import sys, os
     sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     from check_leg_contract import BUCKETS, ACTIONS, BANNED, PRIOS, PROJECTS, RATINGS
-    from check_leg_contract import LINE_END, declares_none, find_tables, section5_lines
+    from check_leg_contract import LINE_END, declares_none, find_tables, is_blank, section5_lines
 
 The second line imports the rules for finding §5, its tables and its NONE line, for the same reason: the
-contract checker and this module must judge the same tables.
+contract checker and this module must judge the same tables. `actionable_rollup.py` uses `find_tables` too, on
+the whole text.
 
 If that import fails, raise ImportError at module import time. Do NOT fall back to a local copy — a
 silently-duplicated vocabulary is the exact drift bug this whole subsystem exists to prevent.
@@ -84,9 +85,11 @@ the section they describe is absent (then `ok=False`).
 5. `row_count` — number of data rows parsed from all §5 tables. value = int. **ok is True whenever the
    count could be determined at all**, including zero — this property REPORTS, it does not judge.
    (A count is evidence; only the closure checks turn a count into a verdict.)
+   The detail says how many of the rows have no item. That is a violation in the contract checker; no property
+   judges it.
 
 6. `actions_in_vocab` — every action cell is one of ACTIONS, as a whole: `GET.` is not (the contract
-   checker says the same). value = tuple of offending raw cells.
+   checker says the same), and neither is an empty cell. value = tuple of offending raw cells.
 
 7. `no_banned_verbs` — no action cell contains a BANNED key. value = tuple of (row_label, banned_verb).
    Kept SEPARATE from `actions_in_vocab` deliberately: a banned verb is a known-synonym error with a
@@ -95,7 +98,8 @@ the section they describe is absent (then `ok=False`).
 8. `buckets_in_vocab` — every non-empty bucket cell is in BUCKETS. value = tuple of offending cells.
 
 9. `priorities_in_vocab` — every non-empty priority cell normalises to a member of PRIOS.
-   Normalise by stripping every char outside `P012`. value = tuple of offending raw cells.
+   Normalise by stripping every char outside `P012`; `high` and a dash leave nothing and offend, as in the
+   contract checker. value = tuple of offending raw cells.
 
 10. `video_ids_resolve` — **THE FABRICATION GUARD.** Every 11-char YouTube id appearing anywhere in the
     text must be a member of `id_registry`. value = tuple of the unresolved ids, sorted.
@@ -128,13 +132,18 @@ the section they describe is absent (then `ok=False`).
   the whole text.
 - Locate the tables with `find_tables`, never with a second copy of its test. It takes a header row (a line
   starting with `|`) in which one cell STARTS with "item" and a different one with "action" or
-  "suggested"; "Line item" or a bold `**Item**` does not count. Data rows start two lines below the
-  header (header, then the `|:---|` separator). Stop at the first line that does not start with `|`.
-- A row whose item cell is empty or consists only of `:`, `-` and spaces is a separator, not data.
-- Use every table in §5 that qualifies, each with its own columns. After the first one, a header must be the
-  first line of its block of `|` lines or have the separator below it: a row of another table is not a header.
-  A header with a separator below it ends the table above, also without a blank line between them. Inside a
-  block, a separator has two hyphens in a row somewhere; a row of single dashes is not one.
+  "suggested"; "Line item" does not count, a bold `**Item**` does. Data rows start below the
+  header and its `|:---|` separator. Stop at the first line that does not start with `|`.
+- Only a row whose cells are all empty, or consist of dashes, `:` and spaces, is not data. A row without an
+  item but with anything else in it is judged like any other. So is a row directly below a header that has no
+  separator.
+- Use every table in §5 that qualifies, each with its own columns. A header must be the first line of its block
+  of `|` lines or have the separator below it: a row of another table is not a header.
+  A header with a separator below it ends the table above, also without a blank line between them and also when
+  it lacks an item or an action column; the rows of such a table are not read. Below a table's header a
+  separator has two hyphens in a row somewhere; a row of single dashes is not one. A separator below a row only
+  divides the rows of the table; a row is told from a header by a priority in PRIOS, or an action cell that is
+  empty or holds a word of ACTIONS or BANNED.
 - Never assume a column exists; a missing optional column means that property has nothing to judge for
   that row, not a violation.
 

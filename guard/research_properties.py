@@ -22,7 +22,7 @@ from dataclasses import dataclass
 # a local copy is the exact drift bug this subsystem exists to prevent.
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from check_leg_contract import BUCKETS, ACTIONS, BANNED, PRIOS, PROJECTS, RATINGS  # noqa: E402
-from check_leg_contract import LINE_END, declares_none, find_tables, section5_lines  # noqa: E402
+from check_leg_contract import LINE_END, declares_none, find_tables, is_blank, section5_lines  # noqa: E402
 
 _ID = r"A-Za-z0-9_-"  # a YouTube id is 11 chars from this class (yes, '_' and '-' included)
 
@@ -45,7 +45,7 @@ class Property:
     name: str        # stable machine key, e.g. "relevance_lines_present"
     ok: bool         # True = the artifact satisfies this property
     value: object    # the measured value (bool, int, or tuple of str) - for reporting
-    detail: str      # human-readable; "" when ok is True
+    detail: str      # human-readable; "" when ok is True and there is nothing to add
     error: str | None = None  # extraction failure, distinct from a measured violation
 
 
@@ -85,7 +85,7 @@ def _table_rows(text):
 
 
 def _cell(row, idx):
-    """A missing/short optional column yields '' — nothing to judge, not a violation."""
+    """A missing/short column yields ''. For an optional one: nothing to judge, not a violation."""
     if idx is None or idx >= len(row):
         return ""
     return row[idx]
@@ -148,15 +148,18 @@ def extract(text, *, id_registry=None, kind="leg"):
         rows = _rows()
         # REPORTS, does not judge: ok is True whenever the count could be determined at all,
         # including zero. Only the closure checks turn a count into a verdict.
-        return Property("row_count", True, len(rows), "")
+        # No property judges the item cell; the contract checker does. So the rows without one are named here.
+        unnamed = sum(is_blank(_cell(r, cols["item"])) for r, cols in rows)
+        return Property("row_count", True, len(rows),
+                        "%d of them without an item, a contract violation" % unnamed if unnamed else "")
 
     def p_actions_in_vocab():
+        # The action is not optional: an empty cell is outside the vocabulary, as in the contract checker.
         bad = sorted({_cell(r, cols.get("action")) for r, cols in _rows()
-                      if _cell(r, cols.get("action"))
-                      and _cell(r, cols.get("action")).upper() not in ACTIONS})
+                      if _cell(r, cols.get("action")).upper() not in ACTIONS})
         ok = not bad
         return Property("actions_in_vocab", ok, tuple(bad),
-                        "" if ok else "actions outside the vocabulary: " + ", ".join(bad))
+                        "" if ok else "actions outside the vocabulary: " + ", ".join(b or "(empty)" for b in bad))
 
     def p_no_banned_verbs():
         hits = []
@@ -164,7 +167,7 @@ def extract(text, *, id_registry=None, kind="leg"):
             cell = _cell(r, cols.get("action"))
             if not cell:
                 continue
-            label = _cell(r, cols.get("item"))
+            label = _cell(r, cols.get("item")) or "(no item)"
             for verb, fix in BANNED.items():
                 if verb in cell.upper():
                     hits.append((label, "%s (use %s)" % (verb, fix)))

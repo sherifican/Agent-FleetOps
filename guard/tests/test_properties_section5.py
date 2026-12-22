@@ -116,7 +116,6 @@ def test_the_checker_and_the_properties_accept_the_same_action_cells(tmp_path, c
 NOT_A_TABLE_TO_THE_CHECKER = {
     "item-inside-a-longer-phrase": S5 + HEADER.replace("| Item |", "| Line item |") + GOOD,
     "action-inside-a-longer-phrase": S5 + HEADER.replace("| Action |", "| Recommended action |") + GOOD,
-    "bold-header-cells": S5 + HEADER.replace("| Item |", "| **Item** |") + GOOD,
     "none-without-a-space": S5 + "NONE— nothing in this video.\n",
     "none-above-a-list": S5 + "NONE\n\n- nothing in this video\n",
 }
@@ -137,7 +136,8 @@ LOOKS_RIGHT = {
     "none-without-a-reason": (S5 + "NONE — \n", False, 0, {"table_present"}),
     "double-pipe-before-the-item": (S5 + SMALL + "|| uv | TRY |\n", True, 1,
                                     {"actions_in_vocab", "no_banned_verbs"}),
-    "double-pipe-as-the-item": (S5 + "| Item | Action |\n| --- | --- |\n|| TRY |\n", True, 0, set()),
+    "double-pipe-as-the-item": (S5 + "| Item | Action |\n| --- | --- |\n|| TRY |\n", True, 1,
+                                {"actions_in_vocab", "no_banned_verbs"}),
     "very-long-section-number": ("## §" + "9" * 4301 + "\n\n" + S5 + HEADER + GOOD, True, 1, set()),
     "glued-negated-title": ("## Nonactionable items\n\n" + HEADER + GOOD, False, 0, {"table_present"}),
     "negated-title": ("## Non-actionable items\n\n" + HEADER + GOOD, False, 0, {"table_present"}),

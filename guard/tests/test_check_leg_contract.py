@@ -183,22 +183,24 @@ def test_a_double_pipe_is_an_empty_cell_and_does_not_shift_the_row(tmp_path):
     assert len(violations) == 1 and "'uv'" in violations[0] and "INVENTED VERB 'TRY'" in violations[0]
 
 
-def test_a_row_whose_item_cell_is_a_double_pipe_is_not_data(tmp_path):
+def test_a_row_whose_item_cell_is_a_double_pipe_has_no_item(tmp_path):
     table = "| Item | Action |\n| --- | --- |\n"
-    assert check(tmp_path, S5 + table + "|| TRY |\n") == (0, [])
-    assert check(tmp_path, S5 + table + "|| TRY |\n| uv | GET |\n") == (1, [])
+    found = ["row '1 of §5': no item", "row '1 of §5': INVENTED VERB 'TRY' — use VET or EXPLORE"]
+    assert check(tmp_path, S5 + table + "|| TRY |\n") == (1, found)
+    assert check(tmp_path, S5 + table + "|| TRY |\n| uv | GET |\n") == (2, found)
 
 
 def test_control_a_spaced_empty_cell_keeps_its_place(tmp_path):
     rows, violations = check(tmp_path, S5 + SMALL + "|  | uv | TRY |\n| x |  | TRY |\n| x | uv | GET |  |\n")
-    assert rows == 2, "the row with an empty item cell is not data"
-    assert len(violations) == 1 and "'uv'" in violations[0] and "INVENTED VERB 'TRY'" in violations[0]
+    assert rows == 3
+    assert violations == ["row 'uv': INVENTED VERB 'TRY' — use VET or EXPLORE", "row '2 of §5': no item",
+                          "row '2 of §5': INVENTED VERB 'TRY' — use VET or EXPLORE"]
 
 
 def test_control_only_one_pipe_is_the_edge_on_the_right_too():
     """A lost last cell changes neither the item nor the action here, so the raw cells are compared."""
     [(_, rows)] = clc.find_tables(["| Item | Action |", "| --- | --- |", "| uv | GET ||", "|| uv | GET |"])
-    assert rows == [[" uv ", " GET ", ""]], "the second row has an empty item cell"
+    assert rows == [[" uv ", " GET ", ""], ["", " uv ", " GET "]], "the second row has an empty item cell"
     [(_, rows)] = clc.find_tables(SMALL.splitlines() + ["|| uv | GET ||"])
     assert rows == [["", " uv ", " GET ", ""]]
 

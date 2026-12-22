@@ -37,6 +37,10 @@ software — a *method* ("run the verifier outside the agent loop") is an action
 | Item | What it is (1 line) | Bucket | Action | Priority | Why (tied to OUR stack — be specific) | [MM:SS] |
 | :--- | :--- | :---: | :---: | :---: | :--- | :---: |
 
+### Item — every row names one
+A row without an item is a contract violation, also when its action is valid, because the rollup has nothing to
+file it under. Only a row whose cells are all empty or dashes does not count as a row.
+
 ### Bucket — exactly one of these SIX strings, spelled exactly
 `Flagship-App` · `Local-Models` · `Fleet-Ops` · `Tooling-Infra` · `Research-Pipeline` · `Memory`
 (your main application project · your local model FT+inference stack · orchestration/routing/cost/agent
@@ -78,7 +82,8 @@ single most common failure in this section — when in doubt, drop one level.
 
 ### Priority — exactly one of: `P0` · `P1` · `P2`
 `P0` = bears on a decision we are making NOW / closes an open gap · `P1` = clear win, no urgency ·
-`P2` = interesting, low or speculative payoff. **P0 is scarce.** If most of your rows are P0, none of them are.
+`P2` = interesting, low or speculative payoff. An empty action cell, and anything else in the priority cell (`high`,
+a dash), is a contract violation. **P0 is scarce.** If most of your rows are P0, none of them are.
 
 ### Why — must name the *specific* thread it touches
 "Speeds up inference" is useless. "Would replace the gemma4-e4b per-frame vision leg, which under-flags

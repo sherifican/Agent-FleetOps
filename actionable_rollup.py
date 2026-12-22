@@ -24,6 +24,8 @@ Usage: python3 actionable_rollup.py [--out <path>]
 """
 import re, os, glob, argparse, collections
 
+from check_leg_contract import LINE_END, find_tables, is_blank
+
 BASE = os.path.expanduser(os.environ.get("VIDEO_ROOT", "./video-research"))  # EDIT ME or set VIDEO_ROOT
 OUT_DEFAULT = f"{BASE}/ACTIONABLE_ROLLUP.md"
 
@@ -32,10 +34,6 @@ PRIOS = ["P0", "P1", "P2", "—"]
 ACTIONS = ["GET", "ADOPT", "ADAPT", "VET", "EXPLORE", "WATCH", "REJECT"]
 # trust order: a FINAL is reconciled + audited; a synthesis is one model; a single leg is one model unverified
 SRC_TRUST = {"FINAL": 3, "SYNTHESIS": 2, "LEDGER": 2, "RESULT": 1}
-
-# The line ends Markdown knows. str.splitlines() also breaks on U+2028, U+0085, form feed and others, which
-# are ordinary characters inside a table cell: it cut such a row in two and dropped every row below it.
-LINE_END = re.compile(r"\r\n|\r|\n")
 
 # heuristic bucketing for v1 rows (no Bucket column). First match wins; deliberately conservative —
 # anything that does not clearly match stays Unsorted so a human re-triages rather than trusting a guess.
@@ -83,13 +81,15 @@ def guess_bucket(item, what, why):
     return "Unsorted"
 
 
-def split_row(line):
-    """The cells of a table row. One pipe at each end is the table's edge; a second one is an empty cell."""
-    return line.strip().removeprefix("|").removesuffix("|").split("|")
+def parse_tables(text, source_label, video_label, track_headings=False, left_out=None):
+    """The dict rows of every actionable-items table in `text`: one with an ITEM and an ACTION column.
 
-
-def parse_tables(text, source_label, video_label, track_headings=False):
-    """Yield dict rows from every markdown table in `text` that looks like an actionable-items table.
+    The tables and their rows are those of check_leg_contract.find_tables, so a row the contract check judges is
+    a row here. A row without an item, or without one of the seven actions, is no use in the rollup. It goes to
+    the list `left_out` instead, as (source, video, item cell, action cell).
+    The §2 per-claim VERIFICATION matrix also has an "Item" column, but its judgement column is a VERDICT
+    (✅ CORROBORATED / ❌ CONTRADICTED), not an action, so find_tables does not return it. Without that condition
+    the rollup swallowed every verification row ("Stars", "License", "Latest commit"). (2026-07-30)
 
     track_headings is for the multi-video LEDGER only, where each video is its own heading. For a
     single-video RESULT/FINAL/SYNTHESIS the file already names the video, and heading-tracking actively
@@ -97,91 +97,45 @@ def parse_tables(text, source_label, video_label, track_headings=False):
     "video" label, which is exactly the traceability the column exists to provide. (fix 2026-07-30)
     """
     rows = []
-    lines = LINE_END.split(text)
-    i = 0
-    cur_video = video_label
     # section-ish headings that are never a video name, matched ANYWHERE in the heading, not just the start
     SECTION_RE = re.compile(r"actionable|standout|part\s+[a-e]\b|§|open question|refuted|conflict|honesty|"
                             r"verdict|relevance|landscape|appendix|summary|method|source", re.I)
-    while i < len(lines):
-        ln = lines[i]
-        if track_headings:
-            h = re.match(r"^#{1,3}\s+(.*)$", ln)
-            if h and not SECTION_RE.search(h.group(1)):
-                cand = norm(h.group(1))
-                if cand:
-                    cur_video = cand
-        if ln.lstrip().startswith("|") and i + 1 < len(lines) and re.match(r"^\s*\|[\s:\-|]+\|\s*$", lines[i + 1]):
-            hdr = [norm(c) for c in split_row(ln)]
-            hl = [c.lower() for c in hdr]
-            # An actionable-items table needs an ITEM column AND an ACTION column. The §2 per-claim
-            # VERIFICATION matrix also has an "Item"/"Entity" column, but its judgement column is a
-            # VERDICT (✅ CORROBORATED / ❌ CONTRADICTED), not an action — without this second condition
-            # the rollup swallows every verification row ("Stars", "License", "Latest commit") as if it
-            # were an actionable item. (fix 2026-07-30, caught on the first real run.)
-            if not any(c.startswith("item") for c in hl):
-                i += 1
-                continue
-            if not any(c.startswith(("action", "suggested")) for c in hl):
-                i += 1
-                continue
-            has_bucket = any(c.startswith("bucket") for c in hl)
-            has_prio = any(c.startswith("prior") for c in hl)
-            idx = {c: k for k, c in enumerate(hl)}
-
-            def col(names, default=None):
-                for n in names:
-                    for c, k in idx.items():
-                        if c.startswith(n):
-                            return k
-                return default
-
-            ci, cw = col(["item"]), col(["what"])
-            cb = col(["bucket"]) if has_bucket else None
-            ca = col(["action", "suggested"])
-            cp = col(["prior"]) if has_prio else None
-            cy = col(["why"])
-            ct = col(["[mm", "mm:ss", "ts", "time"])
-            j = i + 2
-            while j < len(lines) and lines[j].lstrip().startswith("|"):
-                cells = [norm(c) for c in split_row(lines[j])]
-                if len(cells) >= 3 and any(cells):
-                    def g(k):
-                        return cells[k] if k is not None and k < len(cells) else ""
-                    item = g(ci)
-                    if item and not re.match(r"^[:\- ]+$", item):
-                        action = (g(ca) or "").upper()
-                        action = next((a for a in ACTIONS if a in action), "")
-                        # second guard: a row inside an accepted table whose action cell is not one of the
-                        # vocabulary verbs is not an actionable item (it is a stray/verification row).
-                        if not action:
-                            j += 1
-                            continue
-                        prio = (g(cp) or "").upper()
-                        prio = next((p for p in PRIOS if p in prio), "")
-                        bucket = g(cb) if cb is not None else ""
-                        bucket = next((b for b in BUCKETS if b.lower() == bucket.lower()), "")
-                        inferred = False
-                        if not bucket:
-                            bucket = guess_bucket(item, g(cw), g(cy))
-                            inferred = True
-                        rows.append(dict(item=item, what=g(cw), bucket=bucket, bucket_inferred=inferred,
-                                         action=action or "—", prio=prio or "—", why=g(cy), ts=g(ct),
-                                         source=source_label, video=cur_video))
-                j += 1
-            i = j
+    parts = [(video_label, [])]              # (video, its lines)
+    for ln in LINE_END.split(text):
+        h = re.match(r"^#{1,3}\s+(.*)$", ln) if track_headings else None
+        if h and not SECTION_RE.search(h.group(1)) and norm(h.group(1)):
+            parts.append((norm(h.group(1)), []))
+        parts[-1][1].append(ln)
+    for cur_video, columns, cells in ((video, columns, cells) for video, lines in parts
+                                      for columns, table in find_tables(lines) for cells in table):
+        def g(name):
+            k = columns[name]
+            return norm(cells[k]) if k is not None and k < len(cells) else ""
+        item = g("item")
+        action = next((a for a in ACTIONS if a in g("action").upper()), "")
+        if is_blank(item) or not action:
+            if left_out is not None:
+                left_out.append((source_label, cur_video, item, g("action")))
             continue
-        i += 1
+        prio = next((p for p in PRIOS if p in g("priority").upper()), "")
+        bucket = next((b for b in BUCKETS if b.lower() == g("bucket").lower()), "")
+        inferred = False
+        if not bucket:
+            bucket = guess_bucket(item, g("what"), g("why"))
+            inferred = True
+        rows.append(dict(item=item, what=g("what"), bucket=bucket, bucket_inferred=inferred,
+                         action=action, prio=prio or "—", why=g("why"), ts=g("time"),
+                         source=source_label, video=cur_video))
     return rows
 
 
-def collect():
+def collect(left_out=None):
     rows = []
     led = f"{BASE}/video/ACTIONABLE_ITEMS_LEDGER.md"
     if os.path.exists(led):
         # the ledger is the ONLY multi-video file -> heading-tracking is correct there and only there
         rows += parse_tables(open(led, encoding="utf-8", errors="replace").read(), "LEDGER",
-                             "(vision ledger)", track_headings=True)
+                             "(vision ledger)", track_headings=True, left_out=left_out)
     for pat, lab in ((f"{BASE}/video/**/SYNTHESIS_*.md", "SYNTHESIS"),
                      (f"{BASE}/research/finals/**/FINAL_*.md", "FINAL"),
                      (f"{BASE}/research/results/**/RESULT_*.md", "RESULT")):
@@ -192,7 +146,7 @@ def collect():
             b = re.sub(r"\.md$", "", b)
             b = re.sub(r"_(kimi|grok|gemini36|flash|codex-terra|claude-opus48|antigravity)$", "", b)  # EDIT ME: your leg-name suffixes
             b = re.sub(r"_\d{4}-\d{2}-\d{2}$", "", b)
-            rows += parse_tables(open(f, encoding="utf-8", errors="replace").read(), lab, b)
+            rows += parse_tables(open(f, encoding="utf-8", errors="replace").read(), lab, b, left_out=left_out)
     return rows
 
 
@@ -297,7 +251,8 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", default=OUT_DEFAULT)
     a = ap.parse_args()
-    raw = collect()
+    left_out = []
+    raw = collect(left_out)
     items = dedup(raw)
     open(a.out, "w", encoding="utf-8").write(render(items))
     print(f"rollup: {len(raw)} rows -> {len(items)} distinct items -> {a.out}")
@@ -305,3 +260,7 @@ if __name__ == "__main__":
     pc = collections.Counter(i["prio"] for i in items)
     print("  buckets:", dict(bc))
     print("  priority:", dict(pc))
+    if left_out:
+        print(f"  left out: {len(left_out)} rows without an item or without one of the seven actions")
+        for source, video, item, action in left_out:
+            print(f"    {source} {video}: item '{item}', action '{action}'")
