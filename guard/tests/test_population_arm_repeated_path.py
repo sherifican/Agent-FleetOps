@@ -3,7 +3,8 @@
 The breadth share is flagged/scanned over the corpus list. A file listed again used to be counted
 again, so one flagged file and one clean file listed nine times gave a share of 0.10 and passed a
 ceiling of 0.4, although half of the files were flagged. A corpus that names one file twice is now
-CANNOT CHECK (exit 2), whatever spelling the second entry uses, and the candidate is not run.
+CANNOT CHECK (exit 2), whatever spelling the second entry uses, and the candidate is not run. So is a
+corpus with a spelling the system refuses, although os.path.realpath() finds a file for it.
 
 Tests named test_control_* describe behaviour that was already right and must stay.
 """
@@ -14,6 +15,7 @@ import sys
 import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+from guard import population_arm as arm  # noqa: E402
 from guard.population_arm import review  # noqa: E402
 
 ARM = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "population_arm.py")
@@ -151,6 +153,97 @@ def test_an_unusable_path_listed_twice_reports_its_own_error(path, shown):
     rc, lines = review([path, path], EXACT, 0.5, [])
     assert rc == 2 and not any("same file" in ln for ln in lines), lines
     assert lines[1].startswith("  %s -> exit None  " % shown), lines
+
+
+def _trailing_dot(tmp_path, clean):
+    return clean + "/."
+
+
+def _trailing_slash(tmp_path, clean):
+    return clean + "/"
+
+
+def _parent_of_a_file(tmp_path, clean):
+    return os.path.join(str(tmp_path), "flagged.txt", "..", "clean.txt")
+
+
+def _parent_of_a_missing_name(tmp_path, clean):
+    return os.path.join(str(tmp_path), "gone", "..", "clean.txt")
+
+
+@pytest.mark.parametrize("spell, reason", [
+    (_trailing_dot, "Not a directory"), (_trailing_slash, "Not a directory"),
+    (_parent_of_a_file, "Not a directory"), (_parent_of_a_missing_name, "No such file or directory"),
+], ids=["trailing-dot", "trailing-slash", "parent-of-a-file", "parent-of-a-missing-name"])
+def test_a_spelling_the_system_refuses_is_not_accepted_as_the_file(tmp_path, flagged, clean, spell, reason):
+    """os.path.realpath() drops the part the system refuses, so the entry was taken for clean.txt: measured
+    when it was listed alone, and called the same file beside it."""
+    other, log = spell(tmp_path, clean), tmp_path / "calls.log"
+    with pytest.raises(OSError):
+        os.stat(other)
+    assert os.path.realpath(other) == os.path.realpath(clean)
+    for corpus in ([flagged, other], [flagged, other, clean]):
+        rc, lines = review(corpus, _logging_checker(log), 0.6, [flagged])
+        assert rc == 2 and lines[0].startswith("CANNOT CHECK — 1 of %d corpus entries" % len(corpus)), lines
+        assert lines[1:] == ["  corpus path #2 %s is refused by the system as it is spelled (%s), so its "
+                             "identity is unknown" % (other, reason)], lines
+    assert not log.exists(), "the candidate ran on a corpus that cannot be measured"
+
+
+@pytest.mark.parametrize("path, shown", [("nul\0path", "nul\\x00path"),
+                                         ("surrogate\ud800path", "surrogate\\ud800path")],
+                         ids=["nul", "surrogate"])
+def test_a_path_no_lookup_accepts_is_listed_beside_an_unresolved_one(
+        tmp_path, flagged, clean, monkeypatch, path, shown):
+    """The report of entries without an identity left it out."""
+    deep, real = str(tmp_path / "deep.txt"), os.path.realpath
+
+    def realpath(p, **kw):
+        if p == deep:
+            raise RecursionError("maximum recursion depth exceeded")
+        return real(p, **kw)
+    monkeypatch.setattr(os.path, "realpath", realpath)
+    log = tmp_path / "calls.log"
+    rc, lines = review([flagged, path, deep, clean], _logging_checker(log), 0.6, [flagged])
+    assert rc == 2 and lines[0].startswith("CANNOT CHECK — 2 of 4 corpus entries"), lines
+    assert lines[1:] == [
+        "  corpus path #2 %s cannot be looked up at all, so its identity is unknown" % shown,
+        "  corpus path #3 %s has a symlink chain too long to resolve, so its identity is unknown" % deep], lines
+    assert not log.exists(), "the candidate ran on a corpus that cannot be measured"
+
+
+def test_the_selftest_goes_red_when_a_refused_spelling_is_accepted(monkeypatch, capsys):
+    real = arm._file_key
+    monkeypatch.setattr(arm, "_file_key", lambda path: real(path.removesuffix("/.")))
+    assert arm.selftest() == 1
+    assert "a path the system refuses must be CANNOT CHECK" in capsys.readouterr().out
+
+
+def test_the_selftest_goes_red_when_a_path_no_lookup_accepts_is_left_out(monkeypatch, capsys):
+    real = arm._repeated_paths
+
+    def without_it(corpus):
+        repeats, unresolved = real(corpus)
+        return repeats, [ln for ln in unresolved if "cannot be looked up at all" not in ln]
+    monkeypatch.setattr(arm, "_repeated_paths", without_it)
+    assert arm.selftest() == 1
+    assert "every entry without an identity named: nul\\x00path" in capsys.readouterr().out
+
+
+def test_control_a_spelling_too_long_for_the_system_is_still_a_repeat(tmp_path, flagged, clean):
+    """Like the long symlink chain: the system gives up on the length, and the resolved path is the file."""
+    longer = str(tmp_path) + "/." * 2500 + "/clean.txt"
+    with pytest.raises(OSError):
+        os.stat(longer)
+    _assert_refused(review([flagged, clean, longer], EXACT, 0.4, [flagged]),
+                    "corpus path #3 %s is the same file as corpus path #2 %s" % (longer, clean))
+
+
+def test_control_a_trailing_dot_on_a_directory_is_its_name(tmp_path):
+    """The system accepts it there, so the two spellings are one entry listed twice."""
+    folder = tmp_path / "folder"
+    folder.mkdir()
+    _assert_refused(review([str(folder), str(folder) + "/."], FLAG_NONE, 0.5, []), "is the same file as")
 
 
 def _missing_through_a_linked_directory(tmp_path):

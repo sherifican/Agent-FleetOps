@@ -37,7 +37,8 @@ Exit 2 also covers every other input review() cannot use: an unusable checker
 command (not a string, or one that cannot be split into arguments, or that splits into none);
 an unusable corpus or positives input (not an exact list or tuple, or a path that is not a
 string); a corpus that names one file more than once, or holds an entry whose symlink chain is too
-long to resolve; and a corpus path that cannot be passed to a process (a NUL, or a character the
+long to resolve or that the system refuses although its resolved path exists ("clean.txt/.");
+and a corpus path that cannot be passed to a process (a NUL, or a character the
 file system encoding cannot encode), which is an error for that file.
 
 ONE FILE COUNTS ONCE. The share is flagged/scanned, so a file listed again changes it: one flagged
@@ -54,6 +55,7 @@ the repeated file. Red demos: PA1 disables the breadth ceiling;
 PA2 counts every nonzero exit as a flag again.
 """
 import argparse
+import errno
 import math
 import os
 import shlex
@@ -65,6 +67,8 @@ import tempfile
 FLAG_EXIT = 1        # the ONE exit code that means "this file is flagged"
 TIMEOUT_S = 120
 STDERR_LIMIT = 200   # characters of a checker's stderr shown per errored corpus file
+# The lookups the system gives up on although the path may be good; any other failure is its answer.
+_LOOKUP_LIMITS = (errno.ELOOP, errno.ENAMETOOLONG)
 _NAMED_ESCAPES = {"\t": "\\t", "\n": "\\n", "\r": "\\r"}
 
 
@@ -374,7 +378,7 @@ def _path_texts(values, what, each):
 
 
 def _file_key(path):
-    """What makes two corpus entries the same file, or None. Raises only RecursionError for a str.
+    """What makes two corpus entries the same file, or None. Raises RecursionError or OSError.
 
     The file system's own identity (device, inode), as os.path.samefile() uses. The system gives up
     on a long chain of symlinks that os.path.realpath() can still follow (Linux stops after 40), so
@@ -383,16 +387,22 @@ def _file_key(path):
 
     None means a path no lookup accepts (a NUL, or a character the file system encoding cannot
     encode). It has no identity and is never called a repeat; run_checker() reports it as that
-    file's own error.
+    file's own error, and the report of unknown identities lists it too.
+
+    OSError means the system refuses the path as it is spelled, although os.path.realpath() finds
+    something: that function drops a trailing "/." or a "name/.." even when the name before it is a file
+    or is missing. The entry must not pass for the file it would resolve to.
 
     RecursionError means a symlink chain too long for os.path.realpath() to resolve (seen on Python
     3.11 and 3.12 with 1,100 links). The identity is unknown, and unlike the paths above the
     candidate could still follow the chain to a file that is already listed. review() therefore
     refuses the corpus; it must not measure the entry."""
+    refusal = None
     try:
         try:
             st = os.stat(path)
-        except OSError:
+        except OSError as exc:
+            refusal = None if exc.errno in _LOOKUP_LIMITS else exc
             real = os.path.realpath(path)
             try:
                 st = os.stat(real)
@@ -400,25 +410,35 @@ def _file_key(path):
                 return real
     except (OSError, ValueError):
         return None
+    if refusal is not None:
+        raise refusal
     return st.st_dev, st.st_ino
 
 
 def _repeated_paths(corpus):
     """(repeats, unresolved), one report line per corpus entry: the entries that name a file an
-    earlier entry already named, and the entries whose identity is unknown (see _file_key)."""
-    first, lines, unresolved = {}, [], []
+    earlier entry already named, and the entries whose identity is unknown (see _file_key).
+
+    A path no lookup accepts is an error for that file alone, so it is among the unknown ones only
+    beside an entry that is unknown for another reason."""
+    first, lines, unresolved, refused = {}, [], [], False
     for i, path in enumerate(corpus):
         try:
             key = _file_key(path)
+            why = "cannot be looked up at all" if key is None else None
         except RecursionError:
-            unresolved.append("  corpus path #%d %s has a symlink chain too long to resolve, so its "
-                              "identity is unknown" % (i + 1, _shown(path)))
+            why, refused = "has a symlink chain too long to resolve", True
+        except OSError as exc:
+            why, refused = "is refused by the system as it is spelled (%s)" % exc.strerror, True
+        if why is not None:
+            unresolved.append("  corpus path #%d %s %s, so its identity is unknown"
+                              % (i + 1, _shown(path), why))
             continue
-        j = i if key is None else first.setdefault(key, i)
+        j = first.setdefault(key, i)
         if j != i:
             lines.append("  corpus path #%d %s is the same file as corpus path #%d %s"
                          % (i + 1, _shown(path), j + 1, _shown(corpus[j])))
-    return lines, unresolved
+    return lines, unresolved if refused else []
 
 
 def review(corpus, checker, max_share, positives):
@@ -438,9 +458,10 @@ def review(corpus, checker, max_share, positives):
     Anything unusable is rc 2, "CANNOT CHECK — invalid configuration: ...", before the candidate
     runs on any file. A corpus that names one file more than once is also rc 2 before the candidate
     runs, with one line per repeat, and so is a corpus with an entry whose symlink chain is too long
-    to resolve, with one line per such entry (see _file_key). A corpus path that cannot be passed to
-    a process (a NUL, or a character the file system encoding cannot encode) is an error for that
-    file, so the review is CANNOT CHECK.
+    to resolve, or that the system refuses although its resolved path exists, with one line per
+    entry whose identity is unknown (see _file_key). A corpus path that cannot be passed to a process
+    (a NUL, or a character the file system encoding cannot encode) is an error for that file, so the
+    review is CANNOT CHECK.
 
     An errored file's line is "  <path> -> exit <rc>  <stderr>". The stderr is shown by _shown()
     without its final line ending: at most 200 shown characters (STDERR_LIMIT), cut only between
@@ -548,6 +569,12 @@ def selftest():
         rc, _ = review([corpus[0], corpus[1], alias], exact, 0.4, positives)
         if rc != 2:
             failures.append("a symlink to a listed file must be CANNOT CHECK (got rc=%d)" % rc)
+        dotted = corpus[1] + "/."
+        rc, out = review([corpus[0], dotted, "nul\0path"], exact, 0.4, positives)
+        for path in (dotted, "nul\\x00path"):
+            if rc != 2 or not any(path in ln and "identity is unknown" in ln for ln in out):
+                failures.append("a path the system refuses must be CANNOT CHECK, and every entry "
+                                "without an identity named: %s (got rc=%d %r)" % (path, rc, out))
         twins = [os.path.join(d, "twin%d.txt" % i) for i in range(2)]
         for p in twins:
             with open(p, "w", encoding="utf-8") as fh:
@@ -571,7 +598,7 @@ def selftest():
         print("population arm selftest: %d check(s) RED" % len(failures))
         return 1
     print("population arm selftest: over-broad FAILS, missed-positive FAILS, exact passes, "
-          "empty corpus, a repeated corpus file and a crashing checker are CANNOT CHECK")
+          "empty corpus, a repeated or refused corpus path and a crashing checker are CANNOT CHECK")
     return 0
 
 
