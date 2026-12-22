@@ -46,10 +46,25 @@ CORPUS: the INDEX under --root (`git ls-files -s`) supplies the file SET — nam
   scanned (UTF-16 in both byte orders, then latin-1): a decode failure is a fact about the
   decoder, never evidence the bytes are clean. Only the committed plant is exempt, BY NAME.
 
-SELF-TEST (--selftest): runs the baseline over the committed plant fixture and requires every
-  baseline rule to flag at least one PLANT: line and zero CLEAN: control lines — teeth and
-  breadth in one pass. A rule that misses its own plant, or flags the clean control, fails.
-  The plant is a standing negative control, not a one-time demo.
+ENCODED SPELLINGS: each line and each path is matched as written, and again after each of at most
+  two decoding steps. One step undoes JSON string escapes (an escaped backslash or slash, the
+  newline, return and tab escapes, and u plus four hex digits), then percent encoding, then an
+  IPv4 address written with dashes in a host name. A finding still names the original line and
+  prints it as written, never the decoded text. Overlay rules read the same decoded text.
+  What this does NOT read:
+    - a third layer of encoding, or any other kind (base64, HTML entities, x plus two hex digits,
+      + for a space);
+    - a dashed address with nothing to show it is a host. 10-12-14-30 is also a date and a time, so
+      a quad starting with 10 counts only right after ip-, host-, node- or dhcp-, or in a name that
+      ends in .internal, .local, .lan, .arpa, .com, .net or .io. 192-168-x-x and 172-16-x-x to
+      172-31-x-x count anywhere. An octet with a leading zero, or a fifth number, rules it out.
+
+SELF-TEST (--selftest): runs the baseline over the committed plant fixture — teeth and breadth in
+  one pass. A plant line reads `PLANT: [class/rule] text`, and the rule it names must flag it: a
+  line only some other rule flags fails, and so does a missing or unknown tag. Every baseline rule
+  needs at least one plant, no rule may flag a CLEAN: control line, and a line that is neither a
+  plant, a control, a # comment nor blank fails. The plant is a standing negative control, not a
+  one-time demo.
 
 Exit codes (this subsystem's convention): 0 clean · 1 flagged · 2 CANNOT_CHECK / unmeasured.
 """
@@ -58,6 +73,7 @@ import os
 import re
 import subprocess
 import sys
+import urllib.parse
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PLANT = os.path.join(HERE, "tests", "fixtures", "scrub_plant.txt")
@@ -104,6 +120,47 @@ BASELINE = [
 
 def _compile(rules):
     return [(cls, name, re.compile(rx, re.IGNORECASE)) for cls, name, rx in rules]
+
+
+# ── encoded spellings ───────────────────────────────────────────────────────────────────────
+_DECODE_STEPS = 2
+_JSON_ESCAPE = re.compile(r"\\(?:u([0-9a-fA-F]{4})|([\\/nrt]))")
+_JSON_CONTROL = {"n": "\n", "r": "\r", "t": "\t"}
+_OCTET = r"(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)"
+_QUAD = _OCTET + (r"-" + _OCTET) * 3 + r"(?!-?\d)"
+# A quad is only an address where something says "host": see ENCODED SPELLINGS above.
+_DASHED_ADDRESS = re.compile(
+    r"(?:(?<![a-z])(?P<host>(?:ip|host|node|dhcp)-)"
+    r"|(?<!\d)(?<!\d-)(?=192-168-|172-(?:1[6-9]|2\d|3[01])-"
+    r"|" + _QUAD + r"(?:\.[a-z0-9-]{1,63}){0,8}"
+    r"\.(?:internal|local|lan|arpa|com|net|io)(?![\w-]|\.\w)))"
+    r"(?P<quad>" + _QUAD + r")", re.IGNORECASE)
+
+
+def _decode_once(text):
+    text = _JSON_ESCAPE.sub(
+        lambda m: chr(int(m[1], 16)) if m[1] else _JSON_CONTROL.get(m[2], m[2]), text)
+    text = urllib.parse.unquote(text)
+    return _DASHED_ADDRESS.sub(
+        lambda m: (m["host"] or "") + m["quad"].replace("-", "."), text)
+
+
+def _readings(text):
+    """The text as written, then after each decoding step that changed it.
+
+    Every step's result is kept: a value readable after one step may not survive the next.
+    """
+    out = [text]
+    for _ in range(_DECODE_STEPS):
+        decoded = _decode_once(out[-1])
+        if decoded == out[-1]:
+            break
+        out.append(decoded)
+    return out
+
+
+def _flags(cre, readings):
+    return any(cre.search(r) for r in readings)
 
 
 def overlay_placement(overlay, root):
@@ -269,13 +326,15 @@ def scan(root, rules):
         # reach: a file named after a private host leaks that name whatever its contents say.
         # Line 0 means "the path, not a line in it"; the surface field keeps the two findings
         # distinguishable in the report instead of collapsing them into one.
+        readings = _readings(rel)
         for cls, name, cre in compiled:
-            if cre.search(rel):
+            if _flags(cre, readings):
                 found.setdefault((rel, 0, cls, name, "name"), rel[:120])
         for text in _views(data):
             for n, line in enumerate(text.splitlines(), 1):
+                readings = _readings(line)
                 for cls, name, cre in compiled:
-                    if cre.search(line):
+                    if _flags(cre, readings):
                         found.setdefault((rel, n, cls, name, "content"), line.strip()[:120])
     hits = [(rel, n, cls, name, surface, frag)
             for (rel, n, cls, name, surface), frag in sorted(found.items())]
@@ -295,14 +354,31 @@ def selftest(plant_path):
         print("SELFTEST RED — the plant must carry PLANT: lines and CLEAN: control lines")
         return 1
     failures = 0
-    for cls, name, cre in _compile(BASELINE):
-        if any(cre.search(l) for l in plants):
-            print("  ok    [%s/%s] flags its plant" % (cls, name))
+    rules = {"%s/%s" % (cls, name): cre for cls, name, cre in _compile(BASELINE)}
+    caught = dict.fromkeys(rules, 0)
+    for n, l in enumerate(lines, 1):
+        if not l.strip() or l.startswith(("#", "CLEAN:")):
+            continue
+        # The tag is cut off before matching, so a rule can only be satisfied by the text.
+        m = re.match(r"PLANT: \[([^\]]*)\] (.*)", l)
+        if not m or m[1] not in rules:
+            print("  FAIL  plant line %d is not `PLANT: [class/rule] text` with a baseline rule: %s"
+                  % (n, l[:80]))
+            failures += 1
+        elif not _flags(rules[m[1]], _readings(m[2])):
+            print("  FAIL  [%s] did not flag its own plant, line %d: %s" % (m[1], n, l[:80]))
+            failures += 1
         else:
-            print("  FAIL  [%s/%s] caught no PLANT line — this rule has no teeth" % (cls, name))
+            caught[m[1]] += 1
+    for tag, count in caught.items():
+        if count:
+            print("  ok    [%s] flags its plant (%d line(s))" % (tag, count))
+        else:
+            print("  FAIL  [%s] caught no PLANT line — this rule has no teeth" % tag)
             failures += 1
     for l in cleans:
-        wrong = [name for cls, name, cre in _compile(BASELINE) if cre.search(l)]
+        readings = _readings(l)
+        wrong = [tag for tag, cre in rules.items() if _flags(cre, readings)]
         if wrong:
             print("  FAIL  clean control flagged by %s — too wide: %s" % (wrong, l[:80]))
             failures += 1
@@ -310,7 +386,7 @@ def selftest(plant_path):
     if failures:
         print("SELFTEST RED — %d failure(s); a scrub pass from this arm proves nothing" % failures)
         return 1
-    print("scrub selftest: every baseline rule flags its plant, the name arm flags a planted PATH, "
+    print("scrub selftest: every plant line is flagged by the rule it names, the name arm flags a planted PATH, "
           "and the clean controls stay clean")
     return 0
 

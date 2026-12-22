@@ -1,13 +1,36 @@
 # scrub_plant.txt — the scrub arm's COMMITTED plant: a standing negative control, not a demo.
-# `scrub_arm.py --selftest` requires every baseline rule to flag at least one PLANT: line and
-# zero CLEAN: lines. This file is EXCLUDED from the arm's corpus scan; it exists to be caught.
-PLANT: reachable at 10.20.30.40 on a private host
-PLANT: the tree lives under /home/plantedmaintainer/projects/example
-PLANT: also staged at C:\Users\plantedmaintainer\work
-PLANT: and shorthanded as ~plantedmaintainer/projects/example
-PLANT: the owner said "these exact words are a planted quote"
-PLANT: a person put it himself as "a planted first-person quote"
+# `scrub_arm.py --selftest` requires the rule named in each PLANT: line's [class/rule] tag to flag
+# that line, every baseline rule to have at least one, and no rule to flag a CLEAN: line.
+# This file is EXCLUDED from the arm's corpus scan; it exists to be caught.
+PLANT: [private-material/private-address-range] reachable at 10.20.30.40 on a private host
+PLANT: [private-material/home-path] the tree lives under /home/plantedmaintainer/projects/example
+PLANT: [private-material/home-path] also staged at C:\Users\plantedmaintainer\work
+PLANT: [private-material/home-path-tilde] and shorthanded as ~plantedmaintainer/projects/example
+PLANT: [quoted-speech/person-attribution] the owner said "these exact words are a planted quote"
+PLANT: [quoted-speech/self-reference-attribution] a person put it himself as "a planted first-person quote"
+# The same values, encoded: JSON string escapes, percent-encoding, and an address with dashes.
+PLANT: [private-material/private-address-range] {"host": "10\u002e20\u002e30\u002e40"}
+PLANT: [private-material/private-address-range] ?host=10%2E20%2E30%2E40
+PLANT: [private-material/private-address-range] ssh ip-10-20-30-40.region.compute.internal
+PLANT: [private-material/private-address-range] peer 192-168-1-7 answered
+PLANT: [private-material/home-path] {"cwd": "C:\\Users\\plantedmaintainer\\work"}
+PLANT: [private-material/home-path] {"cwd": "C:\u005cUsers\u005cplantedmaintainer\u005cwork"}
+PLANT: [private-material/home-path] {"cwd": "\/home\/plantedmaintainer\/projects"}
+PLANT: [private-material/home-path] {"cwd": "\u002fhome\u002fplantedmaintainer\u002fprojects"}
+PLANT: [private-material/home-path] ?cwd=%2Fhome%2Fplantedmaintainer%2Fprojects
+PLANT: [private-material/home-path-tilde] {"cwd": "~plantedmaintainer\/projects"}
+PLANT: [private-material/home-path-tilde] {"cwd": "\u007eplantedmaintainer\u002fprojects"}
+PLANT: [private-material/home-path-tilde] ?cwd=%7Eplantedmaintainer%2Fprojects
+PLANT: [quoted-speech/person-attribution] the owner said \u201cplanted words\u201d in an escaped string
+PLANT: [quoted-speech/person-attribution] ?text=the%20owner%20said%20%22planted%20words%22
+PLANT: [quoted-speech/self-reference-attribution] put it himself as \u201cplanted words\u201d in an escaped string
+PLANT: [quoted-speech/self-reference-attribution] ?text=put%20it%20himself%20as%20%22planted%20words%22
 CLEAN: bind to 0.0.0.0 or 127.0.0.1 and keep artifacts under ~/artifacts
 CLEAN: the report says PASS and the video says X — neither quotes a person
 CLEAN: a documented example home lives at /home/user/project
 CLEAN: the adopter's own config lives at ~/.config/tool and $HOME/artifacts
+CLEAN: {"cwd": "C:\\Users\\user\\work", "url": "https:\/\/example.org\/docs"}
+CLEAN: {"cwd": "\u002fhome\u002fuser\u002fproject", "text": "caf\u00e9 \u201cheading\u201d\nnext"}
+CLEAN: ?cwd=%2Fhome%2Fuser%2Fproject&keep=%7E%2Fartifacts at 100% of 50%
+CLEAN: version 10-2-1-3, released 2026-10-12, pages 10-20-30-40, backup-10-12-14-30.tar.gz
+CLEAN: ip-192-0-2-1 and ip-198-51-100-7.example.net and 203-0-113-9.example.net
