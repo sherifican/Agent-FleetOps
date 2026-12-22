@@ -677,3 +677,23 @@ def test_control_ack_stays_a_truth_value(tmp_path, monkeypatch):
     assert inbox.ack("backup") is False
     monkeypatch.setattr(inbox, "BACKUP_ALERT", None)
     assert inbox.ack("backup") is False and inbox.clear("backup") == inbox.NOTHING
+
+@pytest.mark.parametrize("name", ["AUTOMATION_ALERT", "GITHUB_ALERT", "HIVE_ALERT"])
+@pytest.mark.parametrize("was", ["a line\n", None], ids=["there", "missing"])
+def test_ack_keeps_a_line_that_is_added_to_an_alert_text_meanwhile(tmp_path, monkeypatch, name, was):
+    """It was truncated with the rest, and nobody had read it."""
+    path = _flag_file(tmp_path, monkeypatch, name, was or "")
+    if was is None:
+        path.unlink()
+    real = inbox.read_text
+
+    def then_newer(file):
+        found = real(file)
+        with open(path, "a") as f:
+            f.write("newer\n")
+        return found
+    with monkeypatch.context() as patch:
+        patch.setattr(inbox, "read_text", then_newer)
+        assert inbox.clear(ALERTS[name][0]) == "the alert changed meanwhile"
+    assert path.read_text() == (was or "") + "newer\n"
+    assert inbox.clear(ALERTS[name][0]) == "" and path.read_text() == ""     # control: nothing is written meanwhile

@@ -400,6 +400,15 @@ def _step(what: str):
         raise NotCleared(f"{what}: {_why(error)}") from error
 
 
+def _unchanged(path, before: bytes | None) -> None:
+    """Raise NotCleared unless the file at `path` still holds the bytes `before`."""
+    now = _bytes(path)
+    if now is None:   # what could not be read is not known to be the same
+        raise NotCleared("the file could not be read a second time")
+    if now != before:
+        raise NotCleared(CHANGED)
+
+
 def _replace(path, text: str, before: bytes | None) -> None:
     """Put a new file with `text` in the place of the one at `path`, unless that no longer holds the bytes `before`.
 
@@ -421,11 +430,7 @@ def _replace(path, text: str, before: bytes | None) -> None:
             f.write(text)
             f.flush()
             os.fsync(f.fileno())
-        now = _bytes(path)
-        if before is None or now is None:   # what could not be read is not known to be the same
-            raise NotCleared("the file could not be read a second time")
-        if now != before:
-            raise NotCleared(CHANGED)
+        _unchanged(path, before)
         os.replace(new, path)
     except BaseException:
         if os.path.exists(new):
@@ -441,8 +446,8 @@ def ack(source: str) -> bool:
 
 def clear(source: str) -> str:
     """Do what ack() says. Returns "" if that cleared something, NOTHING if there was no alert to clear, and otherwise why the
-    alert still stands. A file that could not be read stays as it is, and so does a trigger that changed meanwhile or
-    whose new text could not be written."""
+    alert still stands. A file that could not be read stays as it is, and so does one that changed meanwhile or a
+    trigger whose new text could not be written."""
     configured = {"github": GITHUB_ALERT, "dep": DEP_TRIGGER,
                   "curation": CURATION_TRIGGER, "automation": AUTOMATION_ALERT,
                   "hive": HIVE_ALERT, "backup": BACKUP_ALERT, "supply": SUPPLY_ALERT}
@@ -464,6 +469,8 @@ def clear(source: str) -> str:
             found["pending"] = False
             _replace(configured[source], json.dumps(found, indent=2), before)
         else:
+            if os.path.exists(configured[source]):   # an alert written between this and the truncation is still lost
+                _unchanged(configured[source], before)
             with _step("the file may not be written"):
                 open(configured[source], "w", opener=regular).close()   # truncate the alert file
         return ""
