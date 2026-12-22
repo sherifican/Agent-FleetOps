@@ -142,6 +142,63 @@ def test_a_tag_object_without_a_blank_line_is_scanned_whole(repo, capsys):
     assert _findings(out) == [f"{tag}:5  SECRET  anthropic-key"]
 
 
+def _headed_tag(repo, name=b"v1", tagger=b"t <t> 0 +0000", ref="v1"):
+    """A tag object with these bytes as its name and its tagger, and a clean text."""
+    body = f"object {_git(repo, 'rev-parse', 'HEAD')}\ntype commit\n".encode()
+    body += b"tag " + name + b"\n" + (b"tagger " + tagger + b"\n" if tagger else b"") + b"\nrelease\n"
+    data = b"tag %d\0" % len(body) + body
+    sha = hashlib.sha1(data).hexdigest()
+    path = repo / ".git" / "objects" / sha[:2] / sha[2:]
+    path.parent.mkdir(exist_ok=True)
+    path.write_bytes(zlib.compress(data))
+    _git(repo, "update-ref", f"refs/tags/{ref}", sha)
+    return "tag " + sha[:9]
+
+
+HEADED = {
+    "name": (dict(name=KEY.encode()), "name"),
+    "name-without-a-tagger": (dict(name=KEY.encode(), tagger=b""), "name"),
+    "name-in-utf-16": (dict(name=KEY.encode("utf-16-le")), "name"),
+    "tagger": (dict(tagger=KEY.encode() + b" <t> 0 +0000"), "tagger"),
+}
+
+
+@pytest.mark.parametrize("case", sorted(HEADED))
+def test_a_secret_in_the_name_or_the_tagger_line_is_a_finding_and_is_not_printed(repo, capsys, case):
+    fields, part = HEADED[case]
+    tag = _headed_tag(repo, **fields)
+    status, out, err = _check(repo, capsys)
+    assert status == 1, out + err
+    assert _findings(out) == [f"{tag}:{part}  SECRET  anthropic-key"]
+    assert KEY not in out + err
+
+
+def test_a_secret_in_the_name_is_not_printed_with_a_stray_ref_either(repo, capsys):
+    _git(repo, "checkout", "-q", "--orphan", "side")
+    _git(repo, "commit", "-q", "--allow-empty", "-m", "S")
+    tag = _headed_tag(repo, name=KEY.encode(), ref=KEY)
+    _git(repo, "checkout", "-q", "main")
+    status, out, err = _check(repo, capsys)
+    assert status == 1 and _findings(out) == [f"{tag}:name  SECRET  anthropic-key"]
+    assert "(not shown: the name of this tag holds a secret) @ " + tag[4:] in out and "refs/heads/side @ " in out
+    assert KEY not in out + err
+
+
+@pytest.mark.parametrize("fields", [dict(name=TRAILER.encode()), dict(tagger=TRAILER.encode() + b" 0 +0000")],
+                         ids=["name", "tagger"])
+def test_a_trailer_in_the_name_or_the_tagger_line_is_a_finding(repo, capsys, fields):
+    tag = _headed_tag(repo, **fields)
+    status, out, _ = _check(repo, capsys)
+    assert status == 1 and "1 AI-attribution trailer(s)" in out
+    assert [line for line in out.split("\n") if tag in line and "Co-Authored-By: Claude" in line]
+
+
+def test_control_a_clean_name_and_tagger_line_pass(repo, capsys):
+    _headed_tag(repo, name=b"v1.2-rc", tagger=b"A Person <person> 1700000000 +0100")
+    status, out, _ = _check(repo, capsys)
+    assert status == 0 and "[OK]   no secret in the text of 1 annotated tag(s)" in out
+
+
 def test_a_trailer_line_that_holds_a_secret_is_not_printed(repo, capsys):
     tag = _tag(repo, "v1", f"release\n\n{TRAILER} {KEY}")
     status, out, err = _check(repo, capsys)

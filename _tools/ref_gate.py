@@ -39,10 +39,11 @@ Rules enforced:
      Unicode line separator (U+2028) rather than a line break, are not caught: a trailer
      is one line of git's output, read with universal newlines (an LF, a CR or a CRLF
      ends it; U+2028 does not), matched as a contiguous name.
-  4. NO SECRET IN THE TEXT OF AN ANNOTATED TAG, nested annotations included. The text goes
-     through the SECRET patterns of scan_gate.py, line by line and in the same decodings as a
-     file there. A finding prints the tag, the line number and the name of the pattern, never the
-     text. A tag, or a scanner, that cannot be read makes the gate refuse with 2. The PERSONAL
+  4. NO SECRET IN THE TEXT, THE NAME OR THE TAGGER LINE OF AN ANNOTATED TAG, nested annotations
+     included. The text goes through the SECRET patterns of scan_gate.py, line by line and in the
+     same decodings as a file there; so do the name and the tagger line, which rule 3 reads too. A
+     finding prints the tag, the line number ("name" or "tagger" for those two) and the name of the
+     pattern, never the text. The name of a lightweight tag or of a branch is not scanned. A tag, or a scanner, that cannot be read makes the gate refuse with 2. The PERSONAL
      class of scan_gate.py is not applied: its list of terms is private and a CI checkout does
      not have it. Nor is the owner-phrase list. Commit messages are not scanned here; the
      pre-push hook does that. Where it is unclear at which line the header of a tag ends, both
@@ -200,7 +201,7 @@ def publish_anchor(repo, ref):
 
 
 # The header lines git writes, and the empty line after them, however that line ends.
-TAG_HEADER = re.compile(rb"object [^\r\n]*\ntype [^\r\n]*\ntag [^\r\n]*\n(?:tagger [^\r\n]*\n)?(?:\r\n|\r|\n)?")
+TAG_HEADER = re.compile(rb"object [^\r\n]*\ntype [^\r\n]*\ntag (?P<name>[^\r\n]*)\n(?:tagger (?P<tagger>[^\r\n]*)\n)?(?:\r\n|\r|\n)?")
 EMPTY_LINE = re.compile(rb"(?:\r\n|\r(?!\n)|\n){2}")
 
 
@@ -219,6 +220,13 @@ def tag_text_starts(raw):
     if empty:
         starts.add(empty.end())
     return sorted(starts)
+
+
+def tag_header_values(raw):
+    """[("name" or "tagger", its bytes), ...] of a header that git writes. Any other header is read as text,
+    see tag_text_starts. The object and the type are not here: git takes nothing but an id and a type there."""
+    known = TAG_HEADER.match(raw)
+    return [(part, value) for part, value in known.groupdict().items() if value] if known else []
 
 
 def tag_chain(repo, sha):
@@ -406,7 +414,8 @@ def tag_secrets(repo, tags=None):
     """Rule 4 — secrets in the text of an annotated tag.
 
     Returns (number of annotated tags read, [(tag, line number, pattern name), ...]). A caller
-    that has read the tags already passes them. Lines count from the earliest start of the text.
+    that has read the tags already passes them. Lines count from the earliest start of the text;
+    a finding in the header has "name" or "tagger" in place of the line number.
     """
     if tags is None:
         tags = annotated_tags(repo)
@@ -417,13 +426,13 @@ def tag_secrets(repo, tags=None):
     for sha, raw in tags:
         tag = "tag " + sha[:9]
         starts = tag_text_starts(raw)
-        for start in starts:
-            before = raw.count(b"\n", starts[0], start)
+        parts = [(None, raw.count(b"\n", starts[0], start), raw[start:]) for start in starts]
+        for part, before, text in [(part, 0, value) for part, value in tag_header_values(raw)] + parts:
             try:
-                for view in scanner._text_views(raw[start:], tag):
+                for view in scanner._text_views(text, tag):
                     for number, line in enumerate(view.split("\n"), before + 1):
                         probe = scanner.DOC_IP.sub("", line)
-                        hits.update(((tag, number, name), None) for name, pattern in scanner.SECRET_PATTERNS
+                        hits.update(((tag, part or number, name), None) for name, pattern in scanner.SECRET_PATTERNS
                                     if pattern.search(probe))
             except (Exception, SystemExit) as error:
                 # The scanner's own refusal has a reason; of any other failure only the type is shown.
@@ -448,10 +457,11 @@ def banned_trailers(repo, tags=None):
             hits.append((sha.strip()[:9], m.group(0).strip()))
 
     for tag_sha, raw in annotated_tags(repo) if tags is None else tags:
-        # Universal newlines, as for the output of git log above.
-        text = raw[tag_text_starts(raw)[0]:].decode("utf-8", "surrogateescape")
-        for m in trailer_matches(text.replace("\r\n", "\n").replace("\r", "\n")):
-            hits.append(("tag " + tag_sha[:9], m.group(0).strip()))
+        for text in [value for _, value in tag_header_values(raw)] + [raw[tag_text_starts(raw)[0]:]]:
+            # Universal newlines, as for the output of git log above.
+            text = text.decode("utf-8", "surrogateescape")
+            for m in trailer_matches(text.replace("\r\n", "\n").replace("\r", "\n")):
+                hits.append(("tag " + tag_sha[:9], m.group(0).strip()))
 
     return hits
 
@@ -530,8 +540,9 @@ def check(repo, quiet=False):
 
     if strays:
         say(f"  [FAIL] {len(strays)} ref(s) outside the allow-list — pushing them would publish them (push --all sends branches, push --tags sends tags, push --mirror sends every ref):")
+        named = {tag for tag, part, _ in secrets if part == "name"}
         for name, sha in strays:
-            say(f"         {display_value(name)} @ {sha}")
+            say(f"         {'(not shown: the name of this tag holds a secret)' if 'tag ' + sha in named else display_value(name)} @ {sha}")
     else:
         say("  [OK]   no stray publishable refs")
 
@@ -554,7 +565,7 @@ def check(repo, quiet=False):
         say("  [OK]   no AI-attribution trailers")
 
     if secrets:
-        say(f"  [FAIL] {len(secrets)} secret(s) in the text of annotated tags (tag:line, class, pattern; the text is not shown):")
+        say(f"  [FAIL] {len(secrets)} secret(s) in the text of annotated tags (tag:line, tag:name or tag:tagger, class, pattern; the text is not shown):")
         for tag, number, name in secrets[:20]:
             say(f"         {tag}:{number}  SECRET  {name}")
         if len(secrets) > 20:
