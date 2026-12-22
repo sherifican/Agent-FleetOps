@@ -16,8 +16,25 @@ from pathlib import Path
 import pytest
 
 BENCH = Path(__file__).resolve().parents[2] / "bench"
-NEEDED = {"POWER_COLUMNS", "POWER_KEY", "_power_error", "_read_power_csv", "_published_tolerance",
-          "_verify_power_against_raw"}
+
+
+def with_what_it_uses(tree, wanted, given):
+    """The functions and CONSTANTS of the script that `wanted` needs, directly or through one another.
+
+    The names in `given` come from the test and are left out."""
+    defined = {}
+    for node in tree.body:
+        if isinstance(node, (ast.FunctionDef, ast.ClassDef)):
+            defined[node.name] = node
+        elif isinstance(node, ast.Assign) and isinstance(node.targets[0], ast.Name) and node.targets[0].id.isupper():
+            defined[node.targets[0].id] = node
+    needed, todo = set(), [wanted]
+    while todo:
+        name = todo.pop()
+        if name in defined and name not in needed and name not in given:
+            needed.add(name)
+            todo += [n.id for n in ast.walk(defined[name]) if isinstance(n, ast.Name)]
+    return [node for name, node in defined.items() if name in needed]
 
 
 @pytest.fixture
@@ -29,8 +46,7 @@ def verify(tmp_path, monkeypatch, capsys):
         shutil.copy(path, tmp_path)
     names = dict(csv=csv, json=json, math=math, os=os, re=re, sys=sys, time=time, SOURCE_DIR=str(tmp_path))
     tree = ast.parse((BENCH / "make_charts.py").read_text(encoding="utf-8"))
-    tree.body = [n for n in tree.body if getattr(n, "name", None) in NEEDED
-                 or isinstance(n, ast.Assign) and getattr(n.targets[0], "id", None) in NEEDED]
+    tree.body = with_what_it_uses(tree, "_verify_power_against_raw", names)
     exec(compile(tree, "make_charts.py", "exec"), names)
 
     def run(change=lambda rows: None):
