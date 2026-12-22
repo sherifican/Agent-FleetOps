@@ -389,6 +389,7 @@ def test_a_link_to_a_list_is_followed(tmp_path):
 # --- a prose file that is not read is not clean ----------------------------------------------------
 
 NO_FILE = "there is no regular file of that name"
+NUL = "it holds a NUL byte near its start"
 
 
 def _prose_tree(tmp_path, make, readme="It ships.\n"):
@@ -414,6 +415,9 @@ UNREAD = pytest.mark.parametrize("make, why", [
     pytest.param(os.mkfifo, NO_FILE, id="pipe"),
     pytest.param(_socket, NO_FILE, id="socket"),
     pytest.param(lambda path: path.symlink_to("/dev/null"), NO_FILE, id="a link to a device"),
+    pytest.param(lambda path: path.write_bytes(b"We ship.\0\n"), NUL, id="a NUL byte"),
+    pytest.param(lambda path: path.write_text("We ship.\n", encoding="utf-16"), NUL, id="UTF-16"),
+    pytest.param(lambda path: path.write_bytes(b"x" * 7999 + b"\0"), NUL, id="the last byte that is looked at"),
 ])
 
 
@@ -483,3 +487,82 @@ def test_control_what_was_read_before_still_is(tmp_path, make, line):
     code, report = voice_check.check(str(_prose_tree(tmp_path, make)))
     assert code == 1 and report[1].startswith("   scanned 2 text file(s)"), report
     assert report[2:] == ["   PLURAL  docs/x.md", "             " + line]
+
+
+def test_an_exemption_for_a_file_with_a_nul_byte_is_not_called_stale(tmp_path):
+    """Whether it still holds the words is not known."""
+    root = _prose_tree(tmp_path, lambda path: path.write_bytes(b"We ship.\0\n"))
+    (root / voice_check.ALLOW).write_text("docs/x.md\tit quotes a phrase\n", encoding="utf-8")
+    code, report = voice_check.check(str(root))
+    assert (code, report[2:]) == (2, ["   NOT READ  docs/x.md: " + NUL])
+
+
+def test_control_a_binary_file_that_is_no_prose_stays_out_of_scope(tmp_path):
+    """Green before and after. A NUL byte far from the start does not keep a prose file from being read."""
+    root = _prose_tree(tmp_path, lambda path: path.write_bytes(b"It ships.\n" * 800 + b"\0\nWe ship.\n"))
+    (root / "docs" / "x.png").write_bytes(b"\x89PNG\0we ship\n")
+    (root / "guard" / "data.txt").write_bytes(b"we\0ship\n")
+    code, report = voice_check.check(str(root))
+    assert code == 1 and report[1:3] == ["   scanned 2 text file(s) \u00b7 0 declared exemption(s)",
+                                         "   PLURAL  docs/x.md"] and len(report) == 4, report
+
+
+@pytest.fixture
+def shut_folder(tmp_path):
+    """A tree without git, and in it a folder with a README that nobody may list."""
+    root = _prose_tree(tmp_path, lambda path: path.write_text("It ships.\n", encoding="utf-8"))
+    folder = root / "tools" / "x"
+    folder.mkdir(parents=True)
+    (folder / "README.md").write_text("We ship.\n", encoding="utf-8")
+    folder.chmod(0)
+    if os.access(folder, os.R_OK):
+        folder.chmod(0o700)
+        pytest.skip("this user may list a folder of mode 0")
+    yield root
+    folder.chmod(0o700)
+
+
+def test_a_folder_that_cannot_be_listed_is_named_and_not_measured(shut_folder):
+    """It was passed over without a word and the prose called clean."""
+    run = _shipped_run(shut_folder)
+    assert (run.returncode, run.stdout, run.stderr) == (
+        2, "voice \u2014 UNMEASURED: 1 folder(s) could not be read\n"
+           "   scanned 2 text file(s) \u00b7 0 declared exemption(s)\n"
+           "   NOT READ  tools/x/: Permission denied\n", "")
+    unread = {}
+    assert voice_check.scan(str(shut_folder), unread) == {} and unread == {"tools/x/": "Permission denied"}
+    (shut_folder / "docs" / "x.md").write_bytes(b"\0")
+    run = _shipped_run(shut_folder)
+    assert run.returncode == 2
+    assert run.stdout.splitlines()[0] == "voice \u2014 UNMEASURED: 1 prose file(s) and 1 folder(s) could not be read"
+
+
+def test_a_violation_beside_a_folder_that_cannot_be_listed_keeps_its_status(shut_folder):
+    (shut_folder / "README.md").write_text("We ship.\n", encoding="utf-8")
+    code, report = voice_check.check(str(shut_folder))
+    assert code == 1 and "   PLURAL  README.md" in report, report
+    assert "   NOT READ  tools/x/: Permission denied" in report, report
+
+
+def test_an_exemption_below_a_folder_that_cannot_be_listed_is_not_called_stale(shut_folder):
+    """The file may be there. A row for a file beside the folder is stale, as before."""
+    allow = shut_folder / voice_check.ALLOW
+    allow.write_text("tools/x/README.md\tit quotes a phrase\n", encoding="utf-8")
+    code, report = voice_check.check(str(shut_folder))
+    assert (code, report[2:]) == (2, ["   NOT READ  tools/x/: Permission denied"])
+    allow.write_text("tools/xy.md\tit quotes a phrase\n", encoding="utf-8")
+    code, report = voice_check.check(str(shut_folder))
+    assert code == 1 and report[0] == "1 exemption(s) no longer needed", report
+
+
+def test_a_tree_without_prose_names_the_folder_too(shut_folder):
+    (shut_folder / "README.md").unlink()
+    shutil.rmtree(shut_folder / "docs")
+    assert voice_check.check(str(shut_folder)) == (2, [UNMEASURED, "   NOT READ  tools/x/: Permission denied"])
+
+
+def test_control_with_an_index_the_folders_are_not_walked(shut_folder):
+    """Green before and after. The index lists every file, also below a folder that nobody may list."""
+    for args in (("init", "-q"), ("add", "README.md", "docs")):
+        subprocess.run(["git", *args], cwd=shut_folder, check=True)
+    assert voice_check.check(str(shut_folder))[0] == 0

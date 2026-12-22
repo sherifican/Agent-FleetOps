@@ -29,14 +29,16 @@ A line without a path or without a reason declares nothing and exempts nothing. 
 reported with its number and what is missing, and the status stays the one the prose earns.
 Blanks and tabs before the path are allowed: an indented line with a path and a reason counts.
 
-A prose file that cannot be read, or that is no regular file, is named with the reason. It is not
-counted as scanned, and an exemption for it is not called stale. A violation found elsewhere keeps
-status 1; without one the status is 2.
+A prose file that cannot be read, that is no regular file, or that holds a NUL byte near its start is
+named with the reason. It is not counted as scanned, and an exemption for it is not called stale. The
+same holds for a directory that cannot be listed, when the files come from the directories and not from
+git: any directory can hold a README. A violation found elsewhere keeps status 1; without one the
+status is 2.
 
   0  the published prose is first-person singular
   1  plural voice found in prose, or a stale exemption, also when a prose file could not be read
-  2  UNMEASURED — the file list, the allow-list or a prose file could not be read, or nothing was
-     scanned
+  2  UNMEASURED — the file list, a directory, the allow-list or a prose file could not be read, or
+     nothing was scanned
 
 GUARD-CLASS: guard — published prose that slips into the plural must go red
 """
@@ -90,7 +92,11 @@ def in_scope(rel):
     return rel.startswith(FRONT_DIRS)
 
 
-def _tracked(root):
+def _tracked(root, unread=None):
+    """The files of the index, or without one those of the directories.
+
+    A dict passed as UNREAD receives {path + "/": reason} for each directory that could not be listed.
+    """
     try:
         out = subprocess.run(["git", "ls-files", "-z"], cwd=root,
                              capture_output=True, text=True, timeout=60)
@@ -99,7 +105,12 @@ def _tracked(root):
     except (OSError, subprocess.SubprocessError):
         pass
     found = []
-    for dirpath, dirnames, filenames in os.walk(root):
+
+    def not_listed(err):
+        if unread is not None:
+            unread[os.path.join(os.path.relpath(err.filename, root), "")] = _why(err)
+
+    for dirpath, dirnames, filenames in os.walk(root, onerror=not_listed):
         dirnames[:] = [d for d in dirnames if d != ".git"]
         for fn in filenames:
             found.append(os.path.relpath(os.path.join(dirpath, fn), root))
@@ -166,6 +177,10 @@ def _unfinished_lines(unfinished):
             for number, missing in unfinished]
 
 
+def _unread_lines(unread):
+    return [f"   NOT READ  {p}: {why}" for p, why in sorted(unread.items())]
+
+
 def _why(err):
     """Why a file could not be read, in a few words."""
     if isinstance(err, UnicodeError):
@@ -176,11 +191,12 @@ def _why(err):
 def scan(root=ROOT, unread=None):
     """{path: [(lineno, text)]} for every tracked text file.
 
-    A dict passed as UNREAD receives {path: reason} for each file that could not be read.
+    A dict passed as UNREAD receives {path: reason} for each file that could not be read, and for each
+    directory that could not be listed, with a slash at its end.
     """
     unread = {} if unread is None else unread
     hits = {}
-    for rel in _tracked(root):
+    for rel in _tracked(root, unread):
         if os.path.splitext(rel)[1].lower() not in TEXT_EXT or not in_scope(rel):
             continue
         full = os.path.join(root, rel)
@@ -194,7 +210,8 @@ def scan(root=ROOT, unread=None):
         except OSError as err:
             unread[rel] = _why(err)
             continue
-        if b"\0" in raw[:8000]:
+        if b"\0" in raw[:8000]:              # UTF-16, or no text: its words would not be found
+            unread[rel] = "it holds a NUL byte near its start"
             continue
         found = [(i, ln) for i, ln in
                  enumerate(raw.decode("utf-8", "replace").splitlines(), 1)
@@ -205,7 +222,8 @@ def scan(root=ROOT, unread=None):
 
 
 def check(root=ROOT):
-    files = [f for f in _tracked(root)
+    unread = {}
+    files = [f for f in _tracked(root, unread)
              if os.path.splitext(f)[1].lower() in TEXT_EXT and in_scope(f)]
     if not files:
         try:
@@ -213,17 +231,17 @@ def check(root=ROOT):
         except (OSError, UnicodeError) as err:
             also = [f"   {ALLOW} could not be read: {_why(err)}"]
         return 2, ["UNMEASURED: no text files were scanned, so a clean result would "
-                   "mean nothing"] + also
+                   "mean nothing"] + _unread_lines(unread) + also
 
     try:
         allow, unfinished = _allowed(root)
     except (OSError, UnicodeError) as err:
         return 2, [f"UNMEASURED: {ALLOW} could not be read: {_why(err)}"]
-    unread = {}
     hits = scan(root, unread)
     scanned = [f for f in files if f not in unread]
     offenders = {p: v for p, v in hits.items() if p not in allow}
-    stale = [p for p in allow if p not in hits and p not in unread]
+    unlisted = tuple(p for p in unread if p.endswith("/"))
+    stale = [p for p in allow if p not in hits and p not in unread and not p.startswith(unlisted)]
 
     lines = [f"   scanned {len(scanned)} text file(s) · {len(allow)} declared exemption(s)"]
     total = sum(len(v) for v in offenders.values())
@@ -236,7 +254,7 @@ def check(root=ROOT):
     for p in sorted(stale):
         lines.append(f"   STALE EXEMPTION  {p} no longer contains any — drop its line "
                      f"from {ALLOW}")
-    lines += [f"   NOT READ  {p}: {why}" for p, why in sorted(unread.items())]
+    lines += _unread_lines(unread)
     lines += _unfinished_lines(unfinished)
 
     if offenders or stale:
@@ -247,7 +265,9 @@ def check(root=ROOT):
             head.append(f"{len(stale)} exemption(s) no longer needed")
         return 1, ["; ".join(head)] + lines
     if unread:
-        return 2, [f"UNMEASURED: {len(unread)} prose file(s) could not be read"] + lines
+        what = [f"{n} {name}" for n, name in ((len(unread) - len(unlisted), "prose file(s)"),
+                                              (len(unlisted), "folder(s)")) if n]
+        return 2, [f"UNMEASURED: {' and '.join(what)} could not be read"] + lines
     return 0, ["the published prose is first-person singular"] + lines
 
 
