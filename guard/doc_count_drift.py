@@ -531,6 +531,13 @@ def _docs(root):
     return sorted(found)
 
 
+def display_value(value):
+    """`value` as part of one report line. A name can hold a line break, and a CI log reads a line that
+    begins with `::error::` as a command, and `##[error]` wherever it stands. So a value with a character
+    that does not print is shown by repr(), and `##[` never as such."""
+    return (value if value.isprintable() else repr(value)).replace("##[", "##\\x5b")
+
+
 def check(root=ROOT, measured=None, release=False):
     """Return (exit_code, report_lines).
 
@@ -580,7 +587,7 @@ def check(root=ROOT, measured=None, release=False):
 
     lines, worst, verified, skipped = [], 0, 0, 0
     for rel, why in unreadable:
-        lines.append(f"   UNMEASURED  document {rel}: {why} — any count it documents was not "
+        lines.append(f"   UNMEASURED  document {display_value(rel)}: {why} — any count it documents was not "
                      f"checked")
         worst = max(worst, 2)
     for name, instrument, claimer, _plant in CHECKS:
@@ -602,7 +609,7 @@ def check(root=ROOT, measured=None, release=False):
                          f"number this check can read — write ASCII digits, with or without a comma "
                          f"before every group of three")
             for rel, i, c in unread:
-                lines.append(f"                  {rel}:{i} says {ascii(str(c))} — not verified")
+                lines.append(f"                  {display_value(rel)}:{i} says {ascii(str(c))} — not verified")
             worst = max(worst, 2)
             if not sites:
                 continue
@@ -626,12 +633,12 @@ def check(root=ROOT, measured=None, release=False):
                              f"(NOT CONFIGURED — not counted as a pass; "
                              f"{len(sites)} documented claim(s) left unverified)")
                 for rel, i, c in sites:
-                    lines.append(f"                  {rel}:{i} says {c} — not verified")
+                    lines.append(f"                  {display_value(rel)}:{i} says {c} — not verified")
             elif note == SKIP_DEPS:
                 lines.append(f"   UNMEASURED  {name}: {detail} — release mode requires every "
                              f"instrument; {len(sites)} documented claim(s) cannot be verified")
                 for rel, i, c in sites:
-                    lines.append(f"                  {rel}:{i} says {c} — affected")
+                    lines.append(f"                  {display_value(rel)}:{i} says {c} — affected")
                 worst = max(worst, 2)
             else:
                 lines.append(f"   UNMEASURED  {name}: {note}")
@@ -644,11 +651,11 @@ def check(root=ROOT, measured=None, release=False):
                      f"{len(sites)} claim(s) in {len({s[0] for s in sites})} file(s)")
         for rel, i, c in sites:
             if c != n:
-                lines.append(f"                  {rel}:{i} says {c}")
+                lines.append(f"                  {display_value(rel)}:{i} says {c}")
             elif release:
                 # Release mode emits the full claim inventory the README sends the
                 # reviewer to read — every verified site, not only the drifted ones.
-                lines.append(f"                  {rel}:{i} says {c} — verified")
+                lines.append(f"                  {display_value(rel)}:{i} says {c} — verified")
         if bad:
             worst = max(worst, 1)
 

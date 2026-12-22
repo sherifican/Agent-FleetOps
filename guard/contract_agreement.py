@@ -151,15 +151,22 @@ def _normalised(reading: Reading) -> frozenset[str]:
     return (reading.values or frozenset()) - SENTINELS.get((reading.surface, reading.vocab), set())
 
 
+def display_value(value):
+    """`value` as part of one report line. A name can hold a line break, and a CI log reads a line that
+    begins with `::error::` as a command, and `##[error]` wherever it stands. So a value with a character
+    that does not print is shown by repr(), and `##[` never as such."""
+    return (value if value.isprintable() else repr(value)).replace("##[", "##\\x5b")
+
+
 def _pair_differences(vocab: str, left: Reading, right: Reading) -> list[str]:
     left_values, right_values = _normalised(left), _normalised(right)
     messages = []
     only_left = sorted(left_values - right_values)
     only_right = sorted(right_values - left_values)
     if only_left:
-        messages.append(f"{vocab}: {left.surface} has {', '.join(only_left)} not in {right.surface}")
+        messages.append(f"{vocab}: {left.surface} has {', '.join(map(display_value, only_left))} not in {right.surface}")
     if only_right:
-        messages.append(f"{vocab}: {right.surface} has {', '.join(only_right)} not in {left.surface}")
+        messages.append(f"{vocab}: {right.surface} has {', '.join(map(display_value, only_right))} not in {left.surface}")
     return messages
 
 

@@ -54,7 +54,7 @@ ENCODED SPELLINGS: each line and each path is matched as written, and again afte
   form feed left alone, because in a Windows path the same characters are a separator and a letter;
   and again as this scanner first ran them, because an overlay rule may be written for the text
   that gave. A finding still names the original line and prints it as written, never the decoded
-  text. Overlay rules read the same decoded text.
+  text; only `##[` is printed as `##\x5b`, because a CI log reads it as the start of a command. Overlay rules read the same decoded text.
   What this does NOT read:
     - what two passes leave encoded. One pass undoes a JSON layer and the percent layer inside it,
       so mixed layers can go deeper than two, but three layers of percent encoding are not read;
@@ -346,6 +346,13 @@ def _views(data):
     return views
 
 
+def display_value(value):
+    """`value` as part of one report line. A name can hold a line break, and a CI log reads a line that
+    begins with `::error::` as a command, and `##[error]` wherever it stands. So a value with a character
+    that does not print is shown by repr(), and `##[` never as such."""
+    return (value if value.isprintable() else repr(value)).replace("##[", "##\\x5b")
+
+
 def scan(root, rules):
     entries, mode = corpus(root)
     compiled = _compile(rules)
@@ -530,11 +537,12 @@ def main(argv=None):
         # gate is asserting the old format for a reason that A11 does not change. The name arm is
         # the new finding, so it is the one that announces its surface.
         if surface == "name":
-            print("  ⛔ %s:%d [%s/%s] NAME-ARM: the PATH carries it — %s" % (rel, n, cls, name, frag))
+            print("  ⛔ %s:%d [%s/%s] NAME-ARM: the PATH carries it — %s"
+                  % (display_value(rel), n, cls, name, display_value(frag)))
         else:
-            print("  ⛔ %s:%d [%s/%s] %s" % (rel, n, cls, name, frag))
+            print("  ⛔ %s:%d [%s/%s] %s" % (display_value(rel), n, cls, name, frag.replace("##[", "##\\x5b")))
     for rel, err in unreadable:
-        print("  ? %s: UNREADABLE — %s" % (rel, err))
+        print("  ? %s: UNREADABLE — %s" % (display_value(rel), display_value(err)))
     if unreadable:
         print("2 UNMEASURED — %d file(s) could not be read, so the scan is not a verdict"
               % len(unreadable))

@@ -784,6 +784,14 @@ def selftest():
     return 0
 
 
+def _no_log_command(line):
+    """`line` as printed. A corpus path can begin with `::error::`, which a CI log reads as a command, and
+    it reads `##[error]` wherever it stands."""
+    line = line.replace("##[", "##\\x5b")
+    head = line.lstrip()
+    return line[:len(line) - len(head)] + "\\x3a" + head[1:] if head.startswith("::") else line
+
+
 def _join_ceiling_value(argv):
     """Rewrite `--max-share <v>` as `--max-share=<v>` so a value that LOOKS like an option
     (-inf, -1) reaches review() and is refused there as CANNOT CHECK, instead of argparse
@@ -825,7 +833,7 @@ def main():
             return 2
     rc, lines = review(corpus, args.checker, args.max_share, positives)
     for ln in lines:
-        print(ln)
+        print(_no_log_command(ln))
     return rc
 
 

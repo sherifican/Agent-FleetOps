@@ -130,6 +130,13 @@ def _declared_anchors(root):
     return names, problems
 
 
+def display_value(value):
+    """`value` as part of one report line. A name can hold a line break, and a CI log reads a line that
+    begins with `::error::` as a command, and `##[error]` wherever it stands. So a value with a character
+    that does not print is shown by repr(), and `##[` never as such."""
+    return (value if value.isprintable() else repr(value)).replace("##[", "##\\x5b")
+
+
 def lint(root):
     """Returns (rc, strays, scanned). rc 0 clean · 1 strays · 2 cannot check."""
     readme = os.path.join(root, "README.md")
@@ -151,7 +158,7 @@ def lint(root):
         if named:
             continue  # class 2 — the README names it
         strays.append("%s — not a tool-required anchor and not named in the README; "
-                      "a root file nothing points at is a stray" % name)
+                      "a root file nothing points at is a stray" % display_value(name))
     return (1 if strays else 0), strays, scanned
 
 

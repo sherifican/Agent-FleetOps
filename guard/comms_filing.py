@@ -68,6 +68,13 @@ def prefix_of(filename):
     return head if head in ANSWER_PREFIXES else None
 
 
+def display_value(value):
+    """`value` as part of one report line. A name can hold a line break, and a CI log reads a line that
+    begins with `::error::` as a command, and `##[error]` wherever it stands. So a value with a character
+    that does not print is shown by repr(), and `##[` never as such."""
+    return (value if value.isprintable() else repr(value)).replace("##[", "##\\x5b")
+
+
 def check(root):
     """Return (misfiled, unmeasured). misfiled = [(path, actual_folder, expected_folder)]."""
     misfiled, unmeasured = [], []
@@ -116,7 +123,7 @@ def main(argv=None):
         print(f"comms filing: clean — every governed message is in the folder its prefix implies "
               f"({args.root})")
     for p, actual, expected in misfiled:
-        print(f"MISFILED  {os.path.basename(p)}\n"
+        print(f"MISFILED  {display_value(os.path.basename(p))}\n"
               f"          an ANSWER filed in {actual}/ (the ASK queue) — it reads as a new "
               f"obligation or is skipped; belongs in {expected}/")
         if args.fix:
@@ -124,7 +131,7 @@ def main(argv=None):
             os.makedirs(dest_dir, exist_ok=True)
             dest = os.path.join(dest_dir, os.path.basename(p))
             if os.path.exists(dest):
-                print(f"          NOT MOVED — {dest} already exists (resolve by hand)")
+                print(f"          NOT MOVED — {display_value(dest)} already exists (resolve by hand)")
                 continue
             shutil.move(p, dest)
             print(f"          -> moved to {expected}/")

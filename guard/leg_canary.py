@@ -281,7 +281,10 @@ def main(argv=None) -> int:
     results = probe_all(selected, runner=runner)
 
     for result in results:
-        print(f"{result.outcome:<10} {result.leg}  rc={result.rc}  {result.evidence}")
+        # What a leg said can have several lines. Each further one gets a bar in front, and `##[` is not
+        # shown as such: a CI log reads a line that begins with `::error::`, or holds `##[error]`, as a command.
+        evidence = "\n           | ".join(result.evidence.replace("##[", "##\\x5b").splitlines())
+        print(f"{result.outcome:<10} {result.leg}  rc={result.rc}  {evidence}")
         if result.outcome == "ALIVE":
             state[result.leg] = {"last_alive_seq": now}
     # ⚠ NEVER persist a dry run (fix 2026-08-03). `_dry_runner` returns a hardcoded success, so writing
