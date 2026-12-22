@@ -361,6 +361,16 @@ def test_no_line_below_a_header_of_ours_disappears(tmp_path):
     assert expected_lines > 800, "the texts must have such lines"
 
 
+def test_a_row_that_looks_like_a_header_is_kept_by_every_reader(tmp_path):
+    """No separator follows it, so it divides nothing: it is a row, and the rows below it stay in the same table."""
+    body = "| Item | Action |\n|---|---|\n| uv | GET |\n| Item | GET | Action |\n| pip | VET |\n"
+    left_out = []
+    rows = rollup.parse_tables(body, "RESULT", "v", left_out=left_out)
+    assert [(r["item"], r["action"]) for r in rows] == [("uv", "GET"), ("Item", "GET"), ("pip", "VET")] and not left_out
+    assert check(tmp_path, body) == (3, [])
+    assert extract(RELEVANCE + S5 + body)["row_count"].value == 3
+
+
 @pytest.mark.parametrize("above, rule, found", [
     ("| uv | SKIP | r |\n", "| - | - | - |\n", "row 'uv': action 'SKIP' not in the closed vocabulary"),
     ("| uv |  | r |\n", RULE, "row 'uv': no action"),

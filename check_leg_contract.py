@@ -91,7 +91,7 @@ def find_tables(lines):
     a row whose cells are all empty or dashes is not. Known limit: an escaped pipe (`\\|`) still ends a cell.
 
     Lines of `|` without a blank line between them are one table in Markdown. A separator is a line of `|`, `:`,
-    `-` and spaces; it is never data. Inside a table with both columns it only divides the rows, unless it has two
+    `-`, spaces and tabs; it is never data. Inside a table with both columns it only divides the rows, unless it has two
     hyphens in a row somewhere and the line above it is a header with both columns, or not a row. A row has P0, P1
     or P2 as its priority, or an action cell that is empty or holds one of ACTIONS, or one of BANNED in capitals
     ("Test" can be a name).
@@ -104,6 +104,8 @@ def find_tables(lines):
     Outside any table, a header needs no separator on the first line of a block of `|` lines, or for the first
     table. If the block ends there, the next line is skipped, and the rows may follow; above a heading it is no table.
     "First" counts from the last heading, so a section is read the same alone and inside its report.
+    Known limit: a second header is read as a row of the table above it when single dashes divide it from its
+    rows, or when its names are in emphasis. If its action is in another column, that column is not judged.
     Known limit: a table in a code fence is read like any other.
     """
     def separator(i, hyphens="-"):
