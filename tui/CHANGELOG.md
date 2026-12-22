@@ -37,12 +37,13 @@
 - A scheduled job whose next run is more than fifteen minutes past is marked `overdue` in the JOBS panel and the ops list;
   before, it stayed OK. The mark stands beside a status such as `failed` or `cancelled`. A paused job, one without a
   schedule or a next run, and a crontab line are never overdue; a schedule the monitor cannot read does not count as none.
-- A paused job says `paused`, and its windows show its next run only as the recorded time. One whose `enabled` is neither `true` nor `false` says `state could not be read`; before, a
-  quoted `"false"` counted as enabled.
+- A paused job says `paused`, and its windows show its next run only as the recorded time. One whose `enabled` is neither
+  `true` nor `false` says `state could not be read`; before, a quoted `"false"` counted as enabled.
 - A time more than a minute in the future is `not measured`: before, a dispatch from such a file was 0 seconds old, and a
-  playlist was `checked just now`. The same holds for a dispatch that ended before it began. The dispatch window says
-  `time not measured` for them. After the clock is set back by more than a minute, times from before say so too until it
-  has caught up, and a late job is marked only then; the age of the last read does not depend on the clock.
+  playlist was `checked just now`. A dispatch that ended up to 60 seconds before it began counts as 0 seconds; one
+  that ended earlier than that is not measured. The dispatch window says `time not measured` for them. After the clock
+  is set back by more than a minute, times from before say so too until it has caught up, and a late job is marked only
+  then; the age of the last read does not depend on the clock.
 - A `codex_link.json` that cannot be read, or whose port is no number, is reported in the `bridges:` row as
   `codex settings could not be read`, and nothing is probed. Before, the default port was probed, even if the file
   said `"enabled": false`. This includes an empty file; write `{}` for the defaults.

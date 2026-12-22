@@ -305,9 +305,13 @@ def test_control_a_named_capability_that_is_not_critical_has_no_line(monkeypatch
     assert _critical(monkeypatch, '{"capabilities": [{"capability": "x", "kind": "info"}, {"capability": "y"}]}') == []
 
 
-def test_the_new_field_does_not_move_the_old_ones():
+def test_the_new_field_stands_behind_the_published_ones():
+    """The order that was published, and with it what a call without keywords means."""
     import dataclasses
-    assert [field.name for field in dataclasses.fields(HealthSnapshot)][-2:] == ["swap_pct", "caps_unread"]
+    published = """
+        services loaded vram_note critical_caps reliability_tail gpu cpu_temp cpu_util ssd_temp ssd_ext_temp uptime
+        xid disk_free_gb disk_total_gb ram_used_gb ram_total_gb ram_pct swap_used_gb swap_total_gb swap_pct""".split()
+    assert [field.name for field in dataclasses.fields(HealthSnapshot)] == published + ["caps_unread"]
 
 
 @pytest.mark.parametrize("answer,lines", [

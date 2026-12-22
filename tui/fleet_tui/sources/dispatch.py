@@ -51,8 +51,8 @@ CLOCK_TOLERANCE = 60
 
 
 def _seconds_between(start, end, now) -> int | None:
-    """Whole seconds from `start` to `end`. None, not measured, if one of them is later than `now` or `end` comes before
-    `start`, by more than CLOCK_TOLERANCE. A pair that is reversed by less gives 0."""
+    """Whole seconds from `start` to `end`. None, not measured, if one of them is more than CLOCK_TOLERANCE later than
+    `now`, or if `end` is more than that before `start`. An `end` up to that much before `start` counts as 0 seconds."""
     if max(start, end) - now > CLOCK_TOLERANCE or start - end > CLOCK_TOLERANCE:
         return None
     return max(0, int(end - start))

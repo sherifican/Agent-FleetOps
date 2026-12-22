@@ -1136,10 +1136,14 @@ class CurationModal(FleetModal):
 
 def _posture_attention(posture) -> bool:
     """Whether POSTURE needs a look: a backup or supply alert, or an upstream CRITICAL that is behind. An alert_pending
-    of None says that the flag file is there and could not be read, which counts; a missing key does not."""
-    posture = posture or {}
-    alerts = ((posture.get(part) or {}).get("alert_pending", False) for part in ("backup", "supply"))   # stops at the first
-    return any(alert is None or alert for alert in alerts) or bool((posture.get("upstream") or {}).get("critical"))
+    of None says that the flag file is there and could not be read, which counts; a missing key does not, nor does a
+    section, or a whole posture, that is no object. The animation timer asks this, so it must not raise."""
+    def section(name):
+        found = posture.get(name) if isinstance(posture, dict) else None
+        return found if isinstance(found, dict) else {}
+
+    alerts = [section(name).get("alert_pending", False) for name in ("backup", "supply")]
+    return any(alert is None or alert for alert in alerts) or bool(section("upstream").get("critical"))
 
 
 class FleetTUI(App):

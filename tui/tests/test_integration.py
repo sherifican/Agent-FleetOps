@@ -231,17 +231,22 @@ async def test_a_title_that_cannot_be_drawn_costs_only_its_panel():
     assert SHOWN["posture"] in text["posture"] and SHOWN["inbox"] in text["inbox"]
 
 
-def test_an_alert_is_enough_whatever_the_rest_of_posture_holds():
-    """The tick of the animation asks this outside every try."""
+@pytest.mark.parametrize("odd", [["odd"], "odd", 7, True, None], ids=repr)
+def test_a_part_of_posture_that_is_no_object_is_no_alert_and_hides_none(odd):
+    """The tick of the animation asks this outside every try, and an exception there ends the app."""
     from fleet_tui.app import _posture_attention
-    assert _posture_attention({"backup": {"alert_pending": True}, "supply": ["odd"], "upstream": 7}) is True
+    alerts = {"backup": {"alert_pending": True}, "supply": {"alert_pending": None}, "upstream": {"critical": ["x"]}}
+    assert _posture_attention(odd) is False
+    assert _posture_attention(dict.fromkeys(alerts, odd)) is False
+    for part in alerts:   # the only alert stands before, between and behind odd sections
+        assert _posture_attention({**dict.fromkeys(alerts, odd), part: alerts[part]}) is True
 
 
 async def test_an_operations_row_without_an_id_ends_nothing():
     """The timer of the animation called this, and an exception in a timer ends the app."""
     from types import SimpleNamespace
     import fleet_tui.app as app_module
-    from fleet_tui.models import OpsItem
+    from fleet_tui.models import InboxItem, OpsItem
     filled = _filled(app_module)
     app = app_module.FleetTUI()
     async with app.run_test() as pilot:
@@ -251,14 +256,15 @@ async def test_an_operations_row_without_an_id_ends_nothing():
         app._paint()
         assert app._ops_selected == "first"   # control
         app._ops_selected = "second"
-        app._data = {**filled, "ops": [SimpleNamespace(title="no id")]}
-        assert app._anything_active()   # or the tick would paint nothing
-        app._paint()
-        app._cosmetic_tick()
-        text = _panels(app)
+        shown = []
+        for name, paint in (("by-paint", app._paint), ("by-tick", app._cosmetic_tick)):
+            app._data = {**filled, "ops": [SimpleNamespace(title="no id")], "inbox": [InboxItem("dep", name)]}
+            assert app._anything_active()   # or the tick would paint nothing
+            paint()
+            shown.append(_panels(app)["inbox"])
         assert app._ops_selected == "second"
         app._data = filled
-    assert all(SHOWN[pid] in text[pid] for pid in SHOWN)
+    assert shown == ["[•] by-paint - ", "[•] by-tick - "]   # the last panel before the row is looked at
 
 
 @pytest.mark.parametrize("found,alerts,colour", [
@@ -306,7 +312,7 @@ def _ordinary(app_module):
     dispatches = [{"base": "a", "leg": "codex", "when": "10:00", "brief": "a brief", "running": False, "ok": True}]
     model = ModelState("small:7b", loaded=True, gb=4.5)
     return {**app_module.gather_data(), "research_playlists": [Playlist("talks")], "jobs": jobs, "dispatches": dispatches,
-            "ops": ops.build_ops(jobs), "models": [model, ModelState("big:30b", gb=18.6)],
+            "ops": ops.build_ops(jobs, dispatches), "models": [model, ModelState("big:30b", gb=18.6)],
             "boxes": [FleetBox("local")], "models_by_box": {"local": [model]},
             "throughput": {"local": {"small:7b": ThroughputRow("small:7b", 41.5)}},
             "health": HealthSnapshot(
@@ -338,7 +344,8 @@ async def _painted(monkeypatch, app_module):
     return found
 
 
-# What _painted() gave before panels, jobs and the time of the last read were changed.
+# What _painted() gives on a978cb1, the published version before these changes: written by a run of it on that source, and
+# not by the code under test.
 ORDINARY = {'research_playlists': ('[cyan]▶ check[/]  [b]talks[/]   [dim]never checked[/]\n'
                         '[dim]click a playlist → the orchestrator checks it for new videos + stages them for the '
                         'research team[/]',
@@ -382,9 +389,10 @@ ORDINARY = {'research_playlists': ('[cyan]▶ check[/]  [b]talks[/]   [dim]never
          '  ↻ [green]OK[/]  nightly                              daily\n'
          '  ↻     watch                                every 3hrs\n'
          '  ↻ [red]!![/]  hourly                               hourly\n'
-         '  ↻ [cyan]~[/]   backup.sh                            0 4 * * *',
-         '[b]5[/b] ops   [yellow]▶ 1 running[/]   [cyan]~ 1 scheduled[/]   [green]1 ok[/]   [red]1 fail[/]   [dim]5 '
-         'loops · 0 dispatch[/]',
+         '  ↻ [cyan]~[/]   backup.sh                            0 4 * * *\n'
+         '  →     codex',
+         '[b]6[/b] ops   [yellow]▶ 1 running[/]   [cyan]~ 1 scheduled[/]   [green]1 ok[/]   [red]1 fail[/]   [dim]5 '
+         'loops · 1 dispatch[/]',
          'kind: loop\n'
          'title: now\n'
          'status: [yellow]running[/]\n'
@@ -417,7 +425,8 @@ ORDINARY = {'research_playlists': ('[cyan]▶ check[/]  [b]talks[/]   [dim]never
          'schedule: 0 4 * * *\n'
          'command: backup.sh\n'
          '0 4 * * *\n'
-         'source: systemcron')}
+         'source: systemcron',
+         'kind: dispatch\ntitle: codex\nstatus: idle\nlast run: never\nbrief: a brief\na brief\nsource: codex · a')}
 
 
 async def test_control_ordinary_values_look_as_before_to_the_byte(monkeypatch):
