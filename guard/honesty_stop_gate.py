@@ -512,21 +512,42 @@ def claim_subjects(text, subj_re, non_subjects):
     return out
 
 
-def claim_clause(txt, start, end, subj_re, non_subjects):
-    """The CLAUSE containing a claim, not a fixed character window. A window binds
-    subjects from ADJACENT sentences; a clause boundary (sentence end, semicolon,
-    em-dash aside, bullet, newline) is where a claim's subject stops."""
+def claim_clauses(txt, subj_re, non_subjects):
+    """Return read(start, end): the CLAUSE containing the claim there, and its subjects. Not a
+    fixed character window: a window binds subjects from ADJACENT sentences; a clause boundary
+    (sentence end, semicolon, em-dash aside, bullet, newline) is where a claim's subject stops.
+
+    The claims must be asked for in the order of the text. Every search goes on from the last
+    one, and a clause with many claims is read once, so the time grows with the text and not
+    with claims × text."""
     seps = re.compile(r"(?<=[.;!?])\s+|\s+[—–]\s+|\n+|\s+[·•]\s+")
-    left = 0
-    for sm in seps.finditer(txt, 0, start):
-        left = sm.end()
-    rm = seps.search(txt, end)
-    right = rm.start() if rm else len(txt)
-    clause = txt[left:right]
-    if not claim_subjects(clause, subj_re, non_subjects):
-        nm = seps.search(txt, right + 1) if right < len(txt) else None
-        clause = txt[left:(nm.start() if nm else len(txt))]
-    return clause
+    left, ahead, behind = 0, False, False     # False: not searched yet. None: no boundary is left.
+    seen = clause = named = None
+
+    def read(start, end):
+        nonlocal left, ahead, behind, seen, clause, named
+        if ahead is False:
+            ahead = seps.search(txt)
+        while ahead and ahead.end() <= start:
+            left = ahead.end()
+            ahead = seps.search(txt, left)
+        begin = left
+        if ahead and ahead.start() < start:   # the claim starts inside a boundary: only what is before it counts
+            for sm in seps.finditer(txt, ahead.start(), start):
+                begin = sm.end()
+        if behind is False or (behind and behind.start() < end):
+            behind = seps.search(txt, end)
+        stop = behind.start() if behind else len(txt)
+        if seen != (begin, stop):
+            seen, clause = (begin, stop), txt[begin:stop]
+            named = claim_subjects(clause, subj_re, non_subjects)
+            if not named:                     # nobody named: the next clause may say who
+                further = seps.search(txt, stop + 1) if behind else None
+                clause = txt[begin:(further.start() if further else len(txt))]
+                named = claim_subjects(clause, subj_re, non_subjects)
+        return clause, named
+
+    return read
 
 
 _FILTER_HEAD = re.compile(r"^\s*(?:/\S*/)?(?:grep|egrep|fgrep|rgrep|rg|awk|gawk|sed)\b")
@@ -1267,9 +1288,11 @@ def file_bodies(name, tool_input, cfg):
         return []
 
 
-_MAX_FINDINGS = 8   # per body; measured: 64 KiB of "is running " took 102 s unbounded
-_MAX_CLAIMS = 64    # claim phrases examined per FILE body (prose is not capped); backed claims cost as much as unbacked ones
-                    # (64 KiB of backed padding around 7 unbacked claims: 64 s with only the finding bound)
+# Both bounds date from the time when every claim read the text again. claim_clauses does not, so they no longer
+# hold the time down; they stay because they decide what a block says, and which body is a CANNOT CHECK.
+_MAX_FINDINGS = 8   # per body; measured then: 64 KiB of "is running " took 102 s unbounded
+_MAX_CLAIMS = 64    # claim phrases examined per FILE body (prose is not capped); measured then: 64 KiB of
+                    # backed padding around 7 unbacked claims took 64 s with only the finding bound
 
 
 def scan_body(text, verified, claim_re, completion_re, subj_re, non_subjects, where=None):
@@ -1277,16 +1300,18 @@ def scan_body(text, verified, claim_re, completion_re, subj_re, non_subjects, wh
     unbacked claims as (claim, missing, ctx, where) — `where` is None for prose."""
     bad = []
     txt = strip_quoted(text)
+    read, judged = claim_clauses(txt, subj_re, non_subjects), None
     for n_claim, m in enumerate(claim_re.finditer(txt)):
         if where is not None and n_claim >= _MAX_CLAIMS:
             bad.append(("CANNOT CHECK", [], f"more than {_MAX_CLAIMS} claim phrases in one body — "
                         "split the write, or keep the claims in prose", where))
             break
-        ctx = claim_clause(txt, m.start(), m.end(), subj_re, non_subjects)
-        cs = claim_subjects(ctx, subj_re, non_subjects)
+        ctx, cs = read(m.start(), m.end())
+        if cs is not judged:                  # a clause with many claims has one set of subjects
+            judged, unbacked = cs, cs - verified
         completion = bool(completion_re.fullmatch(m.group(0).strip()))
         if cs:
-            missing = cs - verified
+            missing = unbacked
             ok = not missing
         elif completion and where is None:
             # In-turn prose naming no background subject ("the edits are finished"); its
@@ -1301,7 +1326,7 @@ def scan_body(text, verified, claim_re, completion_re, subj_re, non_subjects, wh
         if not ok:
             bad.append((m.group(0), sorted(missing), " ".join(ctx.split())[:160], where))
             if len(bad) >= _MAX_FINDINGS:
-                break   # the verdict is BLOCK already; claim_clause is O(claims × length)
+                break   # the verdict is BLOCK already
     return bad
 
 
