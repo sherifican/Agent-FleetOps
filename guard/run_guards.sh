@@ -120,10 +120,17 @@ run_guard_step() {
     fi
     # cmp gives three answers: 0 equal, 1 different, anything else could not compare. read cannot
     # tell the end of the file from a failed read, so it only fetches a preview for the message.
+    # Equal counts only if printf worked too: an empty file equals the output of a failed printf.
     printf '%s\n' "$rc" 2>/dev/null | cmp -s "$verdict" - 2>/dev/null
     statuses=("${PIPESTATUS[@]}")
     case "${statuses[1]}" in
-      0) roll "$rc" "$step" ;;
+      0) if [ "${statuses[0]}" = 0 ]; then
+           roll "$rc" "$step"
+         else
+           printf '   UNMEASURED — %s exited %s; verdict file could not be compared (printf %s)\n' \
+             "$step" "$rc" "${statuses[0]}"
+           roll 2 "$step"
+         fi ;;
       1) IFS= read -r -n 16 -d '' stated 2>/dev/null <"$verdict"
          printf '   UNMEASURED — %s exited %s; verdict file starts with %q, not that status and a newline\n' \
            "$step" "$rc" "$stated"

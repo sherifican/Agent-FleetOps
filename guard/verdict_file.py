@@ -11,6 +11,8 @@ result last:
 
 The variable is gone from the moment the guard's own code claims it, not before. A Python startup
 hook (sitecustomize, or a .pth file) runs earlier, and a child that it starts inherits the path.
+If that child writes the file first, the guard's own statement fails, and the step ends UNMEASURED,
+or as a false violation if the child wrote 1.
 
 Run by hand there is no variable: claim() returns None and state() only returns the status.
 """

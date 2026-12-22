@@ -171,6 +171,16 @@ def test_enrolled_a_comparison_that_fails_is_not_a_result(tmp_path):
     assert_unreadable(step([sys.executable, guard], True, prefix="cmp() { return 2; }"), 1)
 
 
+@pytest.mark.parametrize("status", [0, 1])
+def test_enrolled_an_empty_file_does_not_equal_an_expected_status_that_was_not_written(
+        tmp_path, status):
+    """Nothing equals nothing: the runner's own printf of the expected status fails here."""
+    body = ENTRY + "open(verdict, 'w').close()\nsys.exit(%d)\n" % status
+    result = step([sys.executable, guard_file(tmp_path, body)], True,
+                  prefix="printf() { [ \"$1\" != '%s\\n' ] || return 1; builtin printf \"$@\"; }")
+    assert_unmeasured(result, status, "verdict file could not be compared (printf 1)")
+
+
 def test_enrolled_a_read_that_stops_after_a_matching_prefix_is_not_a_result(tmp_path):
     """The preview may stop early for any reason, so it must never decide the result."""
     body = "import os, sys\nopen(os.environ[%r], 'w').write('1\\nmore')\nsys.exit(1)\n" % VAR
