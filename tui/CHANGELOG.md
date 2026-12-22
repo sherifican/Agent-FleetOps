@@ -28,6 +28,8 @@
   documentation address to find out. With none set up there is no row. With only one of the two `PC`
   addresses set, only that half is probed, and the row says `not set` for the other.
 - The POSTURE title also shows its `attn` mark when a backup or supply flag file is there and could not be read.
+- The text filter of the operations list looks at each row as it is drawn: a job that became late since the last read is
+  found by `overdue`.
 - The digest says `services: could not be read` when the health snapshot fails, instead of `all up`.
 - The POSTURE panel says `backup flag could not be read` or `supply flag could not be read` for a damaged flag file.
   Before, it showed no pending alert.

@@ -256,3 +256,38 @@ async def test_the_dispatch_window_says_that_a_time_was_not_measured(monkeypatch
         await pilot.pause()
         titles = [str(widget.render()).split("] t")[1] for widget in app.screen.query(".itemtitle").results(Static)]
     assert titles == [" · 3s · ✓ done", " · time not measured · ✓ done", " · ▶ running…", " · time not measured · ▶ running…"]
+
+
+@pytest.mark.parametrize("words", ["overdue", "OVERDUE · daily"])
+async def test_the_text_filter_finds_what_is_drawn_now(monkeypatch, words):
+    """It searched the detail of the last read: a job that became late since then was drawn as late and not found."""
+    import datetime
+    app_module = pytest.importorskip("fleet_tui.app")
+    from fleet_tui.sources.jobs import build_jobs
+    from fleet_tui.widgets.format import format_ops_detail, format_ops_list
+    now = time.time()
+    found = build_jobs([{"id": name, "name": name, "schedule": {"display": "daily"}, "last_status": "ok",
+                         "next_run_at": datetime.datetime.fromtimestamp(now - late).isoformat()} for name, late in (("one", 0), ("two", 890))], "")
+    items = build_ops(found)
+    assert filter_ops(items, "all", words) == []   # control: neither is late yet
+    data = {**app_module.gather_data(), "jobs": found, "ops": items}
+    monkeypatch.setattr(app_module, "gather_data", lambda: data)
+    app = app_module.FleetTUI()
+    async with app.run_test(size=(120, 60)) as pilot:
+        await pilot.pause()
+        with monkeypatch.context() as patch:
+            patch.setattr(time, "time", lambda: now + 60)
+            app._data, app._ops_text, app._ops_selected = data, words, None
+            app._paint()
+            drawn, shown = format_ops_list(items).split("\n"), filter_ops(items, "all", words)
+            assert words in format_ops_detail(items[1]) or words in drawn[1]
+            assert [("overdue" in row) for row in drawn] == [False, True]
+            assert [item.id for item in shown] == ["loop:two"] and shown[0] is items[1]
+            assert app._ops_selected == "loop:two"
+            assert [item.id for item in filter_ops(items, "all", "daily")] == ["loop:one", "loop:two"]
+        app._data = data
+
+
+def test_control_the_text_filter_reads_other_rows_as_they_are():
+    odd = _ops(id="b", detail="as it was", source_ref=Job("1", "n"))   # not the row that build_ops makes of this job
+    assert filter_ops([_ops(id="a", detail="as it was", source_ref={"base": "x"}), odd], "all", "as it")[1] is odd

@@ -264,9 +264,10 @@ def ops_snapshot() -> list:
 
 def filter_ops(items, filt, text=""):
     """Return the OpsItems that match the active Ops filter AND (if given) a case-insensitive substring
-    `text` matched against the item's title/detail/id (filter-as-you-type). Pure; never raises; drops None."""
+    `text` matched against the item's title/detail/id (filter-as-you-type), as item_at() has them now and the views draw
+    them. Never raises; drops None."""
     _CLOUD_NAMES = ("codex", "grok", "kimi", "gpt", "claude", "gemini", "o1", "o3")
-    needle = (text or "").strip().lower()
+    needle, now = (text or "").strip().lower(), time.time()
     
     def _is_cloud_title(title):
         t = (title or "").lower()
@@ -302,7 +303,8 @@ def filter_ops(items, filt, text=""):
                     keep = True  # Safe default for unknown filters
             
             if keep and needle:
-                hay = f"{getattr(it,'title','')} {getattr(it,'detail','')} {getattr(it,'id','')}".lower()
+                shown, _ = item_at(it, now)
+                hay = f"{getattr(shown,'title','')} {getattr(shown,'detail','')} {getattr(shown,'id','')}".lower()
                 keep = needle in hay
             if keep:
                 out.append(it)
