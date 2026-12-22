@@ -759,10 +759,11 @@ def main():
     if args.acquire:
         rc, lines, acquired = open_transaction(args.repo, args.owner, args.claim, args.pid)
         if acquired and unnamed:
-            # On the "proceed" line: a later line could fail after a reader was told to proceed.
+            # On the "proceed" line, which is the first; notes on the claims may follow it. A
+            # later line could fail after a reader was told to proceed.
             same = "the same --repo, " if args.repo != "." else ""
-            lines = lines[:-1] + ["%s; to release it: %s--release --owner %s"
-                                  % (lines[-1], same, args.owner)]
+            lines = ["%s; to release it: %s--release --owner %s"
+                     % (lines[0], same, args.owner)] + lines[1:]
         try:
             for ln in lines:
                 print(ln, flush=True)

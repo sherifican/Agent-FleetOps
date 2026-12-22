@@ -21,6 +21,7 @@ import contextlib
 import io
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -1276,6 +1277,8 @@ def test_a_lock_taken_by_a_command_that_has_exited_is_not_stale():
         inside = subprocess.run([sys.executable, CLI, "--acquire"], cwd=d, capture_output=True,
                                 text=True)
         told_inside = _cli(d, *inside.stdout.split("to release it: ")[-1].split())
+        noted = _cli(d, "--acquire", "--claim", "missing/../f.txt")
+        told_noted = _cli(d, *noted[1].splitlines()[0].split("the same --repo, ")[-1].split())
     assert first[0] == 0 and pid is None, (first, pid)
     assert status[0] == 1 and "GONE" not in status[1] and "cannot tell" in status[1], status
     assert second[0] == 1 and "job-a" in second[1] and "--break-stale" not in second[1], second
@@ -1290,9 +1293,15 @@ def test_a_lock_taken_by_a_command_that_has_exited_is_not_stale():
                           "the same --repo, --release --owner %s\n" % (given, given)), unnamed
     assert plain[0] == 1 and as_told == (0, "released\n") and after[0] == 0, (
         plain, as_told, after)
-    assert "to release it: the same --repo, --release --owner one-writer-" in with_pid[1], with_pid
-    assert "--repo" not in inside.stdout and told_inside == (0, "released\n"), (
-        inside, told_inside)
+    start = r"proceed — lock held by '(one-writer-\d+)'; 0 dirty file\(s\), all claimed; to release it: "
+    assert re.fullmatch(start + r"the same --repo, --release --owner \1\n", with_pid[1]), with_pid
+    assert re.fullmatch(start + r"--release --owner \1\n", inside.stdout), inside
+    assert told_inside == (0, "released\n"), told_inside
+    # A claim that cannot be used adds a note after the "proceed" line. The options stay on the first.
+    head, _, note = noted[1].partition("\n")
+    assert noted[0] == 0 and "authorizes nothing" in note and "--release" not in note, noted
+    assert re.fullmatch(start + r"the same --repo, --release --owner \1", head), noted
+    assert told_noted == (0, "released\n"), told_noted
 
 
 def test_a_named_holder_process_decides_whether_the_lock_is_stale():
