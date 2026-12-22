@@ -272,6 +272,17 @@ def test_a_field_that_is_not_a_positive_number_is_an_error(bench, field, value):
     _refused(_run(bench), f"{FIRST}: run 3 of 5 in boxa_v2.jsonl has {field}={value!r}, ")
 
 
+def test_the_limit_is_the_first_number_that_no_float_holds(bench):
+    """Not the largest float: Python rounds the whole numbers just above it down to it."""
+    ends = 2 ** 1024 - 2 ** 970
+    row = _edit_row(bench, FIRST, lambda row: None)
+    _edit_runs(bench, row, lambda run: run.update(prompt_eval_count=ends), only=2)
+    _refused(_run(bench), f"{FIRST}: run 3 of 5 in boxa_v2.jsonl has prompt_eval_count={ends}, ")
+    _edit_runs(bench, row, lambda run: run.update(prompt_eval_count=ends - 1), only=2)
+    result = _run(bench)
+    assert result.returncode == 0, result.stderr
+
+
 def test_a_count_with_more_digits_than_python_reads_is_an_error(bench):
     row = _edit_row(bench, FIRST, lambda row: None)
     _edit_runs(bench, row, lambda run: run.update(eval_count="HERE"), only=2)

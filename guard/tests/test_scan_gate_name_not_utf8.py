@@ -34,8 +34,8 @@ def test_the_refusal_names_the_path_on_one_line(tmp_path: Path, mode: str, name:
 @BOTH
 @pytest.mark.parametrize("plant", [
     TERM.encode() + b"-\xff", TERM[:9].encode() + b"\xff" + TERM[9:].encode(), MAIL.encode() + b"-\xff",
-    b"\xff-" + PHRASE.encode(), PHRASE[:9].encode() + b"\xff" + PHRASE[9:].encode(), AWS.encode() + b"-\xff",
-], ids=["term", "term around the byte", "address", "phrase", "phrase around the byte", "key"])
+    b"a\xff" + b".".join([b"10", b"20", b"30", b"40"]), b"\xff-" + PHRASE.encode(), PHRASE[:9].encode() + b"\xff" + PHRASE[9:].encode(), AWS.encode() + b"-\xff",
+], ids=["term", "term around the byte", "address", "word before the byte", "phrase", "phrase around the byte", "key"])
 def test_a_path_that_a_pattern_matches_is_withheld(tmp_path: Path, mode: str, plant: bytes) -> None:
     """A key is a finding by itself, and the list of findings gives its path, as for every other name."""
     tree = _tree(tmp_path, mode, plant)

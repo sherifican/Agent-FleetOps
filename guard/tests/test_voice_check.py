@@ -621,8 +621,9 @@ WITH_AND_WITHOUT_GIT = pytest.mark.parametrize("git", [False, True], ids=["walk"
 
 def _tree_with_a_link_out(tmp_path, name, text, git, readme="It ships.\n"):
     root = _prose_tree(tmp_path, lambda path: None, readme=readme)
-    (tmp_path / "other.md").write_text(text, encoding="utf-8")
-    (root / name).symlink_to(os.path.relpath(tmp_path / "other.md", (root / name).parent))
+    other = root.with_name(root.name + "-other.md")         # its path begins with the path of the tree
+    other.write_text(text, encoding="utf-8")
+    (root / name).symlink_to(os.path.relpath(other, (root / name).parent))
     for args in (("init", "-q"), ("add", "-A")) if git else ():
         subprocess.run(["git", *args], cwd=root, check=True)
     return root
