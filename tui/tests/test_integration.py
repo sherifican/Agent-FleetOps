@@ -294,6 +294,137 @@ async def test_a_tick_while_the_app_closes_ends_quietly():
         assert not app.query("#jobs")
 
 
+# ---- what must stay as it was ----
+
+def _ordinary(app_module):
+    """One ordinary snapshot, nothing in it odd, late or unread. No value in it depends on the time of the run."""
+    from fleet_tui.models import FleetBox, HealthSnapshot, InboxItem, Job, LoadedModel, ModelState, Playlist, ThroughputRow
+    from fleet_tui.sources import ops
+    jobs = [Job("1", "nightly", schedule="daily", last_status="ok"), Job("2", "watch", schedule="every 3hrs", last_status="unknown"),
+            Job("3", "hourly", schedule="hourly", last_status="fail"), Job("4", "now", schedule="daily", last_status="ok", running=True),
+            Job("", "backup.sh", "systemcron", "0 4 * * *", command="backup.sh")]
+    dispatches = [{"base": "a", "leg": "codex", "when": "10:00", "brief": "a brief", "running": False, "ok": True}]
+    model = ModelState("small:7b", loaded=True, gb=4.5)
+    return {**app_module.gather_data(), "research_playlists": [Playlist("talks")], "jobs": jobs, "dispatches": dispatches,
+            "ops": ops.build_ops(jobs), "models": [model, ModelState("big:30b", gb=18.6)],
+            "boxes": [FleetBox("local")], "models_by_box": {"local": [model]},
+            "throughput": {"local": {"small:7b": ThroughputRow("small:7b", 41.5)}},
+            "health": HealthSnapshot(
+                services={"one": True, "two": False}, loaded=[LoadedModel("small:7b", 4.5)], vram_note="a note",
+                critical_caps=[{"cap": "ollama", "ok": True, "detail": ""}, {"cap": "harness", "ok": False, "detail": ""}],
+                gpu=[{"used": 4000, "total": 16000, "temp": 41, "util": 7}], cpu_temp=50, cpu_util=12, uptime="3d 4h",
+                disk_free_gb=500.0, disk_total_gb=2000.0, ram_used_gb=20.0, ram_total_gb=64.0, ram_pct=31),
+            "posture": {"backup": {"last": {"ts": "2026-01-02 03:04", "ok": True}, "last_repos_ok": "2026-01-02",
+                                   "last_mirror_ok": "2026-01-02"},
+                        "supply": {"ts": "2026-01-02", "alerts": 0, "install_hooks": 1, "new_since_last": 0}},
+            "inbox": [InboxItem("dep", "an update", priority="crit", detail="1.0 to 1.1"), InboxItem("hf", "a digest", priority="fyi")]}
+
+
+async def _painted(monkeypatch, app_module):
+    """The markup and the title of every panel and the views of the operations, for the ordinary snapshot, without animation."""
+    from fleet_tui.widgets import format as fmt
+    app, painted = app_module.FleetTUI(), {}
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        data = _ordinary(app_module)
+        app._fx, app._alerts, app._data = False, set(), data
+        update = Static.update
+        with monkeypatch.context() as patch:
+            patch.setattr(Static, "update", lambda self, text="", **more: (painted.update({self.id: text}), update(self, text, **more))[1])
+            app._paint()
+        found = {pid: (painted[pid], app.query_one("#" + pid).border_title) for pid in SHOWN}
+    items = data["ops"]
+    found["ops"] = (fmt.format_ops_list(items, items[0].id), fmt.format_ops_summary(items), *map(fmt.format_ops_detail, items))
+    return found
+
+
+# What _painted() gave before panels, jobs and the time of the last read were changed.
+ORDINARY = {'research_playlists': ('[cyan]▶ check[/]  [b]talks[/]   [dim]never checked[/]\n'
+                        '[dim]click a playlist → the orchestrator checks it for new videos + stages them for the '
+                        'research team[/]',
+                        '▼ RESEARCH PLAYLISTS (1)'),
+ 'health': ('one [green]up[/]\n'
+            'two [red]DOWN[/]\n'
+            'gpu0: [palegreen]3.9[/]/15.6GB [palegreen]41°C[/] [palegreen]7%[/]\n'
+            'cpu [palegreen]50°C[/] [palegreen]12%[/]\n'
+            'disk: [palegreen]500[/]/2000GB free\n'
+            'ram: [palegreen]20.0[/]/64.0GB (31%)\n'
+            'loaded: [magenta]small:7b[/] 4.5GB\n'
+            'vram: a note\n'
+            'critical: ollama [green]ok[/], harness [red]FAIL[/]\n'
+            'up 3d 4h  ·  Xid: none',
+            '▼ HEALTH  (body / x = failures)'),
+ 'models': ('[b]▶ IN-FLIGHT (0)[/b]               [b]◍ LOADED (1)[/b]                  [b]○ IDLE '
+            '(1)[/b]                    \n'
+            '—                             ◍ [gold]small:7b[/] 4.5GB              ○ 1 on disk\n'
+            '[b]local MODELS[/b]\n'
+            '◍ [gold]small:7b[/] [dim]idle[/] [dim]41.5 tok/s[/]\n'
+            '[dim]☁ cloud: none active[/]\n'
+            '[b]local RECEIPTS[/b]\n'
+            '[dim]n/a[/]\n'
+            '[b]LANES[/b]\n'
+            '[dim]n/a[/]\n'
+            '[dim]downloads: n/a[/]',
+            '▼ MODELS'),
+ 'jobs': ('[green]OK[/] nightly  [cyan]daily[/]\n'
+          '   watch  [cyan]every 3hrs[/]\n'
+          '[red]!![/] hourly  [cyan]hourly[/]\n'
+          '[yellow]▶ [/] now  [cyan]daily[/]\n'
+          '   backup.sh  [gray]0 4 * * *[/]',
+          '▼ JOBS (5) · body / o = output'),
+ 'posture': ('backup [green]✓[/] last 2026-01-02 03:04\n'
+             '  repos ✓ 2026-01-02   mirror ✓ 2026-01-02\n'
+             'supply 2026-01-02 · [green]alerts:0[/] · hooks:1 · new:0\n'
+             '[green]upstream: all current[/]',
+             '▼ POSTURE · body = alerts'),
+ 'inbox': ('[!] an update - 1.0 to 1.1\n[.] a digest - ', '▼ INBOX (2) · body / i = detail'),
+ 'ops': ('▸ ↻ [yellow]▶[/]   [b yellow]now[/]                                  running…\n'
+         '  ↻ [green]OK[/]  nightly                              daily\n'
+         '  ↻     watch                                every 3hrs\n'
+         '  ↻ [red]!![/]  hourly                               hourly\n'
+         '  ↻ [cyan]~[/]   backup.sh                            0 4 * * *',
+         '[b]5[/b] ops   [yellow]▶ 1 running[/]   [cyan]~ 1 scheduled[/]   [green]1 ok[/]   [red]1 fail[/]   [dim]5 '
+         'loops · 0 dispatch[/]',
+         'kind: loop\n'
+         'title: now\n'
+         'status: [yellow]running[/]\n'
+         'last run: never\n'
+         'schedule: daily\n'
+         'last exit: ok\n'
+         'daily\n'
+         'source: 4 · cron',
+         'kind: loop\n'
+         'title: nightly\n'
+         'status: [green]ok[/]\n'
+         'last run: never\n'
+         'schedule: daily\n'
+         'last exit: ok\n'
+         'daily\n'
+         'source: 1 · cron',
+         'kind: loop\ntitle: watch\nstatus: idle\nlast run: never\nschedule: every 3hrs\nevery 3hrs\nsource: 2 · cron',
+         'kind: loop\n'
+         'title: hourly\n'
+         'status: [red]fail[/]\n'
+         'last run: never\n'
+         'schedule: hourly\n'
+         'last exit: fail\n'
+         'hourly\n'
+         'source: 3 · cron',
+         'kind: loop\n'
+         'title: backup.sh\n'
+         'status: [cyan]scheduled[/]\n'
+         'last run: never\n'
+         'schedule: 0 4 * * *\n'
+         'command: backup.sh\n'
+         '0 4 * * *\n'
+         'source: systemcron')}
+
+
+async def test_control_ordinary_values_look_as_before_to_the_byte(monkeypatch):
+    import fleet_tui.app as app_module
+    assert await _painted(monkeypatch, app_module) == ORDINARY
+
+
 # ---- how old the panels are ----
 
 def _lines_with(app, *words):
