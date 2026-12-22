@@ -2,9 +2,11 @@
 
 `_old_clause` is the function that was replaced. It is the reference here; nothing else says what a clause is.
 """
+import itertools
 import random
 import re
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -58,6 +60,32 @@ def test_every_claim_has_the_clause_it_had_before(config):
             assert read(m.start(), m.end()) == (wanted, gate.claim_subjects(wanted, subj_re, non_subjects)), ascii(txt)
             claims += 1
     assert claims > 3000
+
+
+def test_every_place_in_a_short_text_has_the_clause_it_had_before():
+    """All texts of up to five of these characters, and every claim in them, also one inside a boundary."""
+    _, _, _, subj_re, non_subjects = DEFAULT
+    for length in range(6):
+        for letters in itertools.product(".\n \u2022\u2014x", repeat=length):
+            txt = "".join(letters)
+            read = gate.claim_clauses(txt, subj_re, non_subjects)
+            for start, end in itertools.combinations_with_replacement(range(length + 1), 2):
+                assert read(start, end)[0] == _old_clause(txt, start, end, subj_re, non_subjects), (txt, start, end)
+
+
+def test_texts_rich_in_blanks_have_the_clauses_they_had_before():
+    _, _, _, subj_re, non_subjects = DEFAULT
+    words = ["job1", "x", "is running", "worker2", "\u2014", "\u2013", "\u00b7", "\u2022", ".", ";", "?"]
+    blanks = [" ", "  ", "\t", "\n", "\n\n", "\u00a0", "\r\n", "\u2003", "\x0b"]
+    rng = random.Random(3)
+    for _ in range(4000):
+        txt = "".join(rng.choice(words) if rng.random() < .45 else "".join(rng.choices(blanks, k=rng.randint(1, 4)))
+                      for _ in range(rng.randint(1, 14)))
+        read = gate.claim_clauses(txt, subj_re, non_subjects)
+        for _ in range(6):
+            start, end = sorted((rng.randint(0, len(txt)), rng.randint(0, len(txt))))
+            wanted = _old_clause(txt, start, end, subj_re, non_subjects)
+            assert read(start, end) == (wanted, gate.claim_subjects(wanted, subj_re, non_subjects)), (txt, start, end)
 
 
 def test_control_the_findings_quote_the_clause_of_their_own_claim():
@@ -116,3 +144,34 @@ def test_the_work_for_many_claims_grows_with_the_text(monkeypatch, unit):
         return sum(passed)
     small, large = steps(50), steps(400)
     assert small and large < 10 * small
+
+
+def _scan(text):
+    assert gate.scan_body(text, {"deploy"}, DEFAULT[0], DEFAULT[1], DEFAULT[3], DEFAULT[4]) == []
+
+
+def _ask(text):
+    read = gate.claim_clauses(text, DEFAULT[3], DEFAULT[4])
+    for place in range(len(text)):
+        assert read(place, place + 1)[1] == set()
+
+
+@pytest.mark.parametrize("work, make", [
+    pytest.param(_scan, lambda n: "the deploy is" + " " * n + "running", id="blanks inside a claim"),
+    pytest.param(_scan, lambda n: "the deploy is running" + " " * n + "x", id="blanks behind a claim"),
+    pytest.param(_scan, lambda n: "the deploy is running x" + " " * n + "x the deploy is running", id="blanks between claims"),
+    pytest.param(_ask, lambda n: "\n" * n, id="many claims inside one boundary"),
+    pytest.param(_ask, lambda n: "\n " * (n // 2), id="many claims inside one run of blanks"),
+])
+def test_the_time_for_blanks_grows_with_the_text(work, make):
+    """Growth, not speed: for eight times the text linear work needs about 8 times the time, quadratic work 64. The
+    test above cannot see this: a pattern that tries every blank of a run passes over the run once."""
+    def best(size):
+        times, text = [], make(size)
+        for _ in range(3):
+            started = time.perf_counter()
+            work(text)
+            times.append(time.perf_counter() - started)
+        return min(times)
+    grown = best(16000) / best(2000)
+    assert grown < 25

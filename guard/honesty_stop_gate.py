@@ -40,7 +40,7 @@ refusals; valid patterns and harness field names still require end-to-end checks
 
 GUARD-CLASS: guard — a turn asserting unmeasured live state must be blocked
 """
-import difflib, errno, fnmatch, io, json, os, re, shutil, stat, sys, time, unicodedata
+import bisect, difflib, errno, fnmatch, io, json, os, re, shutil, stat, sys, time, unicodedata
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
@@ -517,33 +517,69 @@ def claim_clauses(txt, subj_re, non_subjects):
     fixed character window: a window binds subjects from ADJACENT sentences; a clause boundary
     (sentence end, semicolon, em-dash aside, bullet, newline) is where a claim's subject stops.
 
-    The claims must be asked for in the order of the text. Every search goes on from the last
-    one, and a clause with many claims is read once, so the time grows with the text and not
-    with claims × text."""
-    seps = re.compile(r"(?<=[.;!?])\s+|\s+[—–]\s+|\n+|\s+[·•]\s+")
-    left, ahead, behind = 0, False, False     # False: not searched yet. None: no boundary is left.
+    A boundary is what this pattern finds, from the start of the text up to the claim, and from
+    the claim on:   (?<=[.;!?])\\s+ | \\s+[—–]\\s+ | \\n+ | \\s+[·•]\\s+
+    The pattern itself is not used: it tries every blank of a run, and every claim began again.
+    Each boundary is a run of blanks, or lies in one, or joins two around a dash or bullet. So
+    the runs are judged once, and a claim looks up its place among them."""
+    lines = [m.start() for m in re.finditer("\n", txt)]
+    starts, ends = [], []
+    whole = []      # up to its end the run is a boundary: behind a sentence end, or the second one around a dash
+    marked = []     # a dash or bullet follows, and then a blank: a boundary from any blank of the run on
+    cut = [0]       # cut[i + 1]: where the last boundary up to run i ends
+    second = False
+    for m in re.finditer(r"\s+", txt):
+        first, last = m.span()
+        mark = txt[last:last + 1]
+        starts.append(first)
+        ends.append(last)
+        whole.append(second or txt[max(first - 1, 0):first] in tuple(".;!?"))
+        marked.append(mark in tuple("—–·•") and txt[last + 1:last + 2].isspace())
+        line = lines[bisect.bisect_left(lines, last) - 1] if lines else -1
+        cut.append(last if whole[-1] else line + 1 if first <= line < last else cut[-1])
+        # Before a bullet, line ends are a boundary of their own, so a run of nothing else does not join.
+        second = marked[-1] and not whole[-1] and (mark in tuple("—–") or m.group().strip("\n") != "")
+    ahead = [None]  # ahead[i]: where the first boundary from run i on starts; built from the last run back
+    for i in reversed(range(len(starts))):
+        k = bisect.bisect_left(lines, starts[i])
+        if marked[i] or txt[max(starts[i] - 1, 0):starts[i]] in tuple(".;!?"):
+            ahead.append(starts[i])
+        else:
+            ahead.append(lines[k] if k < len(lines) and lines[k] < ends[i] else ahead[-1])
+    ahead.reverse()
+
+    def before(start):
+        i = bisect.bisect_left(starts, start) - 1             # the last run that starts before the claim
+        if i < 0:
+            return 0
+        stop = min(ends[i], start)                            # a claim can start inside a boundary, and cuts it
+        if whole[i]:
+            return stop
+        k = bisect.bisect_left(lines, stop) - 1
+        return lines[k] + 1 if k >= 0 and lines[k] >= starts[i] else cut[i]
+
+    def behind(end):
+        i = bisect.bisect_right(ends, end)                    # the first run that ends behind the claim
+        if i < len(starts) and starts[i] < end:
+            if marked[i]:
+                return end
+            k = bisect.bisect_left(lines, end)
+            if k < len(lines) and lines[k] < ends[i]:
+                return lines[k]
+            i += 1
+        return ahead[i]
+
     seen = clause = named = None
 
     def read(start, end):
-        nonlocal left, ahead, behind, seen, clause, named
-        if ahead is False:
-            ahead = seps.search(txt)
-        while ahead and ahead.end() <= start:
-            left = ahead.end()
-            ahead = seps.search(txt, left)
-        begin = left
-        if ahead and ahead.start() < start:   # the claim starts inside a boundary: only what is before it counts
-            for sm in seps.finditer(txt, ahead.start(), start):
-                begin = sm.end()
-        if behind is False or (behind and behind.start() < end):
-            behind = seps.search(txt, end)
-        stop = behind.start() if behind else len(txt)
-        if seen != (begin, stop):
-            seen, clause = (begin, stop), txt[begin:stop]
+        nonlocal seen, clause, named
+        place = before(start), behind(end)
+        if seen != place:                     # a clause with many claims is read once
+            seen, (begin, stop) = place, place
+            clause = txt[begin:stop]
             named = claim_subjects(clause, subj_re, non_subjects)
             if not named:                     # nobody named: the next clause may say who
-                further = seps.search(txt, stop + 1) if behind else None
-                clause = txt[begin:(further.start() if further else len(txt))]
+                clause = txt[begin:None if stop is None else behind(stop + 1)]
                 named = claim_subjects(clause, subj_re, non_subjects)
         return clause, named
 
@@ -1300,12 +1336,13 @@ def scan_body(text, verified, claim_re, completion_re, subj_re, non_subjects, wh
     unbacked claims as (claim, missing, ctx, where) — `where` is None for prose."""
     bad = []
     txt = strip_quoted(text)
-    read, judged = claim_clauses(txt, subj_re, non_subjects), None
+    read = judged = None
     for n_claim, m in enumerate(claim_re.finditer(txt)):
         if where is not None and n_claim >= _MAX_CLAIMS:
             bad.append(("CANNOT CHECK", [], f"more than {_MAX_CLAIMS} claim phrases in one body — "
                         "split the write, or keep the claims in prose", where))
             break
+        read = read or claim_clauses(txt, subj_re, non_subjects)
         ctx, cs = read(m.start(), m.end())
         if cs is not judged:                  # a clause with many claims has one set of subjects
             judged, unbacked = cs, cs - verified
