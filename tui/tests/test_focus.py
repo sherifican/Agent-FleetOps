@@ -224,7 +224,8 @@ def test_a_long_number_in_a_preset_leaves_the_other_presets(tmp_path, monkeypatc
     assert {name: row["cmd"] for name, row in presets.load_presets().items()} == {"mine": "c", "yours": "d"}
 
 
-@pytest.mark.parametrize("content", [b'{"mine": "\xff"}', None], ids=["no-text", "directory"])
+@pytest.mark.parametrize("content", [b'{"mine": "\xff"}', b"[" * 100_000 + b"]" * 100_000, None],
+                         ids=["no-text", "deeply-nested", "directory"])
 def test_a_presets_file_that_cannot_be_read_gives_the_defaults(tmp_path, monkeypatch, content):
     from fleet_tui.fleet_cli import presets
     path = tmp_path / "p"

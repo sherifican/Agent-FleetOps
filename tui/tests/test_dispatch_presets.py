@@ -114,6 +114,25 @@ async def test_a_preset_of_any_name_opens_the_window_shows_as_itself_and_is_disp
     assert calls == [(f"cmd-{i}", f"{i}: the brief", name) for i, name in enumerate(NAMES)]
 
 
+@pytest.mark.parametrize("entry", [{}, {"desc": "d"}, {"cmd": None}, {"cmd": ["ls"]}, {"cmd": "c", "prefix": 1}, None, "cmd", ["cmd"], 5],
+                         ids=repr)
+async def test_a_preset_without_a_usable_command_says_so_and_the_next_one_works(monkeypatch, entry):
+    monkeypatch.setattr(presets, "load_presets", lambda: {"[odd]": entry, "good": {"cmd": "good-cmd"}})
+    calls, said = [], []
+    monkeypatch.setattr(dispatch, "submit", lambda cmd, brief, label=None, allowed=None: calls.append((cmd, brief, label)))
+    app = FleetTUI()
+    async with app.run_test() as pilot:
+        await app.push_screen(DispatchModal())
+        await pilot.pause()
+        app.screen.query_one("#dispatch_input", TextArea).text = "the brief"
+        monkeypatch.setattr(app, "notify", lambda message, **how: said.append(Content.from_markup(message).plain))
+        for number in (0, 1):
+            app.screen.query_one(f"#preset-{number}", Button).press()
+            await pilot.pause()
+    assert said[0] == "[odd]: this preset has no usable command"
+    assert calls == [("good-cmd", "the brief", "good")]
+
+
 @pytest.mark.parametrize("bid", ["preset-", "preset-x", "preset-99"])
 async def test_control_an_id_of_no_preset_dispatches_nothing(monkeypatch, bid):
     monkeypatch.setattr(dispatch, "submit", lambda *a, **k: pytest.fail("dispatched"))

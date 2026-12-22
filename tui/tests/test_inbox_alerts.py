@@ -145,6 +145,14 @@ def test_an_unusable_line_costs_no_other_and_is_quoted(tmp_path, monkeypatch, di
     assert path.read_text() == "\n".join(lines) + "\n"          # reading changes nothing
 
 
+def test_a_line_ends_only_where_the_file_has_a_line_end():
+    """JSON allows U+2028 and U+0085 as they are inside a text, and str.splitlines() cuts there."""
+    odd = '{"ts": "t", "job": "j", "detail": "a\u2028b\x85c"}'
+    item = inbox.automation_item("\n".join([odd, ONE, "  \tnot JSON  ", ""]))
+    assert item.title == "2 automation failure(s)" and item.body.startswith("• [t] j: a\u2028b\x85c\n")
+    assert item.body.endswith("\n1 line(s) could not be read; ack clears them too:\n  \tnot JSON  ")
+
+
 def test_many_unusable_lines_are_counted_and_the_first_are_quoted():
     item = inbox.automation_item("\n".join([ONE] + [f"note {n}" for n in range(7)]))
     assert item.body.split("\n")[1:] == ["7 line(s) could not be read; ack clears them too:",

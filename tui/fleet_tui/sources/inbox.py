@@ -152,16 +152,15 @@ def automation_item(text: str) -> InboxItem | None:
     for Python. The body ends with the count of these lines and the first of them as written, because ack()
     clears the whole file.
     """
-    lines = text.strip().splitlines()
     parsed, unusable = [], []
-    for line in lines:
+    for line in text.split("\n"):   # not splitlines(): a JSON text may hold U+2028 as it is
         if not line.strip():
             continue
         try:
             e = json.loads(line)
             parsed.append((e["ts"], e["job"], e["detail"]))
         except Exception:
-            unusable.append(line.strip())
+            unusable.append(line)
     if not parsed:
         return None
     n = len(parsed)

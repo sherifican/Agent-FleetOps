@@ -434,7 +434,9 @@ class DispatchModal(FleetModal):
         from fleet_tui.fleet_cli.presets import load_presets
         groups = targets.list_groups()
         self._targets = [t for g in groups for t in g.get("targets", [])]   # flat, index matches tgt-<i>
-        self._presets = load_presets()                                       # {name: {cmd, prefix, desc}} — one-click shortcuts
+        # {name: {cmd, prefix, desc}} — one-click shortcuts; an entry without a usable command keeps its button and is {}
+        self._presets = {name: p if isinstance(p, dict) and isinstance(p.get("cmd"), str)
+                         and isinstance(p.get("prefix", ""), str) else {} for name, p in load_presets().items()}
         with Vertical(id="modalbox"):
             yield Static("DISPATCH — type a brief, pick a target", id="modaltitle")
             with VerticalScroll(id="modalbody"):
@@ -556,6 +558,9 @@ class DispatchModal(FleetModal):
             try:
                 name, p = list(self._presets.items())[int(bid[len("preset-"):])]
             except (ValueError, IndexError):
+                return
+            if not p:
+                self.app.notify(f"{_line(name)}: this preset has no usable command", severity="error", timeout=6)
                 return
             if not brief:
                 self.app.notify("type a brief first", severity="warning", timeout=4)

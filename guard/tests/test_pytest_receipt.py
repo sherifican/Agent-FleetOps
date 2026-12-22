@@ -183,7 +183,10 @@ def test_the_floor_job_runs_the_monitor_suite_on_the_lowest_supported_python():
     assert runs == [["python", "-m", "pytest", "--collect-only", "-q"],
                     ["python", "-m", "pytest", "-q", "--ignore=tests/test_home_isolation.py", '--junitxml="$report"']]
     assert (REPO / "tui" / "tests" / "test_home_isolation.py").is_file()
-    assert 'python -m pytest -q --junitxml="$report"' in dict(_pytest_steps())["Run the hermetic suite"]["run"]
+    others = _require_yaml().safe_load(text)["jobs"]["test"]["steps"]
+    assert [step["with"]["python-version"] for step in others if "python-version" in step.get("with", {})] == ["3.12"]
+    whole = [line for step in others if step.get("name") == "Run the hermetic suite" for line in step["run"].splitlines()]
+    assert [line.strip() for line in whole if "-m pytest" in line] == ['python -m pytest -q --junitxml="$report"']
 
 
 def test_control_the_selection_keeps_steps_of_one_name_and_a_step_that_also_collects():

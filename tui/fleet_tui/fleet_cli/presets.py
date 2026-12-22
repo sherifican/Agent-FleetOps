@@ -48,5 +48,5 @@ def load_presets() -> Dict[str, Any]:
         with open(PRESETS_PATH, 'w') as f:
             json.dump(DEFAULT_PRESETS, f, indent=2)
         return DEFAULT_PRESETS
-    except (OSError, ValueError):   # not readable, or not text
+    except (OSError, ValueError, RecursionError):   # not readable, not text, or nested too deeply
         return DEFAULT_PRESETS

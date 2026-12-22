@@ -227,7 +227,8 @@ def test_a_place_in_the_leg_canary_is_named_and_not_numbered(rel, names):
     around = [part for part in re.split(r"\n\s*\n|\n(?=[-|*] )", text) if "guard/leg_canary.py" in part]
     place = [part for part in around if all(f"`{name}`" in part for name in names)]
     assert len(place) == 1
-    assert not re.search(r"leg_canary\.py`?:\d|\blines? \d", place[0])
+    assert not re.search(r"\blines? \d", place[0])
+    assert not re.search(r"leg_canary\.py`?:\d", text)
     defined = {getattr(node, "name", None) or getattr(node.targets[0], "id", None)
                for node in ast.parse(read("guard/leg_canary.py")).body
                if isinstance(node, (ast.FunctionDef, ast.Assign))}
