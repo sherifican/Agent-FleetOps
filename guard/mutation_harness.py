@@ -422,7 +422,8 @@ MUTATIONS = [
       "    if resid > float(\"inf\"):",
       expect="periodic content flipped -> STATIC (aliasing must not read as a pan)"),
     M("MG3", "motion", VM, "MAX_RESID_ABS default loosened 8.0 -> 80.0",
-      "the aliasing fixture leaves resid 14.8 — does the guard pin the VALUE?",
+      "'periodic content flipped -> STATIC' — a default above the fixture's resid (14.83) is caught. The "
+      "value 8.0 itself is not pinned: 10.0 and 14.0 pass",
       "os.environ.get(\"VI_MOTION_RESID_ABS\", \"8.0\")",
       "os.environ.get(\"VI_MOTION_RESID_ABS\", \"80.0\")",
       expect="periodic content flipped -> STATIC (aliasing must not read as a pan)"),
