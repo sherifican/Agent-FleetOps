@@ -46,17 +46,21 @@ CORPUS: the INDEX under --root (`git ls-files -s`) supplies the file SET — nam
   scanned (UTF-16 in both byte orders, then latin-1): a decode failure is a fact about the
   decoder, never evidence the bytes are clean. Only the committed plant is exempt, BY NAME.
 
-ENCODED SPELLINGS: each line and each path is matched as written, and again after each of at most
-  two decoding steps. One step undoes JSON string escapes (an escaped backslash or slash, the
-  newline, return and tab escapes, and u plus four hex digits), then percent encoding, then an
-  IPv4 address written with dashes in a host name. A finding still names the original line and
-  prints it as written, never the decoded text. Overlay rules read the same decoded text.
+ENCODED SPELLINGS: each line and each path is matched as written, and again after every decoder in
+  each of two passes. A pass undoes JSON string escapes (all the short ones, and u plus four hex
+  digits), then percent encoding, then an IPv4 address written with dashes in a host name. The two
+  passes are run a second time with the escapes for newline, return, tab, backspace and form feed
+  left alone, because in a Windows path the same characters are a separator and a letter. A finding
+  still names the original line and prints it as written, never the decoded text. Overlay rules
+  read the same decoded text.
   What this does NOT read:
-    - a third layer of encoding, or any other kind (base64, HTML entities, x plus two hex digits,
-      + for a space);
+    - what two passes leave encoded. One pass undoes a JSON layer and the percent layer inside it,
+      so mixed layers can go deeper than two, but three layers of percent encoding are not read;
+    - any other encoding (base64, HTML entities, x plus two hex digits, + for a space);
     - a dashed address with nothing to show it is a host. 10-12-14-30 is also a date and a time, so
-      a quad starting with 10 counts only right after ip-, host-, node- or dhcp-, or in a name that
-      ends in .internal, .local, .lan, .arpa, .com, .net or .io. 192-168-x-x and 172-16-x-x to
+      a quad starting with 10 counts only right after ip-, host-, node- or dhcp-, or at the end of
+      a label in a name that ends in .internal, .local, .lan, .arpa, .com, .net or .io, with any
+      number of labels (up to 63 characters each) between them. 192-168-x-x and 172-16-x-x to
       172-31-x-x count anywhere. An octet with a leading zero, or a fifth number, rules it out.
 
 SELF-TEST (--selftest): runs the baseline over the committed plant fixture — teeth and breadth in
@@ -123,39 +127,63 @@ def _compile(rules):
 
 
 # ── encoded spellings ───────────────────────────────────────────────────────────────────────
-_DECODE_STEPS = 2
-_JSON_ESCAPE = re.compile(r"\\(?:u([0-9a-fA-F]{4})|([\\/nrt]))")
-_JSON_CONTROL = {"n": "\n", "r": "\r", "t": "\t"}
+_DECODE_PASSES = 2
+_JSON_ESCAPE = re.compile(r'\\(?:u([0-9a-fA-F]{4})|(["\\/bfnrt]))')
+_JSON_ESCAPE_NOT_CONTROL = re.compile(r'\\(?:u([0-9a-fA-F]{4})|(["\\/]))')
+_JSON_CONTROL = {"b": "\b", "f": "\f", "n": "\n", "r": "\r", "t": "\t"}
 _OCTET = r"(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)"
-_QUAD = _OCTET + (r"-" + _OCTET) * 3 + r"(?!-?\d)"
-# A quad is only an address where something says "host": see ENCODED SPELLINGS above.
-_DASHED_ADDRESS = re.compile(
-    r"(?:(?<![a-z])(?P<host>(?:ip|host|node|dhcp)-)"
-    r"|(?<!\d)(?<!\d-)(?=192-168-|172-(?:1[6-9]|2\d|3[01])-"
-    r"|" + _QUAD + r"(?:\.[a-z0-9-]{1,63}){0,8}"
-    r"\.(?:internal|local|lan|arpa|com|net|io)(?![\w-]|\.\w)))"
-    r"(?P<quad>" + _QUAD + r")", re.IGNORECASE)
+_DASHED_QUAD = re.compile(
+    r"(?:(?<![a-z])(?P<host>(?:ip|host|node|dhcp)-)|(?<!\d)(?<!\d-))"
+    r"(?P<quad>" + _OCTET + (r"-" + _OCTET) * 3 + r")(?!-?\d)", re.IGNORECASE)
+_PRIVATE_QUAD = re.compile(r"192-168-|172-(?:1[6-9]|2\d|3[01])-")
+# The rest of a host name: up to a listed ending if it has one, else as far as its labels go.
+_LABELS = r"(?:\.[a-z0-9_-]{1,63})*"
+_NAME_REST = re.compile(
+    _LABELS + r"(?P<ending>\.(?:internal|local|lan|arpa|com|net|io))(?![\w-]|\.\w)|" + _LABELS,
+    re.IGNORECASE)
 
 
-def _decode_once(text):
-    text = _JSON_ESCAPE.sub(
-        lambda m: chr(int(m[1], 16)) if m[1] else _JSON_CONTROL.get(m[2], m[2]), text)
-    text = urllib.parse.unquote(text)
-    return _DASHED_ADDRESS.sub(
-        lambda m: (m["host"] or "") + m["quad"].replace("-", "."), text)
+def _unescape(m):
+    return chr(int(m[1], 16)) if m[1] else _JSON_CONTROL.get(m[2], m[2])
+
+
+def _undash(text):
+    """Dots for dashes in each quad that something marks as an address: see ENCODED SPELLINGS."""
+    # Each stretch of labels is read once and its answer kept for the later quads inside it, so a
+    # long line of dashed labels costs time in proportion to its length.
+    read_to, is_host = 0, False
+
+    def dotted(m):
+        nonlocal read_to, is_host
+        if not m["host"] and not _PRIVATE_QUAD.match(m["quad"]):
+            if not text.startswith(".", m.end()):
+                return m[0]
+            if m.end() >= read_to:
+                rest = _NAME_REST.match(text, m.end())
+                read_to, is_host = rest.end(), bool(rest["ending"])
+            if not is_host:
+                return m[0]
+        return (m["host"] or "") + m["quad"].replace("-", ".")
+
+    return _DASHED_QUAD.sub(dotted, text)
 
 
 def _readings(text):
-    """The text as written, then after each decoding step that changed it.
+    """The text as written, then what each decoder made of it, in the order they ran.
 
-    Every step's result is kept: a value readable after one step may not survive the next.
+    Every result is kept, not only the last of a pass: a value one decoder uncovers may not
+    survive the next.
     """
     out = [text]
-    for _ in range(_DECODE_STEPS):
-        decoded = _decode_once(out[-1])
-        if decoded == out[-1]:
-            break
-        out.append(decoded)
+    for escape in (_JSON_ESCAPE_NOT_CONTROL, _JSON_ESCAPE):
+        decoded = text
+        for _ in range(_DECODE_PASSES):
+            for decode in (lambda t: escape.sub(_unescape, t), urllib.parse.unquote, _undash):
+                decoded = decode(decoded)
+                if decoded not in out:
+                    out.append(decoded)
+        if not any("\\" in r for r in out):
+            break                       # no escape anywhere, so the second round would repeat this
     return out
 
 

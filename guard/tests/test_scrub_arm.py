@@ -483,6 +483,88 @@ def test_decoding_never_hides_what_an_earlier_reading_shows():
         _assert_flagged_as_written("home-path", spelled)
 
 
+def test_every_short_json_escape_is_decoded():
+    """Backspace and form feed glue a letter to the value as newline does. An escaped quote takes
+    two characters, which is enough to push it past the reach of the quoted-speech rule."""
+    missed = []
+    far_quote = QUOTE_PERSON.replace(' "', " " * 40 + '"', 1)
+    for rule, plain in [("private-address-range", ctl + ADDR) for ctl in "\b\f\n\r\t"] + [
+            ("home-path-tilde", ctl + TILDE_ACCOUNT) for ctl in "\b\f\n\r\t"] + [
+            ("person-attribution", far_quote), ("home-path", _json_slash(HOME_UNIX))]:
+        try:
+            _assert_flagged_as_written(rule, _json_text(plain))
+        except AssertionError:
+            missed.append((rule, _json_text(plain)))
+    assert not missed, missed
+
+
+def test_a_value_one_decoder_uncovers_survives_the_next():
+    """The JSON step gives the address followed by a literal percent-41; the percent step then
+    turns that into a letter, which hides the end of the address."""
+    _assert_flagged_as_written("private-address-range", _json_unicode(ADDR) + "%41")
+
+
+def test_a_windows_separator_is_not_lost_to_a_control_escape():
+    """Backslash-n and backslash-b are JSON escapes and also a separator and a letter. Here the
+    percent step has to run before the path can be read, so the text as written does not help."""
+    missed = []
+    for name in ("bplanted", "fplanted", "nplanted", "rplanted", "tplanted"):
+        for colon, sep in (("%3A", "\\"), ("%3A", "\\u005c")):
+            spelled = "C" + colon + sep + "Users" + "\\" + name
+            try:
+                _assert_flagged_as_written("home-path", spelled)
+            except AssertionError:
+                missed.append(spelled)
+    assert not missed, missed
+
+
+def test_a_host_name_may_have_any_number_of_labels():
+    dashed = ADDR.replace(".", "-")
+    for labels in (8, 9, 40, 120):
+        _assert_flagged_as_written(
+            "private-address-range", dashed + ".a" * labels + ".internal")
+
+
+def test_control_a_name_of_eight_full_length_labels_is_flagged():
+    """Longer than a host name may be, and found before the label count was dropped."""
+    _assert_flagged_as_written("private-address-range",
+                               ADDR.replace(".", "-") + ("." + "a" * 63) * 8 + ".internal")
+
+
+def test_a_host_name_label_may_hold_an_underscore():
+    dashed = ADDR.replace(".", "-")
+    for rest in (".foo_bar.local", ".my_host.example.com", "._tcp.lan"):
+        _assert_flagged_as_written("private-address-range", dashed + rest)
+
+
+def test_control_every_listed_ending_marks_a_host_name():
+    for ending in ("internal", "local", "lan", "arpa", "com", "net", "io"):
+        for middle in (".", ".site."):
+            _assert_flagged_as_written(
+                "private-address-range", ADDR.replace(".", "-") + middle + ending)
+
+
+def test_control_a_dashed_quad_that_no_host_name_marks_stays_clean():
+    dashed = ADDR.replace(".", "-")
+    for spelled in (dashed, dashed + ".a" * 9 + ".txt", dashed + ".a.b.localhost",
+                    dashed + ".local.log", dashed + "." + "a" * 64 + ".local",
+                    dashed + "x.local", dashed + "-x.local", dashed + "-50.a.local",
+                    "2026-" + "10-12.a.local",
+                    # an address whose name is listed does not vouch for the text after that name
+                    "203-0-113-9.local.-." + dashed + ".txt",
+                    "203-0-113-9.a." + dashed + "-x.local"):
+        rc, out = _scan_one("value=%s end\n" % spelled)
+        assert rc == 0, "over-breadth: %r\n%s" % (spelled, out)
+
+
+def test_control_two_passes_and_no_more():
+    """Two layers of percent encoding are read and three are not: the documented limit."""
+    two = _percent(_percent(ADDR))
+    _assert_flagged_as_written("private-address-range", two)
+    rc, out = _scan_one("value=%s end\n" % _percent(two))
+    assert rc == 0, out
+
+
 def test_an_address_dashed_into_a_host_name_is_flagged():
     dashed, dashed2 = ADDR.replace(".", "-"), ADDR2.replace(".", "-")
     missed = []
@@ -499,11 +581,16 @@ def test_an_address_dashed_into_a_host_name_is_flagged():
 
 
 def test_an_encoded_value_in_a_filename_is_flagged():
-    with tempfile.TemporaryDirectory() as d:
-        rel = "log-ip-%s.txt" % ADDR.replace(".", "-")
-        _corpus(d, {rel: "nothing private in this body\n"})
-        rc, out = _run(["--root", d])
-    assert rc == 1 and "NAME-ARM" in out and rel in out, out
+    """Reported once, and with the name as it is written in both places it is printed."""
+    for rel in ("log-ip-%s.txt" % ADDR.replace(".", "-"),
+                "notes-%s.txt" % _percent(_percent(ADDR))):      # readable after two passes only
+        with tempfile.TemporaryDirectory() as d:
+            _corpus(d, {rel: "nothing private in this body\n"})
+            rc, out = _run(["--root", d])
+        assert rc == 1, out
+        assert [l for l in out.splitlines() if "\u26d4" in l] == [
+            "  \u26d4 %s:0 [private-material/private-address-range] NAME-ARM: the PATH carries it"
+            " \u2014 %s" % (rel, rel)], out
 
 
 def test_encoded_text_without_a_private_value_stays_clean():
