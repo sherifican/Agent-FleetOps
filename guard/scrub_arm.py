@@ -421,4 +421,7 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.path.insert(0, HERE)  # python3 -I leaves it out
+    from verdict_file import claim, state
+    verdict = claim()
+    sys.exit(state(verdict, main()))

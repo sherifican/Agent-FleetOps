@@ -214,6 +214,8 @@ if [ -n "${COUNT_MEASUREMENT_SEAM:-}" ] && [ "${1:-}" = "guard/doc_count_drift.p
   shift
   exec "__REAL_PY__" "$COUNT_MEASUREMENT_SEAM" "$@"
 fi
+# A guard that means 0 also states it when its step is enrolled (run_guard_step --verdict).
+if [ -n "${GUARD_VERDICT_FILE:-}" ]; then printf '0\\n' > "$GUARD_VERDICT_FILE"; fi
 exit 0
 """
 

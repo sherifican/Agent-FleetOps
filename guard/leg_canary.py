@@ -257,4 +257,8 @@ def main(argv=None) -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    import sys
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # python3 -I leaves it out
+    from verdict_file import claim, state
+    verdict = claim()
+    raise SystemExit(state(verdict, main()))

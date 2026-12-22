@@ -753,4 +753,9 @@ def main():
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # python3 -I leaves it out
+    from verdict_file import claim, state
+    verdict = claim()
+    code = main()
+    # 3 (the working tree changed) is not a verdict: leave it unstated, so the runner names it.
+    raise SystemExit(code if code == 3 else state(verdict, code))

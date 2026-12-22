@@ -250,10 +250,13 @@ def _selftest():
 
 
 if __name__ == "__main__":
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # python3 -I leaves it out
+    from verdict_file import claim, state
+    verdict = claim()
     if "--selftest" in sys.argv:
-        raise SystemExit(_selftest())
+        raise SystemExit(state(verdict, _selftest()))
     code, report = check()
     print("voice — " + report[0])
     for ln in report[1:]:
         print(ln)
-    raise SystemExit(code)
+    raise SystemExit(state(verdict, code))

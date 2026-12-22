@@ -14,6 +14,8 @@
 # guard ran can hide any number of violations beneath it.
 # ANY OTHER child status — a crash, a usage error, 127 (command not found), a signal — is NOT a
 # verdict. It is rolled as UNMEASURED (never as a violation), named with its step and raw value.
+# A step called with --verdict (see run_guard_step) states its result in a file; its output is not
+# searched, and a missing or different statement is UNMEASURED. The next two rules are for the others.
 # Guard-script exit 1 with the traceback string is also UNMEASURED; pytest keeps raw status.
 # An rc-1 exit without the traceback string, including SystemExit(1) and some usage errors, still
 # rolls as a violation until a shared rule exists that separates a real rejection from any other exit 1.
@@ -46,6 +48,7 @@ done
 
 worst=0
 n_ok=0; n_violation=0; n_unmeasured=0; n_skipped=0
+unset GUARD_VERDICT_FILE  # only run_guard_step --verdict sets it, for one command
 note() { printf '\n\033[1m== %s ==\033[0m\n' "$1"; }
 # roll <raw child status> <step> — the ONE place a child's exit becomes accounting.
 # 2 must win over 1, so never take a plain max of the raw codes. Only 0/1/2 are verdicts; anything
@@ -73,7 +76,12 @@ skip() { n_skipped=$((n_skipped + 1)); printf '   NOT CONFIGURED (skipped, not U
 
 # Stream guard output while retaining a capture under TMPDIR for verdict inspection.
 # Retain captures, including failed ones, for the caller's scratch/receipt lifecycle.
+# run_guard_step [--verdict] <step> <command...>
+# --verdict: the command writes its exit status and a newline to the file named by
+# GUARD_VERDICT_FILE (guard/verdict_file.py). The file is kept beside the capture, for the caller.
 run_guard_step() {
+  local verdict='' stated=''
+  if [ "$1" = --verdict ]; then verdict=1; shift; fi
   local step=$1 capture rc tee_rc scan_rc
   local -a statuses
   shift
@@ -83,12 +91,39 @@ run_guard_step() {
     return
   fi
   printf 'capture: step=%q path=%q\n' "$step" "$capture"
-  PYTHONUNBUFFERED=1 "$@" 2>&1 | tee "$capture"
-  statuses=("${PIPESTATUS[@]}")
+  if [ -n "$verdict" ]; then
+    case "$capture" in /*) verdict=$capture.verdict ;; *) verdict=$PWD/$capture.verdict ;; esac
+    if ! mkdir -m 700 "$verdict"; then
+      printf '   UNMEASURED — %s verdict directory creation failed; child not run\n' "$step"
+      roll 2 "$step"
+      return
+    fi
+    verdict=$verdict/status
+    GUARD_VERDICT_FILE=$verdict PYTHONUNBUFFERED=1 "$@" 2>&1 | tee "$capture"
+    statuses=("${PIPESTATUS[@]}")
+  else
+    PYTHONUNBUFFERED=1 "$@" 2>&1 | tee "$capture"
+    statuses=("${PIPESTATUS[@]}")
+  fi
   rc=${statuses[0]}; tee_rc=${statuses[1]}
   if [ "$tee_rc" != 0 ]; then
     printf '   UNMEASURED — %s capture failed (tee %s, child %s)\n' "$step" "$tee_rc" "$rc"
     roll 2 "$step"
+    return
+  fi
+  if [ -n "$verdict" ]; then
+    case "$rc" in 0|1|2) ;; *) roll "$rc" "$step"; return ;; esac
+    if [ ! -f "$verdict" ]; then
+      printf '   UNMEASURED — %s exited %s; no verdict file\n' "$step" "$rc"
+      roll 2 "$step"
+    # read succeeds only when it stops before the end: at a NUL byte or after 16 characters.
+    elif IFS= read -r -n 16 -d '' stated <"$verdict" || [ "$stated" != "$rc"$'\n' ]; then
+      printf '   UNMEASURED — %s exited %s; verdict file starts with %q, not that status and a newline\n' \
+        "$step" "$rc" "$stated"
+      roll 2 "$step"
+    else
+      roll "$rc" "$step"
+    fi
     return
   fi
   grep -Fq 'Traceback (most recent call last)' "$capture"
@@ -112,7 +147,7 @@ run_guard_step guard/teeth_prover.py python3 guard/teeth_prover.py
 # that is the full harness below, which needs the measurement corpus.
 run_guard_step guard/mutation_harness.py python3 guard/mutation_harness.py --verify-anchors
 if [ -n "${RUN_MUTATION_HARNESS:-}" ]; then
-  run_guard_step guard/mutation_harness.py python3 guard/mutation_harness.py
+  run_guard_step --verdict guard/mutation_harness.py python3 guard/mutation_harness.py
 else
   skip "the full mutation harness needs the measurement corpus this clone does not carry (set RUN_MUTATION_HARNESS=1 on a maintainer box); --verify-anchors above ran without it"
 fi
@@ -129,7 +164,7 @@ fi
 echo "   So is a rendered image: the banner PNG must still match the SVG it came from."
 run_guard_step guard/banner_render.py python3 guard/banner_render.py
 echo "   And the published voice is a surface: this repo is written by one person."
-run_guard_step guard/voice_check.py python3 guard/voice_check.py
+run_guard_step --verdict guard/voice_check.py python3 guard/voice_check.py
 
 note "3. GUARD UNIT GATES — do the guards themselves still behave?"
 # Four live runner calls come from the outer suite; it and the workflow already run
@@ -206,7 +241,7 @@ run_guard_step guard/negative_control.py python3 guard/negative_control.py
 note "6. PUBLIC-BYTE SCRUB — no private material in public-bound bytes"
 echo "   Two pattern classes: private material and quoted speech. A rule name generalizes;"
 echo "   a quoted person does not — removal is the only fix, so the arm catches it pre-publish."
-run_guard_step guard/scrub_arm.py python3 guard/scrub_arm.py --profile "${SCRUB_PROFILE:-adopter}"
+run_guard_step --verdict guard/scrub_arm.py python3 guard/scrub_arm.py --profile "${SCRUB_PROFILE:-adopter}"
 if [ "${SCRUB_PROFILE:-adopter}" = "adopter" ]; then
   echo "   NOTE: adopter profile = the shipped generic baseline only. A maintainer with a private"
   echo "   overlay (kept OUTSIDE the repo) runs SCRUB_PROFILE=maintainer SCRUB_OVERLAY=<path>;"
@@ -215,7 +250,7 @@ fi
 
 note "7. LEG LIVENESS"
 if [ "$WITH_CANARY" = 1 ]; then
-  run_guard_step guard/leg_canary.py python3 guard/leg_canary.py
+  run_guard_step --verdict guard/leg_canary.py python3 guard/leg_canary.py
 else
   run_guard_step guard/leg_canary.py python3 guard/leg_canary.py --dry-run
   echo "   NOTE: dry-run proves the WIRING only — no leg was probed, so this returns 2 = UNMEASURED"
