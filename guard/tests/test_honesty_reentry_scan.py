@@ -1,0 +1,101 @@
+"""On re-entry the gate looks again and says so in the stage record. The harness sees nothing of it.
+
+Each case runs twice, without the flag and with `stop_hook_active: true`. The two records agree but for the four
+fields that say which kind of stop it was; the second run has no output and status 0.
+"""
+import io
+import json
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from v0111_p1_support import A, C, Gate, H, OMIT, Q, R, T, U, W, assert_record, reentry  # noqa: E402
+
+CASES = {
+    "claim": (dict(records=[H()]), "UNBACKED_CLAIM", 1),
+    "claim_in_a_file": (dict(records=[H(), W(C)], final=Q), "UNBACKED_CLAIM", 1),
+    "no_claim": (dict(records=[H()], final=Q), "PASS", 0),
+    "backed_claim": (dict(records=[H(), U(), R()]), "PASS", 0),
+    "background": (dict(records=[H()], final="buhftaafv has finished.", background_tasks=[T]), "BACKGROUND_CONTRADICTION", 1),
+    "too_large": (dict(records=[H(), W("x" * 70000)], final=Q), "SCAN_INCOMPLETE", 1),
+    "no_prompt_id": (dict(records=[H()], prompt_id=OMIT, session_id=OMIT, background_tasks=OMIT), "UNBACKED_CLAIM", 1),
+    "other_session": (dict(records=[H(s="other"), A(C, s="other")], final=OMIT), "SESSION_NOT_OBSERVED", None),
+    "prompt_not_there": (dict(records=[H(p="other")]), "PROMPT_NOT_OBSERVED", 1),
+    "bad_prompt_id": (dict(records=[H()], prompt_id=7), "IDENTITY_INPUT_INVALID", 1),
+    "repaired_config": (dict(records=[H()], config={"subjects": 1}), "UNBACKED_CLAIM", 1),
+    "refused_config": (dict(records=[H()], config={"typo": 1}), "CONFIG_REFUSED", None),
+    "unreadable_config": (dict(records=[H()], config=b"{"), "CONFIG_REFUSED", None),
+    "no_transcript": (dict(transcript_path=OMIT), "TP_UNSET", None),
+    "missing_transcript": (dict(transcript_path="/nowhere/t.jsonl"), "TP_MISSING", None),
+}
+
+
+@pytest.fixture
+def gate(tmp_path):
+    return Gate(tmp_path)
+
+
+@pytest.mark.parametrize("name", CASES)
+def test_the_record_says_what_the_scan_found(gate, name):
+    stop, code, findings = CASES[name]
+    first = gate.run(**stop)
+    again = gate.run(**stop, stop_hook_active=True)
+    assert (again.rc, again.out, again.err) == (0, "", "")
+    assert (first.stage["reason_code"], first.stage["findings_count"]) == (code, findings)
+    assert (again.stage["reason_code"], again.stage["findings_count"]) == (code, findings)
+    want = {k: v for k, v in first.stage.items() if k not in ("timestamp", "pid")}
+    assert_record(again, reentry(want), stderr="")
+
+
+def test_a_malformed_transcript(gate):
+    gate.transcript.write_text("{\n", encoding="utf-8")
+    again = gate.run(stop_hook_active=True)
+    assert (again.rc, again.out, again.err, again.stage["reason_code"]) == (0, "", "", "TRANSCRIPT_SHAPE")
+
+
+def test_it_never_blocks_again_and_keeps_nothing(gate):
+    gate.run([H()])
+    before = sorted(path for path in gate.root.rglob("*"))
+    runs = [gate.run(stop_hook_active=True) for _ in range(3)]
+    assert [(run.rc, run.out, run.err, run.stage["reason_code"]) for run in runs] == [(0, "", "", "UNBACKED_CLAIM")] * 3
+    assert sorted(path for path in gate.root.rglob("*")) == before
+    assert gate.run().reason is not None                                       # an ordinary stop blocks as before
+
+
+@pytest.mark.parametrize("error", [ValueError, RecursionError, MemoryError, OSError])
+@pytest.mark.parametrize("where", ["scan_turn", "load_config", "select_records"])
+def test_a_scan_that_raises_does_not_block(gate, monkeypatch, capsys, where, error):
+    module = gate.module()
+
+    def broken(*args, **kwargs):
+        print("a word on the way", file=sys.stderr)
+        raise error("no")
+    monkeypatch.setattr(module, where, broken)
+    monkeypatch.setattr(sys, "argv", ["honesty_stop_gate.py"])
+    monkeypatch.setenv("HONESTY_GATE_STAGE_LOG", str(gate.stage_log))
+    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(gate.payload([H()], stop_hook_active=True))))
+    assert module.main() == 0
+    assert capsys.readouterr() == ("", "")
+    record = json.loads(gate.stage_log.read_text(encoding="utf-8"))
+    assert [record[key] for key in ("stage", "outcome", "reason_code", "exception_class", "findings_count")] == [
+        "REENTRY", "SKIP_REENTRY", "EVALUATION_ERROR", error.__name__, None]
+
+
+def test_a_warning_from_a_configured_pattern_stays_inside(gate):
+    config = {"claim_patterns": ["[[]x", "still running"]}
+    assert "FutureWarning" in gate.run([H()], config=config).err               # without the flag Python prints it
+    again = gate.run([H()], config=config, stop_hook_active=True)
+    assert (again.rc, again.out, again.err, again.stage["reason_code"]) == (0, "", "", "UNBACKED_CLAIM")
+
+
+def test_control_a_log_that_cannot_be_written_changes_nothing(gate):
+    """Green before and after."""
+    again = gate.run([H()], stop_hook_active=True, extra_env={"HONESTY_GATE_STAGE_LOG": str(gate.root)})
+    assert (again.rc, again.out, again.err, again.stages) == (0, "", "", [])
+
+
+@pytest.mark.parametrize("flag", [False, 1, "true", None, OMIT], ids=repr)
+def test_control_only_true_lets_it_through(gate, flag):
+    assert gate.run([H()], stop_hook_active=flag).reason is not None

@@ -40,7 +40,7 @@ WHERE = "report.md (via Write)"
 INCOMPLETE = "CANNOT CHECK — claim scanning was incomplete.\n\n"                       # §4:267
 ORDINARY_JOIN = "\n\nOrdinary claim findings:\n" + ORDINARY_HEAD                       # §4:267
 CONTRA_FILE_WARNING = ("A blocked turn does not undo a file write; correct the file in the continuation, because an "
-                       "exact-true re-entry is not inspected.")                        # §4:267
+                       "exact-true re-entry is not blocked.")                        # §4:267
 ORDINARY_FILE_WARNING = "A claim written to a file outlives this turn: the reader never sees the"
 ORDINARY_ONLY = (ORDINARY_HEAD, "RUN THE CHECK NOW")   # absent from contradiction-only reasons (§4:267)
 ADVERBS = ("already", "now", "just", "finally", "successfully")

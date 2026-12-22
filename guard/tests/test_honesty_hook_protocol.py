@@ -15,7 +15,7 @@ UNSCANNED = " Final message was not scanned independently."
 I_UNMEASURED = "honesty-stop-gate: UNMEASURED identity coverage; see stage record.\n"
 B_ABSENT = "honesty-stop-gate: UNMEASURED background_tasks coverage; field absent.\n"
 LEGACY_SCAN_STDERR = I_UNMEASURED + B_ABSENT
-F_LINE = "honesty-stop-gate: invalid stop_hook_active; only JSON true skips inspection.\n"
+F_LINE = "honesty-stop-gate: invalid stop_hook_active; only JSON true lets the stop through.\n"
 SILENT = (0,"","",None)
 BLOCK = {"decision":"block","reason":"CANNOT CHECK — malformed transcript JSON"}
 

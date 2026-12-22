@@ -22,7 +22,7 @@ CLAIM_TRUTH = ("The gate checks recorded probe credit within the declared identi
                "not establish claim truth.")
 PINS = [
     ("gate-only-json-true-skips", GATE,
-     "Only JSON boolean `stop_hook_active: true` intentionally skips inspection, with empty stdout and status 0."),
+     "Only JSON boolean `stop_hook_active: true` is never blocked: the scan runs for the stage record alone, with empty stdout and status 0."),
     ("gate-does-not-establish-truth", GATE, CLAIM_TRUTH),
     ("gate-exit-0-is-not-receipt", GATE,
      "neither exit 0 nor a selected block proves the harness received or honored the response;"),
@@ -31,7 +31,7 @@ PINS = [
      'A supported harness supplies an object containing `transcript_path`, honors `{"decision": "block", "reason": …}'
      "`, and sets JSON boolean stop_hook_active: true on re-entry."),
     ("spec-only-exact-true-skips", SPEC,
-     "Only an exact-true re-entry skips; if a continuation keeps a blocking claim and sends a non-true flag, the gate "
+     "Only an exact-true re-entry is let through; if a continuation keeps a blocking claim and sends a non-true flag, the gate "
      "blocks again, so validate both the first invocation and continuation on the adopting harness."),
     ("skill-json-true-on-reentry", SKILL,
      "The hook's contract is Claude-Code-shaped: the harness must invoke Stop, supply a JSON object with "

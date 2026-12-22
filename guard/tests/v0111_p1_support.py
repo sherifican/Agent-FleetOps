@@ -42,7 +42,7 @@ CBG = {"verification_commands": ["pgrep", "ps"], "subjects": ["deploy"], "claim_
 C0 = {}                  # §6: `{}` is explicit default content, selected through HONESTY_GATE_CONFIG
 
 # ---- §2 exact stderr vocabulary ---------------------------------------------------------------------
-F_LINE = "honesty-stop-gate: invalid stop_hook_active; only JSON true skips inspection.\n"
+F_LINE = "honesty-stop-gate: invalid stop_hook_active; only JSON true lets the stop through.\n"
 I_UNMEASURED = "honesty-stop-gate: UNMEASURED identity coverage; see stage record.\n"
 I_METADATA = "honesty-stop-gate: missing or invalid record identity metadata; see stage record.\n"
 B_ABSENT = "honesty-stop-gate: UNMEASURED background_tasks coverage; field absent.\n"
@@ -110,7 +110,11 @@ BND = ("bound", "bound", "conservative-envelope")
 LEG = ("UNMEASURED", "bound", "legacy-last-human")
 LEG0 = ("UNMEASURED", "UNMEASURED", "legacy-last-human")
 FO = ("UNMEASURED", "bound", "final-only")
-REENTRY = dict(INIT, stage="REENTRY", outcome="SKIP_REENTRY", reason_code="STOP_HOOK_ACTIVE", reentry_flag="true")
+# A re-entry carries what the scan found; `expected` is the record of the same stop without the flag.
+def reentry(expected):
+    return dict(expected, stage="REENTRY", outcome="SKIP_REENTRY", reentry_flag="true", protocol_delivery="not-required")
+
+
 CFG1 = dict(INIT, stage="CONFIG", outcome="CANNOT CHECK", reason_code="CONFIG_REFUSED", coverage="none",
             reentry_flag="false", config_source="explicit", config_refusal_count=1,
             protocol_delivery="write-flush-ok")
@@ -335,7 +339,7 @@ def assert_verdict(run, kind, code=None, reason_prefix=None, contains=()):
         assert got == ("CANNOT CHECK", code), got
     elif kind == "SKIP":
         assert (run.out, run.err) == ("", ""), (run.out, run.err)
-        assert got == ("SKIP_REENTRY", "STOP_HOOK_ACTIVE"), got
+        assert got == ("SKIP_REENTRY", code), got
     else:
         raise ValueError(kind)
     if reason_prefix is not None:

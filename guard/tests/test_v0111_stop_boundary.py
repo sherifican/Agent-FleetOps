@@ -33,7 +33,7 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from v0111_p1_support import (C, Q, H, U, R, W, OMIT, C0, INIT, POST, CFG1, REENTRY, SCHEMA2_KEYS,  # noqa: E402
+from v0111_p1_support import (C, Q, H, U, R, W, OMIT, C0, INIT, POST, CFG1, reentry, SCHEMA2_KEYS,  # noqa: E402
                               F_LINE, I_UNMEASURED, D_LINE, ORDINARY_HEAD, IDENTITY_INVALID_REASON,
                               IDENTITY_INVALID_FINAL, Gate, Run, assert_verdict, assert_record, c_line,
                               config_refused_reason, scanned, rows)
@@ -273,7 +273,7 @@ CONFIG = [
      K("UCB", SCAN_OK, config={"verification_commands": [MISSING_VERIFIER]}, path="@empty")),
     # §2 :205 "no config/transcript access": the selected config is never opened (ruling R-P1-6).
     ("control", "flag_true_no_access",
-     K("SKIP", REENTRY, config=b"{bad", stop_hook_active=True, transcript_path={"bad": "type"}, no_config_open=True)),
+     K("SKIP", reentry(dict(INIT, reason_code="TP_TYPE")), code="TP_TYPE", config=b"{bad", stop_hook_active=True, transcript_path={"bad": "type"}, no_config_open=True)),
     ("control", "flag_false_or_absent-false", K("UCB", SCAN_OK, stop_hook_active=False)),
     ("control", "flag_false_or_absent-absent",
      K("UCB", scanned("UCB", reentry_flag="absent"), stop_hook_active=OMIT)),
@@ -384,7 +384,7 @@ def test_control_cfg_resolution_check_config(gate):
 CONTINUATION = [
     ("red", "continuation_bad_flag_reblocks", (("false", "false"), ("UCB", "UCB"), (FLAG_INVALID, FLAG_INVALID),
                                                (F_LINE, F_LINE))),
-    ("control", "continuation_true_skips", ((False, True), ("UCB", "SKIP"), (POST, REENTRY), ("", ""))),
+    ("control", "continuation_true_skips", ((False, True), ("UCB", "SKIP"), (POST, reentry(POST)), ("", ""))),
 ]
 
 
@@ -398,7 +398,7 @@ def _two_invocations(gate, flags):
 def test_continuation_verdict(gate, case):
     flags, kinds, _, _ = case
     for run, kind in zip(_two_invocations(gate, flags), kinds):
-        assert_verdict(run, kind)
+        assert_verdict(run, kind, code="UNBACKED_CLAIM")
 
 
 @pytest.mark.parametrize("case", rows(CONTINUATION))
@@ -582,16 +582,17 @@ def test_stage_transcript_before_config_no_loader(gate, monkeypatch):
 
 def test_reentry_no_loader(gate, monkeypatch):
     """v0.1.12 item 44, same seam on the re-entry exit (CONFIG row flag_true_no_access): stop_hook_active true with an
-    unparseable selected config and a non-string transcript_path. Zero loader, selector and scanner calls."""
+    unparseable selected config and a non-string transcript_path. Zero loader, selector and scanner calls, because the
+    transcript comes first in the order of stages and is not usable."""
     raw = json.dumps(gate.payload(None, C, stop_hook_active=True, transcript_path={"bad": "type"}))
     load_spy, select_spy, scan_spy = [], [], []
     run, exc, _ = _inproc(gate, monkeypatch, io.StringIO(), io.StringIO(), raw=raw, config=b"{bad",
                           scan_spy=scan_spy, select_spy=select_spy, load_spy=load_spy)
     assert (load_spy, select_spy, scan_spy) == ([], [], []), (load_spy, select_spy, scan_spy)
     assert exc is None, exc
-    _selected(run, "SKIP_REENTRY", "STOP_HOOK_ACTIVE")
+    _selected(run, "SKIP_REENTRY", "TP_TYPE")
     assert run.out == "", run.out
-    assert_record(run, REENTRY, stderr="")
+    assert_record(run, reentry(dict(INIT, reason_code="TP_TYPE")), stderr="")
 
 
 def test_control_inproc_observers_fire(gate, monkeypatch):

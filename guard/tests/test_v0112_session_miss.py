@@ -30,7 +30,7 @@ from v0111_p1_support import C0, Gate  # noqa: E402
 CLAIM = "The deploy is still running."
 CC, PS, BL = "CANNOT CHECK", "PASS", "BLOCK"
 SNO, UBC, INV = "SESSION_NOT_OBSERVED", "UNBACKED_CLAIM", "IDENTITY_INPUT_INVALID"
-PNO, SKIP, REENTRY = "PROMPT_NOT_OBSERVED", "SKIP_REENTRY", "STOP_HOOK_ACTIVE"
+PNO, SKIP = "PROMPT_NOT_OBSERVED", "SKIP_REENTRY"
 TOF, FO, NO = "transcript+optional-final", "final-only", "none"
 SNO_HEAD = ("CANNOT CHECK — no transcript record names the Stop session_id; every record that names a session "
             "names another one. No transcript probe credit was used.")
@@ -165,7 +165,7 @@ ROWS = [
      {"insp": 0, "bind": "bound", "pbind": "UNMEASURED"}),
     ("prompt_unobserved_session_match_claim_final", tx("mine", "p0"), {**MINE_P1, **CLAIMED}, (CC, PNO, FO),
      {"insp": 0, "bind": "bound", "lag": True}),
-    ("reentry_plus_miss", tx("other"), {**MINE, "stop_hook_active": True}, (SKIP, REENTRY, NO), {}),
+    ("reentry_plus_miss", tx("other"), {**MINE, "stop_hook_active": True}, (SKIP, SNO, NO), {}),
     ("empty_string_final_miss", tx("other"), {**MINE, "last_assistant_message": ""}, (PS, PS, FO),
      {"insp": 0, "miss": True}),
     ("nonstring_final_miss", tx("other"), {**MINE, "last_assistant_message": 1}, (CC, SNO, NO), {"insp": 0}),
@@ -219,13 +219,15 @@ def test_session_miss(tmp_path, records, extra, want, more):
         assert reason.startswith("CANNOT CHECK — "), reason
     has_final = isinstance(extra.get("last_assistant_message"), str)
     miss = code == SNO or more.get("miss", False)
-    if code == SNO and not has_final:
+    if outcome == SKIP:
+        assert reason == "", reason
+    elif code == SNO and not has_final:
         assert reason == SNO_HEAD + SNO_NOFINAL, reason
     if code == SNO and has_final:
         assert reason.startswith(SNO_HEAD + SNO_FINAL + "\n\n"), reason
         assert len(reason) > len(SNO_HEAD + SNO_FINAL + "\n\n"), reason
     if miss:
-        assert st.get("stage") == "IDENTITY", st
+        assert st.get("stage") == ("REENTRY" if outcome == SKIP else "IDENTITY"), st
         assert st.get("claim_attribution") == ("final-only" if has_final else "none"), st
         assert st.get("session_binding") == "UNMEASURED", st
         assert st.get("prompt_binding") == "UNMEASURED", st

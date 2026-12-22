@@ -17,7 +17,7 @@ output — a lightweight Stop hook cannot adjudicate whether `pgrep` returned a 
 Restating the fact honestly from what the probe returned remains the agent's job; this
 gate removes the case where no probe was run at all, which is the common failure.
 
-WHY CONDITIONAL. It inspects ONLY the current turn under the declared prompt-bound or legacy last-human envelope, including the optional final message; an unobserved supplied prompt uses final-only coverage. When a valid session_id is supplied, at least one transcript record names a foreign session, no record names the supplied session, and the turn the gate would scan holds no assistant record without a sessionId, the session is treated as unobserved: the gate scans only a supplied final string, returning PASS when it is clean and CANNOT CHECK with SESSION_NOT_OBSERVED when it has findings or a background contradiction, and returns CANNOT CHECK with SESSION_NOT_OBSERVED when no final string is supplied. The gate checks recorded probe credit within the declared identity and claim-scan envelope; it does not establish claim truth. A malformed or empty Stop payload, a non-object payload, or an unavailable transcript selects one `decision: "block"` response with an entry-point reason beginning `CANNOT CHECK — ` and process status 0. Only JSON boolean `stop_hook_active: true` intentionally skips inspection, with empty stdout and status 0. The terminal stage record distinguishes PASS, re-entry, inability to check, identity coverage and local protocol delivery; neither exit 0 nor a selected block proves the harness received or honored the response; diagnostic modes do not log.
+WHY CONDITIONAL. It inspects ONLY the current turn under the declared prompt-bound or legacy last-human envelope, including the optional final message; an unobserved supplied prompt uses final-only coverage. When a valid session_id is supplied, at least one transcript record names a foreign session, no record names the supplied session, and the turn the gate would scan holds no assistant record without a sessionId, the session is treated as unobserved: the gate scans only a supplied final string, returning PASS when it is clean and CANNOT CHECK with SESSION_NOT_OBSERVED when it has findings or a background contradiction, and returns CANNOT CHECK with SESSION_NOT_OBSERVED when no final string is supplied. The gate checks recorded probe credit within the declared identity and claim-scan envelope; it does not establish claim truth. A malformed or empty Stop payload, a non-object payload, or an unavailable transcript selects one `decision: "block"` response with an entry-point reason beginning `CANNOT CHECK — ` and process status 0. Only JSON boolean `stop_hook_active: true` is never blocked: the scan runs for the stage record alone, with empty stdout and status 0. The terminal stage record distinguishes PASS, re-entry, inability to check, identity coverage and local protocol delivery; neither exit 0 nor a selected block proves the harness received or honored the response; diagnostic modes do not log.
 
 WHAT IS MECHANISM VS CONFIG. Everything here is the general mechanism. The three things
 specific to YOUR stack live in CONFIG (a JSON file, schema in honesty_gate.config.example.json):
@@ -33,14 +33,14 @@ subject B backed only by a probe of subject A; a subjectless "both are still run
 backed only by an unrelated probe) and claims that MUST pass (backed claim; in-turn
 completion prose; a quoted claim). A guard that cannot be shown to fail is not a guard.
 
-Only JSON true skips re-entry; a blocking scan with a non-true continuation flag can block again.
+Only JSON true lets a re-entry through; a blocking scan with a non-true continuation flag can block again.
 Fatal configuration refusals prevent the Stop scan; repaired fields are scanned with diagnostics.
 The named regex and file-scan-list boundaries use per-field fallback and validator
 refusals; valid patterns and harness field names still require end-to-end checks.
 
 GUARD-CLASS: guard — a turn asserting unmeasured live state must be blocked
 """
-import bisect, difflib, errno, fnmatch, io, json, os, re, shutil, stat, sys, time, unicodedata
+import bisect, contextlib, difflib, errno, fnmatch, io, json, os, re, shutil, stat, sys, time, unicodedata
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
@@ -1653,7 +1653,7 @@ def render_findings(bad, contradictions, verify_hint, status_notes=None):
             bad, verify_hint, status_notes, file_findings=contradictions)
     elif any(where is not None for _, _, where in contradictions):
         reason += ("\n\nA blocked turn does not undo a file write; correct the file in the continuation, "
-                   "because an exact-true re-entry is not inspected.")
+                   "because an exact-true re-entry is not blocked.")
     if any(f[0] == "CANNOT CHECK" for f in bad):
         reason = "CANNOT CHECK — claim scanning was incomplete.\n\n" + reason
     return reason
@@ -1986,7 +1986,7 @@ def block_message(bad, verify_hint, status_notes=None, *, file_findings=()):
     if any(f[-1] for f in [*bad, *file_findings]):
         lines += ["", "A claim written to a file outlives this turn: the reader never sees the",
                   "transcript, and a blocked turn does not undo a write — after one block the next",
-                  "Stop is not inspected. Options 2 and 3 below mean REWRITING THE FILE without the claim."]
+                  "Stop is not blocked. Options 2 and 3 below mean REWRITING THE FILE without the claim."]
     lines += [
         "",
         "Do ONE of these before finishing:",
@@ -2365,32 +2365,55 @@ def _stop_decision():
                   config_refusal_count=None, reentry_flag="not-checked",
                   protocol_delivery="not-required", delivery_error=None)
 
+    try:
+        try:
+            payload = sys.stdin.read()
+        except Exception:
+            return _cannot(record, "INPUT_READ_ERROR", "Stop payload could not be read.")
+        try:
+            inp = json.loads(payload)
+        except (ValueError, RecursionError):
+            return _cannot(record, "BAD_JSON", "Stop payload is not valid JSON.")
+        if not isinstance(inp, dict):
+            return _cannot(record, "NON_OBJECT", "Stop payload must be an object.")
+        flag = inp.get("stop_hook_active")
+        record["reentry_flag"] = ("absent" if "stop_hook_active" not in inp else
+                                  "true" if flag is True else "false" if flag is False else "invalid")
+        if flag is True:
+            # The turn was blocked once. Look again, for the stage record only: what the scan selects is dropped and
+            # what it writes to stderr is caught, so the harness sees an empty answer whatever comes out.
+            with contextlib.redirect_stderr(io.StringIO()):
+                _scan_stop(inp, record)
+            record.update(stage="REENTRY", outcome="SKIP_REENTRY")
+            return None, record
+        if record["reentry_flag"] == "invalid":
+            _diagnostic("honesty-stop-gate: invalid stop_hook_active; only JSON true lets the stop through.")
+        return _scan_stop(inp, record)
+    except Exception as exc:
+        return _evaluation_error(record, exc)
+
+
+def _cannot(record, code, reason):
+    record["reason_code"] = code
+    return "CANNOT CHECK — " + reason, record
+
+
+def _evaluation_error(record, exc):
+    name = re.sub(r"[^a-zA-Z0-9_]", "_", type(exc).__name__)[:80] or "Exception"
+    record.update(outcome="CANNOT CHECK", reason_code="EVALUATION_ERROR", coverage="none",
+                  findings_count=None, exception_class=name)
+    return "CANNOT CHECK — evaluation raised " + name + ".", record
+
+
+def _scan_stop(inp, record):
+    """The checks and the scan behind a readable payload: (reason or None, the updated record). Never raises."""
     def cannot(code, reason):
-        record["reason_code"] = code
-        return "CANNOT CHECK — " + reason, record
+        return _cannot(record, code, reason)
 
     def unavailable(code, reason):
         return cannot(code, reason + " Final message was not scanned independently.")
 
     try:
-        try:
-            payload = sys.stdin.read()
-        except Exception:
-            return cannot("INPUT_READ_ERROR", "Stop payload could not be read.")
-        try:
-            inp = json.loads(payload)
-        except (ValueError, RecursionError):
-            return cannot("BAD_JSON", "Stop payload is not valid JSON.")
-        if not isinstance(inp, dict):
-            return cannot("NON_OBJECT", "Stop payload must be an object.")
-        flag = inp.get("stop_hook_active")
-        record["reentry_flag"] = ("absent" if "stop_hook_active" not in inp else
-                                  "true" if flag is True else "false" if flag is False else "invalid")
-        if flag is True:
-            record.update(stage="REENTRY", outcome="SKIP_REENTRY", reason_code="STOP_HOOK_ACTIVE")
-            return None, record
-        if record["reentry_flag"] == "invalid":
-            _diagnostic("honesty-stop-gate: invalid stop_hook_active; only JSON true skips inspection.")
         record["stage"] = "TRANSCRIPT_UNAVAILABLE"
         tp = inp.get("transcript_path")
         if not tp:
@@ -2498,10 +2521,7 @@ def _stop_decision():
                       "BACKGROUND_CONTRADICTION" if contradictions else "UNBACKED_CLAIM")
         return render_findings(bad, contradictions, cfg["verify_hint"], notes), record
     except Exception as exc:
-        name = re.sub(r"[^a-zA-Z0-9_]", "_", type(exc).__name__)[:80] or "Exception"
-        record.update(outcome="CANNOT CHECK", reason_code="EVALUATION_ERROR", coverage="none",
-                      findings_count=None, exception_class=name)
-        return "CANNOT CHECK — evaluation raised " + name + ".", record
+        return _evaluation_error(record, exc)
 
 
 

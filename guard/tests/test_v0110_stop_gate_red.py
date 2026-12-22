@@ -52,7 +52,7 @@ INIT = dict(
     background_coverage="not-checked", background_invalid_count=None, background_contradictions=None,
     config_source="not-loaded", config_refusal_count=None, reentry_flag="not-checked",
     protocol_delivery="not-required", delivery_error=None)
-REENTRY = dict(INIT, stage="REENTRY", outcome="SKIP_REENTRY", reason_code="STOP_HOOK_ACTIVE",
+REENTRY = dict(INIT, stage="REENTRY", outcome="SKIP_REENTRY", reason_code="TP_UNSET",
                reentry_flag="true")
 
 
@@ -223,7 +223,7 @@ def test_reentry_control(monkeypatch, sink):
     payload = {"stop_hook_active": True, "last_assistant_message": C}
     assert hook(monkeypatch, json.dumps(payload)) == (0, "", "", None)
     rec = one_record(sink)
-    assert (rec["stage"], rec["outcome"], rec["reason_code"]) == ("REENTRY", "SKIP_REENTRY", "STOP_HOOK_ACTIVE")
+    assert (rec["stage"], rec["outcome"], rec["reason_code"]) == ("REENTRY", "SKIP_REENTRY", "TP_UNSET")
     assert_vector(rec, REENTRY)
 
 
