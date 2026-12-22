@@ -18,8 +18,9 @@
 - The dispatch list shows how a job ended: `done`, `FAILED` with the exit code, `PARTIAL`, or `unknown`.
   Before, a finished job was `done` whatever its exit code was. A job from before this change has no
   recorded code and shows `unknown (no exit status recorded)`. New jobs also write a `.rc` file.
-- Receipt files may hold the receipts of `templates/dispatch-wrapper.sh.template`, one per line.
-  `tui/README.md` lists the fields.
+- The monitor also reads the receipts that a wrapper made from `templates/dispatch-wrapper.sh.template` writes.
+  The wrapper writes one `<output>.receipt.json` for each run; append each one as a single line to the file that
+  the box's `receipts_path` names. `tui/README.md` has the command and the fields.
 - The MODELS panel counts the receipt, download and agent rows it could not use. A receipt with a
   negative or fractional size, or with `true` as its exit code, is one of them; before, it was shown
   with a changed value. One undecodable byte no longer empties a whole file.
