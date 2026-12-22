@@ -329,14 +329,14 @@ def main(argv=None):
             extras.append(r.detail)
         if extras:
             line += "  (" + "; ".join(extras) + ")"
-        print(line)
+        print(display_value(line))                    # the detail quotes the fixture
 
     gaps = coverage(text, id_registry=registry)
     if gaps is None:
         print("coverage UNMEASURED — property extraction failed")
         return 2
     for gap in gaps:
-        print("UNPROVABLE: %s" % gap)
+        print("UNPROVABLE: %s" % display_value(gap))
 
     counts = {o: 0 for o in OUTCOMES}
     for r in results:

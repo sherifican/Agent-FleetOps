@@ -324,6 +324,9 @@ def test_a_quoted_line_of_a_file(tmp_path):
     rc, out = run(REPO / "check_leg_contract.py", page)
     assert rc == 1
     assert_no_command(out, "RELEVANCE Memory: '##\\x5bERROR]X' is not")
+    rc, out = run(REPO / "guard/teeth_prover.py", "--fixture", page)
+    assert rc == 1
+    assert_no_command(out, "##\\x5berror]x")
 
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="root can read a file of mode 000")
