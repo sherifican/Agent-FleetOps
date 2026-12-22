@@ -37,7 +37,7 @@ def test_passback_notice_once_without_empty_static(monkeypatch, configured, item
             monkeypatch.delenv('FLEET_TUI_' + key.upper(), raising=False)
     namespace = dict(Vertical=Container, VerticalScroll=Container, Static=static,
                      notice=paths.notice, missing=paths.missing,
-                     PEER_BOX_LABEL='peer orchestrator', escape=lambda s: s)
+                     PEER_BOX_LABEL='peer orchestrator', _line=str)
     exec(compile(ast.Module(body=[compose], type_ignores=[]), 'app.py', 'exec'), namespace)
     output = list(namespace['compose'](SimpleNamespace(_items=items)))
     assert '' not in output
