@@ -384,3 +384,102 @@ def test_a_link_to_a_list_is_followed(tmp_path):
     (root / "guard" / "list").write_text("README.md\tit quotes a phrase\n", encoding="utf-8")
     (root / voice_check.ALLOW).symlink_to("list")
     assert voice_check.check(str(root))[0] == 0
+
+
+# --- a prose file that is not read is not clean ----------------------------------------------------
+
+NO_FILE = "there is no regular file of that name"
+
+
+def _prose_tree(tmp_path, make, readme="It ships.\n"):
+    root = _front_facing_tree(tmp_path)
+    (root / "README.md").write_text(readme, encoding="utf-8")
+    (root / "docs").mkdir()
+    make(root / "docs" / "x.md")
+    return root
+
+
+def _shut(path):
+    path.write_text("We ship.\n", encoding="utf-8")
+    path.chmod(0)
+    if os.access(path, os.R_OK):
+        pytest.skip("this user may read a file of mode 0")
+
+
+UNREAD = pytest.mark.parametrize("make, why", [
+    pytest.param(_shut, "Permission denied", id="no permission"),
+    pytest.param(_loop, "Too many levels of symbolic links", id="a link to itself"),
+    pytest.param(lambda path: path.symlink_to("nowhere"), NO_FILE, id="a link to nowhere"),
+    pytest.param(lambda path: (os.mkfifo(path.parent / "p"), path.symlink_to("p")), NO_FILE, id="a link to a pipe"),
+    pytest.param(os.mkfifo, NO_FILE, id="pipe"),
+    pytest.param(_socket, NO_FILE, id="socket"),
+    pytest.param(lambda path: path.symlink_to("/dev/null"), NO_FILE, id="a link to a device"),
+])
+
+
+@UNREAD
+def test_a_prose_file_that_cannot_be_read_is_named_and_not_counted(tmp_path, make, why):
+    """It was counted as scanned and the prose called clean, or the check waited for a writer for good."""
+    run = _shipped_run(_prose_tree(tmp_path, make))
+    assert (run.returncode, run.stdout, run.stderr) == (
+        2, "voice \u2014 UNMEASURED: 1 prose file(s) could not be read\n"
+           "   scanned 1 text file(s) \u00b7 0 declared exemption(s)\n"
+           "   NOT READ  docs/x.md: %s\n" % why, "")
+
+
+@UNREAD
+def test_a_violation_beside_it_keeps_its_status_and_both_are_named(tmp_path, make, why):
+    run = _shipped_run(_prose_tree(tmp_path, make, readme="We ship.\n"))
+    assert (run.returncode, run.stderr) == (1, "")
+    assert run.stdout.splitlines()[0] == "voice \u2014 1 plural-voice line(s) in 1 file(s)"
+    assert "   PLURAL  README.md" in run.stdout.splitlines()
+    assert "   NOT READ  docs/x.md: %s" % why in run.stdout.splitlines()
+
+
+def test_an_exemption_for_a_file_that_cannot_be_read_is_not_called_stale(tmp_path):
+    """Whether the file still holds the words is not known. A row for a file that is gone is stale, as before."""
+    root = _prose_tree(tmp_path, _shut)
+    (root / voice_check.ALLOW).write_text("docs/x.md\tit quotes a phrase\n", encoding="utf-8")
+    code, report = voice_check.check(str(root))
+    assert (code, report[2:]) == (2, ["   NOT READ  docs/x.md: Permission denied"])
+    (root / voice_check.ALLOW).write_text("docs/gone.md\tit quotes a phrase\n", encoding="utf-8")
+    code, report = voice_check.check(str(root))
+    assert code == 1 and report[0] == "1 exemption(s) no longer needed" and len(report) == 4, report
+
+
+def test_a_tracked_file_that_is_gone_is_not_measured(tmp_path):
+    """The list of files comes from the index, and nothing was read for this one."""
+    root = _prose_tree(tmp_path, lambda path: path.write_text("We ship.\n", encoding="utf-8"))
+    for args in (("init", "-q"), ("add", "-A")):
+        subprocess.run(["git", *args], cwd=root, check=True)
+    assert voice_check.check(str(root))[0] == 1
+    (root / "docs" / "x.md").unlink()
+    code, report = voice_check.check(str(root))
+    assert (code, report[-1]) == (2, "   NOT READ  docs/x.md: " + NO_FILE)
+
+
+def test_a_pipe_that_takes_the_place_of_a_prose_file_at_the_open_does_not_block(tmp_path):
+    """A test of the name would still see a regular file. In a process of its own, so that a wait is a failure."""
+    root = _prose_tree(tmp_path, lambda path: path.write_text("It ships.\n", encoding="utf-8"))
+    code = ("import os, sys; sys.path.insert(0, sys.argv[1]); import voice_check\n" +
+            _SWAP_AT_THE_OPEN.replace("voice_check.ALLOW", "'docs', 'x.md'") +
+            "code, report = voice_check.check(sys.argv[2])\nprint(code, report[-1].strip())")
+    try:
+        run = subprocess.run([sys.executable, "-c", code, os.path.join(REPO, "guard"), str(root)],
+                             capture_output=True, text=True, timeout=20)
+    except subprocess.TimeoutExpired:
+        pytest.fail("the open of a prose file waited for a writer")
+    assert (run.returncode, run.stdout, run.stderr) == (0, "2 NOT READ  docs/x.md: %s\n" % NO_FILE, "")
+
+
+@pytest.mark.parametrize("make, line", [
+    pytest.param(lambda path: path.write_bytes(b"It ships.\ncaf\xe9: we ship\n"), "2: caf\ufffd: we ship", id="not UTF-8"),
+    pytest.param(lambda path: ((path.parent / "real").write_text("We ship.\n"), path.symlink_to("real")),
+                 "1: We ship.", id="a link to a file"),
+    pytest.param(lambda path: path.write_bytes(b"It ships.\r\nWe ship.\r\n"), "2: We ship.", id="CRLF"),
+])
+def test_control_what_was_read_before_still_is(tmp_path, make, line):
+    """Green before and after."""
+    code, report = voice_check.check(str(_prose_tree(tmp_path, make)))
+    assert code == 1 and report[1].startswith("   scanned 2 text file(s)"), report
+    assert report[2:] == ["   PLURAL  docs/x.md", "             " + line]

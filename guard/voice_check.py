@@ -29,9 +29,14 @@ A line without a path or without a reason declares nothing and exempts nothing. 
 reported with its number and what is missing, and the status stays the one the prose earns.
 Blanks and tabs before the path are allowed: an indented line with a path and a reason counts.
 
+A prose file that cannot be read, or that is no regular file, is named with the reason. It is not
+counted as scanned, and an exemption for it is not called stale. A violation found elsewhere keeps
+status 1; without one the status is 2.
+
   0  the published prose is first-person singular
-  1  plural voice found in prose, or a stale exemption
-  2  UNMEASURED — the file list or the allow-list could not be read, or nothing was scanned
+  1  plural voice found in prose, or a stale exemption, also when a prose file could not be read
+  2  UNMEASURED — the file list, the allow-list or a prose file could not be read, or nothing was
+     scanned
 
 GUARD-CLASS: guard — published prose that slips into the plural must go red
 """
@@ -101,13 +106,13 @@ def _tracked(root):
     return sorted(found)
 
 
-def _open_allow(path):
-    """The allow-list, open for reading, or None when there is no regular file of that name.
+def _open_regular(path):
+    """The allow-list or a prose file, open for reading, or None when there is no regular file of that name.
 
     Opened without waiting for a writer, and the type is asked of the descriptor: a named pipe put
     there after a test of the name would block a plain open for good. Like `_open_untrusted_text` in
-    `_tools/scan_gate.py`, except that a list which is there and cannot be opened raises. To call it
-    absent would report every file it exempts as a violation.
+    `_tools/scan_gate.py`, except that a file which is there and cannot be opened raises. To call the
+    list absent would report every file it exempts as a violation.
     """
     try:
         fd = os.open(path, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0))
@@ -138,7 +143,7 @@ def _allowed(root):
     A declaration without a reason is not a declaration, so it is in the second list only.
     """
     out, unfinished = {}, []
-    fh = _open_allow(os.path.join(root, ALLOW))
+    fh = _open_regular(os.path.join(root, ALLOW))
     if fh is None:
         return out, unfinished
     with fh:
@@ -162,23 +167,32 @@ def _unfinished_lines(unfinished):
 
 
 def _why(err):
-    """Why the allow-list could not be read, in a few words."""
+    """Why a file could not be read, in a few words."""
     if isinstance(err, UnicodeError):
         return "it is not valid UTF-8"
     return err.strerror or type(err).__name__
 
 
-def scan(root=ROOT):
-    """{path: [(lineno, text)]} for every tracked text file."""
+def scan(root=ROOT, unread=None):
+    """{path: [(lineno, text)]} for every tracked text file.
+
+    A dict passed as UNREAD receives {path: reason} for each file that could not be read.
+    """
+    unread = {} if unread is None else unread
     hits = {}
     for rel in _tracked(root):
         if os.path.splitext(rel)[1].lower() not in TEXT_EXT or not in_scope(rel):
             continue
         full = os.path.join(root, rel)
         try:
-            with open(full, "rb") as fh:
-                raw = fh.read()
-        except OSError:
+            fh = _open_regular(full)
+            if fh is None:
+                unread[rel] = "there is no regular file of that name"
+                continue
+            with fh:
+                raw = fh.buffer.read()       # the bytes: what is not UTF-8 is replaced below
+        except OSError as err:
+            unread[rel] = _why(err)
             continue
         if b"\0" in raw[:8000]:
             continue
@@ -205,11 +219,13 @@ def check(root=ROOT):
         allow, unfinished = _allowed(root)
     except (OSError, UnicodeError) as err:
         return 2, [f"UNMEASURED: {ALLOW} could not be read: {_why(err)}"]
-    hits = scan(root)
+    unread = {}
+    hits = scan(root, unread)
+    scanned = [f for f in files if f not in unread]
     offenders = {p: v for p, v in hits.items() if p not in allow}
-    stale = [p for p in allow if p not in hits]
+    stale = [p for p in allow if p not in hits and p not in unread]
 
-    lines = [f"   scanned {len(files)} text file(s) · {len(allow)} declared exemption(s)"]
+    lines = [f"   scanned {len(scanned)} text file(s) · {len(allow)} declared exemption(s)"]
     total = sum(len(v) for v in offenders.values())
     for p, v in sorted(offenders.items()):
         lines.append(f"   PLURAL  {p}")
@@ -220,6 +236,7 @@ def check(root=ROOT):
     for p in sorted(stale):
         lines.append(f"   STALE EXEMPTION  {p} no longer contains any — drop its line "
                      f"from {ALLOW}")
+    lines += [f"   NOT READ  {p}: {why}" for p, why in sorted(unread.items())]
     lines += _unfinished_lines(unfinished)
 
     if offenders or stale:
@@ -229,6 +246,8 @@ def check(root=ROOT):
         if stale:
             head.append(f"{len(stale)} exemption(s) no longer needed")
         return 1, ["; ".join(head)] + lines
+    if unread:
+        return 2, [f"UNMEASURED: {len(unread)} prose file(s) could not be read"] + lines
     return 0, ["the published prose is first-person singular"] + lines
 
 
