@@ -68,3 +68,9 @@ def test_a_need_that_is_not_true_is_not_known(run, value):
     """A text or a list came through as it was, though only true and null are promised."""
     _, _, actions, _ = run(_text(20_000), {**REPLY, "needs_owner": value, "needs_feedback": value})
     assert actions["needs_owner"] is None and actions["needs_feedback"] is None
+
+
+@pytest.mark.parametrize("owner,feedback", [(True, False), (False, True)])
+def test_each_need_of_a_part_answers_for_itself(run, owner, feedback):
+    _, _, actions, _ = run(_text(20_000), {**REPLY, "needs_owner": owner, "needs_feedback": feedback})
+    assert (actions["needs_owner"], actions["needs_feedback"]) == (owner or None, feedback or None)

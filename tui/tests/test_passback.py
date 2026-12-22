@@ -187,7 +187,7 @@ def _at_most(seconds):
 @pytest.mark.parametrize("kind", ["device", "pipe", "link-to-a-pipe"])
 def test_what_is_no_regular_file_is_listed_by_name_and_never_read(tmp_path, monkeypatch, mark, kind):
     """A link to /dev/zero was read without end, and a pipe waited for a writer."""
-    docs, _, _ = _wire(tmp_path, monkeypatch)
+    docs, _, seen = _wire(tmp_path, monkeypatch)
     path = docs / "PASSBACK_x.md"
     if kind == "device":
         path.symlink_to("/dev/zero")
@@ -201,6 +201,8 @@ def test_what_is_no_regular_file_is_listed_by_name_and_never_read(tmp_path, monk
         assert (item["title"], item["new"]) == ("PASSBACK_x", True)
         mark()
         assert _new() == {"PASSBACK_x.md": False}
+    # and not the digest of nothing, which is what a pipe without a writer gives
+    assert json.loads(seen.read_text()) == {str(path): f"unread:{os.stat(path).st_mtime}"}
 
 
 def test_control_a_link_to_a_regular_file_is_read(tmp_path, monkeypatch, mark):
