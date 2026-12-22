@@ -93,7 +93,8 @@ def test_unconfigured_sources_do_not_touch_filesystem(monkeypatch):
         for name, value in [('read_ip_addr', ''), ('read_pc_reachable', False),
                             ('read_gateway', False), ('read_cron_list', '')]:
             io.setattr(n, name, lambda v=value: v)
-        assert n.status()['telegram']['last_seen_mtime'] == 0
+        bridges = n.status()  # no bridge is set up either, so none is reported
+        assert bridges == {} and n.read_telegram_seen_mtime() == 0
         spy.assert_not_called()  # caught exceptions alone cannot make this test pass
 
 

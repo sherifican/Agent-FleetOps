@@ -1024,3 +1024,55 @@ def test_preflight_with_errexit_disabled(tmp_path, args):
         cwd=fx.repo, capture_output=True, text=True, env=fx.env())
     assert_refused(result, TOKEN_SELFTEST)
     assert fx.snapshot() == before, "failed preflight must leave every hook unchanged"
+
+
+ROUTES = pytest.mark.parametrize("args", [(), ("--pre-push-config",), ("--check-pre-push-config",)],
+                                 ids=["legacy-no-args", "install-config", "check-config"])
+COMMENT = "private" + "remark"  # stands for text a reader may have typed into a comment
+
+
+@ROUTES
+@pytest.mark.parametrize("terms", [f"# {COMMENT}\n", f"# {COMMENT}\r\n\r\n", f"\n  \n#{COMMENT}"],
+                         ids=["comments", "crlf", "blank-lines"])
+def test_red_a_terms_file_without_a_term_is_named_as_the_cause(tmp_path, args, terms):
+    """The copied example holds only comments. The refusal must say that, not that the scanner's
+    self-test failed with its output withheld, and must print nothing out of the file."""
+    fx = make_fixture(tmp_path, identity_terms=terms)
+    before = fx.snapshot()
+    r = fx.installer(*args)
+    assert_refused(r, "holds no term yet")
+    assert TOKEN_TERMS in r.stderr and TOKEN_SELFTEST not in combined(r), combined(r)
+    assert COMMENT not in combined(r), "the refusal printed a line of the private file"
+    assert fx.snapshot() == before
+
+
+def test_control_one_term_under_the_shipped_example_is_enough(tmp_path):
+    example = open(os.path.join(REPO, "_tools", "identity_terms.example.txt")).read()
+    fx = make_fixture(tmp_path, identity_terms=example)
+    assert_refused(fx.installer("--pre-push-config"), "holds no term yet")
+    (fx.repo / "_tools" / "identity_terms.txt").write_text(example + IDENTITY_TERM + "\n")
+    r = fx.installer("--pre-push-config")
+    assert r.returncode == EXIT_OK, combined(r)
+    assert IDENTITY_TERM not in combined(r)
+
+
+@ROUTES
+@pytest.mark.parametrize("beside_a_real_one", [False, True])
+def test_red_the_placeholder_is_not_an_identity(tmp_path, args, beside_a_real_one):
+    """`<owner-email>` pasted as printed. It matches no commit, so a hook installed on it alone
+    refuses every push. The printed remedy has to clear it and leave a real value alone."""
+    fx = make_fixture(tmp_path, config_identity="<owner-email>")
+    if beside_a_real_one:
+        fx.git("config", "--local", "--add", TOKEN_CONFIG, IDENTITY_A)
+    fx.install_by_hand()  # so that parity cannot be what refuses the check route
+    before = fx.snapshot()
+    r = fx.installer(*args)
+    assert_refused(r, "placeholder")
+    assert TOKEN_CONFIG in r.stderr
+    assert fx.snapshot() == before
+
+    remedy = re.search(r"git (config --local --unset-all \S+) '([^']+)'", r.stderr)
+    assert remedy, r.stderr
+    fx.git(*remedy[1].split(), remedy[2])
+    left = fx.git("config", "--local", "--get-all", TOKEN_CONFIG, check=False).stdout.split()
+    assert left == ([IDENTITY_A] if beside_a_real_one else [])

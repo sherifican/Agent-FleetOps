@@ -494,7 +494,8 @@ Two policy inputs are provisioned separately and stay private to the clone:
   are described in step 3, because they take precedence over it.
 
 Both fail closed: with either one missing, the installer refuses to install and an installed hook
-refuses to push.
+refuses to push. A terms file that holds only comments and blank lines is refused by name
+(`refused: _tools/identity_terms.txt holds no term yet ...`); no term is ever printed.
 
 ### 2. Provision the two policy inputs
 
@@ -547,6 +548,9 @@ touching anything, when:
 - `_tools/approved_identities.txt` exists in any form — a file, an empty file, a symlink, a
   dangling symlink (`refused: _tools/approved_identities.txt exists ...`);
 - no nonblank `fleetops.approvedIdentity` is in the repository's `--local` config;
+- a local `fleetops.approvedIdentity` is still a documentation placeholder such as `<owner-email>`
+  (`refused: fleetops.approvedIdentity still holds a <placeholder> ...`, with the command that
+  removes it);
 - any identity Git resolves for that key from any scope is absent from the repository's `--local`
   config (`... inherited from outside this repository's --local config ...`): every resolved
   identity must also be present locally; an inherited value already present locally is accepted.

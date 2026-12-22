@@ -50,12 +50,13 @@ def preflight(target: str, brief_path: str) -> Dict[str, Any]:
         except (OSError, ValueError):
             pass  # best-effort; an unresolvable path is not fatal
 
-        # 4. WARN — hermes-gateway service should be up (dispatches route through it)
+        # 4. WARN — hermes-gateway is configured in FLEET_TUI_SERVICES and is not up (dispatches
+        #    route through it). A service nobody configured was not probed, so nothing is said of it.
         snap = health.snapshot() if hasattr(health, "snapshot") else None
         services = getattr(snap, "services", {}) if snap else {}
         if not isinstance(services, dict):
             services = {}
-        if services.get("hermes-gateway") is not True:
+        if services.get("hermes-gateway", True) is not True:
             result["warnings"].append("hermes-gateway service is not up")
 
         # 5. WARN — every GPU >90% VRAM used means low headroom for a new dispatch

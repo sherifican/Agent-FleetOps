@@ -12,6 +12,7 @@ import sys
 import traceback
 from typing import List, Dict, Any
 
+from fleet_tui.models import NO_SERVICES
 from fleet_tui.sources import jobs, health, dispatch, ops, cloud_legs, ratings, targets, network, modelstate
 
 
@@ -183,7 +184,7 @@ def fleet_status(args) -> None:
         else:
             # Print human-readable status
             print("=== Fleet Status ===")
-            print(f"Services: {', '.join([f'{k}: {v}' for k, v in health_snapshot.services.items()])}")
+            print(f"Services: {', '.join([f'{k}: {v}' for k, v in health_snapshot.services.items()]) or NO_SERVICES}")
             print("Loaded models:")
             for m in health_snapshot.loaded:
                 print(f"  {m.name} ({m.gb} GB)")
@@ -471,6 +472,8 @@ def fleet_context(args) -> None:
             for service, is_active in health_snapshot.services.items():
                 status = "✅" if is_active else "❌"
                 print(f"- {status} {service}")
+            if not health_snapshot.services:
+                print(f"- {NO_SERVICES}")
             
             print("")
             print("### Loaded models")

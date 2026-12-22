@@ -10,7 +10,7 @@ requires-python = ">=3.11"
 dependencies = ["rich", "textual>=0.60", "pyte>=0.8", "textual-serve>=1.1"]
 
 [project.optional-dependencies]
-dev = ["pytest>=8.4", "pytest-asyncio>=1"]
+dev = ["pytest>=8.4", "pytest-asyncio>=1", "PyYAML>=6.0"]
 
 [tool.setuptools.packages.find]
 where = ["."]

@@ -26,6 +26,25 @@ Start with `eval-integrity`, `generate-review-fix-loop`, and `model-routing-tabl
 
 **If this looks like overengineering, that's the point.** You don't have to use every pattern here, only the ones that make sense for you. I find it easier to start from something fuller, with lots of options, and strip away what I don't need. It's always nice to have the *option*.
 
+## Try the monitor
+
+The monitor runs on Python 3.11 or newer (the range `tui/pyproject.toml` states). On Debian and
+Ubuntu, `python3 -m venv` also needs the `python3-venv` package. Clone, install into an environment
+inside the clone, and start it in a terminal:
+
+```bash
+git clone https://github.com/sherifican/Agent-FleetOps.git
+cd Agent-FleetOps
+python3 -m venv tui/.venv
+./tui/.venv/bin/python -m pip install -e 'tui[dev]'
+./tui/run.sh
+```
+
+Press `q` twice to quit. A fresh clone knows nothing about your fleet, so many panels start out empty or say
+`not configured: <key>`; [Point the TUI at your fleet](tui/README.md#point-the-tui-at-your-fleet)
+lists what each key reads, and [the adoption guide](adopt/10_tui.md) has the same setup with a check
+after every step.
+
 ## How the pieces fit
 
 ![How the pieces fit: fleet activity flows into the read-only monitor, the guard lane and the curation loop](docs/anim/how-the-pieces-fit.gif)
@@ -304,13 +323,24 @@ if [ -e _tools/identity_terms.txt ] || [ -L _tools/identity_terms.txt ]; then
 else
     cp _tools/identity_terms.example.txt _tools/identity_terms.txt
 fi
-# Then edit it: your terms, one per line.
+```
+
+**Fill in two values before you go on.** The copied file holds only comments: open
+`_tools/identity_terms.txt` and add your own terms below them, one per line. Then replace
+`<owner-email>` in the next command with the e-mail your commits carry:
+
+```bash
 git config --local --add fleetops.approvedIdentity '<owner-email>'
+```
+
+With both filled in, install and check:
+
+```bash
 bash guard/hooks/install.sh --pre-push-config          # preflight, install pre-push only, verify byte parity
 bash guard/hooks/install.sh --check-pre-push-config    # read-only: preflight + byte parity; rerun before a push
 ```
 
-The installer refuses, installing nothing, when either input is missing, when an approved-identity file or `FLEETOPS_APPROVED_IDENTITIES` would shadow the config route, or when a different hook already occupies the destination. The detailed sequence — prerequisites, precedence between the identity sources, handling an existing hook, the isolated rehearsal with its expected accepted and refused outputs, and rollback — is [Activating the publication hook](guard/README.md#activating-the-publication-hook) in `guard/README.md`. Once active, the hook scans each selected outgoing commit's tree and full message and checks the author, committer and `Co-authored-by`/`Signed-off-by` trailer e-mails against the approved list. It is a local hook, not a server-side gate: it does not stop anyone who deliberately bypasses local hooks, and it refuses to run from a shallow clone — clone without `--depth`, or run `git fetch --unshallow` first.
+The installer refuses, installing nothing, when either input is missing, when the terms file has no term yet, when the identity is still the placeholder, when an approved-identity file or `FLEETOPS_APPROVED_IDENTITIES` would shadow the config route, or when a different hook already occupies the destination. The detailed sequence — prerequisites, precedence between the identity sources, handling an existing hook, the isolated rehearsal with its expected accepted and refused outputs, and rollback — is [Activating the publication hook](guard/README.md#activating-the-publication-hook) in `guard/README.md`. Once active, the hook scans each selected outgoing commit's tree and full message and checks the author, committer and `Co-authored-by`/`Signed-off-by` trailer e-mails against the approved list. It is a local hook, not a server-side gate: it does not stop anyone who deliberately bypasses local hooks, and it refuses to run from a shallow clone — clone without `--depth`, or run `git fetch --unshallow` first.
 
 ## Measured on two boxes
 
@@ -560,23 +590,23 @@ it needs no discrete card at all.
 
 ## The guard ladder
 
-![The guard ladder: eight rungs run in order; a guard that cannot fail stops the ladder](docs/anim/guard-ladder.gif)
+![The guard ladder, eight rungs run in order, in three passes. Red: rung 1 finds a guard not shown to fail, which is 1 VIOLATION; nothing below it is certified, and the later rungs still run. Green: with --with-canary every rung holds and the run is clean. Amber: the default run is a dry run at rung 7, which checks wiring and probes no leg; that is 2 UNMEASURED, louder than a violation, and rung 8 still runs.](docs/anim/guard-ladder.gif)
 
 <details><summary>diagram source (mermaid)</summary>
 
 ```mermaid
 flowchart LR
-    S([run_guards.sh]) --> T1["1. teeth_prover <br/>plant defects, expect red"]
-    T1 -->|HAS_TEETH| T2["2. surface agreement <br/>one vocabulary, counts match the suite"]
-    T1 -->|VACUOUS / OVERBROAD| X1["STOP - a guard that cannot fail <br/>certifies nothing below it"]
-    T2 --> T3["3. unit gates <br/>no live fleet needed; count emitted by the runner"]
-    T3 --> T4["4. guard self-tests"]
-    T4 --> T5["5. negative control"]
-    T5 --> T6["6. public-byte scrub"]
-    T6 --> T7["7. leg liveness"]
-    T7 -->|dry-run: wiring only| UM(["2 UNMEASURED <br/>louder than a violation"])
-    T7 --> T8["8. repo shape"]
-    T8 --> OK([result])
+    S([run_guards.sh]) --> T1["1 - teeth_prover <br/>plant defects, expect red"]
+    T1 -->|HAS_TEETH / OVERBROAD| T2["2 - surface agreement <br/>one vocabulary, counts match the suite"]
+    T1 -->|VACUOUS / NOT_APPLIED / BAD_FIXTURE| X1["1 VIOLATION - a guard not shown to fail <br/>nothing below it is certified <br/>(the later rungs still run)"]
+    T2 --> T3["3 - unit gates <br/>no live fleet needed; count emitted by the runner"]
+    T3 --> T4["4 - guard self-tests"]
+    T4 --> T5["5 - negative control"]
+    T5 --> T6["6 - public-byte scrub"]
+    T6 --> T7["7 - leg liveness"]
+    T7 -->|"default dry run: wiring checked, no leg probed"| UM(["2 UNMEASURED <br/>louder than a violation"])
+    T7 --> T8["8 - repo shape"]
+    T8 -->|"with --with-canary, every rung that ran held"| OK([clean])
     style X1 fill:#3a1a1a,stroke:#e63946
     style UM fill:#3a2a1a,stroke:#ffb347
 ```

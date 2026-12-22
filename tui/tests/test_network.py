@@ -1,6 +1,9 @@
 """Gate for sources/network.py (authored by the orchestrator; the local lane implements the source to pass THIS).
 Bridge-status source: PC↔Fleet direct link + Telegram bridge. Pure build_network + safe readers."""
+import re
 from unittest.mock import Mock
+
+import pytest
 
 from fleet_tui.sources import network
 
@@ -44,7 +47,82 @@ def test_readers_never_raise(monkeypatch):
     assert network.read_telegram_seen_mtime("/no/such/file/xyz") == 0.0
 
 
+def _record_runs(monkeypatch):
+    """Every command the readers start, none of which runs."""
+    from fleet_tui.sources import codex_link
+    started = []
+
+    def run(cmd, **kwargs):
+        started.append(cmd)
+        raise FileNotFoundError("fixture command unavailable")
+
+    for module in (network, codex_link):
+        monkeypatch.setattr(module.subprocess, "run", run)
+    monkeypatch.setattr(codex_link, "_cache", {"t": 0.0, "v": None})
+    return started
+
+
+def _clear(monkeypatch, tmp_path):
+    for name in ("FLEET_PC_IP", "FLEET_LINK_IP", "FLEET_TUI_SERVICES"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("FLEET_CODEX_LINK_CONFIG", str(tmp_path / "absent.json"))
+
+
+def _row(net):
+    """The bridges line as HEALTH prints it, or None."""
+    from fleet_tui.models import HealthSnapshot
+    from fleet_tui.widgets.format import format_health
+    text = re.sub(r"\[/?[^\]]*\]", "", format_health(HealthSnapshot(), net=net))
+    return next((line for line in text.splitlines() if line.startswith("bridges")), None)
+
+
+@pytest.mark.parametrize("empty", [None, ""])
+def test_nothing_set_up_is_neither_probed_nor_shown(monkeypatch, tmp_path, empty):
+    from fleet_tui.sources import codex_link
+    _clear(monkeypatch, tmp_path)
+    if empty is not None:
+        for name in ("FLEET_PC_IP", "FLEET_LINK_IP", "FLEET_TUI_SERVICES"):
+            monkeypatch.setenv(name, empty)
+    started = _record_runs(monkeypatch)
+    net = {**network.status(), "codex": codex_link.read_status()}   # as app.gather_data builds it
+    assert started == []
+    assert "pc" not in net and "telegram" not in net, net
+    assert _row(net) is None
+
+
+@pytest.mark.parametrize("name,value,probed,row", [
+    ("FLEET_PC_IP", "192.0.2.1", {"ip", "ping"}, "bridges: PC down"),
+    ("FLEET_LINK_IP", "192.0.2.2", {"ip", "ping"}, "bridges: PC down"),
+    ("FLEET_TUI_SERVICES", '["other", "hermes-gateway"]', {"systemctl", "hermes"}, "bridges: telegram down"),
+    ("FLEET_TUI_SERVICES", '["other"]', set(), None),
+    ("FLEET_TUI_SERVICES", '{"hermes-gateway": 1}', set(), None),
+    ("FLEET_TUI_SERVICES", "hermes-gateway", set(), None),
+])
+def test_one_bridge_set_up_probes_and_shows_only_that_one(monkeypatch, tmp_path, name, value, probed, row):
+    _clear(monkeypatch, tmp_path)
+    monkeypatch.setenv(name, value)
+    started = _record_runs(monkeypatch)
+    assert _row(network.status()) == row
+    assert {cmd[0] for cmd in started} == probed
+
+
+def test_control_everything_set_up_reads_as_before(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+    from fleet_tui.sources import codex_link
+    _clear(monkeypatch, tmp_path)
+    monkeypatch.setenv("FLEET_PC_IP", "192.0.2.1")
+    monkeypatch.setenv("FLEET_TUI_SERVICES", '["hermes-gateway"]')
+    (tmp_path / "absent.json").write_text("{}")
+    _record_runs(monkeypatch)
+    monkeypatch.setattr(network.subprocess, "run",
+                        lambda cmd, **kwargs: SimpleNamespace(stdout="active\n", returncode=0))
+    net = {**network.status(), "codex": codex_link.read_status()}
+    assert _row(net) == "bridges: PC up  ·  telegram up  ·  codex↔peer off"
+
+
 def test_status_shape(monkeypatch):
+    monkeypatch.setenv("FLEET_PC_IP", "192.0.2.1")
+    monkeypatch.setenv("FLEET_TUI_SERVICES", '["hermes-gateway"]')
     monkeypatch.setattr(network.subprocess, "run", Mock(side_effect=FileNotFoundError("fixture command unavailable")))
     s = network.status()
     assert isinstance(s, dict) and "pc" in s and "telegram" in s

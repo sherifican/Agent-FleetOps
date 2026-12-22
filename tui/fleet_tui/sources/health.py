@@ -11,9 +11,9 @@ import subprocess
 import time
 import urllib.request
 
-# Authors' instance: compatibility defaults; override with FLEET_TUI_SERVICES
-# (a JSON list of unit names). An empty list disables service probes.
-DEFAULT_SERVICES = ["hermes-gateway", "openrgb-server"]
+# No service is probed until FLEET_TUI_SERVICES names some (a JSON list of systemd --user units).
+# A built-in name would read as DOWN on every machine that does not run that service.
+DEFAULT_SERVICES = []
 BIG_MODEL_BYTES = 15_000_000_000
 RELIABILITY_PATH = resolve("reliability_file")
 DISK_PATH = resolve("disk_path")   # the configured model/log partition
@@ -135,17 +135,23 @@ def read_ollama_ps() -> list:
     return _cached("ollama_ps", OLLAMA_PS_TTL, _do)
 
 
+def configured_services() -> list:
+    """The unit names FLEET_TUI_SERVICES lists; none when it is unset, empty or malformed. The one
+    parser of that variable: whatever depends on a service being set up asks here."""
+    try:
+        configured = json.loads(os.environ.get("FLEET_TUI_SERVICES", "null") or "[]")
+    except (TypeError, ValueError):
+        configured = None
+    return (configured if isinstance(configured, list)
+            and all(isinstance(n, str) and n.strip() for n in configured)
+            else DEFAULT_SERVICES)
+
+
 def read_services(names=None) -> dict:
     """Read systemctl status for given service names, return dict of name->active bool. Cached ~4s so the
     1s refresh doesn't spawn systemctl every tick."""
     if names is None:
-        try:
-            configured = json.loads(os.environ.get("FLEET_TUI_SERVICES", "null") or "[]")
-        except (TypeError, ValueError):
-            configured = None
-        names = (configured if isinstance(configured, list)
-                 and all(isinstance(n, str) and n.strip() for n in configured)
-                 else DEFAULT_SERVICES)
+        names = configured_services()
 
     def _do():
         result = {}

@@ -114,7 +114,7 @@ _net_cache = {"t": 0.0, "v": None}
 
 
 def _cached_network() -> dict:
-    """network.status() does a ping + 2 subprocesses — cache it ~20s so the 3s refresh loop never
+    """network.status() does up to a ping + 3 subprocesses — cache it ~20s so the 3s refresh loop never
     hammers them (the 'no heavy probes in the refresh loop' crash-hardening rule)."""
     now = time.time()
     if _net_cache["v"] is None or now - _net_cache["t"] > 20:

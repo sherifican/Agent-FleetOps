@@ -124,7 +124,7 @@ def test_read_reliability_tail():
 
 
 def test_read_services(monkeypatch):
-    """Configured units are probed verbatim; invalid config retains compatibility."""
+    """Configured units are probed verbatim; an invalid value configures none."""
     from fleet_tui.sources import health
     from types import SimpleNamespace
     calls = []
@@ -142,7 +142,8 @@ def test_read_services(monkeypatch):
     for invalid in ('{bad', 'null', '42', '[null]', '[""]'):
         health._cache.clear()
         monkeypatch.setenv("FLEET_TUI_SERVICES", invalid)
-        assert set(read_services()) == set(health.DEFAULT_SERVICES)
+        assert read_services() == {}
+    assert calls == ["synthetic-worker"]
     assert read_services(["explicit-worker"]) == {"explicit-worker": True}
 
 
@@ -158,15 +159,66 @@ def test_empty_services_environment_disables_probes(monkeypatch):
     monkeypatch.setattr(health.subprocess, "run", probe)
     health._cache.clear()
     monkeypatch.delenv("FLEET_TUI_SERVICES", raising=False)
-    assert set(read_services()) == set(health.DEFAULT_SERVICES)
-    assert calls == list(health.DEFAULT_SERVICES)
-    calls.clear()
+    assert read_services() == {}, "a fresh machine must not be asked about anyone else's services"
+    assert calls == []
     monkeypatch.setenv("FLEET_TUI_SERVICES", "")
     assert read_services() == {}
     assert calls == []
     assert read_services(["explicit-worker"]) == {"explicit-worker": True}
     assert calls == ["explicit-worker"]
     health._cache.clear()
+
+
+def _views(monkeypatch, capsys):
+    """Every text that lists services, for the current FLEET_TUI_SERVICES; nothing is up."""
+    from types import SimpleNamespace
+    from fleet_tui.fleet_cli import __main__ as cli, digest
+    from fleet_tui.widgets.format import format_health
+
+    def probe(cmd, **kwargs):
+        if cmd[0] == "systemctl":
+            return SimpleNamespace(stdout="inactive\n", returncode=3)
+        raise FileNotFoundError("fixture command unavailable")
+
+    monkeypatch.setattr(health.subprocess, "run", probe)
+    monkeypatch.setattr(health.urllib.request, "urlopen", Mock(side_effect=OSError("fixture")))
+    health._cache.clear()
+    snap = snapshot()
+    monkeypatch.setattr(health, "snapshot", lambda: snap)
+    monkeypatch.setattr(cli.cloud_legs, "cloud_snapshot", lambda *a, **k: [])
+    texts = {"panel": format_health(snap), "digest": digest.build_digest()["raw"]}
+    for name, command in (("status", cli.fleet_status), ("context", cli.fleet_context)):
+        capsys.readouterr()
+        command(SimpleNamespace(json=False))
+        texts[name] = capsys.readouterr().out
+    return texts
+
+
+def test_every_view_says_that_no_service_is_configured(monkeypatch, capsys):
+    monkeypatch.delenv("FLEET_TUI_SERVICES", raising=False)
+    for name, text in _views(monkeypatch, capsys).items():
+        assert "none set up" in text and "FLEET_TUI_SERVICES" in text, (name, text)
+        assert "services: all up" not in text, (name, text)
+        assert "hermes-gateway" not in text and "openrgb-server" not in text, (name, text)
+
+
+def test_control_a_configured_service_still_shows_down(monkeypatch, capsys):
+    monkeypatch.setenv("FLEET_TUI_SERVICES", '["synthetic-worker"]')
+    views = _views(monkeypatch, capsys)
+    for name, text in views.items():
+        assert "synthetic-worker" in text and "none set up" not in text, (name, text)
+    assert "services DOWN: synthetic-worker" in views["digest"]
+
+
+@pytest.mark.parametrize("services,warned", [
+    ({}, False), ({"hermes-gateway": True}, False), ({"hermes-gateway": False}, True)])
+def test_preflight_warns_only_about_a_gateway_it_probed(monkeypatch, tmp_path, services, warned):
+    from fleet_tui.fleet_cli import preflight
+    brief = tmp_path / "brief.md"
+    brief.write_text("x")
+    monkeypatch.setattr(preflight.health, "snapshot", lambda: HealthSnapshot(services=services))
+    warnings = preflight.preflight("synthetic", str(brief))["warnings"]
+    assert ("hermes-gateway service is not up" in warnings) is warned, warnings
 
 
 def test_snapshot(monkeypatch):

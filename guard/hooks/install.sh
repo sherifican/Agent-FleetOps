@@ -143,6 +143,13 @@ preflight() {
   if [ "$n_local" -eq 0 ]; then
     refuse "no nonblank fleetops.approvedIdentity in this repository's --local config; provision it with: git config --local --add fleetops.approvedIdentity <identity>"
   fi
+  # The documented command carries a placeholder; it can match no commit email, so an installed hook
+  # would refuse every push. Naming the placeholder's form prints no identity.
+  for v in "${local_vals[@]}"; do
+    if [[ "$v" =~ ^\<[^@]*\>$ ]]; then
+      refuse "fleetops.approvedIdentity still holds a <placeholder> from the documentation, not an email; remove it with: git config --local --unset-all fleetops.approvedIdentity '^<' — then add the email your commits carry: git config --local --add fleetops.approvedIdentity '<your commit email>'"
+    fi
+  done
   # Every value Git would resolve must be one this repository provisioned; an identity inherited
   # from global/system/environment config is not accepted for activation.
   while IFS= read -r v; do
@@ -157,6 +164,16 @@ preflight() {
 
   if [ ! -r "$terms" ] || [ ! -s "$terms" ]; then
     refuse "_tools/identity_terms.txt is missing, unreadable or empty (see _tools/identity_terms.example.txt)"
+  fi
+  # The scanner's own rule for what a term is (_load_identity_terms). Only an answered "none" refuses
+  # here; a file this cannot read falls through to the self-test. No line of the file is printed.
+  if [ "$(python3 - "$terms" 2>/dev/null <<'PY'
+import sys
+with open(sys.argv[1], encoding="utf8") as handle:
+    print("some" if any(t.strip() and not t.startswith("#") for t in handle) else "none")
+PY
+  )" = none ]; then
+    refuse "_tools/identity_terms.txt holds no term yet, only comments and blank lines; add your own terms, one per line, below the comments, then rerun"
   fi
   if [ ! -f "$scanner" ]; then
     refuse "_tools/scan_gate.py is missing; its self-test cannot run"

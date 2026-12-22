@@ -77,6 +77,14 @@ def test_disabled_short_circuits(monkeypatch, tmp_path):
     assert probed["n"] == 0   # disabled must not touch the network
 
 
+def test_without_a_config_file_there_is_no_link(monkeypatch, tmp_path):
+    # Nobody set the bridge up: not "off", and no probe to find that out.
+    _reset()
+    monkeypatch.setenv("FLEET_CODEX_LINK_CONFIG", str(tmp_path / "absent.json"))
+    monkeypatch.setattr(cl, "_port_listening", lambda p: pytest.fail("probed a link nobody set up"))
+    assert cl.read_status(force=True)["state"] == "disabled"
+
+
 def test_cached(monkeypatch):
     _reset()
     calls = {"n": 0}

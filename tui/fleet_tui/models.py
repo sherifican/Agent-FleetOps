@@ -54,6 +54,12 @@ class LoadedModel:
     gb: float = 0.0
 
 
+# What every view prints when no service is configured. The format hint also serves someone whose
+# FLEET_TUI_SERVICES value is malformed, which counts as no service. The colour tests look for "red"
+# in the whole panel text, so this must not contain it ("configured" does).
+NO_SERVICES = "none set up (FLEET_TUI_SERVICES takes a JSON list)"
+
+
 @dataclass
 class HealthSnapshot:
     services: Dict[str, bool] = field(default_factory=dict)      # name -> up?

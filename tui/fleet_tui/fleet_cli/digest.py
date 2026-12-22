@@ -10,6 +10,7 @@ import json
 import subprocess
 import urllib.request
 
+from fleet_tui.models import NO_SERVICES
 from fleet_tui.sources import dispatch, health, inbox, jobs
 
 LOCAL_LLM_URL = "http://localhost:11434/api/chat"
@@ -60,11 +61,14 @@ def build_digest() -> dict:
         pass
 
     down_services: list[str] = []
+    services_configured = True
     disk_free_gb = disk_total_gb = None
     uptime = None
     try:
         snap = health.snapshot()  # HealthSnapshot dataclass — attribute access, NOT .get()
-        for name, up in (getattr(snap, "services", {}) or {}).items():
+        services = getattr(snap, "services", {}) or {}
+        services_configured = bool(services)
+        for name, up in services.items():
             if not up:
                 down_services.append(name)
         disk_free_gb = getattr(snap, "disk_free_gb", None)
@@ -96,7 +100,10 @@ def build_digest() -> dict:
         lines.append(f"alerts ({len(pending_alerts)}):")
         for src, title in pending_alerts:
             lines.append(f"  * [{src}] {title}")
-    lines.append("services DOWN: " + ", ".join(down_services) if down_services else "services: all up")
+    if down_services:
+        lines.append("services DOWN: " + ", ".join(down_services))
+    else:
+        lines.append("services: all up" if services_configured else f"services: {NO_SERVICES}")
     if disk_free_gb is not None and disk_total_gb is not None:
         lines.append(f"disk: {disk_free_gb}/{disk_total_gb} GB free")
     if uptime:

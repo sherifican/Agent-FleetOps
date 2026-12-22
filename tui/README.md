@@ -139,12 +139,25 @@ as `/proc` and `/sys` still supply native system metrics.
 
 ## Roster configuration
 
-The bridge `host_label` in `codex_link.json` defaults to `peer`; probing and the
-`enabled` switch are unchanged. `FLEET_TUI_SERVICES` is a JSON list of service
-unit names (`[]` disables probes); malformed nonempty values retain the labelled
-authors' instance defaults. `FLEET_TUI_CLOUD_MARKERS` is a comma-separated
-classification roster. For both knobs, an unset variable selects the authors'
-defaults and an empty string disables the respective probes or classifications. Cloud process names and display
+The bridge `host_label` in `codex_link.json` defaults to `peer`. `FLEET_TUI_SERVICES` is a JSON list of service
+unit names, for example `FLEET_TUI_SERVICES='["my-worker.service"]'`, probed with
+`systemctl --user is-active`. **The default changed:** no service is probed until this
+variable names one, and HEALTH says `none set up`. Earlier revisions probed two services
+of the author's machine, which showed as DOWN everywhere else; to watch those again, name
+them. `[]`, an empty string and a malformed value all mean no services.
+
+The `bridges:` row in HEALTH follows the same rule: a bridge is probed and shown only once it is
+set up, and with none set up there is no row.
+
+| Segment | Set up by |
+| --- | --- |
+| `PC` | `FLEET_PC_IP` (the address to ping) or `FLEET_LINK_IP` (this machine's address on that link) |
+| `telegram` | `hermes-gateway` listed in `FLEET_TUI_SERVICES` |
+| `codex↔<host_label>` | a `codex_link.json` file; `"enabled": false` in it turns the bridge off |
+
+`FLEET_TUI_CLOUD_MARKERS` is a comma-separated
+classification roster: unset, it selects the authors' defaults, and an empty string
+disables the classifications. Cloud process names and display
 aliases are labelled authors' instance constants. Unknown profiles keep their
 observed name, and absent model/profile data displays only the provider label.
 Restart after changing the cloud roster. Headless gates cover neutral bridge

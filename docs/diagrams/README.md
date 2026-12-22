@@ -8,11 +8,9 @@ They grant no permission to execute, install, publish, or activate anything.
 - [Review and handoff](#review-and-handoff)
 - [Optional recommendation: inert package handoff](#optional-recommendation-inert-package-handoff)
 
-Render the tall canvases with a window padded by 200 source pixels, then crop to the stated output size.
+The figures below are the SVG files themselves. A PNG copy is optional and is not part of this repository.
+To make one, render the tall canvases with a window padded by 200 source pixels, then crop to the stated output size.
 The commands below are a host handoff procedure, not a render receipt for these revised sources.
-
-**Preview status:** PNG rendering is pending. The image references below designate the intended previews;
-use the SVG sources and text equivalents until those previews have been rendered and inspected.
 
 At a 700 px display width, body type is 14 px and title type is 21 px.
 At smaller widths, use the adjacent text equivalent or open the full-size asset.
@@ -26,13 +24,13 @@ Dashed frames indicate optional examples. Evidence class and optionality are sep
 
 R Apply only the selected workflow's rules.
 
-<img src="roles-and-channels.png" width="700" alt="Roles, request and reply permissions, separate authorization, and a destination check. A missing required reviewer is a gap that stops the selected protocol. An optional link leads to the inert-handoff recipe." />
+<img src="roles-and-channels.svg" width="700" alt="Roles, request and reply permissions, separate authorization, and a destination check. A missing required reviewer is a gap that stops the selected protocol. An optional link leads to the inert-handoff recipe." />
 
-[Full-size PNG](roles-and-channels.png) · [SVG source](roles-and-channels.svg)
+[Full-size SVG](roles-and-channels.svg)
 
 **Alt text:** Roles, request and reply permissions, separate authorization, and a destination check. A missing required reviewer is a gap that stops the selected protocol. An optional link leads to the inert-handoff recipe.
 
-**Dimensions:** SVG 1200 × 1560; intended PNG 2400 × 3120. PNG dimensions and appearance await rendering.
+**Dimensions:** SVG 1200 × 1560; a PNG rendered with the commands below is 2400 × 3120.
 
 **Render:** Google Chrome 152.0.7977.82; from the repository root:
 
@@ -113,13 +111,13 @@ Handoff may be local; channels and stores are configured for actual need. Missin
 
 R Apply only the selected workflow's rules.
 
-<img src="memory-stores.png" width="700" alt="Standing rules and project instructions are distinct from episodic evidence. Current project documentation outranks an old note; other rule conflicts require the selected policy. Dashed examples show a pointer index, tool memory, secondary copies, reference storage, and an archive." />
+<img src="memory-stores.svg" width="700" alt="Standing rules and project instructions are distinct from episodic evidence. Current project documentation outranks an old note; other rule conflicts require the selected policy. Dashed examples show a pointer index, tool memory, secondary copies, reference storage, and an archive." />
 
-[Full-size PNG](memory-stores.png) · [SVG source](memory-stores.svg)
+[Full-size SVG](memory-stores.svg)
 
 **Alt text:** Standing rules and project instructions are distinct from episodic evidence. Current project documentation outranks an old note; other rule conflicts require the selected policy. Dashed examples show a pointer index, tool memory, secondary copies, reference storage, and an archive.
 
-**Dimensions:** SVG 1200 × 1576; intended PNG 2400 × 3152. PNG dimensions and appearance await rendering.
+**Dimensions:** SVG 1200 × 1576; a PNG rendered with the commands below is 2400 × 3152.
 
 **Render:** Google Chrome 152.0.7977.82; from the repository root:
 
@@ -186,13 +184,13 @@ Dashed boxes are examples. The teaching figure retains the optional band; a depl
 
 R Apply only the selected workflow's rules.
 
-<img src="review-and-handoff.png" width="700" alt="Selected workflow checks lead to candidate review and consumer-byte verification. Code, research, and curation retain separate documented requirements. Failure, cannot-check, or a missing required role leads to HOLD. The optional inert-handoff panel shows three prerequisites and a separately authorized installation boundary." />
+<img src="review-and-handoff.svg" width="700" alt="Selected workflow checks lead to candidate review and consumer-byte verification. Code, research, and curation retain separate documented requirements. Failure, cannot-check, or a missing required role leads to HOLD. The optional inert-handoff panel shows three prerequisites and a separately authorized installation boundary." />
 
-[Full-size PNG](review-and-handoff.png) · [SVG source](review-and-handoff.svg)
+[Full-size SVG](review-and-handoff.svg)
 
 **Alt text:** Selected workflow checks lead to candidate review and consumer-byte verification. Code, research, and curation retain separate documented requirements. Failure, cannot-check, or a missing required role leads to HOLD. The optional inert-handoff panel shows three prerequisites and a separately authorized installation boundary.
 
-**Dimensions:** SVG 1200 × 2236; intended PNG 2400 × 4472. PNG dimensions and appearance await rendering.
+**Dimensions:** SVG 1200 × 2236; a PNG rendered with the commands below is 2400 × 4472.
 
 **Render:** Google Chrome 152.0.7977.82; from the repository root:
 

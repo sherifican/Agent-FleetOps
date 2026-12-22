@@ -4,10 +4,12 @@
 ⚠ RUN `video_backlog_diff.py` FIRST TO PRODUCE THE INPUT LIST. Do NOT hand-roll the "is this already
 researched?" check. A naive grep of the hub for video URLs undercounts already-carded videos (legacy cards
 store other source forms) — this fleet once re-staged a carded video that way and silently overwrote its
-card. Correct flow:
+card. Correct flow, from the repository root; it runs as printed on the two shipped example lists, so
+put your own --known and --source files in their place (adopt-scratch/ is gitignored):
 
-    python3 video_backlog_diff.py --out /path/new.txt
-    VIDEO_NEWVIDS=/path/new.txt python3 stage_video_research.py
+    mkdir -p adopt-scratch
+    python3 video_backlog_diff.py --known templates/video-research/known_ids.txt.example --source templates/video-research/new_videos.txt.example --out adopt-scratch/new_videos.txt
+    VIDEO_ROOT=adopt-scratch/video-research VIDEO_NEWVIDS=adopt-scratch/new_videos.txt python3 stage_video_research.py
 
 Writes: a shared _DISPATCH_PREAMBLE.md (the video-research method), one brief
 per video (specifics + transcript path), and STAGING_QUEUE.md (tiered dispatch list).

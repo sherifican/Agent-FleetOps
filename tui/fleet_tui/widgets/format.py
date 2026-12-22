@@ -8,7 +8,8 @@ import re
 import time
 import zlib
 from rich.markup import escape
-from fleet_tui.models import Job, InboxItem, HealthSnapshot, LoadedModel, FocusState, ModelState, Playlist
+from fleet_tui.models import (Job, InboxItem, HealthSnapshot, LoadedModel, FocusState, ModelState, Playlist,
+                              NO_SERVICES)
 from fleet_tui.widgets import anim
 from fleet_tui.sources import codex_link
 from fleet_tui.sources.receipts import screen_text
@@ -287,7 +288,7 @@ def _swap_pct_color(pct) -> str:
 def format_health(snap: HealthSnapshot, frame=None, hist=None, net=None) -> str:
     """Format a health snapshot into a display string. `frame` (int) pulses genuine ALARM states
     (a DOWN service breathes red); `hist` draws trend sparklines; `net` (from sources.network.status)
-    draws the PC/Telegram bridge line."""
+    draws the bridges line, one segment per bridge that is set up and none at all without one."""
     lines = []
 
     # services — a DOWN one pulses when animating
@@ -298,7 +299,7 @@ def format_health(snap: HealthSnapshot, frame=None, hist=None, net=None) -> str:
             return f"{n} {_status(up)}"
         lines.extend(svc(n, up) for n, up in snap.services.items())   # each service on its own row
     else:
-        lines.append("services: (none)")
+        lines.append(f"services: {NO_SERVICES}")
 
     # bridges — PC↔Fleet direct link + Telegram bridge (sources/network.py, local-lane authored)
     if net:
@@ -307,12 +308,13 @@ def format_health(snap: HealthSnapshot, frame=None, hist=None, net=None) -> str:
         pc_s = f"[{okc}]up[/]" if pc.get("reachable") else (f"[yellow]link-only[/]" if pc.get("link_up") else f"[{failc}]down[/]")
         tg_s = f"[{okc}]up[/]" if tg.get("gateway_up") else f"[{failc}]down[/]"
         _cxst = cx.get("state")
-        seg = [f"PC {pc_s}", f"telegram {tg_s}"]
+        seg = [s for bridge, s in ((pc, f"PC {pc_s}"), (tg, f"telegram {tg_s}")) if bridge]
         if _cxst and _cxst != "disabled":   # owner-disabled bridge is omitted entirely, not shown as "off"
             cx_s = f"[{okc}]up[/]" if _cxst == "up" else (f"[{failc}]down[/]" if _cxst == "down" else "[gray]off[/]")
             cx_label = escape(str(cx.get("host_label") or codex_link.DEFAULT_HOST_LABEL))
             seg.append(f"codex↔{cx_label} {cx_s}")
-        lines.append("bridges: " + "  ·  ".join(seg))
+        if seg:
+            lines.append("bridges: " + "  ·  ".join(seg))
     
     # gpu (per-card VRAM + temp + utilization %)
     if snap.gpu:

@@ -125,10 +125,14 @@ its server stand-in never opens a socket.
 
 ## Roster configuration
 
-The bridge `host_label` in `codex_link.json` defaults to `peer`; probing and the
-`enabled` switch are unchanged. `FLEET_TUI_SERVICES` is a JSON list of service
-unit names (`[]` disables probes); malformed nonempty values retain the labelled
-authors' instance defaults. `FLEET_TUI_CLOUD_MARKERS` is a comma-separated
+The bridge `host_label` in `codex_link.json` defaults to `peer`; without that
+file the bridge is `disabled` and unprobed. `network.status()` returns only bridges that are set up
+(README.md, Roster configuration), so a missing key means "not set up", never "down".
+`FLEET_TUI_SERVICES` is a JSON list of service
+unit names; unset, empty and malformed values all mean that no service is probed,
+and every view then says so (`NO_SERVICES` in `models.py`). `health.configured_services()` is the
+only parser of that variable. Never ship a default service name:
+it reads as DOWN on every machine that does not run it. `FLEET_TUI_CLOUD_MARKERS` is a comma-separated
 classification roster. The shared unset/empty-value contract is documented in
 `README.md` under Roster configuration; keep both readers aligned with it. Cloud process names and display
 aliases are labelled authors' instance constants. Unknown profiles keep their

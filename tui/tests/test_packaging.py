@@ -39,5 +39,15 @@ def test_project_install_metadata_remains_stable():
     assert project["dependencies"] == [
         "rich", "textual>=0.60", "pyte>=0.8", "textual-serve>=1.1",
     ]
-    assert project["optional-dependencies"]["dev"] == ["pytest>=8.4", "pytest-asyncio>=1"]
+    assert project["optional-dependencies"]["dev"] == [
+        "pytest>=8.4", "pytest-asyncio>=1", "PyYAML>=6.0",
+    ]
     assert "scripts" not in project
+
+
+def test_the_dev_extra_brings_what_the_requirements_file_brings():
+    """Two documented installs, one environment: the guard tests need PyYAML from either."""
+    project = _metadata()["project"]
+    lines = PYPROJECT.with_name("requirements.txt").read_text(encoding="utf-8").splitlines()
+    declared = project["dependencies"] + project["optional-dependencies"]["dev"]
+    assert sorted(declared) == sorted(line for line in lines if line.strip())

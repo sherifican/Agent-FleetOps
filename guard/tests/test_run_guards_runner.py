@@ -669,7 +669,8 @@ def test_control_capture_creation_failure(tmp_path):
         "   UNMEASURED — probe capture creation failed; child not run"]
 
 
-BENIGN_INVOCATIONS = """-m pytest guard/tests/test_runner_nested_seam.py -q
+BENIGN_INVOCATIONS = """-c import pytest
+-m pytest guard/tests/test_runner_nested_seam.py -q
 guard/banner_render.py
 guard/banner_render.py --selftest
 guard/brief_scan.py --selftest
@@ -830,6 +831,8 @@ def test_control_wrapper_environment_scope(tmp_path, nested):
     observed = [line.rsplit("|", 1) for line in env_log.read_text().splitlines()]
     assert [args for args, _ in observed] == inv
     pytest_env = [value for args, value in observed if args.startswith("-m pytest ")]
-    wrapped_env = [value for args, value in observed if not args.startswith("-m pytest ")]
+    # The pytest look-up is not a guard step, so the wrapper's environment does not reach it.
+    wrapped_env = [value for args, value in observed
+                   if not args.startswith("-m pytest ") and args != "-c import pytest"]
     assert pytest_env == ["unset"]
     assert wrapped_env and set(wrapped_env) == {"1"}

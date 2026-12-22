@@ -1,3 +1,18 @@
+## Unreleased
+
+- **Default changed:** no service is probed unless `FLEET_TUI_SERVICES` names one. The old default
+  listed two services of the author's machine (`hermes-gateway`, `openrgb-server`), so a fresh
+  monitor showed them DOWN. HEALTH, `fleet status`, the context dump and the digest now say
+  `none set up` and name the variable. To keep the old rows, set
+  `FLEET_TUI_SERVICES='["hermes-gateway", "openrgb-server"]'`.
+- `fleet preflight` warns about `hermes-gateway` only when that variable lists it; an unprobed service
+  is not reported as down.
+- **Default changed:** the `bridges:` row probes and shows only bridges that are set up: `PC` with
+  `FLEET_PC_IP` or `FLEET_LINK_IP`, `telegram` with `hermes-gateway` in `FLEET_TUI_SERVICES`, `codex`
+  with a `codex_link.json` file. Before, a fresh monitor called the first two down and pinged a
+  documentation address to find out. With none set up there is no row.
+- The `dev` extra now brings PyYAML, which the guard tests import.
+
 ## v4.0 — 2026-08-22 — Generalized multi-box fleet monitor
 
 - Added `boxes.json` configuration with a zero-config single `local` default, relay paths, and per-device badge/color/power-cap labels. The shipped example contains dGPU, iGPU, and eGPU labels without assuming any particular hardware.

@@ -67,7 +67,10 @@ def test_format_health_empty():
     """Test formatting an empty health snapshot."""
     snap = HealthSnapshot()
     result = format_health(snap)
-    assert "services: (none)" in result
+    # Not "DOWN" and not a bare "(none)": the row names the variable that fills it.
+    assert "services: none set up" in result and "FLEET_TUI_SERVICES" in result
+    assert "DOWN" not in result
+    assert "red" not in result, "the colour tests search the whole panel for this word"
     assert "loaded: none" in result
     assert "vram:" not in result  # Empty note should be skipped
 

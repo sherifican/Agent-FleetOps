@@ -5,7 +5,8 @@ The link is: an SSH tunnel forwards Fleet 127.0.0.1:<port> -> the Windows codex 
 /readyz (HTTP 200 when up). So: UP = the local port is listening AND /readyz returns 200; DOWN = the port
 is listening but the app-server isn't ready; OFF = the tunnel isn't up. Subprocess checks are CACHED
 (~12s) because the TUI refresh loop is ~1s and must never hammer ss/curl (crash-hardening rule).
-Config (optional): ~/.fleet_tui/codex_link.json  {"port": 4500, "host_label": "peer"}.
+Config: ~/.fleet_tui/codex_link.json  {"port": 4500, "host_label": "peer"}. Without that file there
+is no link: state "disabled", nothing probed.
 """
 import json
 import os
@@ -59,6 +60,9 @@ def _readyz(port) -> int:
 
 def _compute() -> dict:
     port, label, enabled = _read_config()
+    if not os.path.exists(_config_path()):
+        return {"state": "disabled", "port": port, "host_label": label,
+                "http_code": None, "detail": "not set up (no codex_link.json)"}
     if not enabled:
         # Disabled by owner (codex remote only works desktop-client↔desktop-client; parked).
         # Short-circuit: no ss/curl probing, and the bridges formatter omits the segment entirely.
@@ -79,7 +83,7 @@ def _compute() -> dict:
 
 
 def read_status(force: bool = False) -> dict:
-    """Cached Codex-PC-Link status: {state: up|down|off, port, host_label, http_code, detail}.
+    """Cached Codex-PC-Link status: {state: up|down|off|disabled, port, host_label, http_code, detail}.
     Safe default on any error; NEVER raises (the panel degrades to a muted cell)."""
     now = time.time()
     if not force and _cache["v"] is not None and now - _cache["t"] < 12:

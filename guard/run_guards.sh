@@ -184,7 +184,14 @@ run_guard_step --verdict guard/voice_check.py python3 guard/voice_check.py
 note "3. GUARD UNIT GATES — do the guards themselves still behave?"
 # Four live runner calls come from the outer suite; it and the workflow already run
 # the full tree once. Nested children exercise only the cheap pytest seam.
-if [ "${GUARD_RUNNER_NESTED:-}" = 1 ]; then
+# Without pytest the step below would exit 1 ("No module named pytest") and be counted as one real
+# finding, so look first: a suite that cannot start is UNMEASURED, and RESULT repeats it.
+pytest_missing=""
+if ! python3 -c 'import pytest' >/dev/null 2>&1; then
+  pytest_missing="python3 cannot import pytest, so NO guard unit test ran. Install it: python3 -m pip install pytest PyYAML (adopt/30_guards.md step 2 shows a route through a virtual environment)"
+  printf '   UNMEASURED — %s\n' "$pytest_missing"
+  roll 2 "pytest guard/tests/"
+elif [ "${GUARD_RUNNER_NESTED:-}" = 1 ]; then
   echo "   GUARD_RUNNER_NESTED=1: pytest narrowed to guard/tests/test_runner_nested_seam.py"
   PYTEST_ADDOPTS= python3 -m pytest guard/tests/test_runner_nested_seam.py -q; roll $? "pytest guard/tests/"
 else
@@ -296,4 +303,6 @@ case "$worst" in
   1) echo "VIOLATIONS found (see above)" ;;
   2) echo "UNMEASURED — something did not get checked. Treat as worse than a violation." ;;
 esac
+# Last on purpose: the liveness dry run ends every default run with 2, and would hide this one.
+[ -z "${pytest_missing:-}" ] || printf 'NOT THE EXPECTED UNMEASURED: %s\n' "$pytest_missing"
 exit "$worst"
