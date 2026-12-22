@@ -157,6 +157,17 @@ run_guard_step() {
   fi
 }
 
+# pytest_receipt <report> — only called after pytest's exit 0, so an exit 1 here is a script that broke
+# and not a failed test, which is what roll would take it for.
+pytest_receipt() {
+  local rc
+  python3 guard/pytest_receipt.py "$1"
+  rc=$?
+  [ "$rc" = 1 ] || return "$rc"
+  printf '   UNMEASURED — guard/pytest_receipt.py exited 1; not a verdict on the tests\n'
+  return 2
+}
+
 # run_pytest_step <target> — pytest's status is the result, except that its exit 0 is not enough: it
 # is also the exit of a run in which every test was skipped, and of a process that something ended
 # with status 0 before the tests were done. So exit 0 needs a receipt, the report that pytest writes at
@@ -174,7 +185,7 @@ run_pytest_step() {
   PYTEST_ADDOPTS= python3 -m pytest "$1" -q --junitxml="$report"
   rc=$?
   if [ "$rc" = 0 ]; then
-    run_guard_step "$step" python3 guard/pytest_receipt.py "$report"
+    run_guard_step "$step" pytest_receipt "$report"
   else
     roll "$rc" "$step"
   fi

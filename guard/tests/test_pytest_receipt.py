@@ -23,25 +23,51 @@ def _receipt(*args, **env):
     return p.returncode, p.stdout, p.stderr
 
 
-def _suite(tests="3", failures="0", errors="0", skipped="0"):
-    return ('<testsuites><testsuite tests="%s" failures="%s" errors="%s" skipped="%s"/></testsuites>'
-            % (tests, failures, errors, skipped))
+CASE = '<testcase classname="t" name="n" time="0.1"%s'
+PASSED, SKIPPED, FAILED, ERROR = (CASE % end for end in ("/>", "><skipped/></testcase>", "><failure/></testcase>",
+                                                         "><error/></testcase>"))
+
+
+def _suite(tests="3", failures="0", errors="0", skipped="0", cases=PASSED):
+    return ('<testsuites><testsuite tests="%s" failures="%s" errors="%s" skipped="%s">%s</testsuite></testsuites>'
+            % (tests, failures, errors, skipped, cases))
+
+
+def _real_report(tmp_path, body):
+    (tmp_path / "test_x.py").write_text(body)
+    env = dict(os.environ, PYTEST_ADDOPTS="", PYTEST_DISABLE_PLUGIN_AUTOLOAD="1")
+    return subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "--junitxml=r.xml",
+                           "test_x.py"], cwd=tmp_path, env=env, capture_output=True, text=True, timeout=60)
 
 
 def test_a_real_report_is_read(tmp_path):
     """The format is pytest's, so one arm lets the installed pytest write it."""
-    (tmp_path / "test_x.py").write_text(
-        "import pytest\ndef test_a(): pass\ndef test_b(): pass\ndef test_c(): assert False\n"
+    p = _real_report(
+        tmp_path, "import pytest\ndef test_a(): pass\ndef test_b(): pass\ndef test_c(): assert False\n"
         "@pytest.mark.skip\ndef test_d(): pass\n@pytest.mark.xfail\ndef test_e(): assert False\n"
         "@pytest.fixture\ndef broken(): raise OSError\ndef test_f(broken): pass\n")
-    env = dict(os.environ, PYTEST_ADDOPTS="", PYTEST_DISABLE_PLUGIN_AUTOLOAD="1")
-    p = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "--junitxml=r.xml",
-                        "test_x.py"], cwd=tmp_path, env=env, capture_output=True, text=True, timeout=60)
     assert p.returncode == 1, p.stdout + p.stderr
     code, out, _ = _receipt(tmp_path / "r.xml")
     # Its counts are right, and a report with failed tests does not go with exit 0.
     assert (code, out) == (2, "pytest receipt: UNMEASURED, pytest exited 0 but its report holds failed "
                               "tests: passed=2 tests=6 failures=1 errors=1 skipped=2\n")
+
+
+def test_control_a_real_report_whose_counts_and_records_differ_in_number_is_accepted(tmp_path):
+    """pytest 9 counts every passed subtest in `tests`; before that only the test itself."""
+    p = _real_report(tmp_path, "import unittest\nclass T(unittest.TestCase):\n    def test_a(self):\n"
+                               "        for i in range(3):\n            with self.subTest(i=i): pass\n")
+    assert p.returncode == 0, p.stdout + p.stderr
+    code, out, err = _receipt(tmp_path / "r.xml")
+    assert code == 0 and err == "" and out.startswith("pytest receipt: passed="), (out, err)
+
+
+@pytest.mark.parametrize("cases", [FAILED, PASSED + FAILED, PASSED + ERROR])
+def test_a_record_of_a_failure_counts_whatever_the_totals_say(tmp_path, cases):
+    path = tmp_path / "r.xml"
+    path.write_text(_suite("3", cases=cases))
+    code, out, _ = _receipt(path)
+    assert code == 2 and "holds failed tests" in out, out
 
 
 @pytest.mark.parametrize("failures,errors,want", [("0", "0", 0), ("1", "0", 2), ("0", "1", 2)])
@@ -62,6 +88,8 @@ def test_a_failure_or_an_error_beside_passed_tests_is_unmeasured(tmp_path, failu
       for value in ("", "-1", "1.0", "1e1", "+1", " 1", "1_0", "\u0663", "nan", "9" * 5000)),
     _suite("3", skipped="3").encode(), _suite("3", "1", "1", "1").encode(), _suite("0").encode(),
     _suite("1", skipped="2").encode(),
+    _suite("3", cases="").encode(), _suite("3", cases=SKIPPED * 3).encode(),
+    _suite("5").replace("</testsuites>", _suite("1", skipped="3").replace("<testsuites>", "")).encode(),
 ], ids=lambda content: repr(content)[2:90])
 def test_a_file_that_shows_no_passed_test_is_unmeasured_in_one_line(tmp_path, content):
     path = tmp_path / "r.xml"
@@ -107,8 +135,8 @@ esac
 
 def _pytest_steps():
     jobs = _require_yaml().safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]
-    return {step["name"]: step for job in jobs.values() for step in job["steps"]
-            if "-m pytest" in step.get("run", "") and "--collect-only" not in step["run"]}
+    return [(step["name"], step) for job in jobs.values() for step in job["steps"]
+            if "-m pytest" in step.get("run", "") and "--collect-only" not in step["run"]]
 
 
 def _run_step(tmp_path, step, report, pytest_rc=0):
@@ -128,20 +156,20 @@ def _run_step(tmp_path, step, report, pytest_rc=0):
 
 
 def test_the_workflow_runs_pytest_in_two_steps_so_none_escapes_the_arms_below():
-    assert sorted(_pytest_steps()) == ["Guard layer — teeth-prover, contract agreement, unit gates",
-                                       "Run the hermetic suite"]
+    assert sorted(name for name, _ in _pytest_steps()) == [
+        "Guard layer — teeth-prover, contract agreement, unit gates", "Run the hermetic suite"]
 
 
 @pytest.mark.parametrize("report", ["", _suite("3", skipped="3")], ids=["no-report", "all-skipped"])
 def test_a_workflow_step_fails_when_pytest_exits_0_and_no_test_passed(tmp_path, report):
-    for name, step in _pytest_steps().items():
+    for name, step in _pytest_steps():
         p = _run_step(tmp_path, step, report)
         assert p.returncode == 2, "%s ended %d:\n%s" % (name, p.returncode, p.stdout + p.stderr)
         assert "pytest receipt: UNMEASURED" in p.stdout, name
 
 
 def test_control_a_workflow_step_passes_with_a_passed_test_and_keeps_a_pytest_failure(tmp_path):
-    for name, step in _pytest_steps().items():
+    for name, step in _pytest_steps():
         p = _run_step(tmp_path, step, _suite("3"))
         assert p.returncode == 0, name + ":\n" + p.stdout + p.stderr
         assert _run_step(tmp_path, step, _suite("3", "1"), pytest_rc=1).returncode == 1, name

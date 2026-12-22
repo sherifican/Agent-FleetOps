@@ -56,6 +56,9 @@ def test_a_wrong_number_of_steps_is_unmeasured_and_states_both_numbers(tmp_path,
     planned = _planned()
     assert _accounting_lines(out) == ["   UNMEASURED — %d steps accounted for, %d planned"
                                       % (planned + difference, planned)], out
+    lines = out.splitlines()
+    assert lines.index(_accounting_lines(out)[0]) < min(
+        n for n, line in enumerate(lines) if line.lstrip().startswith("steps:")), out
     # The difference is counted once itself, after the comparison.
     assert _summary(out)["unmeasured"] == "1" and _total(out) == planned + difference + 1, out
 
@@ -218,9 +221,18 @@ def test_no_place_for_the_report_is_unmeasured_and_pytest_is_not_started(tmp_pat
     assert not [c for c in calls if c.startswith("-m pytest")] and not _receipt_calls(calls), calls
 
 
-def test_a_receipt_script_that_crashes_is_unmeasured(tmp_path):
+@pytest.mark.parametrize("mode,selftest", [("traceback", "unmeasured"), ("plain", "violations")])
+def test_a_receipt_script_that_exits_1_is_unmeasured_with_or_without_a_traceback(tmp_path, mode, selftest):
     proc, out, _ = _stubbed_runner(tmp_path, abnormal=("guard/pytest_receipt.py", 1),
-                                   extra_env={"RUNNER_OUTPUT_MODE": "traceback"})
-    # Two steps start this script: the pytest step's receipt and the self-test.
-    assert proc.returncode == 2 and _summary(out)["unmeasured"] == "2", out
-    assert "UNMEASURED — pytest guard/tests/ exited 1; traceback is not a verdict" in out, out
+                                   extra_env={"RUNNER_OUTPUT_MODE": mode})
+    # Two steps start this script: the pytest step's receipt and the self-test, whose exit 1 is a verdict.
+    expected = {"unmeasured": 1, "violations": 0}
+    expected[selftest] += 1
+    assert proc.returncode == 2 and {key: int(_summary(out)[key]) for key in expected} == expected, out
+    assert out.count("UNMEASURED — guard/pytest_receipt.py exited 1; not a verdict on the tests") == 1, out
+
+
+@pytest.mark.parametrize("rc", [4, 127])
+def test_another_status_of_the_receipt_script_is_named(tmp_path, rc):
+    proc, out, _ = _stubbed_runner(tmp_path, abnormal=("guard/pytest_receipt.py", rc))
+    assert proc.returncode == 2 and "UNMEASURED — pytest guard/tests/ exited %d; not a verdict" % rc in out, out
