@@ -61,12 +61,13 @@ def test_no_line_of_one_stream_is_broken_by_the_other(tmp_path):
     assert len(lines) == 401 and lines[-1] == ""
 
 
-def test_long_lines_of_any_bytes_that_are_written_at_once_arrive_whole(tmp_path):
+@pytest.mark.parametrize("tee", ["", 'tee() { sleep 1; command tee "$@"; }'], ids=["", "a slow tee"])
+def test_long_lines_of_any_bytes_that_are_written_at_once_arrive_whole(tmp_path, tee):
     """Each line is longer than a pipe holds, and both streams write theirs at the same time in pieces."""
     body = ("def write(stream, mark):\n    for i in range(5):\n        for piece in range(40):\n"
             "            stream.write(mark + b'\\x00\\xff\\r' * 3000); stream.flush()\n        stream.write(b'\\n'); stream.flush()\n"
             "t = threading.Thread(target=write, args=(err, b'E')); t.start(); write(out, b'O'); t.join()\n")
-    capture, screen, counters = run(tmp_path, body)
+    capture, screen, counters = run(tmp_path, body, tee)
     assert capture == screen and counters == CLEAN
     want = {mark: (mark + b"\x00\xff\r" * 3000) * 40 for mark in (b"O", b"E")}
     lines = capture.split(b"\n")

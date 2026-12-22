@@ -120,6 +120,7 @@ def test_the_contract_agreement():
 def test_the_documented_counts(tmp_path):
     tree = tmp_path / "t"
     plant(tree / "docs", suffix=".md")
+    (tree / "::error::x.md").write_text("")
     subprocess.run(["git", "init", "-q", str(tree)], check=True)
     subprocess.run(["git", "-C", str(tree), "add", "-A"], check=True)
     (tree / "docs" / (STEMS[0] + ".md")).unlink()
@@ -127,10 +128,11 @@ def test_the_documented_counts(tmp_path):
     claim = doc_count_drift.CHECKS[0][3](7)
     for stem in STEMS[1:]:
         (tree / "docs" / (stem + ".md")).write_text(claim + "\n")
+    (tree / "::error::x.md").write_text(claim + "\n")
     _rc, lines = doc_count_drift.check(str(tree), measured={name: (8, "")}, release=True)
     out = "\n".join(lines)
     assert_no_command(out, "UNMEASURED  document 'docs/a\\n::error::x.md': ", "'docs/c\\n##\\x5berror]x.md':1 says 7",
-                      "docs/d ##\\x5berror]x.md:1 says 7")
+                      "docs/d ##\\x5berror]x.md:1 says 7", " '::error::x.md':1 says 7")
 
 
 @pytest.mark.parametrize("git", [False, True], ids=["directory", "index"])

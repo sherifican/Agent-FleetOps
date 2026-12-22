@@ -565,6 +565,12 @@ def display_value(value):
     return (value if value.isprintable() else repr(value)).replace("##[", "##\\x5b")
 
 
+def _first(rel):
+    """`rel` where nothing but blanks stands before it on its line."""
+    shown = display_value(rel)
+    return repr(shown) if shown.lstrip().startswith("::") else shown
+
+
 def check(root=ROOT, measured=None, release=False):
     """Return (exit_code, report_lines).
 
@@ -640,7 +646,7 @@ def check(root=ROOT, measured=None, release=False):
                          f"number this check can read — write ASCII digits, with or without a comma "
                          f"before every group of three")
             for rel, i, c in unread:
-                lines.append(f"                  {display_value(rel)}:{i} says {ascii(str(c))} — not verified")
+                lines.append(f"                  {_first(rel)}:{i} says {ascii(str(c))} — not verified")
             worst = max(worst, 2)
             if not sites:
                 continue
@@ -664,12 +670,12 @@ def check(root=ROOT, measured=None, release=False):
                              f"(NOT CONFIGURED — not counted as a pass; "
                              f"{len(sites)} documented claim(s) left unverified)")
                 for rel, i, c in sites:
-                    lines.append(f"                  {display_value(rel)}:{i} says {c} — not verified")
+                    lines.append(f"                  {_first(rel)}:{i} says {c} — not verified")
             elif note == SKIP_DEPS:
                 lines.append(f"   UNMEASURED  {name}: {detail} — release mode requires every "
                              f"instrument; {len(sites)} documented claim(s) cannot be verified")
                 for rel, i, c in sites:
-                    lines.append(f"                  {display_value(rel)}:{i} says {c} — affected")
+                    lines.append(f"                  {_first(rel)}:{i} says {c} — affected")
                 worst = max(worst, 2)
             else:
                 lines.append(f"   UNMEASURED  {name}: {note}")
@@ -682,11 +688,11 @@ def check(root=ROOT, measured=None, release=False):
                      f"{len(sites)} claim(s) in {len({s[0] for s in sites})} file(s)")
         for rel, i, c in sites:
             if c != n:
-                lines.append(f"                  {display_value(rel)}:{i} says {c}")
+                lines.append(f"                  {_first(rel)}:{i} says {c}")
             elif release:
                 # Release mode emits the full claim inventory the README sends the
                 # reviewer to read — every verified site, not only the drifted ones.
-                lines.append(f"                  {display_value(rel)}:{i} says {c} — verified")
+                lines.append(f"                  {_first(rel)}:{i} says {c} — verified")
         if bad:
             worst = max(worst, 1)
 
