@@ -590,23 +590,25 @@ it needs no discrete card at all.
 
 ## The guard ladder
 
-![The guard ladder, eight rungs run in order, in three passes. Red: rung 1 finds a guard not shown to fail, which is 1 VIOLATION; nothing below it is certified, and the later rungs still run. Green: with --with-canary every rung holds and the run is clean. Amber: the default run is a dry run at rung 7, which checks wiring and probes no leg; that is 2 UNMEASURED, louder than a violation, and rung 8 still runs.](docs/anim/guard-ladder.gif)
+![The guard ladder: run_guards.sh runs eight guards in order, and always all eight. A bad result is recorded and the next rung runs; there is one exit code, after rung 8. Pass 1, with --with-canary: rung 1 finds a guard not shown to fail (VACUOUS, NOT_APPLIED or BAD_FIXTURE). A violation is recorded, nothing below it is certified, the other seven rungs run, and the exit code is 1. Pass 2, with --with-canary: every rung holds, exit code 0, clean. Pass 3, the default run: rung 7 is a dry run that checks wiring and probes no leg. That is recorded as unmeasured, rung 8 runs, and the exit code is 2, which wins over 1.](docs/anim/guard-ladder.gif)
 
 <details><summary>diagram source (mermaid)</summary>
 
 ```mermaid
 flowchart LR
     S([run_guards.sh]) --> T1["1 - teeth_prover <br/>plant defects, expect red"]
-    T1 -->|HAS_TEETH / OVERBROAD| T2["2 - surface agreement <br/>one vocabulary, counts match the suite"]
-    T1 -->|VACUOUS / NOT_APPLIED / BAD_FIXTURE| X1["1 VIOLATION - a guard not shown to fail <br/>nothing below it is certified <br/>(the later rungs still run)"]
-    T2 --> T3["3 - unit gates <br/>no live fleet needed; count emitted by the runner"]
+    T1 -->|"HAS_TEETH / OVERBROAD: pass"| T2["2 - contract agreement <br/>every surface states the same contract"]
+    T1 -->|VACUOUS / NOT_APPLIED / BAD_FIXTURE| X1["VIOLATION recorded <br/>a guard not shown to fail <br/>nothing below it is certified"]
+    X1 -->|the next rungs run| T2
+    T2 --> T3["3 - unit gates <br/>the guards' own tests"]
     T3 --> T4["4 - guard self-tests"]
     T4 --> T5["5 - negative control"]
     T5 --> T6["6 - public-byte scrub"]
     T6 --> T7["7 - leg liveness"]
-    T7 -->|"default dry run: wiring checked, no leg probed"| UM(["2 UNMEASURED <br/>louder than a violation"])
-    T7 --> T8["8 - repo shape"]
-    T8 -->|"with --with-canary, every rung that ran held"| OK([clean])
+    T7 -->|"default dry run: wiring only"| UM(["UNMEASURED recorded <br/>no leg was probed"])
+    UM -->|the next rung runs| T8
+    T7 -->|with --with-canary| T8["8 - repo shape"]
+    T8 --> EX(["one exit code <br/>0 clean, 1 violation, 2 unmeasured <br/>2 wins over 1"])
     style X1 fill:#3a1a1a,stroke:#e63946
     style UM fill:#3a2a1a,stroke:#ffb347
 ```
