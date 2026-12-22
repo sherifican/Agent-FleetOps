@@ -389,3 +389,24 @@ def test_a_doctor_that_is_not_installed_stays_so_while_the_answer_is_kept(tmp_pa
     monkeypatch.setattr(health.subprocess, "run", asked)
     snaps = [build_snapshot(read_fleet_doctor(), [], {}) for _ in range(2)]
     assert [(snap.no_doctor, snap.caps_unread) for snap in snaps] == [(True, False)] * 2 and asked.call_count == 1
+
+@pytest.mark.parametrize("line,shown", [
+    ("Jan 1 Xid 79 " + "A" * 50 + " KERR", "Jan 1 Xid 79 " + "A" * 29 + "… KERR"),
+    ("B" * 60 + " Xid 79 " + "A" * 50 + " KERR", "Xid 79 " + "A" * 35 + "… KERR"),
+    ("Jan 1 Xid 79 KERR driver reset KERR", "Jan 1 Xid 79 KERR driver reset KERR"),
+    ("Jan 1 Xid 79 KERR driver reset", "Jan 1 Xid 79 KERR driver reset"),
+    ("Jan 1 KERR " + "A" * 60 + " Xid 79", "Xid 79"),
+    ("A" * 60 + " GPU has fallen off the bus", "GPU has fallen off the bus"),
+    ("Jan 1 Xid 79 KERR", "Jan 1 Xid 79 KERR"),
+    ("Jan 1 KERR NVRM: Xid (PCI:0000:01:00): 79, pid=1234, GPU has fallen off the bus.", "NVRM: Xid (PCI:0000:01:00): 79, pid=1234, GPU ha"),
+    ("Jan 1 KERR NVRM: Xid 79 KERR", "NVRM: Xid 79 KERR"),
+    ("NVRM: Xid 79", "NVRM: Xid 79")],
+    ids=["long-before-KERR", "far-and-long", "two-markers", "error-before-KERR", "far-after-KERR", "far-without-KERR",
+         "control-short", "control-usual", "control-usual-two", "control-no-KERR"])
+def test_the_gpu_error_that_is_shown_names_its_marker(tmp_path, monkeypatch, line, shown):
+    """The line was cut before the word that made it one, or only what follows the first KERR was left."""
+    log = tmp_path / "xid.log"
+    log.write_text("all quiet\n" + line + "\n")
+    monkeypatch.setenv("FLEET_TUI_GPU_FORENSICS_LOG", str(log))
+    found = health.read_stability()["xid"]
+    assert found == shown and len(found) <= 48

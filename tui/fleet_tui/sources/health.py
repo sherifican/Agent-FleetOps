@@ -247,6 +247,23 @@ def read_sensors() -> dict:
     return _cached("sensors", SENSORS_TTL, _do)
 
 
+_GPU_ERROR = re.compile("xid|gpu has fallen", re.I | re.A)
+
+
+def _gpu_error(line: str) -> str:
+    """At most 48 characters of a line that _GPU_ERROR matches, and always the match: what follows KERR, or, if the match
+    stands before it, the line with both. Never empty."""
+    rest = line.split("KERR", 1)[-1].strip()
+    whole = not _GPU_ERROR.search(rest)
+    text = line.strip() if whole else rest
+    match = _GPU_ERROR.search(text)
+    if match.end() <= 48 and not (whole and "KERR" not in text[:48]):
+        return text[:48]
+    if not whole:
+        return text[match.start():][:48]
+    return text[0 if match.end() <= 42 else match.start():][:42] + "… KERR"
+
+
 def read_stability() -> dict:
     """System uptime + last GPU Xid error (from the gpu_forensics log), "" if that log is there and could not be read.
     Cached ~15s. Safe: defaults on error."""
@@ -263,10 +280,8 @@ def read_stability() -> dict:
             log = resolve("gpu_forensics_log")
             if log is not None:
                 with open(log, errors="replace", opener=regular) as f:
-                    hits = [ln for ln in f.read().splitlines()
-                            if "xid" in ln.lower() or "gpu has fallen" in ln.lower()]
-                # a line that ends at KERR is shown whole: "" is a log that could not be read
-                out["xid"] = (hits[-1].split("KERR", 1)[-1].strip() or hits[-1].strip())[:48] if hits else "none"
+                    hits = [ln for ln in f.read().splitlines() if _GPU_ERROR.search(ln)]
+                out["xid"] = _gpu_error(hits[-1]) if hits else "none"
         except (FileNotFoundError, NotADirectoryError):   # there is no log; os.path.exists() also denies one in a closed folder
             pass
         except Exception:
