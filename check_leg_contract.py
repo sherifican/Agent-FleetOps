@@ -194,6 +194,12 @@ def clean_cell(cell):
     return cell.strip().strip("*` ")
 
 
+def banned_verbs(cell):
+    """The words of BANNED in the action cell, in any case. As in find_tables, "LATEST" does not hold TEST."""
+    words = re.findall(r"[^\W\d_]+", cell.upper())
+    return [b for b in BANNED if b in words]
+
+
 def is_blank(cell):
     """Nothing in the cell, or only dashes, which mean nothing."""
     return set(clean_cell(cell)) <= set(":- \u2013\u2014")
@@ -251,8 +257,7 @@ def check(path):
         a_clean = re.sub(r"[^A-Z/]", "", a)
         # The whole cell counts, without its emphasis: "GET." is not one of the words.
         if a.replace("*", "").replace("`", "").strip() not in ACTIONS:
-            words = re.findall(r"[^\W\d_]+", a)     # as in find_tables: "LATEST" does not hold TEST
-            hit = next((b for b in BANNED if b in words), None)
+            hit = next(iter(banned_verbs(a)), None)
             if hit:
                 v.append(f"row '{lbl}': INVENTED VERB '{hit}' — use {BANNED[hit]}")
             elif a_clean:

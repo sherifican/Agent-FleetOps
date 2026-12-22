@@ -53,11 +53,11 @@ there is exactly one definition:
     import sys, os
     sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     from check_leg_contract import BUCKETS, ACTIONS, BANNED, PRIOS, PROJECTS, RATINGS
-    from check_leg_contract import LINE_END, declares_none, find_tables, is_blank, section5_lines
+    from check_leg_contract import LINE_END, banned_verbs, declares_none, find_tables, is_blank, section5_lines
 
 The second line imports the rules for finding §5, its tables and its NONE line, for the same reason: the
 contract checker and this module must judge the same tables. `actionable_rollup.py` uses `find_tables` too, on
-the whole text.
+the whole text. `banned_verbs` decides for both which rejected synonyms a cell holds.
 
 If that import fails, raise ImportError at module import time. Do NOT fall back to a local copy — a
 silently-duplicated vocabulary is the exact drift bug this whole subsystem exists to prevent.
@@ -91,7 +91,8 @@ the section they describe is absent (then `ok=False`).
 6. `actions_in_vocab` — every action cell is one of ACTIONS, as a whole: `GET.` is not (the contract
    checker says the same), and neither is an empty cell. value = tuple of offending raw cells.
 
-7. `no_banned_verbs` — no action cell contains a BANNED key. value = tuple of (row_label, banned_verb).
+7. `no_banned_verbs` — no action cell holds a BANNED key as a whole word, in any case: `GET the latest` does not
+   hold TEST (`banned_verbs`, on the raw cell). value = tuple of (row_label, banned_verb).
    Kept SEPARATE from `actions_in_vocab` deliberately: a banned verb is a known-synonym error with a
    prescribed fix, an unknown action is something else. The teeth-prover needs to fire them apart.
 

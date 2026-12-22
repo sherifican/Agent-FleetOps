@@ -22,7 +22,7 @@ from dataclasses import dataclass
 # a local copy is the exact drift bug this subsystem exists to prevent.
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from check_leg_contract import BUCKETS, ACTIONS, BANNED, PRIOS, PROJECTS, RATINGS  # noqa: E402
-from check_leg_contract import LINE_END, declares_none, find_tables, is_blank, section5_lines  # noqa: E402
+from check_leg_contract import LINE_END, banned_verbs, declares_none, find_tables, is_blank, section5_lines  # noqa: E402
 
 _ID = r"A-Za-z0-9_-"  # a YouTube id is 11 chars from this class (yes, '_' and '-' included)
 
@@ -174,15 +174,10 @@ def extract(text, *, id_registry=None, kind="leg"):
                + " (a broken row, or another table, which needs a blank line above it)"] * bool(unread)))
 
     def p_no_banned_verbs():
-        hits = []
-        for r, cols in _rows():
-            cell = _cell(r, cols.get("action"))
-            if not cell:
-                continue
-            label = _cell(r, cols.get("item")) or "(no item)"
-            for verb, fix in BANNED.items():
-                if verb in cell.upper():
-                    hits.append((label, "%s (use %s)" % (verb, fix)))
+        # From the raw cells, as the contract checker does: without its emphasis, `GET**TRY**` is one word.
+        hits = [(_clean_cell(_cell(r, cols["item"])) or "(no item)", "%s (use %s)" % (verb, BANNED[verb]))
+                for cols, rows in find_tables(_section5(text)) if cols
+                for r in rows for verb in banned_verbs(_cell(r, cols["action"]))]
         ok = not hits
         return Property("no_banned_verbs", ok, tuple(sorted(hits)),
                         "" if ok else "banned action synonyms: "

@@ -4,6 +4,7 @@ The section, table and NONE rules are imported from check_leg_contract.py and te
 test_check_leg_contract.py. This file pins that the properties use them, and that the properties about the whole document do not. Arms named
 `control_*` pin behaviour that must not change.
 """
+import itertools
 import sys
 from pathlib import Path
 
@@ -199,3 +200,51 @@ def test_control_whole_document_properties_still_read_the_whole_document():
     assert p["has_source_link"].ok, "a link outside §5 still counts"
     assert p["relevance_lines_present"].ok, "the RELEVANCE lines sit outside §5"
     assert p["word_count"].value == len(text.split())
+
+
+# --- a banned verb is a whole word, by the contract checker's rule ------------------------------------------
+
+def _verbs(cell):
+    p = extract(report(S5 + "| Item | Action |\n| --- | --- |\n| uv | " + cell + " |\n"))
+    assert p["row_count"].value == 1 and not p["actions_in_vocab"].ok, "still a violation: the contract wants one word"
+    return p["no_banned_verbs"]
+
+
+@pytest.mark.parametrize("cell", ["GET the latest", "RETRY", "**GET** the `latest`", "ENTRY", "TESTING", "monitoring",
+                                  "reconsider", "GET/LATEST"])
+def test_a_banned_verb_inside_a_word_is_not_found(cell):
+    """`GET the latest` was reported as TEST, with the advice to use VET."""
+    p = _verbs(cell)
+    assert (p.ok, p.value, p.detail) == (True, (), "")
+
+
+@pytest.mark.parametrize("shape", ["%s", "%s.", "GET/%s", "GET or %s", "%s-first", "**%s**", "`%s`", "_%s_", "GET**%s**",
+                                   "%s2", "RETRY, then %s"])
+@pytest.mark.parametrize("verb", sorted(clc.BANNED))
+def test_control_a_banned_verb_that_stands_alone_is_found(verb, shape):
+    """Green before and after. In `GET**TRY**` the emphasis divides the words, so the cell is read before it is cleaned."""
+    for word in (verb, verb.lower(), verb.capitalize()):
+        p = _verbs(shape % word)
+        assert ("uv", "%s (use %s)" % (verb, clc.BANNED[verb])) in p.value and not p.ok
+
+
+def test_every_banned_verb_of_a_cell_is_named_and_a_row_without_an_item_too():
+    """Control, green before and after."""
+    p = extract(report(S5 + "| Item | Action |\n| --- | --- |\n| **uv** | TRY, then MONITOR |\n|  | TBD |\n"))
+    assert p["no_banned_verbs"].value == (("(no item)", "TBD (use pick one of the seven)"),
+                                          ("uv", "MONITOR (use WATCH)"), ("uv", "TRY (use VET or EXPLORE)"))
+
+
+def test_the_checker_names_the_first_banned_verb_the_property_finds(tmp_path):
+    """The two use one rule. Whatever joins or divides the words, they give the same answer for the cell."""
+    path, found = tmp_path / "RESULT_x.md", set()
+    for left, right in itertools.product(["GET", "TRY", "test", "Monitor"], ["", "TRY", "TEST", "LATEST", "watch"]):
+        for glue in ("", " ", "*", "**", "`", "_", "/", "-", ".", "2", "\u00e9", "\u00a0", "\u200b"):
+            cell = left + glue + right
+            body = report(S5 + "| Item | Action |\n| --- | --- |\n| uv | " + cell + " |\n")
+            path.write_text(body, encoding="utf-8")
+            named = [v.split("'")[3] for v in clc.check(str(path))[1] if "INVENTED VERB" in v]
+            verbs = [v.split(" ")[0] for _, v in extract(body)["no_banned_verbs"].value]
+            assert named == [b for b in clc.BANNED if b in verbs][:1], cell
+            found.add(tuple(named))
+    assert found == {(), ("TRY",), ("TEST",), ("MONITOR",)}
