@@ -19,6 +19,11 @@ push_input=$(mktemp) || block "cannot create push-input file."
 trap 'rm -f -- "$push_input"' EXIT
 cat > "$push_input" || block "cannot read the push protocol input."
 
+# The caller's settings must not decide which files tar unpacks or which modules Python runs. The scanner starts
+# Python itself, so an option on the command line is not enough. PYTHONNOUSERSITE: no usercustomize either.
+unset TAR_OPTIONS TAPE "${!PYTHON@}"
+export PYTHONNOUSERSITE=1
+
 # First gate, even for empty input: prove the configured scanner can run its tests.
 # </dev/null so the scanner can never consume this hook's stdin.
 if ! python3 _tools/scan_gate.py --self-test >/dev/null 2>&1 </dev/null; then
@@ -195,7 +200,7 @@ while IFS=$' \t' read -r localref localsha remoteref remotesha extra ||
         GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_SYSTEM=/dev/null GIT_CONFIG_GLOBAL=/dev/null \
         GIT_OBJECT_DIRECTORY="$object_dir" GIT_ATTR_NOSYSTEM=1 \
       git --git-dir="$scratch/archive.git" -c core.attributesFile=/dev/null \
-        archive --format=tar "$sha" 2>/dev/null | tar -x -C "$tree" 2>/dev/null; then
+        archive --format=tar "$sha" 2>/dev/null | tar -xf - -C "$tree" 2>/dev/null; then
       if python3 _tools/scan_gate.py "$tree" >/dev/null 2>&1 </dev/null; then
         scanned=$((scanned + 1))
       else

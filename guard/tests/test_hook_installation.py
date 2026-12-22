@@ -1102,3 +1102,31 @@ def test_red_the_placeholder_is_not_an_identity(tmp_path, args, beside):
     fx.git(*remedy[1].split(), remedy[2])
     left = fx.git("config", "--local", "--get-all", TOKEN_CONFIG, check=False).stdout.split()
     assert left == beside
+
+
+@pytest.mark.parametrize("name", ["PYTHONPATH", "PYTHONUSERBASE", "CDPATH"])
+def test_a_setting_of_the_caller_does_not_decide_what_the_installer_runs(tmp_path, name):
+    fx = make_fixture(tmp_path)
+    ran = tmp_path / "ran"
+    module = f"open({str(ran)!r}, 'w').close()\n"
+    extra = {name: {"PYTHONPATH": ":", "PYTHONUSERBASE": str(tmp_path / "base"), "CDPATH": "."}[name],
+             "PYTHONNOUSERSITE": ""}
+    if name == "PYTHONPATH":
+        (fx.repo / "tempfile.py").write_text(module)
+    if name == "PYTHONUSERBASE":
+        site = subprocess.run(["python3", "-m", "site", "--user-site"], env=fx.env(extra), capture_output=True,
+                              text=True).stdout.strip()
+        os.makedirs(site)
+        with open(os.path.join(site, "usercustomize.py"), "w") as fh:
+            fh.write(module)
+    if name != "CDPATH":
+        subprocess.run(["python3", "-c", "import tempfile"], cwd=str(fx.repo), env=fx.env(extra))
+        if not ran.exists():
+            pytest.skip(f"UNMEASURED: {name}: this python3 does not run the planted module on its own either")
+        ran.unlink()
+    # By a relative path, as the README has it: only then does cd look at CDPATH.
+    r = subprocess.run(["bash", "guard/hooks/install.sh", "--pre-push-config"], cwd=str(fx.repo), env=fx.env(extra),
+                       stdin=subprocess.DEVNULL, capture_output=True, text=True)
+    assert not ran.exists(), "the planted module ran"
+    assert r.returncode == 0, combined(r)
+    assert len(success_lines(r)) == 1

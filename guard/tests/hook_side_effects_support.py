@@ -50,7 +50,8 @@ class Arena:
         for name in ("home", "tmp", "work", *xdg.values()):
             os.makedirs(self.path(name), mode=0o700)
         os.mkdir(self.outside)
-        self.env = {"PATH": PATH, "LC_ALL": "C.UTF-8", "HOME": self.path("home"), "TMPDIR": self.path("tmp"),
+        self.env = {"PATH": PATH, "LC_ALL": "C.UTF-8", "GIT_CONFIG_NOSYSTEM": "1",
+                    "HOME": self.path("home"), "TMPDIR": self.path("tmp"),
                     **{key: self.path(value) for key, value in xdg.items()}}
 
     def path(self, *parts):
@@ -61,6 +62,9 @@ class Arena:
         if path == self.base or path.startswith(self.base + os.sep):
             return os.path.relpath(path, self.sealed)
         return path
+
+    def holds(self, path):
+        return path.startswith(self.base + os.sep)
 
     def write(self, rel, data, mode=0o644):
         path = os.path.normpath(self.path(rel))
@@ -358,7 +362,8 @@ class StraceReader:
             self._interpret(calls)
         except Unread as exc:
             return started, self.effects, f"a line of the trace could not be read: {str(exc)[:200]!r}"
-        missing = {pid for pid, *_ in calls} - ended
+        missing = {pid for pid, *_ in calls} | self.started_by.keys()     # also one that made no call itself
+        missing -= ended
         if missing:
             return started, self.effects, f"the trace stops before process {min(missing)} ended"
         return started, self.effects, None
@@ -398,6 +403,8 @@ class StraceReader:
         for pid, name, _args, result in calls:
             if name in _FORKS and re.match(r"\d+", result):
                 parent[int(re.match(r"\d+", result).group())] = pid
+        parent.pop(0, None)
+        self.started_by = parent
         self.cwd, self.fds = {}, {}
         root = calls[0][0]
 
@@ -422,8 +429,9 @@ class StraceReader:
             elif name in ("execve", "execveat"):
                 if number:                          # the first one is the guard itself
                     at = 1 if name == "execveat" else 0
-                    argv = _strings(args[at + 1])
-                    self._add(PROGRAMS, program_label(_string(args[at]) or "", argv), name, args, result)
+                    path = self._resolve(pid, args[at], args[0] if at else None, False)
+                    self._add(PROGRAMS, program_label(self.arena, self.cwd[pid], path, _strings(args[at + 1])),
+                              name, args, result)
             elif name in ("open", "openat", "openat2"):
                 self._open(pid, name, args, result)
             elif name in _CHANGES:
@@ -522,9 +530,16 @@ def _interpreter_directories():
     return {os.path.realpath(path) for path in own + system if path}
 
 
-def program_label(path, argv):
+def program_label(arena, cwd, path, argv):
     """The program's name; for git, python and `sh -c` also what it was asked to run, because the name alone says
-    nothing there."""
+    nothing there. A program or a Python script inside the arena has its path as its name: anyone can call a file
+    there `tar`."""
+    def named(what):
+        full = real(os.path.join(cwd, what), False)
+        return arena.label(full) if arena.holds(full) else os.path.basename(what)
+
+    if "/" in path and arena.holds(real(os.path.join(cwd, path), False)):
+        return named(path)
     name = os.path.basename(path)
     rest = list(argv[1:])
     if re.fullmatch(r"python(\d(\.\d+)?)?", name):
@@ -532,7 +547,7 @@ def program_label(path, argv):
         if rest and rest[0] == "-c":
             return "python -c"
         rest = [w for w in rest if w == "-" or not w.startswith("-")]
-        return "python " + (os.path.basename(rest[0]) if rest else "")
+        return "python " + (named(rest[0]) if rest and rest[0] != "-" else "".join(rest[:1]))
     if name in ("sh", "bash", "dash") and rest[:1] == ["-c"] and len(rest) > 1:
         return "sh -c " + (rest[1].split() or [""])[0]
     if name == "git":
@@ -551,6 +566,7 @@ plain = (str, bytes, int, float, type(None))
 names = {"open", "os.mkdir", "os.rmdir", "os.remove", "os.rename", "os.link", "os.symlink", "os.chmod", "os.chown",
          "os.truncate", "os.utime", "os.setxattr", "os.removexattr", "os.system", "os.exec", "os.posix_spawn",
          "os.spawn", "subprocess.Popen", "pty.spawn"}
+changes = {"os.chmod", "os.chown", "os.truncate", "os.utime", "os.setxattr", "os.removexattr"}
 def show(value):
     if isinstance(value, plain): return value
     if isinstance(value, (tuple, list)): return [show(v) for v in value]
@@ -563,7 +579,11 @@ def hook(event, args):
     if event in names or event.startswith(("socket.", "ctypes.")):
         try: here = os.getcwd()
         except OSError: here = None
-        note(event, [here] + [show(a) for a in args])
+        values = [show(a) for a in args]
+        if event in changes and type(args[0]) is int:   # a descriptor: ask now which file it is
+            try: values[0] = os.readlink("/proc/self/fd/%d" % args[0]).removesuffix(" (deleted)")
+            except OSError: return note("unresolved", [event, args[0]])
+        note(event, [here] + values)
 note("begin", [])
 sys.addaudithook(hook)
 try: runpy.run_path(sys.argv[0], run_name="__main__")
@@ -586,6 +606,8 @@ class AuditReader:
         for event, args in events:
             if event.startswith("ctypes."):
                 blind = "the guard used ctypes, which an audit hook does not see through"
+            elif event == "unresolved":
+                blind = f"{args[0]} on descriptor {args[1]}, and which file that is could not be found out"
             elif event not in ("begin", "end"):
                 self._event(event, args[0], args[1:])
         if ("end", []) not in events:
@@ -610,11 +632,13 @@ class AuditReader:
                 self.effects.append(Effect(SOCKETS, event, detail))
         elif event in ("subprocess.Popen", "os.exec", "os.posix_spawn", "os.spawn", "os.system", "pty.spawn"):
             if event == "os.system":
-                label = program_label("sh", ["sh", "-c", os.fsdecode(args[0])])
+                label = program_label(self.arena, cwd or "/", "sh", ["sh", "-c", os.fsdecode(args[0])])
             else:
                 path, argv = (args[1], args[2]) if event == "os.spawn" else (args[0], args[1])
                 argv = [os.fsdecode(a) for a in argv] if isinstance(argv, list) else [str(argv)]
-                label = program_label(os.fsdecode(path or argv[0]), argv)
+                if event == "subprocess.Popen" and args[2] is not None:
+                    cwd = os.path.join(cwd or "/", os.fsdecode(args[2]))
+                label = program_label(self.arena, cwd or "/", os.fsdecode(path or argv[0]), argv)
             self.effects.append(Effect(PROGRAMS, label, detail))
         else:
             if event == "open":
@@ -623,7 +647,7 @@ class AuditReader:
             else:
                 paths = {"os.rename": args[:2], "os.link": args[1:2], "os.symlink": args[1:2]}.get(event, args[:1])
             for path in paths:
-                if isinstance(path, int):           # a descriptor: its opening was reported
+                if isinstance(path, int):           # open() of a descriptor: its opening was reported
                     continue
                 follow = event == "open" and not args[2] & (os.O_NOFOLLOW | os.O_EXCL)
                 path = real(os.path.join(cwd or "/", os.fsdecode(path)), follow)

@@ -8,12 +8,10 @@ Planted values are built by concatenation at runtime, so this file's own bytes s
 repo's scan gate — a test that plants a literal secret publishes one.
 """
 import hashlib
-import io
 import os
 import shutil
 import subprocess
 import sys
-import tarfile
 import unicodedata
 
 import pytest
@@ -189,6 +187,11 @@ def test_real_scanner_rejects_private_message_surface(tmp_path, payload):
 # ---- the scanner reads the committed bytes, and git's configuration changes nothing about it ------
 # `git archive` writes files as a checkout would, so the attributes of the pushed tree and the user's configuration
 # can both change them on the way to the scanner.
+# (Imported here because guard/README.md cites lines of the part above.)
+import io  # noqa: E402
+import pathlib  # noqa: E402
+import tarfile  # noqa: E402
+
 RECORDER = """import os, shutil, sys
 if sys.argv[1] != "--self-test":
     seen = os.environ["SEEN"]
@@ -252,6 +255,8 @@ def test_the_scanner_is_given_the_committed_bytes(tmp_path, name):
 
 def test_a_mode_mask_of_the_user_neither_blocks_a_clean_push_nor_leaves_files(tmp_path):
     """tar.umask made the archived files unreadable: the scan refused, and the workspace could not be removed."""
+    if os.geteuid() == 0:
+        pytest.skip("UNMEASURED: file modes do not keep uid 0 from reading or removing these files")
     repo = _fixture(tmp_path)
     base = _git(repo, "rev-parse", "HEAD").stdout.strip()
     head = _commit(repo, "docs/ordinary.md", "an ordinary line\n")
@@ -289,3 +294,54 @@ def test_a_signed_commit_is_judged_by_its_identities_and_starts_no_signature_pro
     assert not started.exists()
     assert (r.returncode == 0) is accepted, r.stdout + r.stderr
     assert ("non-approved author or committer identity" in r.stdout) is not accepted
+
+
+# ---- the environment of the caller decides neither what is unpacked nor what Python runs -----------
+def _marking_module(path, ran):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(f"open({str(ran)!r}, 'w').close()\n")
+
+
+def _caller_settings(name, tmp_path, repo):
+    """The variables, and the file that a module leaves which Python runs because of them (or None)."""
+    ran = tmp_path / "ran"
+    if name == "TAR_OPTIONS":
+        return {name: "--exclude=leak.md"}, None
+    if name == "TAPE":
+        with tarfile.open(tmp_path / "other.tar", "w"):
+            return {name: str(tmp_path / "other.tar")}, None
+    if name == "PYTHONPATH":                            # an empty entry is the working directory
+        _marking_module(repo / "tempfile.py", ran)
+        return {name: ":"}, ran
+    if name == "PYTHONHOME":
+        return {name: str(tmp_path / "no-python-here")}, None
+    if name == "PYTHONIOENCODING":
+        return {name: "ascii"}, None
+    base = {"PYTHONUSERBASE": str(tmp_path / "base")} if name == "PYTHONUSERBASE" else {}
+    site = subprocess.run(["python3", "-m", "site", "--user-site"], env={**os.environ, **base}, capture_output=True,
+                          text=True).stdout.strip()
+    _marking_module(pathlib.Path(site) / "usercustomize.py", ran)
+    return base, ran
+
+
+@pytest.mark.parametrize("name", ["TAR_OPTIONS", "TAPE", "PYTHONPATH", "PYTHONHOME", "PYTHONIOENCODING",
+                                  "PYTHONUSERBASE", "user site in HOME"])
+def test_a_setting_of_the_caller_changes_no_verdict_and_runs_no_module(tmp_path, monkeypatch, name):
+    repo = _fixture(tmp_path)
+    base = _git(repo, "rev-parse", "HEAD").stdout.strip()
+    clean = _commit(repo, "docs/ordinary.md", "an ordinary line\n")
+    leak = _commit(repo, "docs/leak.md", "key = " + PLANTED_SECRET + "\n")
+    monkeypatch.delenv("PYTHONNOUSERSITE", raising=False)
+    settings, ran = _caller_settings(name, tmp_path, repo)
+    if ran is not None:
+        subprocess.run(["python3", "-c", "import tempfile"], cwd=str(repo), env={**os.environ, **settings},
+                       stdin=subprocess.DEVNULL)
+        if not ran.exists():
+            pytest.skip(f"UNMEASURED: {name}: this python3 does not run the planted module on its own either")
+        ran.unlink()
+
+    accepted, refused = _run_hook(repo, clean, base, env=settings), _run_hook(repo, leak, clean, env=settings)
+    assert ran is None or not ran.exists(), "the planted module ran"
+    assert refused.returncode != 0, refused.stdout + refused.stderr
+    assert f"scanner rejected commit {leak}" in refused.stdout
+    assert accepted.returncode == 0, accepted.stdout + accepted.stderr

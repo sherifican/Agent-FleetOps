@@ -19,6 +19,11 @@
 # paths and the reason for a refusal.
 set -euo pipefail
 
+# As in pre-push: the caller's settings must not decide which modules Python runs. With CDPATH set, the cd below
+# prints a path of its own into root.
+unset CDPATH "${!PYTHON@}"
+export PYTHONNOUSERSITE=1
+
 root=$(cd "$(dirname "$0")/../.." && pwd -P)
 cd "$root"
 

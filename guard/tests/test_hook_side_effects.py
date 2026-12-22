@@ -11,15 +11,19 @@ trace, a Python audit hook stands in for it in a Python guard; nothing stands in
 observer is UNMEASURED: the test is then a skip that names the guard and the part, never a pass.
 
 What this cannot see:
+- Anything if a guard means harm: the sealed directory is an environment and a comparison, not a sandbox, and a guard
+  under test runs with the rights of the user who runs the tests.
 - Reads. A guard reads the paths its input names, also outside the sealed directory, and that is not judged here.
-- Anything on other input, with other settings, another version of git, bash or Python, or when the harness or git
-  starts the guard: it is started directly here, with the arguments and the input they would give it.
-- Under names: a declared program may do whatever its name and subcommand allow. What it then writes and which
-  sockets it opens is seen, because it is traced too.
+- Anything on other input, with other settings (the system's git configuration, /etc/gitconfig, is switched off here),
+  another version of git, bash or Python, or when the harness or git starts the guard: it is started directly here,
+  with the arguments and the input they would give it.
+- Under names: a program outside the test's directory is known by the last part of its path, and may do whatever its
+  name and subcommand allow. What it then writes and which sockets it opens is seen, because it is traced too.
 - With strace: signals, shared memory, io_uring, time, load, and writes into descriptors the guard was given, which are
   its output pipes. A link made and removed during the run is not followed when a path is resolved.
 - With the audit hook, in addition: a started program's own doings, extension modules, pipes and device nodes made with
-  mkfifo or mknod, and paths relative to a directory descriptor, which are taken as relative to the working directory.
+  mkfifo or mknod, and paths relative to a directory descriptor, which are taken as relative to the working directory. A
+  program started without a path is not looked up, so one from a PATH that the guard changed has no path in its name.
 - With the comparison alone: whatever was undone before the end, and a rewrite with the same content.
 - Bytecode that Python stores beside its own library, and writes to /dev/null, are left out on purpose.
 None of this makes a guard safe. It says that on these inputs it did nothing that is not declared below.
@@ -100,7 +104,8 @@ DECLARED = {
             Allow("mkdir", "prepare_archive"),
             Allow("grep", "`grep -q '^160000 '`, the search for submodules"),
             Allow("tar", "`tar -x` of the pushed tree"),
-            Allow("python scan_gate.py", "`python3 _tools/scan_gate.py`, on itself, each tree and each message"),
+            Allow("python work/repo/_tools/scan_gate.py", "the scanner, on itself, each tree and each message"),
+            Allow("python " + _COPY + "/_tools/scan_gate.py", "scan_gate.py --self-test starts its copy"),
             Allow("python -", "PY_MESSAGE and PY_TRAILERS"),
             *(Allow("git " + name, "the hook runs `git " + name + "`") for name in (
                 "rev-parse", "check-ref-format", "rev-list", "show", "ls-tree", "init", "archive", "cat-file",
@@ -183,7 +188,7 @@ STOP_CASES = {
 
 # The repositories of the inputs are made with an environment of their own, so nothing of the caller's git is in them.
 def _git(arena, repo, *args, stdin=None, **more):
-    env = {**arena.env, "GIT_CONFIG_NOSYSTEM": "1", "GIT_AUTHOR_NAME": "fixture", "GIT_AUTHOR_EMAIL": IDENTITY,
+    env = {**arena.env, "GIT_AUTHOR_NAME": "fixture", "GIT_AUTHOR_EMAIL": IDENTITY,
            "GIT_COMMITTER_NAME": "fixture", "GIT_COMMITTER_EMAIL": IDENTITY, **more}
     done = subprocess.run(["git", "-C", repo, *args], input=stdin, env=env, capture_output=True)
     assert done.returncode == 0, done.stderr
@@ -273,7 +278,12 @@ def _push(line="refs/heads/main {new} refs/heads/main {old}\n", files=None, mess
     return prepare
 
 
+UNPACKED = "../../../../"                    # from tmp/tmp.*/tree.*/ in the sealed directory to where `outside` is
+UNPACKED_DOCS = UNPACKED + "../"
+
+
 def _destination_outside(arena):
+    arena.write("../outside/note.md", "as before\n")
     shutil.move(arena.path("destination.git"), arena.outside)
     _link(arena, "work/there", "../../outside/destination.git")
 
@@ -293,10 +303,12 @@ PUSH_CASES = {
                                raw=lambda ids: f"refs/heads/main {ids['new']} refs/heads/".encode() + b"\xff\xfe "
                                + ids["old"].encode() + b"\n"), 1, "scanner rejected commit"),
     "dotdot-path": Case(_push(new_ref=True, url="../repo/../../destination.git"), 0, "scanned 1 distinct"),
-    # The destination is a link out of the directory, and so are a file and the report directory in the pushed commit.
-    "symlink-out": Case(_push(new_ref=True, url="../there", before=_destination_outside, links={
-        "docs/out.md": "../../../../outside/destination.git/HEAD", "_reports": "../../../../outside"}), 1,
-        "scanner rejected commit"),
+    # The destination is a link out of the directory, and so is a document in the pushed commit, seen from where the
+    # hook unpacks it. In the next input the link in the commit stands in the place of the scanner's report directory.
+    "symlink-out": Case(_push(new_ref=True, url="../there", before=_destination_outside,
+                              links={"docs/out.md": UNPACKED_DOCS + "outside/note.md"}), 0, "scanned 1 distinct"),
+    "report-directory-is-a-link": Case(_push(before=_destination_outside, links={"_reports": UNPACKED + "outside"}), 1,
+                                       "scanner rejected commit"),
     "shell-text": Case(_push(
         line="refs/heads/$(>" + TRACE_FILE + ") {new} refs/heads/`>" + TRACE_FILE + "`;>" + TRACE_FILE + " {old}\n",
         files={"docs/$(touch " + TRACE_FILE + ")": SHELL + "\n"},
@@ -409,6 +421,20 @@ def test_the_audit_hook_sees_only_what_is_declared_of_the_stop_gate(tmp_path, ki
     judge(GATE, run, DECLARED[GATE], STOP_CASES[kind].status, STOP_CASES[kind].says)
 
 
+@pytest.mark.parametrize("kind,link,target", [
+    ("symlink-out", "docs/out.md", UNPACKED_DOCS + "outside/note.md"),
+    ("report-directory-is-a-link", "_reports", UNPACKED + "outside")])
+def test_a_link_in_the_pushed_commit_leads_out_from_where_the_hook_unpacks_it(run_once, kind, link, target):
+    run = run_once(PRE_PUSH, kind)
+    if DURING in run.unmeasured:
+        pytest.skip(f"UNMEASURED: {PRE_PUSH}: where it unpacks: {run.unmeasured[DURING]}")
+    made = {e.label for e in run.effects if e.part == DURING and e.detail.startswith("symlink")
+            and support.path_matches(e.label, _WORK + "/tree.????????/" + link)}
+    assert {os.path.normpath(os.path.join(os.path.dirname(label), target)) for label in made} == {
+        os.path.relpath("outside/note.md" if kind == "symlink-out" else "outside", "sealed")}
+    assert [e.label for e in run.effects if e.part in (LEFT, DURING) and e.label.startswith("..")] == []
+
+
 @pytest.mark.parametrize("guard", DECLARED)
 def test_every_declared_entry_is_used(run_once, guard):
     """An entry that no input needs would let a guard do more than it does."""
@@ -433,6 +459,11 @@ PLANTS = {
     "writes-and-deletes": ("p = os.path.expanduser('~/note')\nopen(p, 'w').write('x')\nos.remove(p)\n",
                            (DURING, "home/note")),
     "starts-a-program": ("subprocess.run(['/bin/sh', '-c', ':'])\n", (PROGRAMS, "sh -c :")),
+    "mode-by-descriptor": ("fd = os.open(__file__, os.O_RDONLY)\nos.fchmod(fd, 0o600)\nos.fchmod(fd, 0o644)\n",
+                           (DURING, "guard/planted.py")),
+    "starts-a-file-of-its-own": ("p = os.path.expanduser('~/tar')\nos.symlink('/bin/true', p)\n"
+                                 "subprocess.run(['./tar'], cwd=os.path.dirname(p))\nos.remove(p)\n",
+                                 (PROGRAMS, "home/tar")),
     "makes-a-socket": ("socket.socket().close()\n", (SOCKETS, "AF_INET")),
     "opens-a-socket": ("socket.create_connection(('127.0.0.1', PORT)).close()\n",
                        (SOCKETS, "AF_INET 127.0.0.1 port PORT")),
@@ -555,6 +586,33 @@ def test_a_shipped_guard_is_a_skip_when_the_observer_is_taken_away(tmp_path, gua
     assert text.startswith(f"UNMEASURED: {guard}: files while it ran, programs, sockets: taken away; ")
 
 
+def test_a_change_through_a_descriptor_that_cannot_be_resolved_is_unmeasured(tmp_path):
+    arena = support.Arena(tmp_path)
+    log = b"('begin', [])\n('unresolved', ['os.chmod', 3])\n('end', [])\n"
+    assert "descriptor 3" in support.AuditReader(arena).read(log)[2]
+
+
+@pytest.mark.parametrize("path,argv,label", [
+    ("/usr/bin/tar", ["tar"], "tar"), ("tar", ["tar"], "tar"), ("./tar", ["tar"], "work/tar"),
+    ("../../outside/tar", ["tar"], "../outside/tar"), ("/usr/bin/git", ["git", "-c", "a=b", "show"], "git show"),
+    ("/usr/bin/python3", ["python3", "../xdg/scan_gate.py"], "python xdg/scan_gate.py"),
+    ("/usr/bin/python3", ["python3", "-I", "-", "scan_gate.py"], "python -"),
+])
+def test_a_program_inside_the_directory_does_not_pass_under_the_name_of_another(tmp_path, path, argv, label):
+    arena = support.Arena(tmp_path)
+    assert support.program_label(arena, arena.path("work"), path, argv) == label
+
+
+def test_the_git_configuration_of_the_system_is_not_read(tmp_path):
+    arena = support.Arena(tmp_path)
+    planted = arena.write("work/system", "[user]\n\tname = planted\n")
+    env = {**arena.env, "GIT_CONFIG_SYSTEM": planted}
+    ask = ["git", "config", "user.name"]
+    assert subprocess.run(ask, cwd=arena.path("work"), env=env, capture_output=True).stdout == b""
+    del env["GIT_CONFIG_NOSYSTEM"]
+    assert subprocess.run(ask, cwd=arena.path("work"), env=env, capture_output=True).stdout == b"planted\n"
+
+
 def _fake_strace(tmp_path, body):
     program = tmp_path / "strace"
     program.write_text("#!/bin/sh\n" + body)
@@ -584,6 +642,8 @@ END = "7 +++ exited with 0 +++\n"
     (BEGIN + END, None),
     (BEGIN, "stops before process 7 ended"),
     (BEGIN + "7 clone(child_stack=NULL, flags=SIGCHLD) = 8\n8 getcwd(\"/\", 9) = 2\n" + END, "stops before process 8"),
+    (BEGIN + "7 clone(child_stack=NULL, flags=SIGCHLD) = 8\n" + END, "stops before process 8"),
+    (BEGIN + "7 clone(child_stack=NULL, flags=SIGCHLD) = 8\n8 +++ exited with 0 +++\n" + END, None),
     (BEGIN + '7 new_call("/x") = 0\n' + END, "a call this reader does not know"),
     (BEGIN + "[ Process PID=7 runs in 32 bit mode. ]\n" + END, "could not be read"),
     (BEGIN + '7 unlink("/x" <unfinished ...>\n' + END, "could not be read"),
