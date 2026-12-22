@@ -22,6 +22,7 @@ import io
 import json
 import os
 import re
+import shutil
 import struct
 import subprocess
 import sys
@@ -356,7 +357,7 @@ def test_a_message_that_cannot_be_settled_is_cannot_check():
     with tempfile.TemporaryDirectory() as t:
         d = _repo(t)
         exclude = _write(d, ".git", "info", "exclude")
-        for call in ("ls-files", "--show-toplevel"):
+        for call in ("--recurse-submodules", "--show-toplevel"):
             def run(argv, *a, **kw):
                 if call in argv:
                     return subprocess.CompletedProcess(argv, 128, b"part\0", b"fatal: NO ANSWER\n")
@@ -365,7 +366,7 @@ def test_a_message_that_cannot_be_settled_is_cannot_check():
             with _mode(0, exclude), mock.patch.object(gate.subprocess, "run", side_effect=run):
                 got[call] = gate.check(d, [])[0], gate._list_dirty(d)[1]
     assert {rc for rc, _ in got.values()} == {2}, got
-    assert "fatal: NO ANSWER" in got["ls-files"][1], got
+    assert "fatal: NO ANSWER" in got["--recurse-submodules"][1], got
 
 
 def test_a_failed_listing_without_a_word_from_git_is_cannot_check():
@@ -459,6 +460,155 @@ def test_control_what_git_need_not_read_and_other_messages_change_nothing():
     assert (rc, foreign, claimed) == (1, ["sub/.gitignore"], 0)
     assert "/hook': No such file" in also and "for tracing: No such file" in also, also
     assert still == (1, ["sub/.gitignore"]), still
+
+
+# ── submodules ──────────────────────────────────────────────────────────────────────────
+def _nested(t):
+    """A repository with the submodule `mid`, which has the submodule `leaf`."""
+    leaf, mid, d = _repo(t, "leaf-origin"), _repo(t, "mid-origin"), _repo(t, "top")
+    for above, sub, name in ((mid, leaf, "leaf"), (d, mid, "mid")):
+        _git(above, "-c", "protocol.file.allow=always", "submodule", "--quiet", "add", sub, name)
+        _git(above, "commit", "-qm", name)
+    _git(d, "-c", "protocol.file.allow=always", "submodule", "--quiet", "update", "--init", "--recursive")
+    return d
+
+
+def _setting(*where):
+    """Writes a setting: the directory, then what `git config` is given."""
+    return lambda d: _git(os.path.join(d, where[0]), "config", *where[1:])
+
+
+def _in_gitmodules(directory, name, value):
+    """Committed, and the new commit of a submodule too, so that nothing but the setting is new."""
+    def put(d):
+        where = os.path.join(d, directory)
+        _git(where, "config", "-f", ".gitmodules", "submodule.%s.ignore" % name, value)
+        _git(where, "commit", "-qam", "ignore")
+        if directory:
+            _git(d, "add", "-f", directory)
+            _git(d, "commit", "-qm", "ignore")
+    return put
+
+
+HIDING = {
+    "nothing": lambda d: None,
+    ".gitmodules all": _in_gitmodules("", "mid", "all"),
+    ".gitmodules dirty": _in_gitmodules("", "mid", "dirty"),
+    ".gitmodules untracked": _in_gitmodules("", "mid", "untracked"),
+    "submodule.mid.ignore": _setting("", "submodule.mid.ignore", "all"),
+    "diff.ignoreSubmodules": _setting("", "diff.ignoreSubmodules", "all"),
+    ".gitmodules of the submodule": _in_gitmodules("mid", "leaf", "all"),
+    "submodule.leaf.ignore in the submodule": _setting("mid", "submodule.leaf.ignore", "all"),
+    "diff.ignoreSubmodules in the submodule": _setting("mid", "diff.ignoreSubmodules", "all"),
+    "status.showUntrackedFiles in the submodule": _setting("mid", "status.showUntrackedFiles", "no"),
+    "status.showUntrackedFiles in the innermost": _setting("mid/leaf", "status.showUntrackedFiles", "no"),
+}
+
+
+def _new_commit(where):
+    _write(where, "mine.txt", text="changed\n")
+    _git(where, "commit", "-qam", "new")
+
+
+CHANGE = {
+    "a changed file": lambda where: _write(where, "mine.txt", text="changed\n"),
+    "an untracked file": lambda where: _write(where, "theirs.py"),
+    "a new commit": _new_commit,
+}
+
+
+def test_a_setting_cannot_hide_a_change_in_a_submodule():
+    """HIDDEN: `git status` leaves out what `ignore` or another setting tells it to, and the gate
+    said "would proceed". Every place of the setting against every change, in the submodule and
+    in the one inside it; and with the setting alone nothing is changed."""
+    wrong = {}
+    with tempfile.TemporaryDirectory() as t:
+        origin = _nested(os.path.realpath(t))
+        for n, (where, hide) in enumerate(HIDING.items()):
+            quiet = os.path.join(os.path.realpath(t), "quiet %d" % n)
+            shutil.copytree(origin, quiet, symlinks=True)
+            hide(quiet)
+            if gate.check(quiet, []) != (0, [], []):
+                wrong[(where, "nothing changed")] = gate.check(quiet, [])
+            for at in ("mid", "mid/leaf"):
+                for what, change in CHANGE.items():
+                    d = os.path.join(os.path.realpath(t), "changed")
+                    shutil.copytree(quiet, d, symlinks=True)
+                    change(os.path.join(d, at))
+                    got = gate._list_dirty(d), gate.check(d, ["mid"])[0]
+                    if got != (([(" M", "mid")], ""), 0):
+                        wrong[(where, at, what)] = got
+                    shutil.rmtree(d)
+    assert not wrong, wrong
+
+
+def test_a_change_hidden_in_a_submodule_refuses_and_takes_no_lock():
+    """Asked from the top and from a directory below it, for a change that only the submodule's
+    own listing shows."""
+    with tempfile.TemporaryDirectory() as t:
+        d = _nested(os.path.realpath(t))
+        _in_gitmodules("mid", "leaf", "all")(d)
+        _write(d, "mid", "leaf", "mine.txt", text="changed\n")
+        os.mkdir(os.path.join(d, "below"))
+        for start in (d, os.path.join(d, "below")):
+            for mode in ([], ["--acquire"]):
+                rc, out = _cli(start, *mode)
+                assert rc == 1 and "   M  mid\n" in out, (start, mode, rc, out)
+                assert gate.held_by(d) is None, (start, mode)
+
+
+def test_control_a_submodule_that_is_clean_or_not_there_to_read_is_no_change():
+    """A clone has only its empty directory; one that was taken away is a deletion, as before."""
+    with tempfile.TemporaryDirectory() as t:
+        t = os.path.realpath(t)
+        d, clone, linked = _nested(t), os.path.join(t, "clone"), os.path.join(t, "linked")
+        os.utime(os.path.join(d, "mid", "mine.txt"), (1, 1))        # content the same
+        _git(t, "clone", "-q", d, clone)
+        _git(d, "worktree", "add", "-q", linked)
+        assert os.listdir(os.path.join(clone, "mid")) == [], "the submodule was fetched"
+        got = [gate.check(where, []) for where in (d, clone, linked)]
+        _git(d, "submodule", "--quiet", "deinit", "-f", "mid")
+        got.append(gate.check(d, []))
+        os.rmdir(os.path.join(clone, "mid"))
+        gone = gate._list_dirty(clone)
+    assert got == [(0, [], [])] * 4 and gone == ([(" D", "mid")], ""), (got, gone)
+
+
+def test_a_submodule_that_cannot_be_looked_at_is_cannot_check():
+    """NOT MEASURED: a setting kept git from looking, so git had nothing to complain about. The
+    submodule is named, and one inside another with the one it is in."""
+    with tempfile.TemporaryDirectory() as t:
+        t = os.path.realpath(t)
+        origin, got = _nested(t), {}
+        _setting("mid", "submodule.leaf.ignore", "all")(origin)
+        for at in ("mid", "mid/leaf"):
+            d = os.path.join(t, "no repository " + at.replace("/", " "))
+            shutil.copytree(origin, d, symlinks=True)
+            _git(os.path.join(d, os.path.dirname(at)), "update-index", "--assume-unchanged",
+                 os.path.basename(at))
+            os.remove(os.path.join(d, at, ".git"))
+            os.mkdir(os.path.join(d, at, ".git"))
+            got[at] = gate._list_dirty(d)
+        real = subprocess.run
+
+        def run(argv, *a, **kw):
+            if "--stage" in argv:
+                return subprocess.CompletedProcess(argv, 128, b"part\0", b"fatal: NO ANSWER\n")
+            return real(argv, *a, **kw)
+        with mock.patch.object(gate.subprocess, "run", side_effect=run):
+            got["index"] = gate._list_dirty(origin)
+    why = "'%s/' could not be read (its .git names no repository)"
+    assert got == {"mid": (None, why % "mid"), "mid/leaf": (None, "in the submodule 'mid': " + why % "leaf"),
+                   "index": (None, "the index could not be read (fatal: NO ANSWER)")}, got
+
+
+def test_a_submodule_without_permission_is_cannot_check():
+    """NOT MEASURED: git says nothing about a submodule it may not enter, and calls it clean."""
+    with tempfile.TemporaryDirectory() as t:
+        d = _nested(os.path.realpath(t))
+        with _mode(0, os.path.join(d, "mid")):
+            rc, out = _cli(d)
+    assert rc == 2 and "'mid/' could not be read (Permission denied)" in out, (rc, out)
 
 
 # ── renames, copies and status letters ──────────────────────────────────────────────────

@@ -64,6 +64,13 @@ THE REFUSAL NAMES ONLY REAL PATHS
     job's file. Ignored files stay out of scope: a file hidden by ANY ignore rule git
     applies, one from the user's own configuration included, is not listed.
 
+    A submodule is listed by its own path when it has a new commit or a changed or untracked
+    file, however deep, whatever `ignore` in `.gitmodules`, `submodule.<name>.ignore`,
+    `diff.ignoreSubmodules` or `status.showUntrackedFiles` hide, here or in a submodule. So a
+    claim names the submodule, not a file in it. Every submodule that is checked out is looked
+    at; one whose repository git cannot use is CANNOT CHECK, naming it. Named limit: where a
+    submodule is not checked out, git does not list what somebody put into its directory.
+
     Git skips what it may not read, prints a warning, and still reports success. Nothing is
     known about the files there, so such a listing is no listing: CANNOT CHECK, naming the
     directory. That is also the answer for one that turns out to be empty or this job's own.
@@ -257,15 +264,57 @@ def _skipped(repo, err):
                      for path, why in dict.fromkeys(skipped))
 
 
+def _hidden_in_submodules(repo, listed):
+    """([(xy, path)], "") for the submodules that hold a change and are not in `listed`, or
+    ([], reason) when one could not be looked at.
+
+    `git status` starts another one in each submodule, and that one follows the settings it
+    finds there: an ignored submodule of a submodule, or untracked files that are not shown,
+    never reach the outer listing. So each submodule is listed here on its own."""
+    top = repo_root(repo)
+    if top is None:
+        return [], "the top of the repository could not be read"
+    rc, out, err = _git(top, "ls-files", "--stage", "-z")
+    if rc != 0:
+        return [], "the index could not be read (%s)" % _reason(err)
+    found = []
+    for entry in out.split("\0"):
+        about, _, path = entry.partition("\t")
+        sub = os.path.join(top, path)
+        if not about.startswith("160000 ") or path in listed or os.path.islink(sub):
+            continue
+        try:
+            os.lstat(os.path.join(sub, ".git"))
+        except (FileNotFoundError, NotADirectoryError):
+            continue        # not checked out, so there is no repository to look into
+        except OSError as exc:
+            return [], "%s could not be read (%s)" % (quoted(path + "/"), exc.strerror)
+        root = repo_root(sub)       # of a repository around it, when its own cannot be used
+        if root is None or not os.path.samefile(root, sub):
+            return [], "%s could not be read (its .git names no repository)" % quoted(path + "/")
+        entries, why = _list_dirty(sub)
+        if entries is None:
+            return [], "in the submodule %s: %s" % (quoted(path), why)
+        if entries:
+            found.append((" M", path))      # what git prints for it when nothing hides it
+    return found, ""
+
+
 def _list_dirty(repo):
     """(entries, "") as version control reports them, or (None, git's reason). A listing
-    that leaves out what git could not read is none."""
+    that leaves out what git could not read is none, and so is one that leaves out what a
+    setting hides in a submodule."""
     rc, out, err = _git(repo, "status", "--porcelain", "-z", "--untracked-files=all",
-                        "--no-renames", LC_ALL="C")     # _skipped() reads the messages
+                        "--no-renames", "--ignore-submodules=none",
+                        LC_ALL="C")     # _skipped() reads the messages
     if rc != 0:
         return None, _reason(err)
     why = _skipped(repo, err)
-    return (None, why) if why else (_parse_porcelain_z(out), "")
+    if why:
+        return None, why
+    entries = _parse_porcelain_z(out)
+    hidden, why = _hidden_in_submodules(repo, {path for _xy, path in entries})
+    return (None, why) if why else (entries + hidden, "")
 
 
 def dirty_entries(repo):
