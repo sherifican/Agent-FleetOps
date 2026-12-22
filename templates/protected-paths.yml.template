@@ -1,0 +1,103 @@
+# purpose: fail a pull request that changes a protected path until a maintainer has set a label.
+#
+# TEMPLATE. NOT ACTIVE HERE. Read this text before you turn it on.
+#
+# The checks in a repository normally run from the pull request's own copy, so a pull request that
+# edits a guard is judged by its edited guard. This workflow runs from the base repository's copy
+# instead. It asks the hosting side for the list of changed files and executes nothing from the
+# pull request.
+#
+# What it does not do:
+#   - It is off until someone turns it on: copy it to .github/workflows/protected-paths.yml on the
+#     default branch and create the label named in LABEL below.
+#   - It blocks nothing until it is made a required check in the branch rules. Without that, a red
+#     result is only a notice.
+#   - It was never run on the hosting side. Its tests read this text and run its script against a
+#     stand-in server.
+#   - It does not judge a change, it only asks for a label. Whoever may set labels can wave a
+#     change through, and so can a bot or a workflow that sets labels. Give that right to
+#     maintainers only. On GitHub the triage role has it too.
+#   - It knows the four paths in PROTECTED and no others, and it does not see a direct push.
+#
+# The label counts only in the run that setting it has started, for the commit it was set on. A
+# label that stays from an earlier commit does not cover what was pushed after it. Every later
+# event, a new title too, starts a run that is red again: take the label off and set it again.
+#
+# Keep it safe: pull_request_target runs with the rights of the base repository. Add no step that
+# checks out, builds or runs the pull request, no expression in a run block, and no further right.
+name: protected paths
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened, edited, labeled, unlabeled]
+permissions:
+  pull-requests: read
+jobs:
+  protected-paths:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Ask for a maintainer's label when a protected path is changed
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 -I - <<'PY'
+          import json, os, sys, urllib.request
+
+          PROTECTED = ("guard/", "_tools/", ".github/workflows/", "specs/")
+          LABEL = "protected-paths-approved"
+
+
+          def ask(path):
+              request = urllib.request.Request(os.environ["GITHUB_API_URL"] + path, headers={
+                  "Accept": "application/vnd.github+json",
+                  "Authorization": "Bearer " + os.environ["GH_TOKEN"]})
+              with urllib.request.urlopen(request, timeout=30) as answer:
+                  return json.load(answer)
+
+
+          def is_protected(path):
+              return any(path == name.rstrip("/") or path.startswith(name) for name in PROTECTED)
+
+
+          try:
+              with open(os.environ["GITHUB_EVENT_PATH"], encoding="utf-8") as handle:
+                  event = json.load(handle)
+              head = event["pull_request"]["head"]["sha"]
+              pull = f"/repos/{os.environ['GITHUB_REPOSITORY']}/pulls/{event['pull_request']['number']:d}"
+              files, touched = set(), set()
+              # The hosting side lists at most 3000 files, 30 pages; the count below finds a cut.
+              for page in range(1, 32):
+                  entries = ask(f"{pull}/files?per_page=100&page={page}")
+                  if not isinstance(entries, list):
+                      raise ValueError("the list of files is not a list")
+                  if not entries:
+                      break
+                  for entry in entries:
+                      names = [entry["filename"]]
+                      if entry["status"] == "renamed":
+                          names.append(entry["previous_filename"])
+                      if not all(isinstance(name, str) and name for name in names):
+                          raise ValueError("a file has no name")
+                      files.add(names[0])
+                      touched.update(names)
+              now = ask(pull)
+              if now["head"]["sha"] != head:
+                  raise ValueError("the pull request has a newer commit; its own run decides")
+              if now["changed_files"] != len(files):
+                  raise ValueError(f"{len(files)} files were listed, not all that were changed")
+              found = sorted(name for name in touched if is_protected(name))
+              approved = (bool(found) and event["action"] == "labeled" and event["label"]["name"] == LABEL
+                          and LABEL in [label["name"] for label in now["labels"]])
+          except Exception as error:
+              print(f"NOT CHECKED, so not passed: {type(error).__name__} {str(error)!a}")
+              sys.exit(2)
+          # File names are the author's text: ascii() keeps one from starting a line of its own.
+          for name in found[:50]:
+              print(f"protected: {name!a}")
+          print(f"{len(files)} changed file(s), {len(found)} protected path(s) touched")
+          if found and not approved:
+              print(f"FAILED: a maintainer reads the change, then sets the label {LABEL}; "
+                    "if it is set already, take it off and set it again")
+              sys.exit(1)
+          print("PASSED" + (": the label was set for this commit" if found else ""))
+          PY

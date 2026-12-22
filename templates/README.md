@@ -50,6 +50,14 @@ Pattern: DERIVES the routed model tags from the routing document itself, in the 
 
 **The defect this prevents:** a routing table is a living document and the roster moves underneath it; a row that outlives its model fails at dispatch time, unattended. This arm moves that failure to check time — but only if it reads the table. An earlier version trusted a separately maintained tag list, so the list rather than the table was the subject of the check: with a table naming two models, a list naming one, and a roster serving that one, the arm reported clean while the table still named the absent model. Gate: `guard/tests/test_roster_check.py` runs the template against a fake roster missing a model the TABLE names, and against a committed list that has drifted from the table, and requires the red in both.
 
+## `protected-paths.yml.template`
+
+Pattern: a workflow that runs from the base repository's copy, reads the list of changed files, and fails when a pull request changes, renames, moves or deletes something under `guard/`, `_tools/`, `.github/workflows/` or `specs/`, unless a maintainer has set the label `protected-paths-approved` for that commit. It checks out nothing and executes nothing from the pull request, puts no text of the pull request into a shell line, and holds one right, `pull-requests: read`. A list that is cut, or an answer that cannot be read, fails.
+
+**The defect this prevents:** public checks run from the pull request's own copy, so a pull request that edits a guard is judged by the edited guard.
+
+**What it does not do.** It is off until someone turns it on, by copying it to `.github/workflows/` on the default branch and creating the label. It blocks nothing until it is made a required check. It was never run on the hosting side: `guard/tests/test_protected_paths_template.py` checks its text and runs its script against a stand-in server. It does not judge a change, and everybody who may set labels can wave one through.
+
 ## Video-research templates
 
 - `video-research/_DISPATCH_PREAMBLE.md.template` — the shared transcript, verification, relevance, and standout method.
