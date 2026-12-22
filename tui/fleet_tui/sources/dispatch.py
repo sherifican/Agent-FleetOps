@@ -209,6 +209,8 @@ def recent(limit=8) -> list:
                 meta = json.load(open(m))
             except Exception:
                 meta = {}
+            if not isinstance(meta, dict):
+                meta = {}
             tail = ""
             for f in (base + ".out", base + ".log"):
                 if os.path.exists(f):

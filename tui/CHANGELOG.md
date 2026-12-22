@@ -7,6 +7,9 @@
   takes the other boxes, models, rates or lanes with it.
 - `FLEET_LINK_IP` is compared with whole addresses: `192.0.2.2` no longer matches `192.0.2.20`.
 - `health_path` is no longer in the example `boxes.json`. It is still accepted, but nothing reads it.
+- A state file that holds a list, or a number with thousands of digits, counts as unreadable and no longer stops the
+  monitor: the focus lock, the alert and trigger files, dispatch, rating, event and research request records, and
+  `presets.json`, which is left as it is.
 - **Default changed:** no service is probed unless `FLEET_TUI_SERVICES` names one. The old default
   listed two services (`hermes-gateway`, `openrgb-server`) that most machines do not run, so a fresh
   monitor showed them DOWN. HEALTH, `fleet status`, the context dump and the digest now say

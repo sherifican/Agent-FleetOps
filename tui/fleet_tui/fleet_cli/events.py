@@ -35,7 +35,7 @@ def read_events(limit: int = 50, kind: str = None) -> list:
             for line in reversed(lines[-limit:]):
                 try:
                     event = json.loads(line.strip())
-                    if kind is None or event.get("kind") == kind:
+                    if isinstance(event, dict) and (kind is None or event.get("kind") == kind):
                         events.append(event)
                 except Exception:
                     # Skip bad lines

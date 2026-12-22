@@ -23,7 +23,8 @@ def read_state() -> FocusState:
     Returns:
         FocusState: The current focus state. If lock file is absent, returns 
         FocusState(on=False, scope="noisy"). If lock file exists but is malformed,
-        returns FocusState(on=True, scope="noisy", since="", by="") to avoid crashing.
+        unreadable or no JSON object, returns FocusState(on=True, scope="noisy",
+        since="", by="") to avoid crashing.
     """
     if not is_on():
         return FocusState(on=False, scope="noisy")
@@ -38,8 +39,8 @@ def read_state() -> FocusState:
         scope = data.get("scope", "noisy")
         
         return FocusState(on=True, since=since, by=by, scope=scope)
-    except (json.JSONDecodeError, OSError):
-        # If file exists but is malformed or unreadable, return default state
+    except Exception:
+        # Malformed, unreadable, a list, or a number too long for Python: return default state
         return FocusState(on=True, scope="noisy", since="", by="")
 
 

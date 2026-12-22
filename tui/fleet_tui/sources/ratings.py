@@ -33,7 +33,9 @@ def _read(path: str = RATINGS_PATH) -> list:
                 ln = ln.strip()
                 if ln:
                     try:
-                        out.append(json.loads(ln))
+                        row = json.loads(ln)
+                        hash(row.get("target"))   # raises for a row that is no object, or whose target is no name
+                        out.append(row)
                     except Exception:
                         pass
     except Exception:
@@ -51,7 +53,7 @@ def summary(path: str = RATINGS_PATH) -> dict:
             a["up"] += 1
         else:
             a["down"] += 1
-        if isinstance(r.get("speed_s"), (int, float)):
+        if isinstance(r.get("speed_s"), (int, float)) and abs(r["speed_s"]) < 10 ** 19:   # an average must stay finite
             a["_speeds"].append(r["speed_s"])
         if r.get("note"):
             a["last_note"] = r["note"]

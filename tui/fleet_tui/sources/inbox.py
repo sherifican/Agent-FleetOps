@@ -18,12 +18,13 @@ TELEGRAM_TRIGGER = resolve("curation_dir", ".telegram_trigger")
 
 
 def read_json(path) -> dict:
-    """Read a JSON file, return empty dict on any error."""
+    """Read a JSON file, return empty dict on any error and for a document that is no object."""
     if path is None:
         return {}
     try:
         with open(path, 'r') as f:
-            return json.load(f)
+            obj = json.load(f)
+        return obj if isinstance(obj, dict) else {}
     except:
         return {}
 

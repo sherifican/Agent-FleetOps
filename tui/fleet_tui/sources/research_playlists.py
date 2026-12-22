@@ -125,7 +125,7 @@ def pending_requests() -> list:
                     d = json.load(f)
                 if isinstance(d, dict) and d.get("pending"):
                     out.append(d)
-            except (json.JSONDecodeError, OSError):
+            except (ValueError, OSError):   # ValueError: no JSON, no text, or a number too long for Python
                 continue
         return out
     except OSError:

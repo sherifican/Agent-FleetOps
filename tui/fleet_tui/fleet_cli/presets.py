@@ -6,6 +6,8 @@ import json
 import os
 from typing import Dict, Any
 
+from fleet_tui.sources.receipts import load_json
+
 PRESETS_PATH = os.path.expanduser("~/.fleet_tui/presets.json")
 
 DEFAULT_PRESETS = {
@@ -32,13 +34,19 @@ DEFAULT_PRESETS = {
 }
 
 def load_presets() -> Dict[str, Any]:
-    """Load presets from file, or seed defaults if the file is absent."""
+    """Load presets from file, or seed defaults if the file is absent or is not JSON.
+
+    A file that cannot be read, or whose JSON is no object, gives the defaults and stays as it is.
+    """
     try:
         with open(PRESETS_PATH, 'r') as f:
-            return json.load(f)
+            data = load_json(f.read())
+        return data if isinstance(data, dict) else DEFAULT_PRESETS
     except (FileNotFoundError, json.JSONDecodeError):
         # Seed with defaults if the file doesn't exist or is invalid
         os.makedirs(os.path.dirname(PRESETS_PATH), exist_ok=True)
         with open(PRESETS_PATH, 'w') as f:
             json.dump(DEFAULT_PRESETS, f, indent=2)
+        return DEFAULT_PRESETS
+    except (OSError, ValueError):   # not readable, or not text
         return DEFAULT_PRESETS
