@@ -105,7 +105,8 @@ def test_a_link_in_a_closed_directory_is_scanned(gate, place):
 
 
 def test_a_name_the_shell_fills_in(gate, place, monkeypatch):
-    """`~` is looked up; `$` and a backtick are unknown here, unless a file has just that name."""
+    """`~` is looked up. A last name with `$` or a backtick is unknown here, unless a file has just that name; an
+    unknown directory before a literal name does not lift the skip."""
     module = gate.module()
     monkeypatch.setenv("HOME", str(place))
 
@@ -113,13 +114,37 @@ def test_a_name_the_shell_fills_in(gate, place, monkeypatch):
         return [row[0] for row in module.file_bodies("Bash", {"command": f"cat > {target} <<'EOF'\n{C}\nEOF"},
                                                      module.DEFAULT_CONFIG)]
     assert scanned("~/alias.py") == ["~/alias.py"]
-    assert scanned("$D/alias.py") == ["$D/alias.py"]
-    assert scanned("`pwd`/alias.py") == ["`pwd`/alias.py"]
+    for unknown in ("$F.py", "$D/$N.py", "${D}/${N}.py", "/x/$N.py", "/x/run-$N.py", "/x/`date`.py"):
+        assert scanned(unknown) == scanned(f'"{unknown}"') == [unknown]
+    for unknown in ("$(cat /a/name).py", "$D/${N:-/a/name}.py", "`cat /a/name`.py"):    # its slash is no directory
+        assert scanned(f'"{unknown}"') == [unknown]
+    assert scanned('"$F"') == ["$F"]                         # no suffix that says source: never skipped
+    for literal in ("$D/new.py", "${D}/new.py", "$D/sub/new.py", "`pwd`/new.py", "$(pwd)/new.py", "${D:-/a/b}/new.py",
+                    "$D/copy(1).py", "$D/CHANGELOG", "/x/a).py", "/x/a}.py"):
+        assert scanned(f'"{literal}"') == []
     assert scanned("~/real.py") == scanned("~/new.py") == []
     literal = place / "users.$id.py"
     assert scanned(f"'{literal}'") == [str(literal)]
     literal.write_text("", encoding="utf-8")
     assert scanned(f"'{literal}'") == []
+
+
+def test_control_code_written_below_an_unknown_directory_passes(gate):
+    """Through the hook. Green before and after."""
+    assert_verdict(gate.run([H(), U(cmd=f"cat > \"$D/new.py\" <<'EOF'\nprint('{C}')\nEOF")], final=Q), "P")
+
+
+def test_control_a_link_the_gate_cannot_find_keeps_its_skip(gate, place):
+    """The stated limits: a directory that only the shell knows, and a `cd` in the same command."""
+    for command in (f"D={place}; cat > $D/alias.py <<'EOF'\n{C}\nEOF", f"cd {place} && cat > alias.py <<'EOF'\n{C}\nEOF"):
+        assert_verdict(gate.run([H(), U(cmd=command)], final=Q), "P")
+
+
+def test_a_relative_name_is_looked_up_where_the_hook_runs(gate, place, monkeypatch):
+    command = f"cat > alias.py <<'EOF'\n{C}\nEOF"
+    assert_verdict(gate.run([H(), U(cmd=command)], final=Q), "P")
+    monkeypatch.chdir(place)
+    blocked_for(gate.run([H(), U(cmd=command)], final=Q), "alias.py", "heredoc")
 
 
 def test_control_a_stream_is_no_file_although_it_is_a_link(gate):

@@ -1146,11 +1146,14 @@ def _link_or_unknown(path, shell):
     """True when the path itself is a symbolic link, or when that cannot be found out. The name of a link says
     nothing about the file a reader finds behind it. One question about the last name: the target is neither
     opened nor resolved, and links above the last name are not looked for (the file still has the written name
-    there). A path that does not exist is a new file, unless the shell had a name to fill in that is unknown here."""
+    there). A path that does not exist is a new file, unless the shell fills in its last name, which is unknown here;
+    a directory that only the shell knows does not count, or most code that a command writes would be scanned."""
     try:
         return stat.S_ISLNK(os.lstat(os.path.expanduser(path) if shell else path).st_mode)
     except (FileNotFoundError, NotADirectoryError):
-        return shell and ("$" in path or "`" in path)
+        last = path.rsplit("/", 1)[-1]        # `$(cat /a/b).py`: the slash can belong to what is filled in
+        return shell and ("$" in last or "`" in last or "$" in path and (
+            last.count(")") > last.count("(") or last.count("}") > last.count("{")))
     except (OSError, ValueError):
         return True
 
