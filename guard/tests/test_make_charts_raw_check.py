@@ -6,6 +6,7 @@ script on a copy of the shipped data. Rendering is not under test and its packag
 dependency of this suite, so a stand-in replaces it.
 """
 import csv
+from datetime import datetime
 import json
 import os
 from pathlib import Path
@@ -41,12 +42,10 @@ def bench(tmp_path):
     return copy
 
 
-def _run(bench):
-    # The rows are dated in the zone of the machine that measured them, and the script compares
-    # that date with the local and the UTC date of the runs. A fixed zone keeps the answer the same
-    # on a machine that runs in UTC.
+def _run(bench, zone=None):
     return subprocess.run([sys.executable, str(bench / "make_charts.py")], capture_output=True,
-                          text=True, encoding="utf-8", timeout=120, env=dict(os.environ, TZ="XXX8"))
+                          text=True, encoding="utf-8", timeout=120,
+                          env=dict(os.environ, **({"TZ": zone} if zone else {})))
 
 
 def _edit_row(bench, label, change):
@@ -161,3 +160,68 @@ def test_a_field_that_is_not_a_positive_number_is_an_error(bench, field, value):
     row = _edit_row(bench, FIRST, lambda row: None)
     _edit_runs(bench, row, lambda run: run.update({field: value}), only=2)
     _refused(_run(bench), f"{FIRST}: run 3 of 5 in boxa_v2.jsonl has {field}={value!r}, ")
+
+
+# ---------------------------------------------------------------- the date of a row
+
+# POSIX zone strings, which need no zone files; the sign is the opposite of the usual one.
+ZONES = {"UTC": "UTC0", "UTC-12": "XXX12", "UTC-8": "XXX8", "UTC-5": "XXX5", "UTC+9": "XXX-9",
+         "UTC+14": "XXX-14"}
+
+
+def _start(bench, date, clock):
+    """Date the first row DATE and move its runs so that the first starts at CLOCK (UTC)."""
+    row = _edit_row(bench, FIRST, lambda row: row.update(date=date))
+    seconds = datetime.fromisoformat(clock + "+00:00").timestamp()
+    starts = []
+    _edit_runs(bench, row, lambda run: starts.append(run["t_start"]))
+    shift = seconds - min(starts)
+    _edit_runs(bench, row, lambda run: run.update(t_start=run["t_start"] + shift, t_end=run["t_end"] + shift))
+
+
+def _date_answer(bench, zone):
+    """None when the date is accepted, else the message. Moved runs have no telemetry, so an
+    accepted date goes on to a later refusal, which is not the subject here."""
+    result = _run(bench, zone)
+    assert "Traceback" not in result.stderr, result.stderr
+    return result.stderr if f"{FIRST}: csv date " in result.stderr else None
+
+
+@pytest.mark.parametrize("zone", sorted(ZONES))
+def test_the_shipped_rows_pass_whatever_the_zone_of_the_machine(bench, zone):
+    result = _run(bench, ZONES[zone])
+    assert result.returncode == 0, result.stderr
+    assert "raw cross-check: OK" in result.stdout
+
+
+# (start of the first run in UTC, dates accepted, the day before them, the day after them)
+RANGES = {
+    "10:00-is-the-15th-at-UTC+14": ("2026-09-14 10:00:00", ["2026-09-13", "2026-09-14", "2026-09-15"],
+                                    "2026-09-12", "2026-09-16"),
+    "09:59:59-is-not-yet": ("2026-09-14 09:59:59", ["2026-09-13", "2026-09-14"], "2026-09-12", "2026-09-15"),
+    "11:59:59-is-the-13th-at-UTC-12": ("2026-09-14 11:59:59", ["2026-09-13", "2026-09-14", "2026-09-15"],
+                                       "2026-09-12", "2026-09-16"),
+    "12:00-is-no-longer": ("2026-09-14 12:00:00", ["2026-09-14", "2026-09-15"], "2026-09-13", "2026-09-16"),
+    "over-the-end-of-a-year": ("2026-12-31 11:00:00", ["2026-12-30", "2026-12-31", "2027-01-01"],
+                               "2026-12-29", "2027-01-02"),
+}
+
+
+@pytest.mark.parametrize("case", sorted(RANGES))
+def test_a_date_is_accepted_if_it_was_the_date_somewhere_on_earth(bench, case):
+    clock, accepted, before, after = RANGES[case]
+    for date in accepted:
+        _start(bench, date, clock)
+        assert {_date_answer(bench, zone) for zone in ZONES.values()} == {None}, date
+    for date in (before, after):
+        _start(bench, date, clock)
+        assert {_date_answer(bench, zone) for zone in ZONES.values()} == {
+            f"make_charts: power CSV invalid: {FIRST}: csv date {date} but the runs started when the date was "
+            f"{accepted[0]} (UTC-12) to {accepted[-1]} (UTC+14); images not refreshed\n"}, date
+
+
+@pytest.mark.parametrize("text", ["", "2026-09", "2026-09-06x", "2026-09-06 ", "2026-9-6", "06.09.2026", "2026-09-31"])
+def test_a_date_that_is_no_date_is_an_error(bench, text):
+    _edit_row(bench, FIRST, lambda row: row.update(date=text))
+    answers = {_date_answer(bench, zone) for zone in ZONES.values()}
+    assert len(answers) == 1 and f"{FIRST}: csv date {text} but the runs started" in str(answers), answers

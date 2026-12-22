@@ -662,10 +662,15 @@ def _verify_power_against_raw():
         if not (tag == r['model'] or any(tag == r['model'] + suf for suf in ALIAS_SUFFIXES)):
             _power_error(f"{label}: csv model {r['model']!r} does not match the raw tag {tag!r}")
         t0 = min(x['t_start'] for x in runs)
-        days = {time.strftime('%Y-%m-%d', time.localtime(t0)), time.strftime('%Y-%m-%d', time.gmtime(t0))}
+        # The row names a calendar date without a zone, the runs name an instant. The date is right
+        # if it was the date somewhere on earth, UTC-12 to UTC+14, when the first run started; the
+        # zone of the machine that checks is never read. That is two dates at any instant, and three
+        # from 10:00 to 12:00 UTC, where the middle one is the UTC date. So this catches a wrong
+        # day, not a wrong hour, and not a date that is off by one and still inside the range.
+        days = sorted({time.strftime('%Y-%m-%d', time.gmtime(t0 + hours * 3600)) for hours in (-12, 0, 14)})
         if r['date'] not in days:
-            _power_error(f"{label}: csv date {r['date']} but the runs started on {sorted(days)} "
-                         f"(local or UTC)")
+            _power_error(f"{label}: csv date {r['date']} but the runs started when the date was "
+                         f"{days[0]} (UTC-12) to {days[-1]} (UTC+14)")
 
         # A retained run that aborted is not evidence of a completed measurement.
         if any(x.get('aborted') for x in runs):
