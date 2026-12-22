@@ -10,6 +10,8 @@ catch is a detector that should exist. Observed violations that motivated this, 
   · project relevance over-rated (everything HIGH) — uncalibrated, not thorough
 
 Exit codes:  0 = clean · 1 = violations found · 2 = file unreadable
+With several files a violation in one of them keeps 1 when another cannot be read: the violation is certain. The
+output names every file that was not checked.
 Run standalone, or let templates/dispatch-wrapper.sh.template call it after the legs return.
 """
 import re, sys, os
@@ -323,9 +325,12 @@ def main():
     for p in sys.argv[1:]:
         rows, v = check(p)
         name = display_value(os.path.basename(p))
-        if v:
+        if rows is None:
+            bad = bad or 2
+            print(f"? {name}  — NOT CHECKED, {v[0]}".replace("##[", "##\\x5b"))
+        elif v:
             bad = 1
-            print(f"⚠ {name}  ({rows if rows is not None else '?'} §5 rows) — {len(v)} violation(s)")
+            print(f"⚠ {name}  ({rows} §5 rows) — {len(v)} violation(s)")
             for x in v:
                 print(f"    · {x}".replace("##[", "##\\x5b"))
         else:

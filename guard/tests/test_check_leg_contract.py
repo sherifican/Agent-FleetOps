@@ -4,6 +4,7 @@ Every arm writes a whole report to disk and calls `check()`, so the file read (w
 CRLF into LF) is part of what is measured. Arms named `control_*` pin behaviour that must not change.
 """
 import os
+import subprocess
 import sys
 from pathlib import Path
 
@@ -403,3 +404,51 @@ def test_a_banned_verb_beside_a_word_that_holds_another_is_the_one_named(tmp_pat
 def test_control_a_banned_verb_that_stands_alone_is_named(tmp_path, verb, shape):
     for word in (verb, verb.lower(), verb.capitalize()):
         assert _finding(tmp_path, shape % word) == [f"row 'uv': INVENTED VERB '{verb}' — use {clc.BANNED[verb]}"]
+
+
+# --- the exit status, and a rating with something after it ----------------------------------------------
+
+GOOD_REPORT = "# RESULT\n\n" + RELEVANCE + "\n## §5 — ACTIONABLE ITEMS\n\n" + HEADER
+
+
+def exit_status(tmp_path, *names):
+    (tmp_path / "good.md").write_text(GOOD_REPORT + GOOD, encoding="utf-8")
+    (tmp_path / "bad.md").write_text(GOOD_REPORT + BAD, encoding="utf-8")
+    (tmp_path / "folder.md").mkdir()
+    p = subprocess.run([sys.executable, str(REPO / "check_leg_contract.py"), *names], cwd=tmp_path,
+                       capture_output=True, text=True, timeout=60)
+    return p.returncode, p.stdout
+
+
+@pytest.mark.parametrize("names", [["gone.md"], ["folder.md"], ["good.md", "gone.md"], ["gone.md", "good.md"]])
+def test_a_file_that_cannot_be_read_gives_2_and_is_no_violation(tmp_path, names):
+    status, out = exit_status(tmp_path, *names)
+    assert status == 2, out
+    line = [ln for ln in out.splitlines() if "good.md" not in ln]
+    assert len(line) == 1 and "NOT CHECKED, unreadable: " in line[0], out
+    assert "violation" not in out
+
+
+@pytest.mark.parametrize("names", [["bad.md", "gone.md"], ["gone.md", "bad.md"], ["gone.md", "bad.md", "good.md"]])
+def test_a_violation_keeps_1_beside_a_file_that_cannot_be_read(tmp_path, names):
+    status, out = exit_status(tmp_path, *names)
+    assert status == 1, out
+    assert "INVENTED VERB 'TRY'" in out and "gone.md  — NOT CHECKED" in out
+
+
+@pytest.mark.parametrize("names,status", [(["good.md"], 0), (["bad.md"], 1), (["good.md", "bad.md"], 1)])
+def test_control_files_that_can_be_read_keep_their_status(tmp_path, names, status):
+    assert exit_status(tmp_path, *names)[0] == status
+
+
+def test_the_document_says_what_the_check_does_with_text_after_a_rating(tmp_path):
+    addendum = (REPO / "ACTIONABLE_ADDENDUM.md").read_text(encoding="utf-8")
+    section = addendum[addendum.index("## §3b"):addendum.index("## §5")]
+    assert "Nothing may follow the rating on its line" in section and "§3 prose" in section.split("Nothing may follow")[1]
+    refused = "RELEVANCE: Memory = LOW — reason"
+    assert "`%s` is a contract violation" % refused in section
+    path = tmp_path / "RESULT.md"
+    path.write_text((GOOD_REPORT + GOOD).replace("RELEVANCE: Memory = LOW", refused), encoding="utf-8")
+    _rows, violations = clc.check(str(path))
+    assert ["is no entry" in v for v in violations] == [True, False], violations
+    assert violations[1] == "RELEVANCE lines missing for: Memory"                # "counts as not rated"

@@ -12,6 +12,9 @@ RELEVANCE: Research-Pipeline = <HIGH|MED|LOW|NONE>
 RELEVANCE: Memory = <HIGH|MED|LOW|NONE>
 ```
 
+**Nothing may follow the rating on its line.** `RELEVANCE: Memory = LOW — reason` is a contract violation, and that
+project then counts as not rated. The reason for a rating goes into your §3 prose below the six lines.
+
 **`NONE` is a correct and expected answer.** Most videos are NONE or LOW for most projects. A report where
 everything is HIGH is not thorough, it is uncalibrated, and it will be discounted.
 
@@ -109,7 +112,7 @@ layout defects" is useful. If you cannot name a specific thread, the item is pro
 
 Your report is machine-validated after you submit. Verify each line yourself first:
 
-1. Are all **six** `RELEVANCE:` lines present, each with one of HIGH/MED/LOW/NONE?
+1. Are all **six** `RELEVANCE:` lines present, each with one of HIGH/MED/LOW/NONE and nothing after it?
 2. Does every §5 row's **Bucket** match one of the six exact strings?
 3. Does every §5 row's **Action** match one of the seven exact strings — with **no invented verbs**?
 4. Does every §5 row have a **Priority** of P0/P1/P2?
