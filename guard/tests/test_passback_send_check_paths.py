@@ -108,6 +108,17 @@ class Rig:
 
         self.monkeypatch.setattr(self.psc, "open", guarded, raising=False)
 
+    def refuse_stat(self, path):
+        """The file opens and reads; looking up its metadata by path fails."""
+        real = os.stat
+
+        def guarded(target, *args, **kwargs):
+            if str(target) == str(path):
+                raise OSError(5, "Input/output error", str(path))
+            return real(target, *args, **kwargs)
+
+        self.monkeypatch.setattr(os, "stat", guarded)
+
     def refuse_listing(self, path):
         real = os.scandir
 
@@ -139,6 +150,19 @@ def _rows(out, state):
         if head.startswith(f"  ⛔ {state}  "):
             found[head[len(f"  ⛔ {state}  "):]] = rest
     return found
+
+
+def _all_rows(out):
+    """[(state, path, rest)] for every line that names a path, repeats included."""
+    rows = []
+    for line in out.splitlines():
+        if line.startswith("  ⛔ "):
+            head, _sep, rest = line.partition("  — ")
+            state, _sep, path = head[len("  ⛔ "):].partition("  ")
+            rows.append((state, path, rest))
+        elif line.startswith("      · "):
+            rows.append(("NOT-PUSHED", line[len("      · "):], ""))
+    return rows
 
 
 def _states_of(doc, path):
@@ -206,8 +230,7 @@ def test_the_undecided_file_is_named_even_when_quiet(rig):
     rig.recipient_holds(("note.md", b"from a\n"))
     rc, out, _err = rig.run("--quiet")
     assert rc == 2
-    assert "b/note.md" in out
-    assert "a/note.md" not in out
+    assert [(state, path) for state, path, _rest in _all_rows(out)] == [("AMBIGUOUS", "b/note.md")]
 
 
 @both_orders
@@ -291,6 +314,16 @@ def test_a_file_that_fails_on_close_is_unreadable_and_nothing_else(rig):
     assert _states_of(doc, "ok.md") == ["sent"]
 
 
+def test_a_failed_metadata_lookup_after_a_good_read_changes_nothing(rig):
+    """The hash is known, so the file is compared and its sibling's difference stays a violation."""
+    rig.refuse_stat(rig.put("a/note.md", b"from a\n"))
+    rig.put("b/note.md", b"from b\n")
+    rig.recipient_holds(("note.md", b"older text\n"))
+    rc, doc = rig.report()
+    assert doc["diverged"] == ["a/note.md", "b/note.md"]
+    assert rc == 1
+
+
 def test_an_unread_path_is_in_no_other_state(rig, unread):
     _rc, doc = rig.report()
     assert _states_of(doc, unread) == ["unreadable"]
@@ -361,6 +394,94 @@ def test_control_an_unread_file_of_the_same_name_changes_neither_a_match_nor_an_
 
 
 # ── what the text report says ─────────────────────────────────────────────────
+
+
+def test_every_unread_path_is_one_row_with_its_reason(rig):
+    """All rows are listed, so a path printed under a second state, or twice, is seen."""
+    rig.refuse_open(rig.put("a/lost.md", b"x"))
+    rig.put("b/lost.md", b"from b\n")
+    (rig.outbox / "a" / "gone.md").symlink_to(rig.tmp_path / "no-such-file")
+    rig.put("shut/inside.md", b"x")
+    rig.refuse_listing(rig.outbox / "shut")
+    rig.put("changed.md", b"new\n")
+    rig.put("new.md", b"x")
+    rig.recipient_holds(("lost.md", b"x"), ("changed.md", b"old\n"))
+    rc, out, _err = rig.run()
+    assert rc == 2
+    rows = _all_rows(out)
+    assert [(state, path) for state, path, _rest in rows] == [
+        ("DIVERGED", "changed.md"),
+        ("AMBIGUOUS", "b/lost.md"),
+        ("UNREADABLE", "a/gone.md"),
+        ("UNREADABLE", "a/lost.md"),
+        ("UNREADABLE", "shut"),
+        ("NOT-PUSHED", "new.md"),
+    ]
+    assert {path: rest.split(";")[0] for state, path, rest in rows if state == "UNREADABLE"} == {
+        "a/gone.md": "No such file or directory",
+        "a/lost.md": "Permission denied",
+        "shut": "Permission denied",
+    }
+    assert "3 local file(s)" in out
+    assert "SENT and identical : 0" in out
+
+
+def test_an_ambiguous_row_names_the_local_files_that_match(rig):
+    rig.put("a/note.md", b"held\n")
+    rig.put("b/note.md", b"other\n")
+    rig.put("c/note.md", b"held\n")
+    rig.recipient_holds(("note.md", b"held\n"))
+    _rc, out, _err = rig.run("--quiet")
+    assert _rows(out, "AMBIGUOUS") == {
+        "b/note.md": "the recipient's file of this name matches another local file (a/note.md, c/note.md);"
+                     " whether they hold this one is unknown"}
+
+
+def test_an_ambiguous_row_names_the_unread_files_that_may_match(rig):
+    rig.refuse_open(rig.put("a/note.md", b"x"))
+    rig.put("b/note.md", b"other\n")
+    (rig.outbox / "c").mkdir()
+    (rig.outbox / "c" / "note.md").symlink_to(rig.tmp_path / "no-such-file")
+    rig.recipient_holds(("note.md", b"held\n"))
+    _rc, out, _err = rig.run("--quiet")
+    assert _rows(out, "AMBIGUOUS") == {
+        "b/note.md": "the recipient's file of this name matches no local file that could be read; it may be"
+                     " the unread a/note.md, c/note.md; whether they hold this one is unknown"}
+
+
+@pytest.mark.parametrize("char, shown", [
+    ("\n", r"\n"), ("\r", r"\r"), ("\x1b", r"\x1b"), ("\x7f", r"\x7f"), ("\x85", r"\x85"),
+    ("\u2028", r"\u2028"), ("\u2029", r"\u2029"),
+], ids=["LF", "CR", "ESC", "DEL", "NEL", "LS", "PS"])
+def test_a_control_character_in_a_path_keeps_one_row_on_one_line(rig, char, shown):
+    raw, esc = f"d{char}r", f"d{shown}r"
+    rig.refuse_open(rig.put(f"{raw}/lost.md", b"x"))
+    for rel, data in {"z/lost.md": b"1", "pair.md": b"2", "z/pair.md": b"3", "changed.md": b"4",
+                      "new.md": b"5"}.items():
+        rig.put(f"{raw}/{rel}", data)
+    rig.recipient_holds(("lost.md", b"x"), ("pair.md", b"2"), ("changed.md", b"old"))
+    _rc, out, _err = rig.run()
+    assert char == "\n" or char not in out
+    rows = _all_rows(out)
+    assert [(state, path) for state, path, _rest in rows] == [
+        ("DIVERGED", f"{esc}/changed.md"),
+        ("AMBIGUOUS", f"{esc}/z/lost.md"),
+        ("AMBIGUOUS", f"{esc}/z/pair.md"),
+        ("UNREADABLE", f"{esc}/lost.md"),
+        ("NOT-PUSHED", f"{esc}/new.md"),
+    ]
+    assert f"the unread {esc}/lost.md; whether" in rows[1][2]
+    assert f"({esc}/pair.md); whether" in rows[2][2]
+
+    _rc, doc = rig.report()
+    assert doc["diverged"] == [f"{raw}/changed.md"]
+    assert doc["ambiguous"] == [f"{raw}/z/lost.md", f"{raw}/z/pair.md"]
+    assert list(doc["unreadable"]) == [f"{raw}/lost.md"]
+    assert doc["unsent"] == [f"{raw}/new.md"]
+
+    rig.recipient_unreachable()
+    _rc, _out, err = rig.run()
+    assert list(_rows(err, "UNREADABLE")) == [f"{esc}/lost.md"]
 
 
 def test_an_ambiguous_and_a_diverged_file_are_both_printed_when_quiet(rig):

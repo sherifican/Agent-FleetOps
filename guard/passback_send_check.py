@@ -34,11 +34,13 @@ TWO CASES THE COMPARISON CANNOT DECIDE, and both exit 2 with the path named:
   AMBIGUOUS   the recipient lists bare file names, so two local files with one name in two sub-directories
               share one remote hash (the last one listed, if several transfer dirs hold the name). A file
               whose bytes match it is SENT. If another file matches and this one does not, the hash says
-              nothing about this one: it may never have been sent. The same holds if no readable file matches
-              but a local FILE of that name could not be read: they may hold that one, and the line names it.
+              nothing about this one: it may never have been sent, and the line names those that match.
+              The same holds if no readable file matches but a local FILE of that name could not be read: they
+              may hold that one, and the line names it.
               Otherwise, if no local file of that name matches, every one is DIVERGED, as a file with a name
               of its own would be. An unreadable directory changes no other file's state.
 Local files are keyed and printed by their path relative to the outbox. The remote key is still the bare name.
+The text report shows control characters in a path escaped, so one row is one line. --json keeps the exact path.
 
 LIMIT: when the recipient cannot be reached, readable files are not listed. Nothing was compared, so they have
 no state; the exit is 2, and the UNREADABLE paths are still named because that was learned locally.
@@ -56,14 +58,14 @@ known, enumerated and printed. That is a SCOPE LIMIT, which belongs in the OUTPU
 Generalisable: UNMEASURED-dominates is right when unmeasured is EXCEPTIONAL, and becomes a zero-information
 generator the moment unmeasured is the permanent baseline.
 
-PRE-CONVENTION FILES ARE NEVER COUNTED AS VERIFIED. Dated transfer dirs on the receiver
-only start 2026-07-28; anything older crossed by other means and cannot be checked from here. They are
-printed with a count on every run, never silently dropped — a check that quietly excludes what it cannot
+A PRE-CONVENTION FILE IS NEVER COUNTED AS VERIFIED WHEN THE RECIPIENT HAS NO FILE OF THAT NAME. (If they
+have one, it is compared like any other.) Dated transfer dirs on the receiver only start 2026-07-28;
+anything older crossed by other means and cannot be checked from here. Those files are printed with a count on every run, never silently dropped — a check that quietly excludes what it cannot
 judge reports a cleanliness it did not measure.
 
 Usage:  passback_send_check.py [--json] [--quiet]
 """
-import base64, hashlib, json, os, subprocess, sys
+import base64, hashlib, json, os, subprocess, sys, unicodedata
 
 # NO DEFAULT. A fallback here would ship one machine's directory layout to every adopter, and
 # a check pointed at a path that does not exist on this box reads "outbox empty" — a clean-
@@ -86,7 +88,7 @@ def _roll(worst, rc):
 def local_files():
     """(files, unread, unread_by_name). The first two are keyed by path relative to the outbox.
 
-    files:  key -> (sha256, path, mtime).  unread: key -> why. A bare-name key would keep one of two files
+    files:  key -> (sha256, path).  unread: key -> why. A bare-name key would keep one of two files
     that share a name, and which one would depend on the walk order.
     unread_by_name:  file name -> keys of the unread FILES with that name. Directories are not in it.
     """
@@ -104,7 +106,7 @@ def local_files():
                 with open(p, "rb") as fh:
                     digest = hashlib.sha256(fh.read()).hexdigest()
                 # Recorded only once the file has closed: closing can fail too, and a path has one state.
-                out[key] = (digest, p, os.path.getmtime(p))
+                out[key] = (digest, p)
             except OSError as err:
                 failed(p, err)
                 unread_by_name.setdefault(n, []).append(key)
@@ -135,9 +137,16 @@ def remote_files():
     return got
 
 
+def _shown(path):
+    """The path with control characters and Unicode line separators escaped, so its row is one line."""
+    return "".join(c.encode("unicode_escape").decode() if unicodedata.category(c) in ("Cc", "Zl", "Zp") else c
+                   for c in path)
+
+
 def _print_unread(unread, stream=None):
     for key, why in sorted(unread.items()):
-        print(f"  ⛔ UNREADABLE  {key}  — {why}; it was not compared with anything", file=stream or sys.stdout)
+        print(f"  ⛔ UNREADABLE  {_shown(key)}  — {why}; it was not compared with anything",
+              file=stream or sys.stdout)
 
 
 def main():
@@ -162,13 +171,13 @@ def main():
         _print_unread(unread, sys.stderr)
         return UNMEASURED
 
-    hashes_by_name = {}
-    for lh, path, _mt in local.values():
-        hashes_by_name.setdefault(os.path.basename(path), set()).add(lh)
+    keys_by_copy = {}                        # (file name, hash) -> keys of the local files that are that copy
+    for key, (lh, path) in sorted(local.items()):
+        keys_by_copy.setdefault((os.path.basename(path), lh), []).append(key)
 
     sent, unsent, diverged, unverifiable = [], [], [], []
     ambiguous = {}                           # key -> which local file the remote hash may belong to
-    for key, (lh, path, _mt) in sorted(local.items()):
+    for key, (lh, path) in sorted(local.items()):
         name = os.path.basename(path)
         pre = name.find(CONVENTION_START) == -1 and _is_pre_convention(name)
         rh = remote.get(name)
@@ -176,11 +185,11 @@ def main():
             (unverifiable if pre else unsent).append(key)
         elif rh == lh:
             sent.append(key)
-        elif rh in hashes_by_name[name]:
-            ambiguous[key] = "matches another local file"
+        elif (name, rh) in keys_by_copy:
+            ambiguous[key] = f"matches another local file ({', '.join(map(_shown, keys_by_copy[name, rh]))})"
         elif name in unread_by_name:
             ambiguous[key] = ("matches no local file that could be read; it may be the unread "
-                              + ", ".join(sorted(unread_by_name[name])))
+                              + ", ".join(map(_shown, sorted(unread_by_name[name]))))
         else:
             diverged.append(key)
 
@@ -209,17 +218,17 @@ def main():
         print(f"passback send check — {len(local)} local file(s), {len(remote)} on the PC")
         print(f"  ✓ SENT and identical : {len(sent)}")
     for n in diverged:
-        print(f"  ⛔ DIVERGED  {n}  — they hold a DIFFERENT version; a 'did it leave?' check passes this")
+        print(f"  ⛔ DIVERGED  {_shown(n)}  — they hold a DIFFERENT version; a 'did it leave?' check passes this")
     for n, why in ambiguous.items():
-        print(f"  ⛔ AMBIGUOUS  {n}  — the recipient's file of this name {why}. Whether they hold this one is"
-              f" unknown")
+        print(f"  ⛔ AMBIGUOUS  {_shown(n)}  — the recipient's file of this name {why}; whether they hold this"
+              f" one is unknown")
     _print_unread(unread)
     if unsent and not quiet:
         print(f"  ? NOT-PUSHED {len(unsent)} file(s) — absent from the PC transfer dirs. DECLARED SCOPE LIMIT,"
               f" not a violation and not a pass:\n"
               f"    they were either never sent OR read in place over SSH, and this box cannot tell which.")
         for n in unsent[:8]:
-            print(f"      · {n}")
+            print(f"      · {_shown(n)}")
         if len(unsent) > 8:
             print(f"      · … and {len(unsent) - 8} more (use --json for the full list; nothing is hidden)")
     if unverifiable and not quiet:
