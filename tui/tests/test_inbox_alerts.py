@@ -183,23 +183,27 @@ def test_a_file_without_a_usable_line_gives_one_item(tmp_path, monkeypatch, digi
     assert item.body.split("\n") == ["11 line(s) could not be read; ack clears them:", *first, "… and 6 more"]
 
 
-@pytest.mark.parametrize("space", [" ", "\t", "\u3000", "\u200b", "\x00"], ids=["blank", "tab", "wide-blank", "zero-width", "zero"])
+@pytest.mark.parametrize("space", [" ", "\t", "\u3000", "\u200b", "\x00", "\u2800"], ids=["blank", "tab", "wide-blank", "zero-width", "zero", "empty-braille"])
 @pytest.mark.parametrize("before", [[], [ONE]], ids=["alone", "after-a-usable-line"])
 def test_a_quote_starts_with_the_first_visible_character(before, space):
     """The spaces filled the quote, so nothing showed what ack would clear."""
     item = inbox.automation_item("\n".join([*before, space * 200 + "bad JSON" + "\u3000" * 200]))
     assert item.body.split("\n")[len(before) + 1:] == ["bad JSON"]
+    item = inbox.automation_item("\n".join([*before, space * 200 + "x" * 201]))
+    assert item.body.split("\n")[len(before) + 1:] == ["x" * 199 + "…"]
 
 
 @pytest.mark.parametrize("line,quote", [("\x85", r"'\x85'"), (" \u2028\t", r"'\u2028'"), ("\u3000" * 300, r"'\u3000"),
                                         ("\x00" * 300, r"'\x00\x00"), ("\u200b\ufe0f", r"'\u200b\ufe0f'"),
-                                        ("\u3000" * 150 + "\x00", r"'\x00'")],
-                         ids=["next-line", "line-separator", "wide-blanks", "zeros", "zero-width", "wide-blanks-and-a-zero"])
+                                        ("\u3000" * 150 + "\x00", r"'\x00'"), ("\u2800\u3164", r"'\u2800\u3164'")],
+                         ids=["next-line", "line-separator", "wide-blanks", "zeros", "zero-width", "wide-blanks-and-a-zero", "fillers"])
 def test_a_line_with_nothing_to_see_is_counted_and_quoted_in_ascii(line, quote):
     """str.strip() takes U+0085 and others away, so such a line counted as a blank one."""
     item = inbox.automation_item(ONE + "\n" + line)
     count, shown = item.body.split("\n")[1:]
     assert count == "1 line(s) could not be read; ack clears them too:"
+    if quote.endswith("'"):
+        assert shown == quote
     assert shown.startswith(quote) and shown.isascii() is (len(line) < 200) and len(shown) <= 200
     assert inbox.automation_item(line).detail.startswith(quote)
 

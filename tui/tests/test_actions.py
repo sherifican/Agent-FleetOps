@@ -1,6 +1,7 @@
 """Gate for sources/actions.py — the owner 'hand off' queue. No textual; no real Telegram/subprocess."""
 import json
 import os
+from types import SimpleNamespace
 
 import pytest
 
@@ -97,6 +98,8 @@ def test_two_calls_that_overlap_do_not_share_a_new_file(tmp_path, monkeypatch):
 
     def second_call_first(new, old):
         names.append(new)
+        with open(new, "rb") as f:   # whole before it takes the place of the queue
+            assert f.read().startswith(A) and os.stat(new).st_size > len(A)
         if len(names) == 1:
             assert actions.request_action("n", "second") is True
         replace(new, old)
@@ -105,6 +108,22 @@ def test_two_calls_that_overlap_do_not_share_a_new_file(tmp_path, monkeypatch):
     # The call that ends last wins: it does not know of the other's request.
     assert path.read_bytes().startswith(A) and [json.loads(line)["title"] for line in path.read_bytes().splitlines()] == ["t", "first"]
     assert [entry.name for entry in tmp_path.iterdir()] == ["queue"]
+
+
+def test_a_call_removes_no_file_it_did_not_make(tmp_path, monkeypatch):
+    path = _queue(tmp_path, monkeypatch, A)
+    monkeypatch.setattr(actions.uuid, "uuid4", lambda: SimpleNamespace(hex="same"))
+    other = tmp_path / "action-queue-same.tmp"
+    other.write_bytes(B)
+    assert actions.request_action("n", "new") is False
+    assert other.read_bytes() == B and path.read_bytes() == A
+
+
+def test_a_queue_with_a_long_name_can_be_replaced(tmp_path, monkeypatch):
+    path = tmp_path / ("q" * 230)
+    path.write_bytes(A)
+    monkeypatch.setattr(actions, "ACTION_QUEUE", str(path))
+    assert actions.request_action("n", "new") is True and path.read_bytes().startswith(A)
 
 
 @pytest.mark.parametrize("step", ["write", "replace"])
@@ -127,12 +146,24 @@ def test_the_old_queue_is_whole_until_the_new_one_takes_its_place(tmp_path, monk
     assert seen == [(A + B, str(tmp_path))] and path.read_bytes().startswith(A + B)
 
 
-def test_the_new_file_is_never_more_readable_than_the_queue(tmp_path, monkeypatch):
+@pytest.mark.parametrize("mode", [0o600, 0o666], ids=oct)
+def test_the_new_file_is_never_more_readable_than_the_queue(tmp_path, monkeypatch, mode):
     path = _queue(tmp_path, monkeypatch, A)
-    path.chmod(0o600)
-    fsync, modes = os.fsync, []
-    monkeypatch.setattr(actions.os, "fsync", lambda number: (modes.append(os.fstat(number).st_mode & 0o777), fsync(number)))
-    assert actions.request_action("n", "new") is True and modes == [0o600]
+    path.chmod(mode)
+    copymode, seen = actions.shutil.copymode, []
+
+    def look(old, new):
+        """The first step after the file is made."""
+        seen.append(os.stat(new).st_mode & 0o777)
+        copymode(old, new)
+        seen.append((os.stat(new).st_mode & 0o777, os.stat(new).st_size))
+    monkeypatch.setattr(actions.shutil, "copymode", look)
+    before = os.umask(0o022)
+    try:
+        assert actions.request_action("n", "new") is True
+    finally:
+        os.umask(before)
+    assert seen == [mode & ~0o022, (mode, 0)] and path.stat().st_mode & 0o777 == mode
 
 
 def test_control_blank_lines_are_dropped_and_not_counted(tmp_path, monkeypatch):

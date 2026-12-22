@@ -141,7 +141,8 @@ def test_control_only_the_local_tunnel_end_counts(monkeypatch, address):
 UNREADABLE = {"no-json": b"{ not json", "empty": b"", "list": b"[1]", "null": b"null", "no-text": b"\xff", "nested": b"[" * 100_000,
               "long-number": b'{"port": ' + b"9" * 5000 + b"}", "off-with-a-bad-port": b'{"enabled": false, "port": "x"}',
               "null-port": b'{"port": null}', "endless-port": b'{"port": Infinity}', "true-as-port": b'{"port": true}', "false-as-port": b'{"port": false}',
-              "off-with-true-as-port": b'{"enabled": false, "port": true}'}
+              "off-with-true-as-port": b'{"enabled": false, "port": true}',
+              "off-with-false-as-port": b'{"enabled": false, "port": false}'}
 
 
 def _status(monkeypatch, tmp_path, content):

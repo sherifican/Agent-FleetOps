@@ -98,7 +98,9 @@ def test_preflight_lets_no_target_pass_if_no_group_is_usable(tmp_path, monkeypat
     monkeypatch.setattr(preflight.health, "snapshot", lambda: SimpleNamespace(services={}, gpu=[]))
     (tmp_path / "brief").write_text("b")
     for target in ("codex-driver", "x"):   # a default command, and the text itself
-        assert len(preflight.preflight(target, str(tmp_path / "brief"))["blocks"]) == 1
+        found = preflight.preflight(target, str(tmp_path / "brief"))
+        assert found["ok"] is False
+        assert found["blocks"] == [f"target {target!r} is neither a registered id nor an allowed command"]
 
 
 @pytest.mark.parametrize("ranked", [False, True])
@@ -109,7 +111,9 @@ def test_the_targets_command_lists_the_other_targets_and_names_the_group(tmp_pat
     _use(monkeypatch, _file(tmp_path, GOOD[0], "x", GOOD[1]))
     monkeypatch.setattr(cli.ratings, "summary", lambda: {"b": {"wins": 1}})
     cli.fleet_targets(SimpleNamespace(ranked=ranked, json=True))
-    found = json.loads(capsys.readouterr().out)
+    printed = capsys.readouterr()
+    found = json.loads(printed.out)
+    assert printed.err == ""
     assert [target["id"] for target in found["targets"]] == (["b", "a"] if ranked else ["a", "b"])
     assert [group["name"] for group in found["groups"]] == ["A", _left_out(2, '"x"'), "B"]
 

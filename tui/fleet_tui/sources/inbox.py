@@ -38,10 +38,14 @@ def _damaged(found, path, reason, quote=""):
     return found
 
 
+LOOKS_BLANK = "\u115f\u1160\u2800\u3164\uffa0"   # Hangul fillers and the empty Braille cell: letters and signs to Unicode
+
+
 def _quoted(text: str, limit: int = 200) -> str:
     """`text` from its first visible character on, cut to `limit` characters; its ascii() form if it has none."""
     text = text.strip(BLANK)
-    first = next((n for n, char in enumerate(text) if unicodedata.category(char)[0] not in "CMZ"), None)
+    first = next((n for n, char in enumerate(text)
+                  if unicodedata.category(char)[0] not in "CMZ" and char not in LOOKS_BLANK), None)
     shown = ascii((text.strip() or text)[:limit]) if first is None else text[first:].rstrip()
     return shown if len(shown) <= limit else shown[:limit - 1] + "…"
 

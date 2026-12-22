@@ -20,7 +20,7 @@ def request_action(source: str, title: str, detail: str = "") -> bool:
     """Queue a pending alert for the orchestrator to action/route. Appends one JSON line; returns True on success.
     Deduped by (source,title): re-handing-off the same alert won't pile up duplicates.
 
-    A line that is no JSON object stays where it is, byte for byte. The queue is written to a new file beside it,
+    A line that is no JSON object stays where it is, byte for byte; a last line without a line feed gets one. The queue is written to a new file beside it,
     which then takes its place, so an interrupted write leaves the old queue."""
     if ACTION_QUEUE is None:
         return False
@@ -46,11 +46,15 @@ def request_action(source: str, title: str, detail: str = "") -> bool:
                         existing.append(ln if ln.endswith("\n") else ln + "\n")
         existing.append(json.dumps(rec) + "\n")
         os.makedirs(os.path.dirname(queue), exist_ok=True)
-        new = f"{queue}.{uuid.uuid4().hex}.tmp"   # its own for each call: two may overlap
-        try:
-            with open(new, "x", **as_bytes) as f:
-                if os.path.exists(queue):
-                    shutil.copymode(queue, new)   # before the text is in it
+        there = os.path.exists(queue)
+        mode = os.stat(queue).st_mode & 0o777 if there else 0o666
+        # its own for each call, as two may overlap; never open to more users than the queue is
+        new = os.path.join(os.path.dirname(queue), f"action-queue-{uuid.uuid4().hex}.tmp")
+        f = open(new, "x", opener=lambda name, flags: os.open(name, flags, mode), **as_bytes)
+        try:   # from here on the file is this call's to remove
+            with f:
+                if there:
+                    shutil.copymode(queue, new)   # what the umask took away
                 f.writelines(existing)
                 f.flush()
                 os.fsync(f.fileno())
