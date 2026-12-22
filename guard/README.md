@@ -730,7 +730,7 @@ status, whatever it left running. SIGTERM and SIGHUP end the harness through the
 exit status 143 or 129. A process that made a session or a group of its own has left the guard's group:
 it is neither stopped nor seen.
 
-Baseline, restored and final clean controls require exit 0, their own all-pass marker and no `Traceback (most recent call last)` substring. A failed baseline aborts before mutations; a failed restored or final control is an integrity error (exit 2 unless the successful Git status observations differ). When both Git status observations succeed but their porcelain outputs differ, exit 3 is returned before the scoreboard and before any accumulated integrity errors are printed, including target-match, restored-control, and final-sweep errors. The mutant classifier already rejects the substring as ERROR before calling the clean predicate. This harness rule does not change the runner's separate rc-1 traceback rule.
+Baseline, restored and final clean controls require exit 0, their own all-pass marker and no `Traceback (most recent call last)` substring. A failed baseline aborts before mutations; a failed restored or final control is an integrity error (exit 2 unless the successful Git status observations differ). When both Git status observations succeed but their porcelain outputs differ, exit 3 is returned after any accumulated integrity errors are printed, including target-match, restored-control, final-sweep and failed clean-up errors, and the scoreboard is not printed. The mutant classifier already rejects the substring as ERROR before calling the clean predicate. This harness rule does not change the runner's separate rc-1 traceback rule.
 
 ## What is NOT checked, and why a guard for it was declined
 

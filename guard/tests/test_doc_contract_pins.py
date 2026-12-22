@@ -53,7 +53,7 @@ def test_p2_observation_contract_text(destination):
 @pytest.mark.parametrize("destination", ["module", "readme"])
 def test_p2_exit3_contract_text(destination):
     region = p2_region(destination)
-    assert "When both Git status observations succeed but their porcelain outputs differ, exit 3 is returned before the scoreboard and before any accumulated integrity errors are printed, including target-match, restored-control, and final-sweep errors." in region
+    assert "When both Git status observations succeed but their porcelain outputs differ, exit 3 is returned after any accumulated integrity errors are printed, including target-match, restored-control, final-sweep and failed clean-up errors, and the scoreboard is not printed." in region
     if destination == "module":
         assert "Exit: 0 all killed · 1 at least one SURVIVED (or ABSTAINED/ANOMALY/ERROR) · 2 harness integrity failure or unavailable Git observation · 3 observed working-tree status changed" in region
         assert "working tree modified (should be impossible)" not in region

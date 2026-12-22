@@ -243,6 +243,14 @@ def test_a_failed_clean_up_ends_the_run_and_is_no_verdict(main_run, fails_in, ju
     assert "%d of 2 mutations were judged" % judged in line
 
 
+def test_a_failed_clean_up_is_told_when_the_working_tree_changed_too(main_run, monkeypatch):
+    looks = iter(["", "?? new\n"])
+    monkeypatch.setattr(harness, "sh", lambda *a, **k: subprocess.CompletedProcess([], 0, next(looks), ""))
+    rc, out, _runs = main_run(2)
+    assert rc == 3 and "WORKING TREE CHANGED" in out and "SCOREBOARD" not in out, out
+    assert "clean-up after guard tiny (rc=1) failed: planted clean-up failure" in out
+
+
 def test_a_survivor_whose_cross_sweep_was_cut_short_is_not_called_caught_by_no_guard(main_run, monkeypatch):
     monkeypatch.setitem(harness.GUARDS, "other", ("guard/tiny.py", "TINY OK"))
     # Two baseline runs and two for each of T1 and T2, so the seventh is the first of the cross-sweep.

@@ -47,7 +47,8 @@ Exit: 0 all killed · 1 at least one SURVIVED (or ABSTAINED/ANOMALY/ERROR) · 2 
       failure or unavailable Git observation · 3 observed working-tree status changed
 
 When both Git status observations succeed but their porcelain outputs differ, exit 3 is returned
-before the scoreboard and before any accumulated integrity errors are printed, including target-match, restored-control, and final-sweep errors.
+after any accumulated integrity errors are printed, including target-match, restored-control,
+final-sweep and failed clean-up errors, and the scoreboard is not printed.
 """
 import argparse
 import os
@@ -727,6 +728,13 @@ def classify(guard_key, rc, out):
     return "ANOMALY", "exit 0 but the guard's all-pass marker is missing"
 
 
+def print_integrity_errors(errors):
+    if errors:
+        print("\nINTEGRITY ERRORS:")
+    for e in errors:
+        print("  ✗ " + e)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("-v", "--verbose", action="store_true")
@@ -862,6 +870,7 @@ def main():
     if not final_unavailable and tree_after != tree_before:
         print("\n✗✗ WORKING TREE CHANGED during the run — this must never happen:")
         print(tree_after)
+        print_integrity_errors(integrity_errors)
         return 3
 
     # ── scoreboard ──────────────────────────────────────────────────────────────────────────
@@ -880,9 +889,7 @@ def main():
     for r in other:
         print(f"\n  {r['verdict']}  {r['id']}  [{r['guard']}]  {r['desc']}  — {r['note']}")
     if integrity_errors:
-        print("\nINTEGRITY ERRORS:")
-        for e in integrity_errors:
-            print("  ✗ " + e)
+        print_integrity_errors(integrity_errors)
         return 2
     if final_unavailable:
         return 2

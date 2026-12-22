@@ -267,8 +267,9 @@ def test_na1_changed_status_preserves_precedence(tiny_main, inject):
         _observation(), _observation(stdout=" M x\n")])
     assert rc == 3 and len(statuses) == 2
     assert "WORKING TREE CHANGED" in out
-    assert "SCOREBOARD" not in out and "INTEGRITY ERRORS:" not in out
+    assert "SCOREBOARD" not in out and ("INTEGRITY ERRORS:" in out) == (inject == 4)
     if inject == 4:
+        assert "final sweep: tiny not green on pristine sandbox" in out
         assert tiny_main.guard_returns[-1] == (4, 0, "TINY OK\n" + TB)
     _no_status_certificate(out)
 
