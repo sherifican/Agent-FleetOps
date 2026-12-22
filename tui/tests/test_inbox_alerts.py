@@ -7,6 +7,7 @@ import sys
 import pytest
 
 from fleet_tui.sources import inbox
+from .test_passback import _at_most
 
 
 AUTO_TWO = (
@@ -475,6 +476,54 @@ def test_control_a_missing_flag_is_acknowledged_and_a_read_only_or_empty_one_is_
     assert inbox.ack(ACKED[name]) is False and path.read_text() == ""
     path.unlink()
     assert inbox.ack(ACKED[name]) is True and os.listdir(path.parent) == []
+
+
+ALERTS = {**{name: found[:2] for name, found in TEXTS.items()}, **FLAGS, "AUTOMATION_ALERT": ("automation", "crit")}
+
+
+@pytest.mark.parametrize("name", ALERTS)
+@pytest.mark.parametrize("kind", ["pipe", "link-to-a-pipe", "link-to-a-device"])
+def test_an_alert_that_is_no_regular_file_is_shown_as_unreadable_and_nothing_waits(tmp_path, monkeypatch, name, kind):
+    """The inbox and ack waited for someone to write to the pipe."""
+    path = tmp_path / name
+    os.mkfifo(path if kind == "pipe" else tmp_path / "pipe")
+    if kind != "pipe":
+        path.symlink_to(tmp_path / "pipe" if kind == "link-to-a-pipe" else "/dev/null")
+    monkeypatch.setattr(inbox, name, str(path))
+    there, before = sorted(os.listdir(tmp_path)), os.lstat(path)
+    with _at_most(2):
+        item, = inbox.list_inbox()
+        assert inbox.ack(ALERTS[name][0]) is False
+    assert (item.source, item.priority, item.detail) == (*ALERTS[name], f"{name} could not be read: Not a regular file")
+    assert sorted(os.listdir(tmp_path)) == there and os.lstat(path).st_ino == before.st_ino
+
+
+@pytest.mark.parametrize("name,where,step", [
+    *[(name, inbox, "read_json") for name in ACKED], *[(name, inbox.os, "fsync") for name in ACKED],
+    *[(name, inbox, "read_text") for name in ("AUTOMATION_ALERT", "GITHUB_ALERT", "HIVE_ALERT")]], ids=lambda value: value if isinstance(value, str) else "")
+def test_ack_refuses_an_alert_that_becomes_a_pipe_while_it_works(tmp_path, monkeypatch, name, where, step):
+    path = _flag_file(tmp_path, monkeypatch, name)
+    real = getattr(where, step)
+
+    def then_a_pipe(*args):
+        found = real(*args)
+        path.unlink()
+        os.mkfifo(path)
+        return found
+    with monkeypatch.context() as patch, _at_most(2):
+        patch.setattr(where, step, then_a_pipe)
+        assert inbox.ack(ALERTS[name][0]) is False
+    assert path.is_fifo() and os.listdir(path.parent) == [name]
+
+
+def test_control_ack_creates_a_missing_alert_text_with_the_usual_mode(tmp_path, monkeypatch):
+    monkeypatch.setattr(inbox, "HIVE_ALERT", str(tmp_path / "hive"))
+    before = os.umask(0o022)
+    try:
+        assert inbox.ack("hive") is True
+    finally:
+        os.umask(before)
+    assert (tmp_path / "hive").stat().st_mode & 0o777 == 0o644
 
 
 async def test_the_inbox_panel_shows_damaged_alerts_and_ack_says_what_it_did(tmp_path, monkeypatch):

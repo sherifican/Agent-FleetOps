@@ -46,7 +46,8 @@
 - A damaged alert no longer looks like no alert. An automation alert file without one usable line gives an inbox item that
   counts and quotes its lines. A backup, supply-chain, dependency, curation or Telegram flag file that holds no readable
   JSON object, and any alert file that may not be opened (the GitHub, hive, rejects and HF ones too), gives an item that
-  names the file and the reason; ✓ ack leaves such a file as it is. Missing and empty files stay silent. Quotes
+  names the file and the reason; so does a pipe or a device in the place of an alert file (a link to `/dev/null` too), and
+  neither the inbox nor ack waits for it; ✓ ack leaves such a file as it is. Missing and empty files stay silent. Quotes
   leave out the spaces around a line.
 - The `dev` extra now brings PyYAML, which the guard tests import.
 - The port of the `codex` bridge is compared whole: port 80 is no longer found in 8080.

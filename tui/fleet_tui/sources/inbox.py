@@ -72,13 +72,13 @@ def regular(path, flags) -> int:
 def read_json(path) -> dict:
     """Read a JSON file. Never raises.
 
-    A file that is missing or empty gives {}. One that is there and holds no JSON object Python can read, or may not
-    be opened, gives an empty DamagedJson.
+    A file that is missing or empty gives {}. One that is there and holds no JSON object Python can read, is no regular
+    file or may not be opened, gives an empty DamagedJson.
     """
     if path is None:
         return {}
     try:
-        with open(path, 'r', errors='surrogateescape') as f:
+        with open(path, 'r', errors='surrogateescape', opener=regular) as f:
             text = f.read()
     except (FileNotFoundError, NotADirectoryError):
         return {}
@@ -99,12 +99,12 @@ def read_json(path) -> dict:
 def read_text(path) -> str:
     """Read a text file. Never raises. A byte that is no text becomes U+FFFD.
 
-    A missing file gives "", and one that is there and may not be opened an empty DamagedText.
+    A missing file gives "", and one that is no regular file or may not be opened an empty DamagedText.
     """
     if path is None:
         return ""
     try:
-        with open(path, 'r', errors='replace') as f:
+        with open(path, 'r', errors='replace', opener=regular) as f:
             return f.read()
     except (FileNotFoundError, NotADirectoryError):
         return ""
@@ -389,7 +389,7 @@ def list_inbox() -> list[InboxItem]:
 def _bytes(path) -> bytes | None:
     """What is in the file at `path`; None if it cannot be read."""
     try:
-        with open(path, "rb") as f:
+        with open(path, "rb", opener=regular) as f:
             return f.read()
     except Exception:
         return None
@@ -400,7 +400,7 @@ def _replace(path, text: str, before: bytes | None) -> None:
 
     Raises if it cannot; the old file is whole then. An alert written between the comparison and the replace is still lost."""
     path = os.path.realpath(path)       # a link stays a link
-    open(path, "r+").close()            # a file that may not be written is refused
+    open(path, "r+", opener=regular).close()   # a file that may not be written is refused
     old = os.stat(path)
     mode = old.st_mode & 0o777
     # its own for each call, as two may overlap; never open to more users than the file is
@@ -438,7 +438,7 @@ def ack(source: str) -> bool:
         return False                                 # nobody could read what is in it
     try:
         if source == "github":
-            open(GITHUB_ALERT, "w").close()          # truncate the alert file
+            open(GITHUB_ALERT, "w", opener=regular).close()   # truncate the alert file
             return True
         if source in ("dep", "curation", "backup", "supply"):
             if not found:
@@ -447,10 +447,10 @@ def ack(source: str) -> bool:
             _replace(configured[source], json.dumps(found, indent=2), before)
             return True
         if source == "automation":
-            open(AUTOMATION_ALERT, "w").close()      # truncate the alert file
+            open(AUTOMATION_ALERT, "w", opener=regular).close()   # truncate the alert file
             return True
         if source == "hive":
-            open(HIVE_ALERT, "w").close()            # truncate the alert file
+            open(HIVE_ALERT, "w", opener=regular).close()   # truncate the alert file
             return True
     except Exception:
         pass
