@@ -193,7 +193,31 @@ def test_each_guards_own_form(guard, out, names):
     assert m.failed_checks(guard, out) == names
 
 
+# Lines that are almost in the form: the right words, one blank too few or too many. None of them names a check.
+ALMOST = [
+    (["cascade"], ["  FAIL a   got=1 want=2", " FAIL  a   got=1 want=2", "   FAIL  a   got=1 want=2",
+                   "  FAIL   a   got=1 want=2", "  FAIL  a  got=1 want=2", "  FAIL  a   got=1want=2"]),
+    (["cap", "motion", "semantic"], ["  FAIL a", " FAIL  a", "   FAIL  a", "  FAIL   a", "  FAIL a  — b"]),
+    (["spread", "prefilter"], ["  FAIL  a", " FAIL a", "   FAIL a", "  FAILa", "  FAIL  a — b"]),
+    (["fetch_gate"], ["  FAIL  a", " FAIL a", "   FAIL a", "  FAILa", "  FAIL  a: b", "  FAIL  a (verdict=b)"]),
+    (["honesty_stop_gate"], ["SELF-TEST  FAIL: a — predicate false", " SELF-TEST FAIL: a — predicate false",
+                             "SELF-TEST FAIL:a — predicate false", "SELF-TEST FAIL: a —  predicate false",
+                             "SELF-TEST FAIL: a— predicate false", "SELF-TEST FAIL: a — expected BLOCK,got PASS"]),
+    (["txn_mode", "scrub", "pid_bind", "population", "one_writer", "reader", "reconcile", "brief", "curation",
+      "org_lint", "roster", "leg_failure"], ["  FAIL test_a: b", " FAIL  test_a: b", "   FAIL  test_a: b",
+                                             "  FAIL   test_a: b", "  FAIL  test_a:b", "  FAIL  test_a : b"]),
+]
+
+
+@pytest.mark.parametrize("guard,line", [pytest.param(guard, line, id="%s-%d" % (guard, number))
+                                        for guards, lines in ALMOST for guard in guards
+                                        for number, line in enumerate(lines, 1)])
+def test_a_line_that_is_almost_in_the_form_names_no_check(guard, line):
+    assert m.failed_checks(guard, line) == []
+
+
 def test_every_guard_of_the_harness_has_a_form_and_an_example():
+    assert sorted(guard for guards, _lines in ALMOST for guard in guards) == sorted(m.GUARDS)
     shown = [guard for guards, _examples in EXAMPLES for guard in guards]
     assert sorted(shown) == sorted(m.GUARDS) and set(m.FAILED_CHECK) == set(m.GUARDS)
 
@@ -246,10 +270,11 @@ def test_a_name_that_is_not_there_is_reported(anchors, name):
     assert "1 named check(s) not found" in out and "all anchors bind" not in out
 
 
+@pytest.mark.parametrize("name", ["any name", ""], ids=["any-name", "empty-name"])
 @pytest.mark.parametrize("call", ['check(f"{7}", True)', 'check(f"{8} {9}", True)', 'check(f"", True)'])
-def test_an_f_string_without_fixed_text_is_no_name(anchors, call):
-    rc, out = anchors("any name", script=call + "\n")
-    assert rc == 1 and "named check is not written in tiny.py: any name\n" in out, out
+def test_an_f_string_without_fixed_text_is_no_name(anchors, call, name):
+    rc, out = anchors(name, script=call + "\n")
+    assert rc == 1 and "named check is not written in tiny.py: %s\n" % name in out, out
 
 
 def test_a_name_for_a_guard_without_a_form_is_reported(anchors):
