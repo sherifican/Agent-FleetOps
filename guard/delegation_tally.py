@@ -12,6 +12,12 @@ one trailer per commit, so the question becomes answerable.
 commit as "direct" would manufacture the datum this exists to collect — the same defect as a dry run that
 writes the state it claims to preview. They are shown as UNTAGGED (pre-measurement) with a count.
 
+COMMITS ARE COUNTED, NOT TRAILERS. A commit with one trailer is delegated or authored directly. One with
+both kinds, or with two or more of one kind, says neither: it is named with its trailers and counted in a
+line of its own, so the parts of `x/y` add up to y. A merge (two or more parents) needs no trailer when git
+makes it, so merges stand in their own line and in no other number, whatever trailer they carry. As in the
+hook, a trailer is a line of the message, and one whose value is empty is none.
+
 GUARD-CLASS: reporter — reads out the commit-msg hook's trailers; it has no pass/fail verdict
 
 Usage: delegation_tally.py [--since 2026-08-03] [--repo /path]
@@ -22,7 +28,7 @@ HOOK_START = "2026-08-03"          # the day the commit-msg hook went in; nothin
 # `Authored-directly` is the tool-neutral name the hook asks for. The third alternative is the
 # name that trailer carried before 2026-08-30 and is kept for READING history only — dropping it
 # would silently re-bucket every earlier commit as untagged, which is a fabricated datum.
-TRAILER = re.compile(r"^(Delegated-to|Authored-directly|Claude-direct):\s*(.+?)\s*$", re.M)
+TRAILER = re.compile(r"^(Delegated-to|Authored-directly|Claude-direct):[^\S\n]*(\S.*?)[^\S\n]*$", re.M)
 
 
 def main():
@@ -40,27 +46,35 @@ def main():
     # 21:51 on day one and called the result zero. Pin midnight explicitly.
     if re.fullmatch(r"\d{4}-\d{2}-\d{2}", since):
         since += " 00:00:00"
-    log = subprocess.run(["git", "-C", repo, "log", f"--since={since}", "--format=%H%x00%B%x1e"],
+    log = subprocess.run(["git", "-C", repo, "log", f"--since={since}", "--format=%H%x00%P%x00%B%x1e"],
                          capture_output=True, text=True)
     if log.returncode != 0:
         print("2 UNMEASURED: could not read the git log", file=sys.stderr)
         return 2
 
     delegated, direct, untagged = collections.Counter(), collections.Counter(), 0
-    total = 0
+    total = merges = tagged_merges = 0
+    both, repeated = [], []
     for rec in log.stdout.split("\x1e"):
         if "\x00" not in rec:
             continue
-        total += 1
-        body = rec.split("\x00", 1)[1]
+        commit, parents, body = rec.split("\x00", 2)
         found = TRAILER.findall(body)
+        if len(parents.split()) > 1:
+            merges += 1
+            tagged_merges += bool(found)
+            continue
+        total += 1
         if not found:
             untagged += 1
-            continue
-        for kind, val in found:
+        elif len(found) > 1:
+            (both if len({kind == "Delegated-to" for kind, _ in found}) > 1 else repeated).append(
+                (commit.strip()[:12], found))
+        else:
+            kind, val = found[0]
             (delegated if kind == "Delegated-to" else direct)[val] += 1
 
-    if not total:
+    if not total and not merges:
         print(f"no commits since {since} — nothing measured yet (this is not a result)")
         return 0
 
@@ -68,12 +82,21 @@ def main():
     print(f"D20 delegation measurement — {repo.split('/')[-1]}, since {since}")
     print(f"  commits: {total}   tagged: {tagged}   UNTAGGED: {untagged}")
     if untagged:
-        print(f"    ⚠ {untagged} untagged — these predate the hook (or bypassed it). NOT counted as either;"
+        print(f"    ⚠ {untagged} untagged — these predate the hook or got past it. NOT counted as either;"
               f" imputing them would fabricate the measurement.")
+        print("      Two ways past it: the hook exempts the commit (a revert, `fixup!`, `squash!`), or it did not run")
+        print("      (`--no-verify`, a clone without the hook, a commit git makes without asking it, as `git am` does).")
+    if merges:
+        print(f"  merges: {merges}   (in no other number here; {tagged_merges} with a trailer)")
     d_total, c_total = sum(delegated.values()), sum(direct.values())
     if tagged:
         print(f"\n  DELEGATED {d_total}/{tagged} ({100*d_total//tagged}%)   "
               f"AUTHORED-DIRECTLY {c_total}/{tagged} ({100*c_total//tagged}%)")
+    for label, several in (("BOTH KINDS OF TRAILER", both), ("MORE THAN ONE OF ONE KIND", repeated)):
+        if several:
+            print(f"\n  {label} {len(several)}/{tagged} ({100*len(several)//tagged}%) — counted as neither:")
+            for commit, found in several:
+                print(f"    {commit}  " + " · ".join(f"{kind}: {val}" for kind, val in found))
     for label, counter in (("Delegated-to", delegated), ("Authored-directly", direct)):
         if counter:
             print(f"\n  {label}:")
