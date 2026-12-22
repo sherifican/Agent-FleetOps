@@ -578,6 +578,25 @@ def test_the_ledger_is_opened_exactly_once(tmp_path, capsys, monkeypatch, row, c
     assert len(opened) == 1
 
 
+@pytest.mark.parametrize("when", ["opening", "reading"])
+def test_a_ledger_that_cannot_be_read_is_not_opened_again(tmp_path, capsys, monkeypatch, when):
+    path, opened, real = write(tmp_path, rec("a")), [], open
+
+    def failing(file, *args, **kwargs):
+        if str(file) != path:
+            return real(file, *args, **kwargs)
+        opened.append(file)
+        if when == "opening":
+            raise PermissionError(13, "denied")
+        return FailsAfter(real(file, *args, **kwargs), 1, OSError(5, "I/O error"))
+
+    for module in (builtins, io):  # pathlib uses the second name
+        monkeypatch.setattr(module, "open", failing)
+    rc, out = run(path, "a", capsys)
+    assert rc == 2 and "cannot be read" in out
+    assert len(opened) == 1
+
+
 # --- controls ------------------------------------------------------------------------------------------
 
 def test_control_two_records_for_one_stage_are_a_violation_even_when_the_last_closes(tmp_path, capsys):
