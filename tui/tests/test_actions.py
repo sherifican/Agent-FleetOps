@@ -127,6 +127,14 @@ def test_the_old_queue_is_whole_until_the_new_one_takes_its_place(tmp_path, monk
     assert seen == [(A + B, str(tmp_path))] and path.read_bytes().startswith(A + B)
 
 
+def test_the_new_file_is_never_more_readable_than_the_queue(tmp_path, monkeypatch):
+    path = _queue(tmp_path, monkeypatch, A)
+    path.chmod(0o600)
+    fsync, modes = os.fsync, []
+    monkeypatch.setattr(actions.os, "fsync", lambda number: (modes.append(os.fstat(number).st_mode & 0o777), fsync(number)))
+    assert actions.request_action("n", "new") is True and modes == [0o600]
+
+
 def test_control_blank_lines_are_dropped_and_not_counted(tmp_path, monkeypatch):
     path = _queue(tmp_path, monkeypatch, A + b"\n \t\r\n" + B)
     assert actions.pending_count() == 2 and actions.request_action("n", "new") is True

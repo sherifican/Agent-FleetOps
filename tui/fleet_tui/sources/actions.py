@@ -49,11 +49,11 @@ def request_action(source: str, title: str, detail: str = "") -> bool:
         new = f"{queue}.{uuid.uuid4().hex}.tmp"   # its own for each call: two may overlap
         try:
             with open(new, "x", **as_bytes) as f:
+                if os.path.exists(queue):
+                    shutil.copymode(queue, new)   # before the text is in it
                 f.writelines(existing)
                 f.flush()
                 os.fsync(f.fileno())
-            if os.path.exists(queue):
-                shutil.copymode(queue, new)
             os.replace(new, queue)
         except BaseException:
             if os.path.exists(new):
