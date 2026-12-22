@@ -621,7 +621,7 @@ def _spoil(path, how, monkeypatch):
         real = inbox.read_json
         monkeypatch.setattr(inbox, "read_json", lambda name: (real(name), path.write_text(NEWER))[0])
     elif how == "no-second-read":
-        monkeypatch.setattr(inbox, "_bytes", lambda name: None)
+        monkeypatch.setattr(inbox, "_bytes", Mock(side_effect=[FLAG.encode(), None]))
     elif how == "empty":
         path.write_text("")
     elif how == "missing":
@@ -697,3 +697,11 @@ def test_ack_keeps_a_line_that_is_added_to_an_alert_text_meanwhile(tmp_path, mon
         assert inbox.clear(ALERTS[name][0]) == "the alert changed meanwhile"
     assert path.read_text() == (was or "") + "newer\n"
     assert inbox.clear(ALERTS[name][0]) == "" and path.read_text() == ""     # control: nothing is written meanwhile
+
+@pytest.mark.parametrize("name,text", [("AUTOMATION_ALERT", "a line\n"), ("BACKUP_ALERT", FLAG), ("BACKUP_ALERT", "")], ids=["text", "flag", "empty-flag"])
+def test_a_first_read_that_failed_is_not_called_a_change(tmp_path, monkeypatch, name, text):
+    path = _flag_file(tmp_path, monkeypatch, name, text)
+    with monkeypatch.context() as patch:
+        patch.setattr(inbox, "_bytes", Mock(side_effect=[None, text.encode()]))
+        assert inbox.clear(ALERTS[name][0]) == "the file could not be read"
+    assert path.read_text() == text and os.listdir(path.parent) == [name]

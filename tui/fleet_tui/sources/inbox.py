@@ -374,11 +374,16 @@ def list_inbox() -> list[InboxItem]:
     )
 
 
-def _bytes(path) -> bytes | None:
-    """What is in the file at `path`; None if it cannot be read."""
+MISSING = object()
+
+
+def _bytes(path):
+    """What is in the file at `path`; MISSING if there is none, and None if it cannot be read."""
     try:
         with open(path, "rb", opener=regular) as f:
             return f.read()
+    except (FileNotFoundError, NotADirectoryError):
+        return MISSING
     except Exception:
         return None
 
@@ -400,16 +405,18 @@ def _step(what: str):
         raise NotCleared(f"{what}: {_why(error)}") from error
 
 
-def _unchanged(path, before: bytes | None) -> None:
-    """Raise NotCleared unless the file at `path` still holds the bytes `before`."""
+def _unchanged(path, before) -> None:
+    """Raise NotCleared unless _bytes() still gives `before` for the file at `path`."""
+    if before is None:   # what could not be read is not known to be the same
+        raise NotCleared("the file could not be read")
     now = _bytes(path)
-    if now is None:   # what could not be read is not known to be the same
+    if now is None:
         raise NotCleared("the file could not be read a second time")
     if now != before:
         raise NotCleared(CHANGED)
 
 
-def _replace(path, text: str, before: bytes | None) -> None:
+def _replace(path, text: str, before) -> None:
     """Put a new file with `text` in the place of the one at `path`, unless that no longer holds the bytes `before`.
 
     Raises NotCleared if it cannot; the old file is whole then. An alert written between the comparison and the replace is still lost."""
@@ -465,7 +472,8 @@ def clear(source: str) -> str:
             if not found and not os.path.exists(configured[source]):
                 return ""
             if not found:                            # an empty file has nothing to clear
-                return NOTHING if before == _bytes(configured[source]) else CHANGED
+                _unchanged(configured[source], before)
+                return NOTHING
             found["pending"] = False
             _replace(configured[source], json.dumps(found, indent=2), before)
         else:
