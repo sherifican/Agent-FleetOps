@@ -37,6 +37,7 @@ UNREAD = "not known: the content of that path was not read"
 SKIPPED = "not known: this scanner does not read that path"
 NO_TERMS = "not known: the terms list has no term"
 ABSENT = "not known: the scanned directory has no such path"
+REFUSED = "scan_gate: REFUSED allowlist-not-utf8 '_tools/scan_allow.tsv'\n"
 
 
 class Tree:
@@ -246,6 +247,31 @@ def _same_in_both(tmp_path: Path, raw: str, code: int, line) -> None:
     assert seen["index"][1] == (found if code else CLEAN)
 
 
+@pytest.mark.parametrize("mode", ["index", "export"])
+@pytest.mark.parametrize("raw", [
+    pytest.param(b"# \xff\ndocs/a.md\temail\n", id="in a comment"),
+    pytest.param(b"docs/\xff.md\temail\n", id="in a path"),
+    pytest.param(b"no tab here\n" + b"# filler\n" * 2000 + b"\xff", id="far behind a malformed row"),
+])
+def test_a_list_that_is_not_utf8_refuses_alike_in_an_index_and_an_export(
+        tmp_path: Path, raw: bytes, mode: str) -> None:
+    """REPAIRED: an index took the bytes and finished, an export refused with "input-error None", or,
+    when a malformed row stood well before the byte, with the words for that row."""
+    tree = Tree(tmp_path, mode)
+    tree.write("docs/a.md", MAIL + "\n")
+    tree.scan_raw(raw, code=2)
+    assert (tree.stdout, tree.stderr) == ("", REFUSED)
+
+
+@pytest.mark.parametrize("mode", ["index", "export"])
+def test_a_valid_list_with_other_letters_than_ascii_is_read(tmp_path: Path, mode: str) -> None:
+    """CONTROL: the bytes that are refused are the ones that are not UTF-8, not every byte above 127."""
+    tree = Tree(tmp_path, mode)
+    tree.write("docs/\u00ff.md", MAIL + "\n")
+    assert tree.scan_raw("# \u2028\ndocs/\u00ff.md\temail\n", code=0) == []
+    assert tree.report() == CLEAN
+
+
 def test_an_empty_terms_list_leaves_identity_rows_not_known(tmp_path: Path) -> None:
     """REPAIRED: with no term the identity pattern looked for nothing. The other patterns did look."""
     tree = Tree(tmp_path, "index", terms="# no term\n")
@@ -268,16 +294,16 @@ def test_a_row_that_holds_a_term_or_a_match_does_not_print_it(export: Tree, plan
 
 
 def test_a_path_that_is_not_plain_text_is_printed_escaped(index: Tree) -> None:
-    """REPAIRED: a control character does not reach the terminal, and a byte that is not text does
-    not turn a finished scan into a refusal."""
-    index.write("_tools/scan_allow.tsv", b"docs/\x1b[2J.md\temail\ndocs/a-long-name-\xff.md\temail\n")
+    """REPAIRED: a control character does not reach the terminal, and a character that the output
+    cannot encode does not turn a finished scan into a refusal."""
+    index.write("_tools/scan_allow.tsv", "docs/\x1b[2J.md\temail\ndocs/a-long-name-\xff.md\temail\n")
     index.git("add", "-A")
     proc = subprocess.run([sys.executable, str(index.tool / "scan_gate.py"), str(index.root)],
-                          env=dict(index.env, PYTHONIOENCODING="utf-8:strict"), capture_output=True, timeout=60)
+                          env=dict(index.env, PYTHONIOENCODING="ascii:strict"), capture_output=True, timeout=60)
     start = b"scan_gate: _tools/scan_allow.tsv line "
     assert (proc.returncode, proc.stdout, proc.stderr) == (0, b"".join([
         start + b"1: 'docs/\\x1b[2J.md' 'email' content: " + NO_PATH.encode() + b"\n",
-        start + b"2: 'docs/a-long-name-\\udcff.md' 'email' content: " + NO_PATH.encode() + b"\n",
+        start + b"2: 'docs/a-long-name-\\xff.md' 'email' content: " + NO_PATH.encode() + b"\n",
         CLEAN.encode()]), b"")
 
 

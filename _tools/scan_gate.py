@@ -15,6 +15,8 @@ Matched CONTENT values are never printed — only file, line number, class, and 
 
 Coverage disclosure — the five surfaces:
   contents: checkout roots read staged blobs; standalone/nested exports read filesystem bytes.
+  A link to a directory: its name and the text of its target are scanned, in an export as in an index.
+  Nothing behind such a link is scanned.
   UTF-8 (errors ignored) and valid aligned UTF-16/32 LE/BE text are scanned, with or without BOM.
   Malformed BOM-declared wide text refuses; malformed BOM-less streams are not guaranteed.
   filenames and paths: covered by the name arm, as a separate case from contents.
@@ -274,9 +276,10 @@ def _allowlist(staging: str, entries=None, from_index=None):
 
     NO STAGED POLICY MEANS NO EXEMPTIONS. An absent file is not an empty policy by accident; it is
     the fail-closed direction, and it is the same answer this function already gave for a path that
-    is not a regular file. An index entry that cannot be read, or a row that is present and does not
-    parse, REFUSES rather than being skipped: a silently dropped row is an exemption the operator
-    believes exists and the scanner does not, which is the more dangerous of the two mistakes.
+    is not a regular file. An index entry that cannot be read, a list that is not valid UTF-8, or a
+    row that is present and does not parse, REFUSES rather than being skipped: a silently dropped
+    row is an exemption the operator believes exists and the scanner does not, which is the more
+    dangerous of the two mistakes.
 
     FROM_INDEX IS DECIDED BY THE CALLER, ONCE. None means "ask now", which is only correct for a
     caller that is not also selecting the payload — a test exercising the export branch. A caller
@@ -304,15 +307,22 @@ def _allowlist(staging: str, entries=None, from_index=None):
         if oid is None:
             return []                                 # no staged policy: no exemptions
         raw = _git(staging, ["cat-file", "blob", oid], "allowlist-unreadable", _ALLOW_REL)
-        # LINES END WHERE THEY END IN AN EXPORT: at LF, CRLF and CR. `str.splitlines` also breaks at a
-        # vertical tab, a U+2028 and others, so the same bytes gave other rows here than there: a
-        # row out of the middle of a comment, a refusal, or the wrong line number.
-        return _parse_allow(io.StringIO(raw.decode("utf8", "surrogateescape"), newline=None))
-    handle = _open_untrusted_text(os.path.join(staging, *_ALLOW_REL.split("/")))
-    if handle is None:
-        return []                                     # absent, or not a regular file: fail closed
-    with handle:
-        return _parse_allow(handle)
+    else:
+        handle = _open_untrusted_text(os.path.join(staging, *_ALLOW_REL.split("/")))
+        if handle is None:
+            return []                                 # absent, or not a regular file: fail closed
+        with handle:
+            raw = handle.buffer.read()
+    # DECODED AND SPLIT HERE FOR BOTH, AND DECODED WHOLE BEFORE A ROW IS READ. An index used to take
+    # bytes that are not UTF-8 and an export refused them, so the same list was good by hand and
+    # refused by the hook.
+    try:
+        text = raw.decode("utf8")
+    except UnicodeError:
+        raise ScanRefused(f"allowlist-not-utf8 {_ALLOW_REL!r}") from None
+    # LINES END AT LF, CRLF AND CR. `str.splitlines` also breaks at a vertical tab, a U+2028 and
+    # others: a row out of the middle of a comment, a refusal, or the wrong line number.
+    return _parse_allow(io.StringIO(text, newline=None))
 
 
 def _parse_allow(lines):
@@ -402,14 +412,24 @@ def _git(staging, args, reason, rel="."):
         raise ScanRefused(f"{reason} {rel!r}") from None
 
 
+# In the place of a blob OID: a link to a directory, found by the walk of an export.
+_DIR_LINK = object()
+
+
 def _publishable_files(staging: str, skip_dirs, from_index=None, skipped=None):
     """Return (relative path, staged blob OID), or (path, None) for an export.
+
+    In an export a link to a directory is (path, _DIR_LINK). `os.walk` lists it under the
+    directories and does not enter it, so its name, and the text of its target, which is what git
+    stores for it, used to reach no arm of this scan and a push went through with them. A link whose
+    name is in SKIP_DIRS is left out here as it is in an index.
 
     A local .git directory/file selects Git, including linked worktrees. An export nested in
     another checkout has no such marker and must not accidentally scan the ancestor's index.
     A selected Git failure never falls back to worktree bytes; an empty index stays empty.
     A list passed as SKIPPED receives what is left out of the answer: the index paths, or the
-    directories the walk does not enter.
+    directories the walk does not enter. A link to a directory is in both: it is scanned, and what
+    lies behind it is not.
     """
     if from_index is None:
         from_index = _index_selected(staging)
@@ -446,10 +466,17 @@ def _publishable_files(staging: str, skip_dirs, from_index=None, skipped=None):
 
     walked = []
     for root, dirs, files in os.walk(staging, onerror=walk_error):
-        if skipped is not None:
-            skipped.extend(os.path.relpath(os.path.join(root, d), staging) for d in dirs
-                           if d in skip_dirs or os.path.islink(os.path.join(root, d)))
-        dirs[:] = [d for d in dirs if d not in skip_dirs]
+        entered = []
+        for d in dirs:
+            if d not in skip_dirs and not os.path.islink(os.path.join(root, d)):
+                entered.append(d)
+                continue
+            rel = os.path.relpath(os.path.join(root, d), staging)
+            if d not in skip_dirs:
+                walked.append((rel, _DIR_LINK))
+            if skipped is not None:
+                skipped.append(rel)
+        dirs[:] = entered
         for f in files:
             walked.append((os.path.relpath(os.path.join(root, f), staging), None))
     return walked
@@ -492,15 +519,16 @@ def _allow_row_notes(allow, matched, entries, unread, skipped, from_index, perso
     surface, and MATCHED is collected BEFORE the exemption is applied, so two rows for one match are
     both live. A row for a SECRET pattern, or for a name that is no pattern, can never be live.
     NOT KNOWN is every row this scan cannot answer for: its file was not read (not a regular file, a
-    directory this scanner skips, a submodule), the terms list has no term, or the tree is a plain
-    directory without that file. Only an index lists every file there is. A directory may hold one
-    commit message, or a part of a tree, and a file missing there says nothing about the row.
+    directory this scanner skips or reaches only through a link, a submodule), the terms list has no
+    term, or the tree is a plain directory without that file. Only an index lists every file there
+    is. A directory may hold one commit message, or a part of a tree, and a file missing there says
+    nothing about the row.
 
     THE ROW IS UNTRUSTED TEXT, AND A TERM MAY STAND IN IT: a row that exempts a file NAME carries
     the term in its path cell, and a slip of the hand puts one in the pattern cell. A path that any
     pattern matches is withheld, and so is a pattern cell that names no pattern. The line number
-    finds the row in every case. `%a` because a path that is not text would fail to print, and that
-    would turn a finished scan into a refusal.
+    finds the row in every case. `%a` because a path that the output cannot encode would fail to
+    print, and that would turn a finished scan into a refusal.
     """
     known_names = {name for name, _ in SECRET_PATTERNS + personal} | {"owner-phrase"}
     files = {rel for rel, _ in entries}
@@ -524,8 +552,7 @@ def _allow_row_notes(allow, matched, entries, unread, skipped, from_index, perso
         else:
             verdict = "not known: the scanned directory has no such path"
         shown = "%a" % path
-        text = path.encode("utf8", "replace").decode("utf8")     # the phrase arm cannot hash a surrogate
-        if _banned_hit(text, banned) or any(pat.search(text) for _, pat in SECRET_PATTERNS + personal):
+        if _banned_hit(path, banned) or any(pat.search(path) for _, pat in SECRET_PATTERNS + personal):
             shown = "(path withheld)"
         out.append("scan_gate: %s line %d: %s %s %s: %s" % (
             _ALLOW_REL, number, shown, "%a" % name if name.strip() in known_names else
@@ -594,7 +621,10 @@ def _scan_into(staging: str, hits, row_notes=None):
                         continue
                     hits.append((rel, 0, "PERSONAL", name, "name"))
             try:
-                if oid is not None:
+                if oid is _DIR_LINK:
+                    # The text of the link, which is its blob in an index. Not the directory.
+                    raw = os.readlink(os.fsencode(os.path.join(staging, rel)))
+                elif oid is not None:
                     raw = _git(staging, ["cat-file", "blob", oid], "unreadable-blob", rel)
                 else:
                     # O_NONBLOCK, AND THE TYPE ASKED OF THE DESCRIPTOR. This was a plain blocking

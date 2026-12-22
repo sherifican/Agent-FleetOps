@@ -39,10 +39,10 @@ not find, with the row's line number, path, pattern and surface:
     no such path, or no pattern of that name can be exempted. This is judged on the match itself,
     before any exemption, so two rows for one match are both live.
   - `not known`: the scan cannot say. The content of the file was not read, the scanner skips the
-    path, the terms list has no term, or the tree is a plain directory without that file. The
-    pre-push hook scans such directories, a commit's tree and a commit's message, so a missing file
-    is no reason to call a row stale there. A pattern name that can never be exempted still is one:
-    no file could make that row live.
+    path or reaches it only through a link to a directory, the terms list has no term, or the tree is
+    a plain directory without that file. The pre-push hook scans such directories, a commit's tree
+    and a commit's message, so a missing file is no reason to call a row stale there. A pattern name
+    that can never be exempted still is one: no file could make that row live.
 
 A path cell that itself matches a pattern is withheld, and so is a pattern cell that names no
 pattern. The line number is always there. For `owner-identity` the answer depends on the terms list
@@ -54,6 +54,9 @@ These lines go to standard output only. They change neither the exit status nor
 would also make the hook refuse every older commit that carries such a row, and no later commit can
 repair that. The hook discards the scanner's output, so run the scan by hand to see the lines. A
 refused scan prints none of them.
+
+A list that is not valid UTF-8 refuses the scan with status 2, in a checkout and in a plain directory:
+`REFUSED allowlist-not-utf8`.
 
 ## Who can read the report
 
@@ -425,6 +428,14 @@ and SKIPPED. Before that, a FIFO planted anywhere under the staging directory ma
 wait for a writer and never return — the blocking statement further up is about the refusal path and
 never covered the scan. Nothing publishable is lost by the skip, since a tree cannot carry such an
 entry as content.
+
+A symbolic link to a directory is content: git stores the text of its target. The scan of a plain
+directory therefore scans the name of the link and that text, as the scan of an index does, and
+nothing behind the link. (The allow list is still opened when `_tools` itself is such a link.) A link whose name is one of the skipped directories, such as
+`node_modules`, is skipped in both. Until this was added, a private value in the name of such a link
+passed the scan of a plain directory, which is the one the pre-push hook runs. A link to a file
+still differs between the two: a plain directory gives the bytes of the file it leads to, an index the
+text of the target.
 
 On git history neither scanner reaches: each scans one tree, so a value removed in a later commit
 is still published by the earlier one. ref_gate.py is the instrument for that surface.
