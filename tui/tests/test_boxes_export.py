@@ -171,16 +171,26 @@ def test_an_odd_number_in_a_relay_file_costs_only_itself(tmp_path, number):
     assert panel(gb=number) == panel(port=number) == panel(rate=number) == panel(admits=number) == without
 
 
-# Without the 5000 digits: Python refuses the whole answer, which reads as "no models".
-@pytest.mark.parametrize("number", [text for text in ODD_NUMBERS.values() if len(text) < 4300], ids=[key for key in ODD_NUMBERS if key != "5000-digits"])
-def test_an_odd_model_size_from_the_model_server_costs_only_itself(number):
+@odd_number
+def test_an_odd_number_in_an_answer_of_a_model_server_costs_only_itself(monkeypatch, number):
+    import io
     from fleet_tui.sources import health, modelstate
-    served = [{"name": "one", "size": json.loads(number)}, {"name": "two", "size": 5_000_000_000}]
+    answers = {"/api/ps": '{"models":[{"name":"one","size":%s},{"name":"two","size":5000000000}]}',
+               "/v1/models": '{"data":[{"id":"one","created":%s},{"id":"two"}]}'}
+    answers["/api/tags"] = answers["/api/ps"]
+    monkeypatch.setattr("urllib.request.urlopen", lambda url, timeout: io.BytesIO(
+        next(text for path, text in answers.items() if url.endswith(path)).replace("%s", number).encode()))
+    monkeypatch.setattr(health, "_cache", {})
+    monkeypatch.setattr(modelstate, "SIDECARS", [(8090, "sidecar")])
+    monkeypatch.setattr(modelstate, "_sidecar_vram_mb", lambda port: 1024)
+    monkeypatch.setattr(modelstate, "_sidecar_busy", lambda port: False)
     expected = [("one", 0.0), ("two", 5.0)]
-    snap = health.build_snapshot({}, served, {})
+    snap = health.build_snapshot({}, health.read_ollama_ps(), {})
     assert [(row.name, row.gb) for row in snap.loaded] == expected and snap.vram_note == ""
-    assert [(row.name, row.gb) for row in modelstate.build_model_states(served, [], 0)] == expected
-    assert sorted((row.name, row.size_gb) for row in modelstate.build_installed(served)) == expected
+    assert [(row.name, row.gb) for row in modelstate.build_model_states(modelstate.read_ps(), [], 0)] == expected
+    assert sorted((row.name, row.size_gb) for row in modelstate.installed_models()) == expected
+    assert modelstate.read_tags() == ["one", "two"]
+    assert [(row["name"], row["gb"]) for row in modelstate.read_sidecars()] == [("one", 1.0), ("two", 1.0)]
 
 
 def test_ordinary_numbers_are_read_as_before(tmp_path):
@@ -198,6 +208,36 @@ def test_ordinary_numbers_are_read_as_before(tmp_path):
         row, = read('[{"name":"m","port":%s}]' % written, lambda: boxes.read_models(FleetBox(kind="remote", models_path=str(path))))
         lane, = read('[{"lane":"a","live":%s}]' % written, lambda: lanes.read_lanes([FleetBox(ledger_path=str(path))]))
         assert (row.port, lane.live) == (whole, whole) and type(row.port) is type(lane.live) is int
+
+
+@pytest.mark.parametrize("number", [2 ** 53 + 1, 10 ** 18 + 1, 10 ** 19 - 1])
+@pytest.mark.parametrize("form", ["%s", '"%s"'], ids=["number", "text"])
+def test_a_whole_number_is_not_rounded(tmp_path, number, form):
+    """A float holds every whole number up to 2**53 only. The largest accepted one has 19 digits."""
+    path = tmp_path / "file.json"
+    written = form % number
+    path.write_text('[{"name":"m","port":%s}]' % written)
+    assert [row.port for row in boxes.read_models(FleetBox(kind="remote", models_path=str(path)))] == [number]
+    path.write_text('[{"lane":"a","admits":%s},{"lane":"a","admits":1},{"lane":"b","live":%s}]' % (written, written))
+    assert [lane.live for lane in lanes.read_lanes([FleetBox(ledger_path=str(path))])] == [number + 1, number]
+    # These three are kept as floats, as before: none of them may count as missing.
+    path.write_text('[{"name":"m","gb":%s}]' % written)
+    assert boxes.read_models(FleetBox(kind="remote", models_path=str(path)))[0].gb == float(number)
+    path.write_text('{"m":{"tok_s":%s}}' % written)
+    assert throughput.read_throughput([FleetBox(throughput_path=str(path))])["local"]["m"].tok_s == float(number)
+    path.write_text('[{"name":"d","kind":"local","device_labels":{"a":{"power_cap_w":%s}}}]' % written)
+    assert boxes.read_boxes(path)[0].device_labels["a"].power_cap_w == float(number)
+
+
+@pytest.mark.parametrize("written,shown", [("3", "3.0"), ("0", "0.0"), ("-0.0", "0.0"), ("0.5", "0.5"), ('"45"', "45.0")])
+def test_a_size_is_shown_as_before(tmp_path, written, shown):
+    """A whole number still has its ".0", and a negative zero no sign."""
+    path = tmp_path / "models.json"
+    path.write_text('[{"name":"m","loaded":true,"gb":%s}]' % written)
+    model, = boxes.read_models(FleetBox(kind="remote", models_path=str(path)))
+    assert (repr(model.gb), type(model.gb)) == (shown, float)
+    path.write_text('[{"name":"d","kind":"local","device_labels":{"a":{"power_cap_w":%s}}}]' % written)
+    assert repr(boxes.read_boxes(path)[0].device_labels["a"].power_cap_w) == shown
 
 
 def test_the_example_names_only_paths_that_are_read():

@@ -16,7 +16,7 @@ def read_throughput(boxes):
                 raw = {}
             for name, value in raw.items():
                 record = value if isinstance(value, dict) else {}
-                rate = amount(record.get("tok_s"))
+                rate = float(amount(record.get("tok_s")))
                 if rate > 0:
                     rows[str(name)] = ThroughputRow(str(name), rate, box.name, str(record.get("ts") or ""))
         except Exception:

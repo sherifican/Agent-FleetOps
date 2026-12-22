@@ -562,7 +562,7 @@ class DispatchModal(FleetModal):
             allowed = targets.allowed_cmds() | {pp.get("cmd", "") for pp in self._presets.values()}  # presets.json is trusted owner config
             base = dispatch.submit(p["cmd"], p.get("prefix", "") + brief, label=name, allowed=allowed)
             if base:
-                self.app.notify(f"⚡ {_line(name)} → {_line(os.path.basename(base))}.out (press d to watch)", timeout=10)
+                self.app.notify(f"⚡ {_line(name)} → {_line(os.path.basename(base) + '.out')} (press d to watch)", timeout=10)
                 self.dismiss()
             else:
                 self.app.notify(f"preset dispatch failed ({_line(name)})", severity="error", timeout=6)
@@ -579,7 +579,7 @@ class DispatchModal(FleetModal):
             full_brief = t.get("prefix", "") + brief         # team targets prepend a framing prefix
             base = dispatch.submit(t["cmd"], full_brief, label=t.get("id"))
             if base:
-                self.app.notify(f"📤 dispatched to {_line(t.get('id'))} → {_line(os.path.basename(base))}.out (press d to watch)", timeout=10)
+                self.app.notify(f"📤 dispatched to {_line(t.get('id'))} → {_line(os.path.basename(base) + '.out')} (press d to watch)", timeout=10)
                 self.dismiss()
             else:
                 self.app.notify(f"dispatch failed ({_line(t.get('id'))})", severity="error", timeout=6)

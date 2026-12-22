@@ -374,6 +374,13 @@ def test_a_long_ops_title_is_cut_and_shown_as_it_is(odd):
     # The cut falls directly behind the backslash.
     items[0].title = "n" * 25 + "\\" + odd
     assert _shown(format_ops_list(items)) == f"  ↻ OK  {'n' * 25}\\{'':11}[hourly]"
+    # 26 characters are not cut, and keep the colour of the selected row.
+    items[0].title = "n" * (26 - len(odd)) + odd
+    assert _shown(format_ops_list(items, "a")) == f"▸ ↻ OK  {items[0].title}{'':11}[hourly]"
+    assert f"[b green]{'n' * (26 - len(odd))}" in format_ops_list(items, "a")
+    # A lone surrogate is replaced before the cut, not lost to it.
+    items[0].title = f"caf\udce9 {odd} sweep of the whole tree"
+    assert _shown(format_ops_list(items)) == f"  ↻ OK  {f'caf? {odd} sweep of the whole tree'[:26]}{'':11}[hourly]"
 
 
 @odd_text
@@ -494,7 +501,9 @@ async def test_every_panel_stays_with_one_odd_text(monkeypatch, value, line, blo
         text = {name: str(app.query_one("#" + name).render()) for name in ("research_playlists", "health", "jobs", "posture", "inbox")}
         toasts = [_shown(note.message) for note in app._notifications]
         history = [message for _, message in app._alert_history]
-    assert f"▶ check  {line}   never" in text["research_playlists"] and "loaded: " in text["health"]
+    assert f"▶ check  {line}   never" in text["research_playlists"]
+    model = {"[/x]": "x]", "[/]": "]", "[b]x[/b]": "b]", "\\[/]": "]"}.get(value, line)   # cut at the last "/"
+    assert f"loaded: {model} 1.0GB\n" in text["health"] + "\n"
     assert f"{line}  {line}" in text["jobs"] and f"last {line}\n" in text["posture"] and text["inbox"] == f"[•] {line} - {line}"
     cut = str(value)[:70]
     assert f"📥 inbox: 1 new — {line if len(cut) < 70 else cut}" in toasts
@@ -603,7 +612,7 @@ async def test_every_notification_shows_text_as_it_is(monkeypatch, tmp_path, val
         monkeypatch.setattr("subprocess.Popen", fails)
         press(warm, "warm-0")
     assert sent.pop(2).startswith(f"screenshot saved: {tmp_path}/{'[B]' if '[' in text else 'shots'}/Fleet_Fleet_")
-    out = line.replace("/", "")
+    out = "a\\" if value == "a\\" else line.replace("/", "")   # no blank before ".out"
     assert sent == [
         f"▶ Requested check: {line} — the orchestrator will stage any new videos", f"✅ Unloaded idle models: {line}",
         f"screenshot failed: {line}",

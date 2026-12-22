@@ -76,15 +76,23 @@ def load_json(text):
 
 
 def amount(value):
-    """A recorded number as a float; 0.0, which every reader takes as "none recorded", if it cannot be an amount.
+    """A recorded number; 0, which every reader takes as "none recorded", if it cannot be an amount.
 
     That is a boolean, NaN, infinity, a negative number, a text that is no number, or 10**19 and more, as in _size.
+    A whole number, also one written as text, stays an int: a float is exact only up to 2**53.
     """
+    if isinstance(value, bool):
+        return 0
+    if isinstance(value, str):
+        try:
+            value = int(value)
+        except ValueError:   # such as "0.5"
+            pass
     try:
-        number = 0.0 if isinstance(value, bool) else float(value)
-    except (TypeError, ValueError, OverflowError):
-        return 0.0
-    return number if 0 <= number < 10 ** 19 else 0.0
+        number = value if isinstance(value, int) else float(value)
+    except (TypeError, ValueError):
+        return 0
+    return number if 0 < number < 10 ** 19 else 0
 
 
 def _first(raw, *keys):

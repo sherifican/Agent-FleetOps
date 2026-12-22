@@ -18,7 +18,7 @@ def _label(raw):
     if not isinstance(raw, dict):
         return DeviceLabel()
     return DeviceLabel(str(raw.get("badge", "") or "")[:8],
-                       str(raw.get("color", "") or "")[:32], amount(raw.get("power_cap_w")))
+                       str(raw.get("color", "") or "")[:32], float(amount(raw.get("power_cap_w"))))
 
 
 def _path(raw, key):
@@ -77,7 +77,7 @@ def read_models(box, local_models=()):
             if state not in {"", "busy", "idle", "asleep", "down"}:
                 state = ""
             out.append(ModelState(name=str(row["name"]), loaded=bool(row.get("loaded", state in {"busy", "idle"})),
-                                  gb=amount(row.get("gb")), busy=bool(row.get("busy", state == "busy")),
+                                  gb=float(amount(row.get("gb"))), busy=bool(row.get("busy", state == "busy")),
                                   device=str(row.get("device", "") or ""), port=int(amount(row.get("port"))),
                                   state=state, wake_on_use=bool(row.get("wake_on_use", False))))
         return out

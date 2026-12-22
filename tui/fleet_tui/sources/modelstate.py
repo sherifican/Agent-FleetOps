@@ -5,9 +5,8 @@ safe-default to []. Loaded models come from /api/ps (with an idle-unload countdo
 the rest of the pulled models (/api/tags) are the cold/idle set.
 """
 from fleet_tui.models import ModelState, InstalledModel
-from fleet_tui.sources.receipts import amount
+from fleet_tui.sources.receipts import amount, load_json
 import datetime
-import json
 import subprocess
 import time
 import urllib.request
@@ -72,7 +71,7 @@ def read_ps() -> list:
     """Loaded models (in VRAM) from ollama /api/ps. Safe: [] on any error."""
     try:
         r = urllib.request.urlopen(f"{OLLAMA}/api/ps", timeout=5)
-        return json.loads(r.read().decode()).get("models", [])
+        return load_json(r.read().decode()).get("models", [])
     except Exception:
         return []
 
@@ -81,7 +80,7 @@ def read_tags() -> list:
     """All pulled model NAMES (on disk) from ollama /api/tags. Safe: [] on any error."""
     try:
         r = urllib.request.urlopen(f"{OLLAMA}/api/tags", timeout=5)
-        return [m.get("name", "?") for m in json.loads(r.read().decode()).get("models", [])]
+        return [m.get("name", "?") for m in load_json(r.read().decode()).get("models", [])]
     except Exception:
         return []
 
@@ -90,7 +89,7 @@ def read_tags_full() -> list:
     """Raw pulled-model records (name + size + details) from ollama /api/tags. Safe: [] on any error."""
     try:
         r = urllib.request.urlopen(f"{OLLAMA}/api/tags", timeout=5)
-        return json.loads(r.read().decode()).get("models", [])
+        return load_json(r.read().decode()).get("models", [])
     except Exception:
         return []
 
@@ -136,7 +135,7 @@ def read_sidecars() -> list:
     for port, label in SIDECARS:
         try:
             r = urllib.request.urlopen(f"http://localhost:{port}/v1/models", timeout=2)
-            data = json.loads(r.read().decode()).get("data", [])
+            data = load_json(r.read().decode()).get("data", [])
             for m in data:
                 mid = m.get("id") or label
                 # Get VRAM usage for this sidecar

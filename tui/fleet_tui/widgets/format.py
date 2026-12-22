@@ -480,9 +480,8 @@ def format_ops_list(items, selected_id=None, frame=None) -> str:
             glyph = _OPS_GLYPH.get(getattr(item, "kind", None), "•")
             status = getattr(item, "status", "") or ""
             mark_markup, mark_plain = _ops_mark(status, frame)
-            name_plain = _one_line(str(getattr(item, "title", "") or ""))
+            name_plain = _one_line(screen_text(getattr(item, "title", "") or ""))
             name_text = _line(name_plain)
-            name_plain += " " * name_plain.endswith("\\")   # the space _line puts there
             selected = selected_id is not None and getattr(item, "id", None) == selected_id
             if selected:
                 sc = _ops_status_color(status)
@@ -492,6 +491,8 @@ def format_ops_list(items, selected_id=None, frame=None) -> str:
             if len(name_plain) > 26:   # no colour, as in _pad_markup, which would print the cut text as markup
                 name_plain = name_plain[:26]
                 name_markup = _literal(name_plain)
+            elif name_plain.endswith("\\"):
+                name_plain += " "   # _line puts it there; behind 26 characters it is the space between the columns
             prefix = "▸ " if selected else "  "
             last_run = getattr(item, "last_run", None)
             lastrun = _ops_ago(last_run) if isinstance(last_run, (int, float)) else ""
@@ -507,7 +508,7 @@ def format_ops_list(items, selected_id=None, frame=None) -> str:
                 timing = ""
             row = (prefix + glyph + " "
                    + _pad_markup(mark_plain, mark_markup, 3) + " "
-                   + _pad_markup(name_plain, name_markup, 26) + " "
+                   + _pad_markup(name_plain, name_markup, 27)
                    + lastrun.ljust(9) + " "
                    + _line(timing))
             lines.append(row.rstrip())

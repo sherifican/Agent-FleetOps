@@ -2,7 +2,7 @@
 from fleet_tui.paths import resolve
 
 from fleet_tui.models import HealthSnapshot, LoadedModel
-from fleet_tui.sources.receipts import amount
+from fleet_tui.sources.receipts import amount, load_json
 import glob
 import json
 import os
@@ -129,7 +129,7 @@ def read_ollama_ps() -> list:
     def _do():
         try:
             response = urllib.request.urlopen("http://localhost:11434/api/ps", timeout=5)
-            data = json.loads(response.read().decode())
+            data = load_json(response.read().decode())
             return data.get("models", [])
         except Exception:
             return []
