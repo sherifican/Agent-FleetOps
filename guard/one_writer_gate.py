@@ -68,6 +68,8 @@ THE REFUSAL NAMES ONLY REAL PATHS
     known about the files there, so such a listing is no listing: CANNOT CHECK, naming the
     directory. That is also the answer for one that turns out to be empty or this job's own.
     A directory that is ignored and holds no tracked file is never read and changes nothing.
+    Named limit: an ignore file git may not read, below a directory with a line break in its
+    name, is taken for such a skipped file, and the answer is CANNOT CHECK.
 
     A name that is not printable text is shown as its bytes, one space after the status
     letters where a printable name has two, so no two names print alike. In a note about a
@@ -118,6 +120,7 @@ import errno
 import json
 import os
 import re
+import stat
 import subprocess
 import sys
 import tempfile
@@ -219,7 +222,11 @@ def _directory(path):
 def _unreachable(repo):
     """[(directory, reason)] for the tracked files that cannot be looked at, which is what git
     skips. A file that is not there was looked at. Without the list of files nothing is known,
-    and that is the answer."""
+    and that is the answer. So it is for a repository `git status` looks into and the list does
+    not: a submodule git does not call active, or one that .gitmodules does not name.
+
+    Named limit: this looks after the listing, so a directory that became readable in between
+    is not found."""
     top = repo_root(repo)
     if top is None:
         return [("the top of the repository", "")]
@@ -229,7 +236,9 @@ def _unreachable(repo):
     found = []
     for path in filter(None, out.split("\0")):
         try:
-            os.lstat(os.path.join(top, path))
+            if stat.S_ISDIR(os.lstat(os.path.join(top, path)).st_mode):
+                os.lstat(os.path.join(top, path, ".git"))       # none where it was never fetched
+                found.append((path + "/", "a repository of its own, whose files were not listed"))
         except (FileNotFoundError, NotADirectoryError):
             pass
         except OSError as exc:

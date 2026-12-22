@@ -279,7 +279,47 @@ def test_a_name_that_reads_like_a_message_of_git_is_not_taken_for_one():
                 rc, out = _cli(d)
             if rc != 2 or gate.quoted(shown) + " could not be read" not in out:
                 lost[("in a submodule", parent)] = (rc, out)
+        # Repositories git looks into and leaves out of its list of the tracked files.
+        for word in ("warning", "error", "fatal"):
+            parent = "%s: cannot exec 'x" % word
+            sub = _repo(t, "%s sub" % word)
+            _write(sub, parent, "y'")
+            _git(sub, "add", "-A")
+            _git(sub, "commit", "-qm", "archive")
+            for kind in ("not active", "not in .gitmodules"):
+                d = _repo(t, "%s %s" % (word, kind))
+                if kind == "not active":
+                    _git(d, "-c", "protocol.file.allow=always", "submodule", "--quiet", "add",
+                         sub, "sub")
+                    _git(d, "config", "submodule.sub.active", "false")
+                else:
+                    _git(t, "clone", "-q", sub, os.path.join(d, "sub"))
+                    _git(d, "add", "sub")
+                _git(d, "commit", "-qm", "sub")
+                old = _write(d, "sub", parent, "y'", text="changed\n")
+                with _mode(0o400, os.path.dirname(old)):
+                    rc, out = _cli(d)
+                if rc != 2 or "'sub/' could not be read (a repository of its own" not in out:
+                    lost[(kind, word)] = (rc, out)
     assert not lost, lost
+
+
+def test_control_a_submodule_that_was_never_fetched_is_no_repository_to_look_into():
+    """Its directory is there and empty, and git does not look into it either."""
+    with tempfile.TemporaryDirectory() as t:
+        above, sub, d = _repo(t, "above"), _repo(t, "sub"), os.path.join(t, "clone")
+        _git(above, "-c", "protocol.file.allow=always", "submodule", "--quiet", "add", sub, "sub")
+        _git(above, "commit", "-qm", "sub")
+        _git(t, "clone", "-q", above, d)
+        assert os.listdir(os.path.join(d, "sub")) == [], "the submodule was fetched"
+        with _mode(0, _write(d, ".git", "info", "exclude")):
+            said = subprocess.run(["git", "-C", d, "status"], capture_output=True, text=True,
+                                  env=dict(_ENV, LC_ALL="C")).stderr
+            clean = gate.check(d, [])
+            _write(d, "theirs.py")
+            dirty = gate.check(d, [])
+    assert "unable to access '.git/info/exclude': Permission denied" in said, said
+    assert clean == (0, [], []) and dirty[:2] == (1, ["theirs.py"]), (clean, dirty)
 
 
 def test_control_a_message_of_git_is_harmless_where_every_file_can_be_looked_at():
