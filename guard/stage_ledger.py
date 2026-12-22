@@ -2,7 +2,7 @@ import argparse
 import json
 import os
 from dataclasses import dataclass
-from typing import List, Tuple, Dict, Any
+from typing import List, Optional, Set, Tuple
 
 
 @dataclass(frozen=True)
@@ -20,6 +20,26 @@ class StageRecord:
     @property
     def closes(self) -> bool:        # items_in == accounted
         return self.items_in == self.accounted
+
+
+_FIELDS = ('stage', 'items_in', 'items_out', 'dropped', 'run_id')
+
+
+def _is_int(value) -> bool:
+    """True for an integer; JSON true and false are not counts, although bool is an int subclass."""
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _record_problem(data: dict) -> Optional[str]:
+    """Why this object cannot be read as a record, or None. Bad counts are left to check()."""
+    missing = [field for field in _FIELDS if field not in data]
+    if missing:
+        return "missing " + ", ".join(repr(field) for field in missing)
+    for field, kind, name in (('stage', str, 'a string'), ('run_id', str, 'a string'),
+                              ('dropped', dict, 'an object')):
+        if not isinstance(data[field], kind):
+            return f"{field!r} is not {name}"
+    return None
 
 
 class Ledger:
@@ -61,99 +81,66 @@ class Ledger:
         return record
 
     def records(self) -> List[StageRecord]:
-        result = []
-        try:
-            with open(self.path, 'r') as f:
-                for line_num, line in enumerate(f, 1):
-                    if line.strip():
-                        try:
-                            data = json.loads(line)
-                            # Skip lines that don't have a dict structure
-                            if not isinstance(data, dict):
-                                continue
-                            if data.get('run_id') == self.run_id:
-                                record = StageRecord(
-                                    stage=data['stage'],
-                                    items_in=data['items_in'],
-                                    items_out=data['items_out'],
-                                    dropped=data['dropped'],
-                                    run_id=data['run_id']
-                                )
-                                result.append(record)
-                        except (json.JSONDecodeError, KeyError):
-                            # Skip malformed lines
-                            pass
-        except FileNotFoundError:
-            pass
-        return result
+        """The readable records of this run, in write order. read() also names the lines left out."""
+        return self.read()[0]
 
-    def _read_raw_lines_with_errors(self) -> Tuple[List[Dict], List[str]]:
-        """Read raw file lines and return (parsed_records, parse_errors).
-        
-        parse_errors contains strings with 1-based line numbers of unparseable lines.
+    def read(self) -> Tuple[List[StageRecord], List[str], Set[str]]:
+        """Return (records, errors, unread_stages) for this run.
+
+        errors names, by 1-based line number, every line that could not be read and that does not say
+        it belongs to another run. unread_stages holds the stage names given by those lines, if any.
         """
         records = []
         errors = []
-        
+        unread_stages = set()
+
         try:
-            with open(self.path, 'r') as f:
+            # Bytes, decoded one line at a time, so one undecodable line cannot stop the others.
+            with open(self.path, 'rb') as f:
                 for line_num, line in enumerate(f, 1):
-                    if line.strip():
-                        try:
-                            data = json.loads(line)
-                            # Only include dict structures
-                            if isinstance(data, dict):
-                                records.append(data)
-                            else:
-                                errors.append(f"ledger line {line_num}: non-dict JSON object")
-                        except json.JSONDecodeError as e:
-                            errors.append(f"ledger line {line_num}: unparseable JSON - {str(e)}")
+                    if not line.strip():
+                        continue
+                    try:
+                        data = json.loads(line.decode('utf-8'))
+                    except (ValueError, RecursionError) as e:
+                        errors.append(f"ledger line {line_num}: unparseable JSON - {str(e)}")
+                        continue
+                    if not isinstance(data, dict):
+                        errors.append(f"ledger line {line_num}: non-dict JSON object")
+                        continue
+                    if isinstance(data.get('run_id'), str) and data['run_id'] != self.run_id:
+                        continue
+                    problem = _record_problem(data)
+                    if problem:
+                        errors.append(f"ledger line {line_num}: unreadable record - {problem}")
+                        if isinstance(data.get('stage'), str):
+                            unread_stages.add(data['stage'])
+                        continue
+                    records.append(StageRecord(**{field: data[field] for field in _FIELDS}))
         except FileNotFoundError:
             pass
-            
-        return records, errors
+
+        return records, errors, unread_stages
 
     def check(self) -> Tuple[List[str], List[str]]:
-        # Read raw lines to detect parse errors
-        raw_records, parse_errors = self._read_raw_lines_with_errors()
-        
-        # Filter records for this run_id
-        records = []
-        for record_data in raw_records:
-            if record_data.get('run_id') == self.run_id:
-                try:
-                    record = StageRecord(
-                        stage=record_data['stage'],
-                        items_in=record_data['items_in'],
-                        items_out=record_data['items_out'],
-                        dropped=record_data['dropped'],
-                        run_id=record_data['run_id']
-                    )
-                    records.append(record)
-                except KeyError:
-                    # Skip malformed record data
-                    pass
-        
-        if not records:
-            # No records for this run - all declared stages are unmeasured
-            unmeasured = [f"UNMEASURED: {stage} — declared but never recorded" 
-                         for stage in self.declared_stages]
-            return ([], unmeasured)
-        
+        records, violations, unread_stages = self.read()
+
         # Build a mapping from stage to record
         stage_to_record = {r.stage: r for r in records}
-        
-        violations = parse_errors  # Start with parse errors
+
         unmeasured = []
         
         # Check each declared stage
         for i, stage in enumerate(self.declared_stages):
-            if stage not in stage_to_record:
+            if stage not in stage_to_record and stage in unread_stages:
+                unmeasured.append(f"UNMEASURED: {stage} — declared, but its record could not be read")
+            elif stage not in stage_to_record:
                 unmeasured.append(f"UNMEASURED: {stage} — declared but never recorded")
             else:
                 record = stage_to_record[stage]
-                # Check closure
-                if not record.closes:
+                # Check closure. Counts that are not integers cannot be summed; they are reported below.
+                counts = (record.items_in, record.items_out, *record.dropped.values())
+                if all(_is_int(c) for c in counts) and not record.closes:
                     unexplained = record.items_in - record.accounted
                     violations.append(
                         f"{record.stage}: {record.items_in} in, {record.items_out} out + "
@@ -198,23 +185,19 @@ class Ledger:
         
         # Check for negative or non-integer counts
         for record in records:
-            try:
-                if not isinstance(record.items_in, int) or record.items_in < 0:
+            if not _is_int(record.items_in) or record.items_in < 0:
+                violations.append(
+                    f"Invalid items_in count: {record.items_in} in stage {record.stage}"
+                )
+            if not _is_int(record.items_out) or record.items_out < 0:
+                violations.append(
+                    f"Invalid items_out count: {record.items_out} in stage {record.stage}"
+                )
+            for reason, count in record.dropped.items():
+                if not _is_int(count) or count < 0:
                     violations.append(
-                        f"Invalid items_in count: {record.items_in} in stage {record.stage}"
+                        f"Invalid dropped count for '{reason}': {count} in stage {record.stage}"
                     )
-                if not isinstance(record.items_out, int) or record.items_out < 0:
-                    violations.append(
-                        f"Invalid items_out count: {record.items_out} in stage {record.stage}"
-                    )
-                for reason, count in record.dropped.items():
-                    if not isinstance(count, int) or count < 0:
-                        violations.append(
-                            f"Invalid dropped count for '{reason}': {count} in stage {record.stage}"
-                        )
-            except Exception:
-                # This shouldn't happen due to validation in record(), but just in case
-                pass
 
         # ── ASSERT THE DENOMINATOR ───────────────────────────────────────────────────────────────
         # `items_in == items_out + dropped` is satisfied trivially by 0 == 0 + 0, so a pipeline that

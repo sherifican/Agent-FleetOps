@@ -31,7 +31,8 @@ The invariant that would have caught both:
     class Ledger:
         def __init__(self, path: str, run_id: str, declared_stages: list[str]): ...
         def record(self, stage, items_in, items_out, dropped=None) -> StageRecord
-        def records(self) -> list[StageRecord]        # this run only, in write order
+        def records(self) -> list[StageRecord]        # this run only, readable ones, in write order
+        def read(self) -> tuple                       # (records, errors, unread_stages)
         def check(self) -> tuple                      # (violations, unmeasured)
 
     def check_file(path: str, run_id: str, declared_stages: list[str]) -> tuple
@@ -40,6 +41,9 @@ The invariant that would have caught both:
 `declared_stages` is the pipeline's stage list, declared UP FRONT. It is what makes absence detectable:
 without it, a stage that never ran is simply not in the file, and a missing row looks exactly like a
 clean run.
+
+`records()` is the first item of `read()`. A caller that uses the records without calling `check()` should
+call `read()` and look at `errors`, because `records()` alone does not say that a line was left out.
 
 ## Storage
 
@@ -69,12 +73,20 @@ Returns `(violations, unmeasured)`, both lists of strings.
    vanishing BETWEEN stages, which per-stage closure alone cannot see.
 
 3. *Negative or non-integer counts* — a count that is not a non-negative int is a violation, not a crash.
+   JSON `true` and `false` are not counts. Closure is not computed for a stage with a non-integer count.
 
 4. *Duplicate record* for the same (run_id, stage) — the second write is a violation naming both sets of
    numbers. Silently keeping the last one would let a re-run overwrite a bad result.
 
+5. *Unreadable line* — named by its 1-based line number, and processing continues with the next line. A line
+   is unreadable when it is not UTF-8 JSON, is not a JSON object, lacks `stage`, `items_in`, `items_out`,
+   `dropped` or `run_id`, or has a `stage` or `run_id` that is not a string or a `dropped` that is not an
+   object. A line whose `run_id` is a string naming another run is ignored, whatever else is wrong with it.
+   A line with no usable `run_id` could belong to this run, so it is reported.
+
 **unmeasured** — one per declared stage with NO record in this run:
-`UNMEASURED: <stage> — declared but never recorded`.
+`UNMEASURED: <stage> — declared but never recorded`, or, when the only lines naming the stage could not be
+read, `UNMEASURED: <stage> — declared, but its record could not be read`.
 
 An unmeasured stage is NOT a violation and NOT a pass. It is its own category with its own exit code,
 because "it failed" and "no inspection ran" need different responses.
@@ -88,21 +100,26 @@ because "it failed" and "no inspection ran" need different responses.
 If both are present, print both and **exit 2** — not knowing whether a stage ran is the more serious
 condition, because it can hide any number of violations.
 
+An unreadable line (a schema violation included) follows the same rule and has no code of its own. It is a
+violation, so it exits 1 when every declared stage still has a readable record. When it was the only record
+of a declared stage, that stage is also unmeasured, so it exits 2. It never exits 0.
+
 A clean run must still print the per-stage numbers, so a green result is evidence rather than silence.
 
     usage: stage_ledger.py <ledger.jsonl> --run-id ID --stages a,b,c
 
 ## Hard rules
 
-- Never raise on a malformed ledger line: an unparseable line becomes a violation naming the line
+- Never raise on a malformed ledger line: an unreadable line becomes a violation naming the line
   number, and processing continues. A guard that dies on bad input stops guarding at the first problem.
 - Pure except for the append in `record()` and the read in `check_file`.
 - Deterministic: no clock, no randomness, sorted output where order is not semantically meaningful.
 
 ## Verification
 
-Gate: `../guard/tests/test_stage_ledger.py` — do NOT edit it.
+Gate: `../guard/tests/test_stage_ledger.py` — do NOT edit it. Unreadable records are covered by
+`../guard/tests/test_stage_ledger_unreadable.py`.
 
-    cd .. && python3 -m pytest guard/tests/test_stage_ledger.py -q
+    cd .. && python3 -m pytest guard/tests/test_stage_ledger.py guard/tests/test_stage_ledger_unreadable.py -q
 
 Must be fully green. Do not finish on red.
