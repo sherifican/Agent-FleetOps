@@ -308,8 +308,8 @@ Raw startup evidence uses unnumbered directories outside pytest rotation and thi
 Legacy, foreign-namespace and ambiguous records remain. The TUI resets
 malformed JSON in `presets.json` to defaults without a backup; keep a copy of a hand-edited
 file. A `presets.json` that cannot be read, or that holds a list or another value instead of an object, is left
-as it is, and the built-in presets are offered. Inbox hand-off rewrites the action-request queue, dropping unparseable lines and prior
-entries with the same source and title. The dispatch wrapper template truncates its output
+as it is, and the built-in presets are offered. Inbox hand-off rewrites the action-request queue: it drops blank lines and prior
+entries with the same source and title, and keeps a line it cannot read. The dispatch wrapper template truncates its output
 file before the worker runs. The hook installer's legacy route refuses differing existing
 hooks; `--pre-push-config --replace` backs up a differing pre-push hook before replacing it.
 Review the operation and destination before invoking a file-changing command.
