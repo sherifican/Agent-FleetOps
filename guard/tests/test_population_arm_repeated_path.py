@@ -118,21 +118,30 @@ def test_a_symlink_chain_too_long_for_the_system_is_still_a_repeat(tmp_path, fla
     assert not log.exists(), "the candidate ran on a corpus that cannot be measured"
 
 
-def test_a_path_whose_resolution_exceeds_the_recursion_limit_does_not_raise(tmp_path, clean, monkeypatch):
-    """Forced, because only some Python versions recurse here. The path has no identity, so the
-    candidate runs on it and its own error is reported."""
-    deep, real = str(tmp_path / "deep.txt"), os.path.realpath
+def test_a_symlink_chain_too_long_to_resolve_is_refused_before_the_candidate_runs(
+        tmp_path, flagged, clean, monkeypatch):
+    """Forced, because only some Python versions recurse here. The entry could be a file that is
+    already listed, and a candidate able to follow the chain would count that file twice."""
+    deep, real = str(tmp_path / "deep\n.txt"), os.path.realpath
 
     def realpath(path, **kw):
         if path == deep:
             raise RecursionError("maximum recursion depth exceeded")
         return real(path, **kw)
     monkeypatch.setattr(os.path, "realpath", realpath)
-    checker = (sys.executable + " -c \"import os,sys;"
-               "sys.exit(0 if os.path.exists(sys.argv[1]) else 3)\" {}")
-    rc, lines = review([clean, deep], checker, 0.5, [])
-    assert rc == 2 and "1 of 2 corpus file(s)" in lines[0], lines
-    assert lines[1].startswith("  %s -> exit 3" % deep), lines
+    log = tmp_path / "calls.log"
+    checker = sys.executable + " -c \"import sys; open(sys.argv[2], 'a').write('x')\" {} " + str(log)
+    unknown = ("  corpus path #3 %s has a symlink chain too long to resolve, so its identity is "
+               "unknown" % deep.replace("\n", "\\n"))
+    rc, lines = review([flagged, clean, deep], checker, 0.4, [])
+    assert not log.exists(), "the candidate ran on a corpus that cannot be measured"
+    assert rc == 2 and lines[0].startswith("CANNOT CHECK — 1 of 3 corpus entries"), lines
+    assert lines[1:] == [unknown], lines
+    # a repeat in the same corpus is still named
+    rc, lines = review([flagged, clean, deep, clean], checker, 0.4, [])
+    assert rc == 2 and lines[1:] == [
+        unknown, "  corpus path #4 %s is the same file as corpus path #2 %s" % (clean, clean)], lines
+    assert not log.exists(), "the candidate ran on a corpus that cannot be measured"
 
 
 @pytest.mark.parametrize("path, shown", [("nul\0path", "nul\\x00path"),
