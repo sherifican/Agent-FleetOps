@@ -561,10 +561,11 @@ MUTATIONS = [
       "        if last_h is not None and _hamming(h, last_h) < 0:",
       expect="TEETH: 8 identical frames collapse to 1"),
     M("PF7", "prefilter", VI, "PHASH_DIST default loosened 6 -> 30",
-      "'discrimination: distinct frames exceed the drop threshold' — is the VALUE pinned?",
+      "'a slow drift eventually REGISTERS' — the drift fixture moves 17 bits in all, so a default of 17 or "
+      "more is caught whatever images the corpus holds. The value 6 itself is not pinned",
       "os.environ.get(\"VI_PHASH_DIST\", \"6\")",
       "os.environ.get(\"VI_PHASH_DIST\", \"30\")",
-      expect="discrimination: distinct frames exceed the drop threshold"),
+      expect="a slow drift eventually REGISTERS (anchor is the last KEPT frame, not the previous)"),
     # ── artifact transaction: mode preservation ─────────────────────────────────────────────
     M("TX1", "txn_mode", "guard/artifact_txn.py",
       "mode-preservation chmod dropped — a 0755 target rewritten through the transaction returns 0644",
