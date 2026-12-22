@@ -602,6 +602,41 @@ def test_a_submodule_that_cannot_be_looked_at_is_cannot_check():
                    "index": (None, "the index could not be read (fatal: NO ANSWER)")}, got
 
 
+def test_a_submodule_that_is_listed_is_looked_into_all_the_same():
+    """NOT MEASURED: the job had changed the submodule and claimed it, so git listed it, and the
+    gate did not look for what git had passed over inside. At both depths. Where all of it can be
+    read, a submodule with several changes is listed once."""
+    got = {}
+    with tempfile.TemporaryDirectory() as t:
+        t = os.path.realpath(t)
+        inner = _repo(t, "inner-origin")
+        origin = _nested(t)
+        _git(os.path.join(origin, "mid/leaf"), "-c", "protocol.file.allow=always", "submodule", "--quiet",
+             "add", inner, "inner")
+        for where, name in (("mid/leaf", "inner"), ("mid", "leaf"), ("", "mid")):
+            _git(os.path.join(origin, where), "add", "-A")
+            _git(os.path.join(origin, where), "commit", "-qm", name)
+        for lost, changed in (("mid/leaf", ["mid"]), ("mid/leaf/inner", ["mid/leaf"]),
+                              ("mid/leaf/inner", ["mid", "mid/leaf"])):
+            d = os.path.join(t, "case %d" % len(got))
+            shutil.copytree(origin, d, symlinks=True)
+            for where in changed:
+                _write(d, where, "mine.txt", text="changed\n")
+                _write(d, where, "new.txt")
+            listed = gate._list_dirty(d), gate.check(d, ["mid"])[0]
+            _git(os.path.join(d, os.path.dirname(lost)), "update-index", "--assume-unchanged",
+                 os.path.basename(lost))
+            os.remove(os.path.join(d, lost, ".git"))
+            os.mkdir(os.path.join(d, lost, ".git"))
+            got[(lost, *changed)] = listed, gate.check(d, ["mid"])[0], gate._list_dirty(d)[1]
+    once = ([(" M", "mid")], ""), 0
+    leaf = "'leaf/' could not be read (its .git names no repository)"
+    inner = "in the submodule 'leaf': " + leaf.replace("leaf", "inner")
+    assert got == {("mid/leaf", "mid"): (once, 2, "in the submodule 'mid': " + leaf),
+                   ("mid/leaf/inner", "mid/leaf"): (once, 2, "in the submodule 'mid': " + inner),
+                   ("mid/leaf/inner", "mid", "mid/leaf"): (once, 2, "in the submodule 'mid': " + inner)}, got
+
+
 def test_a_submodule_without_permission_is_cannot_check():
     """NOT MEASURED: git says nothing about a submodule it may not enter, and calls it clean."""
     with tempfile.TemporaryDirectory() as t:

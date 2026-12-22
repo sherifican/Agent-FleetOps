@@ -266,7 +266,8 @@ def _skipped(repo, err):
 
 def _hidden_in_submodules(repo, listed):
     """([(xy, path)], "") for the submodules that hold a change and are not in `listed`, or
-    ([], reason) when one could not be looked at.
+    ([], reason) when one could not be looked at. That goes for one in `listed` too: git lists
+    it for one change, and says nothing about what it could not see beside it.
 
     `git status` starts another one in each submodule, and that one follows the settings it
     finds there: an ignored submodule of a submodule, or untracked files that are not shown,
@@ -281,7 +282,7 @@ def _hidden_in_submodules(repo, listed):
     for entry in out.split("\0"):
         about, _, path = entry.partition("\t")
         sub = os.path.join(top, path)
-        if not about.startswith("160000 ") or path in listed or os.path.islink(sub):
+        if not about.startswith("160000 ") or os.path.islink(sub):
             continue
         try:
             os.lstat(os.path.join(sub, ".git"))
@@ -295,7 +296,7 @@ def _hidden_in_submodules(repo, listed):
         entries, why = _list_dirty(sub)
         if entries is None:
             return [], "in the submodule %s: %s" % (quoted(path), why)
-        if entries:
+        if entries and path not in listed:
             found.append((" M", path))      # what git prints for it when nothing hides it
     return found, ""
 
