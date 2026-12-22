@@ -291,14 +291,14 @@ def format_posture(p: dict) -> str:
         # — supply-chain —
         if s.get("alert_pending", False) is None:
             lines.append(f"[{ac}]⚠ supply flag could not be read — see INBOX[/]")
+        pending = f"  [{ac}]⚠ alert pending[/]" if s.get("alert_pending") else ""
         if s.get("ts"):
             al = s.get("alerts", 0)
             alc = f"[{ac}]" if al else "[green]"
             lines.append(f"supply {_line(s.get('ts'))} · {alc}alerts:{al}[/] · "
-                         f"hooks:{s.get('install_hooks',0)} · new:{s.get('new_since_last',0)}"
-                         + (f"  [{ac}]⚠ alert pending[/]" if s.get("alert_pending") else ""))
+                         f"hooks:{s.get('install_hooks',0)} · new:{s.get('new_since_last',0)}" + pending)
         else:
-            lines.append("[gray]supply: no scan log[/]")
+            lines.append("[gray]supply: no scan log[/]" + pending)
 
         # — upstream —
         behind = u.get("behind", 0)

@@ -28,6 +28,7 @@
   documentation address to find out. With none set up there is no row. With only one of the two `PC`
   addresses set, only that half is probed, and the row says `not set` for the other.
 - The POSTURE title also shows its `attn` mark when a backup or supply flag file is there and could not be read.
+- The POSTURE panel shows a pending supply-chain alert without a scan log too; before, it said only `no scan log`.
 - The text filter of the operations list looks at each row as it is drawn: a job that became late since the last read is
   found by `overdue`.
 - The digest counts overdue jobs, and those whose state could not be read, in its line about jobs. It does not count

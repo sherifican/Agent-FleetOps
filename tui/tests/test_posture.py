@@ -153,3 +153,39 @@ def test_control_a_flag_file_that_can_be_read_is_pending_or_not(tmp_path, monkey
     lines, found = _panel(tmp_path, monkeypatch, name, content)
     assert found[name] is pending and "could not be read" not in "\n".join(lines)
     assert any("pending" in line for line in lines) is pending
+
+
+async def _shown(monkeypatch):
+    """The lines of the POSTURE panel for the files as they are."""
+    app_module = pytest.importorskip("fleet_tui.app")
+    data = {**app_module.gather_data(), "posture": posture.snapshot()}
+    monkeypatch.setattr(app_module, "gather_data", lambda: data)
+    app = app_module.FleetTUI()
+    async with app.run_test(size=(120, 60)) as pilot:
+        await pilot.pause()
+        app._data = data
+        app._paint()
+        await pilot.pause()
+        return str(app.query_one("#posture").render()).split("\n")
+
+
+NO_BACKUP, NO_SUPPLY = ["backup: no log", "  no good push recorded"], "supply: no scan log"
+
+
+@pytest.mark.parametrize("log", ["missing", "empty", "no scan in it"])
+async def test_a_pending_alert_is_shown_without_a_log(tmp_path, monkeypatch, log):
+    """The supply half said "no scan log" and nothing about the alert."""
+    _setup(tmp_path, monkeypatch, "" if log != "no scan in it" else "# log\n", "" if log != "no scan in it" else "# log\n", "",
+           backup_alert={"pending": True}, supply_alert={"pending": True})
+    if log == "missing":
+        for name in ("BACKUP_LOG.md", "SUPPLY_CHAIN_LOG.md"):
+            (tmp_path / name).unlink()
+    assert await _shown(monkeypatch) == [
+        "⚠ backup ALERT pending — clear in INBOX", *NO_BACKUP, NO_SUPPLY + "  ⚠ alert pending", "upstream: all current"]
+
+
+async def test_control_without_an_alert_or_with_a_log_the_panel_is_as_before(tmp_path, monkeypatch):
+    _setup(tmp_path, monkeypatch, "", "", "")
+    assert await _shown(monkeypatch) == [*NO_BACKUP, NO_SUPPLY, "upstream: all current"]
+    _setup(tmp_path, monkeypatch, upstream="", supply_alert={"pending": True})
+    assert (await _shown(monkeypatch))[-2] == "supply 2026-07-07 00:45 · alerts:2 · hooks:3 · new:1  ⚠ alert pending"
