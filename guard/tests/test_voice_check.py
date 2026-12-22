@@ -613,6 +613,64 @@ def test_control_with_an_index_the_folders_are_not_walked(shut_folder):
     assert voice_check.check(str(shut_folder))[0] == 0
 
 
+# --- a link to a file outside the tree --------------------------------------------------------------
+
+LEADS_OUT = "it leads to a file outside the tree"
+WITH_AND_WITHOUT_GIT = pytest.mark.parametrize("git", [False, True], ids=["walk", "index"])
+
+
+def _tree_with_a_link_out(tmp_path, name, text, git, readme="It ships.\n"):
+    root = _prose_tree(tmp_path, lambda path: None, readme=readme)
+    (tmp_path / "other.md").write_text(text, encoding="utf-8")
+    (root / name).symlink_to(os.path.relpath(tmp_path / "other.md", (root / name).parent))
+    for args in (("init", "-q"), ("add", "-A")) if git else ():
+        subprocess.run(["git", *args], cwd=root, check=True)
+    return root
+
+
+@WITH_AND_WITHOUT_GIT
+@pytest.mark.parametrize("text", ["We ship.\n", "It ships.\n"], ids=["plural", "singular"])
+def test_a_link_to_a_file_outside_the_tree_is_named_and_its_text_does_not_decide(tmp_path, text, git):
+    """The status was 1 or 0 by the text of a file that is not published."""
+    root = _tree_with_a_link_out(tmp_path, "docs/x.md", text, git)
+    run = _shipped_run(root)
+    assert (run.returncode, run.stdout, run.stderr) == (
+        2, "voice \u2014 UNMEASURED: 1 prose file(s) could not be read\n"
+           "   scanned 1 text file(s) \u00b7 0 declared exemption(s)\n"
+           "   NOT READ  docs/x.md: %s\n" % LEADS_OUT, "")
+
+
+@WITH_AND_WITHOUT_GIT
+def test_a_violation_beside_a_link_out_of_the_tree_keeps_its_status(tmp_path, git):
+    """And an exemption for the link is not called stale."""
+    root = _tree_with_a_link_out(tmp_path, "docs/x.md", "It ships.\n", git, readme="We ship.\n")
+    (root / voice_check.ALLOW).write_text("docs/x.md\tit quotes a phrase\n", encoding="utf-8")
+    code, report = voice_check.check(str(root))
+    assert (code, report[2:]) == (1, ["   PLURAL  README.md", "             1: We ship.",
+                                      "   NOT READ  docs/x.md: " + LEADS_OUT])
+
+
+@WITH_AND_WITHOUT_GIT
+def test_an_exemption_list_outside_the_tree_exempts_nothing(tmp_path, git):
+    """It turned a violation into a clean result. Without the list no violation can be judged."""
+    root = _tree_with_a_link_out(tmp_path, voice_check.ALLOW, "README.md\tit quotes a phrase\n", git, readme="We ship.\n")
+    assert voice_check.check(str(root)) == (2, ["UNMEASURED: %s could not be read: %s" % (voice_check.ALLOW, LEADS_OUT)])
+
+
+@WITH_AND_WITHOUT_GIT
+@pytest.mark.parametrize("text, code", [("We ship.\n", 1), ("It ships.\n", 0)], ids=["plural", "singular"])
+def test_control_a_link_to_a_file_of_the_tree_is_read(tmp_path, text, code, git):
+    """Green before and after, also when the tree itself is reached through a link."""
+    root = _tree_with_a_link_out(tmp_path, "guard/unused.md", "We ship.\n", False)
+    (root / "guard" / "real.md").write_text(text, encoding="utf-8")
+    (root / "docs" / "x.md").symlink_to("../guard/real.md")
+    for args in (("init", "-q"), ("add", "-A")) if git else ():
+        subprocess.run(["git", *args], cwd=root, check=True)
+    (tmp_path / "by-link").symlink_to(root)
+    for path in (root, tmp_path / "by-link"):
+        assert voice_check.check(str(path))[0] == code
+
+
 # --- a link to a directory, in a tree without git --------------------------------------------------
 
 NOT_FOLLOWED = "a link to a directory is not followed"
