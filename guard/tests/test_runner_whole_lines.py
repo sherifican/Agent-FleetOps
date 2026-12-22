@@ -41,7 +41,8 @@ def script(tmp_path, body, prefix=""):
 @contextlib.contextmanager
 def started(program, **kwargs):
     """`program` in a group of its own. Whatever happens, nothing of the group is left: a step that hangs
-    keeps the output open in processes that the death of the shell does not end."""
+    keeps the output open in processes that the death of the shell does not end. A child that made a session
+    of its own has left the group. It is not stopped, but when it keeps the output open, the wait is short."""
     p = subprocess.Popen(["bash", "-c", program], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, bufsize=0,
                          start_new_session=True, **kwargs)
     try:
@@ -49,7 +50,12 @@ def started(program, **kwargs):
     finally:
         with contextlib.suppress(ProcessLookupError):
             os.killpg(p.pid, signal.SIGKILL)
-        p.communicate()
+        try:
+            p.communicate(timeout=2)
+        except subprocess.TimeoutExpired:
+            for stream in filter(None, (p.stdin, p.stdout)):
+                stream.close()
+            p.wait()
 
 
 def next_line(p, limit=20):
@@ -228,6 +234,16 @@ def test_control_a_line_appears_before_the_guard_goes_on(tmp_path):
             assert next_line(p) == b"line\n" and p.poll() is None
             p.stdin.write(b"go on\n")
         assert re.fullmatch(CLEAN + "\n", p.communicate(timeout=60)[0].decode())
+
+
+def test_control_a_child_with_a_session_of_its_own_that_keeps_the_output_open_is_not_waited_for():
+    child = "import os, time; os.setsid(); print(os.getpid(), flush=True); time.sleep(30)"
+    with started("%s -c %s & wait" % (shlex.quote(sys.executable), shlex.quote(child))) as p:
+        pid = int(next_line(p))
+        began = time.monotonic()
+    took = time.monotonic() - began
+    os.kill(pid, signal.SIGKILL)                                         # it was still there: the case is real
+    assert p.returncode == -signal.SIGKILL and took < 15, took
 
 
 def test_control_a_time_that_has_passed_gives_no_line_although_one_is_ready():
