@@ -59,10 +59,15 @@ def test_trailer_with_an_empty_value_is_rejected():
     assert rc != 0, "an empty value records nothing and must not pass —\n" + out
 
 
-def test_mechanical_commits_are_exempt():
-    for subject in ("Merge branch 'x'", "Revert \"a change\"", "fixup! a change"):
+def test_commits_made_to_disappear_are_exempt():
+    """By their subject, on purpose. What makes a merge or a revert exempt is git's own mark, which
+    a message alone does not carry: test_commit_msg_hook_exemptions.py."""
+    for subject in ("fixup! a change", "squash! a change"):
         rc, out = _run(subject + "\n")
         assert rc == 0, subject + " -> " + out
+    for subject in ("Merge branch 'x'", "Revert \"a change\"", "a fixup! of a change"):
+        rc, out = _run(subject + "\n")
+        assert rc != 0, subject + " -> " + out
 
 
 def test_enforced_names_are_the_tool_neutral_pair():

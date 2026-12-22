@@ -71,7 +71,8 @@ DECLARED = {
         during=_BASH,
         programs=(Allow("bash", "line 1, `#!/usr/bin/env bash`"),
                   Allow("cat", '`msg=$(cat "$msg_file")`, and `cat >&2` for the refusal'),
-                  Allow("grep", "`grep -qE`, the search for the trailer")),
+                  Allow("grep", "`grep -qE`, the search for the trailer"),
+                  Allow("git rev-parse", "without a trailer: does git have a MERGE_HEAD or a REVERT_HEAD")),
         sockets=_ACCOUNT),
     PRE_PUSH: Declared(
         during=_BASH + (

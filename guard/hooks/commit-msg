@@ -19,13 +19,27 @@
 # It REJECTS. It never auto-fills a trailer — a hook that invents the datum it is collecting is
 # the dry-run-that-writes defect.
 #
+# WHAT IS EXEMPT, and who says so:
+#   · a merge, while git has a MERGE_HEAD: `git merge` and `git pull` with or without a conflict,
+#     and the `git commit` or `git merge --continue` that ends one, in a linked worktree too;
+#   · a revert, while git has a REVERT_HEAD: the commit that ends a conflict or a `revert -n`.
+#     (`git revert` without a conflict makes its commit without calling this hook.)
+#   · `fixup!` and `squash!`, by their subject and on purpose: they are meant to disappear into
+#     another commit, and that one carries the trailer.
+# A subject proves nothing about the other two: `Merge config loaders` is an ordinary commit.
+#
+# SO THESE ORDINARY ACTIONS NEED A TRAILER, whatever the subject: `git commit --amend` of a merge
+# or a revert that is finished, `reword` or `merge -c` in a rebase, the commit that ends a
+# `git merge --squash`, and the one that ends a conflict of `git cherry-pick`, also when a merge or
+# a revert is picked. Git has neither mark then, and the words are not evidence. Named limit:
+# `git commit --amend` while a revert is still open counts as that revert.
+#
 # Install: guard/hooks/install.sh   ·   Read the results: guard/delegation_tally.py
 msg_file="$1"
 msg=$(cat "$msg_file")
 
-# Merges and reverts are mechanical, not authored work — nothing to attribute.
 case "$msg" in
-  "Merge "*|"Revert "*|"fixup!"*|"squash!"*) exit 0 ;;
+  "fixup!"*|"squash!"*) exit 0 ;;
 esac
 
 # The two accepted trailer names are TOOL-NEUTRAL on purpose: an adopter should be able to record
@@ -33,6 +47,13 @@ esac
 if printf '%s\n' "$msg" | grep -qE '^(Delegated-to|Authored-directly):[[:space:]]*[^[:space:]]'; then
   exit 0
 fi
+
+# Merges and reverts are mechanical, not authored work — nothing to attribute. MERGE_HEAD is always
+# a file, of this worktree. REVERT_HEAD can be in the ref store instead (reftable), so git is asked
+# for the ref; a branch of that name answers with its full name and does not count.
+merge_head=$(git rev-parse --git-path MERGE_HEAD 2>/dev/null)
+[ -f "$merge_head" ] && exit 0
+[ "$(git rev-parse -q --verify --symbolic-full-name REVERT_HEAD 2>/dev/null)" = REVERT_HEAD ] && exit 0
 
 cat >&2 <<'EOF'
 
@@ -49,6 +70,8 @@ cat >&2 <<'EOF'
   If a commit genuinely does not fit either, say so in the value rather than picking the closer one:
       Authored-directly: unclear — mixed, mostly reviewing a delegated draft
   An honest "unclear" is a datum. A tidied-up label is a fabricated one.
+
+  A merge or a revert needs no line while git is making it. Amending or rewording one does.
 
 EOF
 exit 1
