@@ -93,7 +93,8 @@ positives the guard missed as well, so the review checks recall.
 
 Arm: `guard/population_arm.py` runs a candidate checker over a pinned corpus manifest, records
 flagged/scanned, and fails the review when the share exceeds the ceiling or a labelled positive is
-missed. Gate: `guard/tests/test_population_arm.py`.
+missed. A labelled positive that is not in the corpus was never run, so it is not a miss: the review
+names it and exits `2`. Gate: `guard/tests/test_population_arm.py`.
 
 **Define ONE exit code as the flag.** "Nonzero means flagged" quietly counts crashes, usage errors
 and the timeout code as detections, and it fails in the direction that looks like success: a

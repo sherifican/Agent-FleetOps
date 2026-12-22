@@ -32,7 +32,8 @@ EVERY other exit code, and a timeout, is an ERROR, not a flag.
 
 Exit codes: 0 review pass · 1 review FAIL (over-broad, or a labelled positive missed) ·
 2 CANNOT CHECK (empty/absent corpus — a ratio over nothing proves nothing — a checker
-that errored on any corpus file, or an invalid ceiling: not a finite number in [0, 1]).
+that errored on any corpus file, a labelled positive that is not in the corpus, or an invalid
+ceiling: not a finite number in [0, 1]). 2 dominates 1.
 Exit 2 also covers every other input review() cannot use: an unusable checker
 command (not a string, or one that cannot be split into arguments, or that splits into none);
 an unusable corpus or positives input (not an exact list or tuple, or a path that is not a
@@ -50,8 +51,19 @@ identical bytes are two members of the corpus and both count, because the guard 
 the arm does not notice a corpus padded with copies; choosing the files stays the reviewer's job.
 A positive listed twice is not refused: the positives form no ratio, and a repeat cannot turn a
 missed positive into a caught one. It is reported once per entry.
-Gates: guard/tests/test_population_arm.py, and guard/tests/test_population_arm_repeated_path.py for
-the repeated file. Red demos: PA1 disables the breadth ceiling;
+
+A POSITIVE IS FOUND IN THE CORPUS BY THE SAME RULE. The candidate runs on the corpus only, so a
+positive has a result only when it is a corpus entry: the same text, or the same file under another
+spelling, a symlink or a hard link. The corpus cannot list both names of one file, so the entry it
+does list answers for the positive, and the report line shows that entry's spelling. A file that is
+missing, or a name that is no file at all, is the same entry when its resolved path is the same. A
+positive that is no corpus entry was never run: it is NOT MEASURED, exit 2, not a miss. So is a
+positive the system refuses as it is spelled, because nothing shows which file it names. A positive
+that is in the corpus and was not flagged is MISSED, exit 1. An equal copy of a corpus file is
+another file.
+Gates: guard/tests/test_population_arm.py, guard/tests/test_population_arm_repeated_path.py for
+the repeated file, and guard/tests/test_population_arm_positives.py for finding a positive in the
+corpus. Red demos: PA1 disables the breadth ceiling;
 PA2 counts every nonzero exit as a flag again.
 """
 import argparse
@@ -415,6 +427,18 @@ def _file_key(path):
     return st.st_dev, st.st_ino
 
 
+def _identity(path):
+    """(key, None, False), or (None, why the identity is unknown, whether a corpus that lists the path
+    is refused for it). Never raises. See _file_key."""
+    try:
+        key = _file_key(path)
+    except RecursionError:
+        return None, "has a symlink chain too long to resolve", True
+    except OSError as exc:
+        return None, "is refused by the system as it is spelled (%s)" % exc.strerror, True
+    return key, "cannot be looked up at all" if key is None else None, False
+
+
 def _repeated_paths(corpus):
     """(repeats, unresolved), one report line per corpus entry: the entries that name a file an
     earlier entry already named, and the entries whose identity is unknown (see _file_key).
@@ -423,13 +447,8 @@ def _repeated_paths(corpus):
     beside an entry that is unknown for another reason."""
     first, lines, unresolved, refused = {}, [], [], False
     for i, path in enumerate(corpus):
-        try:
-            key = _file_key(path)
-            why = "cannot be looked up at all" if key is None else None
-        except RecursionError:
-            why, refused = "has a symlink chain too long to resolve", True
-        except OSError as exc:
-            why, refused = "is refused by the system as it is spelled (%s)" % exc.strerror, True
+        key, why, refuses = _identity(path)
+        refused = refused or refuses
         if why is not None:
             unresolved.append("  corpus path #%d %s %s, so its identity is unknown"
                               % (i + 1, _shown(path), why))
@@ -439,6 +458,29 @@ def _repeated_paths(corpus):
             lines.append("  corpus path #%d %s is the same file as corpus path #%d %s"
                          % (i + 1, _shown(path), j + 1, _shown(corpus[j])))
     return lines, unresolved if refused else []
+
+
+def _positive_entries(corpus, positives):
+    """For each positive, (the corpus entry it names, None) or (None, why it has no result).
+
+    Equal text is the same entry, and needs no lookup. Otherwise the file decides, by the rule that
+    already decides which corpus entries repeat each other (_file_key). Call it BEFORE the candidate
+    runs: a candidate that replaces a file would change what the lookup finds."""
+    listed, by_key, found = set(corpus), None, []
+    for p in positives:
+        if p in listed:
+            found.append((p, None))
+            continue
+        if by_key is None:
+            by_key = {_identity(c)[0]: c for c in corpus}
+        key, why, _refuses = _identity(p)
+        if why is not None:                      # an unknown identity equals no other, so no lookup
+            found.append((None, "it %s, so it cannot be found in the corpus" % why))
+        elif key in by_key:
+            found.append((by_key[key], None))
+        else:
+            found.append((None, "it is not in the corpus"))
+    return found
 
 
 def review(corpus, checker, max_share, positives):
@@ -461,7 +503,9 @@ def review(corpus, checker, max_share, positives):
     to resolve, that the system refuses although its resolved path exists, or that is longer than the
     system allows, with one line per entry whose identity is unknown (see _file_key). A corpus path
     that cannot be passed to a process (a NUL, or a character the file system encoding cannot encode)
-    is an error for that file, so the review is CANNOT CHECK.
+    is an error for that file, so the review is CANNOT CHECK. A positive that is not a corpus entry
+    was never run: the review still reports everything it measured, names that positive, and is rc 2
+    whatever else it found (see _positive_entries).
 
     An errored file's line is "  <path> -> exit <rc>  <stderr>". The stderr is shown by _shown()
     without its final line ending: at most 200 shown characters (STDERR_LIMIT), cut only between
@@ -497,6 +541,7 @@ def review(corpus, checker, max_share, positives):
         return 2, ["CANNOT CHECK — %d of %d corpus entries repeat a file that is already listed. A "
                    "file counted twice changes the breadth ratio. The candidate was not run; list "
                    "each file once." % (len(repeats), len(corpus))] + repeats
+    entries = _positive_entries(corpus, positives)
     outcomes = {p: run_checker(checker, p) for p in corpus}
     errored = [(p, rc, err) for p, (o, rc, err) in outcomes.items() if o == "error"]
     if errored:
@@ -520,14 +565,24 @@ def review(corpus, checker, max_share, positives):
                      "share of the pinned corpus. A guard that fires on everything is switched "
                      "off socially; the end state is no guard.")
     flagged_set = set(flagged)
-    missed = [p for p in positives if p not in flagged_set]
-    for p in positives:
-        lines.append("labelled positive checked: %s -> %s"
-                     % (_shown(p), "flagged" if p in flagged_set else "MISSED"))
+    missed = [entry for entry, why in entries if why is None and entry not in flagged_set]
+    absent = [p for p, (_entry, why) in zip(positives, entries) if why is not None]
+    for p, (entry, why) in zip(positives, entries):
+        if why is not None:
+            lines.append("labelled positive NOT MEASURED: %s — %s" % (_shown(p), why))
+            continue
+        lines.append("labelled positive checked: %s%s -> %s"
+                     % (_shown(p), "" if entry == p else " (in the corpus as %s)" % _shown(entry),
+                        "flagged" if entry in flagged_set else "MISSED"))
     if missed:
         rc = 1
         lines.append("REVIEW FAIL — %d labelled positive(s) not flagged; a breadth pass "
                      "without its positives caught is not a pass." % len(missed))
+    if absent:
+        rc = 2
+        lines.append("CANNOT CHECK — %d of %d labelled positive(s) were not found in the pinned corpus, "
+                     "so the candidate was never run on them. That is neither a catch nor a miss."
+                     % (len(absent), len(positives)))
     if rc == 0:
         lines.append("review pass — breadth under the ceiling and every labelled positive caught")
     return rc, lines
@@ -583,6 +638,13 @@ def selftest():
         if rc != 0 or "scanned 3 " not in out[0]:
             failures.append("separate files with equal bytes must both count (got rc=%d %r)"
                             % (rc, out))
+        spelled = os.path.join(d, ".", "f0.txt")
+        rc, out = review(corpus, exact, 0.5, [spelled])
+        if rc != 0:
+            failures.append("a positive under another spelling must be found (got rc=%d %r)" % (rc, out))
+        rc, out = review(corpus, exact, 0.5, [twins[0]])
+        if rc != 2 or not any("NOT MEASURED" in ln and _shown(twins[0]) in ln for ln in out):
+            failures.append("a positive outside the corpus must be CANNOT CHECK (got rc=%d %r)" % (rc, out))
         crash_on_positive = (sys.executable + " -c \"import sys;"
                              "sys.exit(70 if 'PLANTED-DEFECT' in open(sys.argv[1]).read() "
                              "else 0)\" {}")
@@ -598,7 +660,8 @@ def selftest():
         print("population arm selftest: %d check(s) RED" % len(failures))
         return 1
     print("population arm selftest: over-broad FAILS, missed-positive FAILS, exact passes, "
-          "empty corpus, a repeated or refused corpus path and a crashing checker are CANNOT CHECK")
+          "empty corpus, a repeated or refused corpus path, a positive outside the corpus and a "
+          "crashing checker are CANNOT CHECK")
     return 0
 
 
