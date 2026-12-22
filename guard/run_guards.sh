@@ -116,14 +116,22 @@ run_guard_step() {
     if [ ! -f "$verdict" ]; then
       printf '   UNMEASURED — %s exited %s; no verdict file\n' "$step" "$rc"
       roll 2 "$step"
-    # read succeeds only when it stops before the end: at a NUL byte or after 16 characters.
-    elif IFS= read -r -n 16 -d '' stated <"$verdict" || [ "$stated" != "$rc"$'\n' ]; then
-      printf '   UNMEASURED — %s exited %s; verdict file starts with %q, not that status and a newline\n' \
-        "$step" "$rc" "$stated"
-      roll 2 "$step"
-    else
-      roll "$rc" "$step"
+      return
     fi
+    # cmp gives three answers: 0 equal, 1 different, anything else could not compare. read cannot
+    # tell the end of the file from a failed read, so it only fetches a preview for the message.
+    printf '%s\n' "$rc" 2>/dev/null | cmp -s "$verdict" - 2>/dev/null
+    statuses=("${PIPESTATUS[@]}")
+    case "${statuses[1]}" in
+      0) roll "$rc" "$step" ;;
+      1) IFS= read -r -n 16 -d '' stated 2>/dev/null <"$verdict"
+         printf '   UNMEASURED — %s exited %s; verdict file starts with %q, not that status and a newline\n' \
+           "$step" "$rc" "$stated"
+         roll 2 "$step" ;;
+      *) printf '   UNMEASURED — %s exited %s; verdict file could not be read (cmp %s)\n' \
+           "$step" "$rc" "${statuses[1]}"
+         roll 2 "$step" ;;
+    esac
     return
   fi
   grep -Fq 'Traceback (most recent call last)' "$capture"

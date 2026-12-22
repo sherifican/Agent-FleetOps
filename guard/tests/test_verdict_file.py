@@ -7,6 +7,7 @@ that rule with literal results that were measured before the option existed.
 Every runner case goes through the real `run_guard_step`: the runner's own text up to its first
 step, sourced under bash, with one small guard file as the child.
 """
+import importlib.util
 import os
 import re
 import shlex
@@ -145,6 +146,39 @@ def test_enrolled_something_that_is_not_a_regular_file_is_unmeasured(tmp_path):
     assert_unmeasured(step([sys.executable, guard_file(tmp_path, body)], True), 0, "no verdict file")
 
 
+def assert_unreadable(result, status):
+    assert_unmeasured(result, status, "verdict file could not be read")
+    out = result[1]
+    assert "starts with" not in out and "Permission denied" not in out, out
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root can read a file of mode 000")
+def test_enrolled_a_file_that_cannot_be_opened_is_named_as_unreadable(tmp_path):
+    body = ENTRY + "state(verdict, 1)\nos.chmod(verdict, 0)\nsys.exit(1)\n"
+    assert_unreadable(step([sys.executable, guard_file(tmp_path, body)], True), 1)
+
+
+@pytest.mark.skipif(not os.path.isfile("/proc/self/mem"), reason="needs a file that opens and "
+                    "then fails to read")
+def test_enrolled_a_file_that_fails_while_it_is_read_is_named_as_unreadable(tmp_path):
+    body = ENTRY + "os.symlink('/proc/self/mem', verdict)\nsys.exit(1)\n"
+    assert_unreadable(step([sys.executable, guard_file(tmp_path, body)], True), 1)
+
+
+def test_enrolled_a_comparison_that_fails_is_not_a_result(tmp_path):
+    """The file is right and the exit status agrees; only the comparison reports trouble."""
+    guard = guard_file(tmp_path, ENTRY + "sys.exit(state(verdict, 1))\n")
+    assert_unreadable(step([sys.executable, guard], True, prefix="cmp() { return 2; }"), 1)
+
+
+def test_enrolled_a_read_that_stops_after_a_matching_prefix_is_not_a_result(tmp_path):
+    """The preview may stop early for any reason, so it must never decide the result."""
+    body = "import os, sys\nopen(os.environ[%r], 'w').write('1\\nmore')\nsys.exit(1)\n" % VAR
+    counts, out = step([sys.executable, guard_file(tmp_path, body)], True,
+                       prefix="read() { stated=$'1\\n'; return 1; }")
+    assert_unmeasured((counts, out), 1, "verdict file starts with")
+
+
 @pytest.mark.parametrize("status", [3, 4, 137])
 def test_enrolled_a_status_that_is_not_a_verdict_keeps_todays_line(tmp_path, status):
     guard = guard_file(tmp_path, ENTRY + "state(verdict, 0)\nsys.exit(%d)\n" % status)
@@ -253,6 +287,48 @@ def test_the_runner_enrolls_exactly_the_four_steps_that_quote_outside_text():
         ("guard/voice_check.py", "python3 guard/voice_check.py")]
 
 
+SHIM = """#!/usr/bin/env bash
+# python3 stand-in: logs its arguments and whether the variable is set, states 0, runs nothing.
+printf '%s|%s\\n' "$*" "${GUARD_VERDICT_FILE+set}" >> "$VERDICT_SHIM_LOG"
+if [ -n "${GUARD_VERDICT_FILE:-}" ]; then printf '0\\n' > "$GUARD_VERDICT_FILE"; fi
+exit 0
+"""
+VOICE, SCRUB = "guard/voice_check.py", "guard/scrub_arm.py --profile "
+ANCHORS, HARNESS = "guard/mutation_harness.py --verify-anchors", "guard/mutation_harness.py"
+CANARY, DRY = "guard/leg_canary.py", "guard/leg_canary.py --dry-run"
+
+
+@pytest.mark.skipif(os.environ.get("GUARD_RUNNER_NESTED") == "1", reason="inner run of the guard runner")
+@pytest.mark.parametrize("args,settings,enrolled,others", [
+    ((), {}, [VOICE, SCRUB + "adopter"], [ANCHORS, DRY]),
+    (("--with-canary",), {}, [VOICE, SCRUB + "adopter", CANARY], [ANCHORS]),
+    ((), {"SCRUB_PROFILE": "adopter"}, [VOICE, SCRUB + "adopter"], [ANCHORS, DRY]),
+    ((), {"SCRUB_PROFILE": "maintainer"}, [VOICE, SCRUB + "maintainer"], [ANCHORS, DRY]),
+    ((), {"RUN_MUTATION_HARNESS": "1"}, [HARNESS, VOICE, SCRUB + "adopter"], [ANCHORS, DRY]),
+], ids=["default", "with-canary", "scrub-adopter", "scrub-maintainer", "full-harness"])
+def test_the_runner_dispatches_each_optional_form_with_the_right_enrollment(
+        tmp_path, args, settings, enrolled, others):
+    """The whole runner, with a stand-in for every python3 child, so no leg can be called."""
+    spec = importlib.util.spec_from_file_location(
+        "_verdict_runner_tests", REPO / "guard/tests/test_run_guards_runner.py")
+    runner_tests = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(runner_tests)
+    shim, log = tmp_path / "bin" / "python3", tmp_path / "shim.log"
+    shim.parent.mkdir()
+    shim.write_text(SHIM)
+    shim.chmod(0o755)
+    env = {k: v for k, v in os.environ.items() if k not in runner_tests.OPTIONAL}
+    env.update(settings, GUARD_RUNNER_NESTED="1", VERDICT_SHIM_LOG=str(log),
+               PATH=str(shim.parent) + os.pathsep + env["PATH"])
+    proc = runner_tests._bounded_runner(args, env, 120)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    calls = [line.rsplit("|", 1) for line in log.read_text().splitlines()]
+    assert [call for call, seen in calls if seen] == enrolled, calls
+    files = tuple(ENROLLED)
+    assert [call for call, seen in calls if not seen and call.startswith(files)
+            and not call.endswith("--selftest")] == others, calls
+
+
 @pytest.fixture
 def tree(tmp_path):
     """The real guard files alone in a directory that is not a git worktree."""
@@ -283,20 +359,25 @@ def test_the_canary_can_quote_a_dead_leg_and_still_report_a_violation(tree, tmp_
     home = tmp_path / "leg-home"
     leg = home / ".local" / "bin" / "kimi-cli"
     leg.parent.mkdir(parents=True)
-    leg.write_text("#!/bin/sh\necho '%s:' >&2\nexit 1\n" % TB)
+    seen = tmp_path / "seen-by-the-leg"
+    leg.write_text("#!/bin/sh\nprintf %%s \"${%s-unset}\" > '%s'\necho '%s:' >&2\nexit 1\n"
+                   % (VAR, seen, TB))
     leg.chmod(0o755)
     env = dict(os.environ, HOME=str(home), PATH="/usr/bin:/bin")
     counts, out = step([sys.executable, "guard/leg_canary.py", "--legs", "kimi", "--state",
                         tmp_path / "state.json"], True, cwd=tree, env=env)
     assert TB in out and "DEAD" in out and counts == VIOLATION, out
+    assert seen.read_text() == "unset", "the leg inherited the verdict path"
 
 
 def _with_result(tree, rel, status):
-    """Replace only what the guard's check returns; its entry block stays the shipped text."""
+    """Replace only what the guard's check returns; its entry block stays the shipped text.
+
+    `status` is the value, or the source of an expression that gives it."""
     path = tree / rel
     text = path.read_text(encoding="utf-8")
-    name, value = (("check", "%r, ['x']" % (status,)) if rel == "guard/voice_check.py"
-                   else ("main", repr(status)))
+    name, value = (("check", "%s, ['x']" % status) if rel == "guard/voice_check.py"
+                   else ("main", status))
     head = re.search(r"^def %s\(.*\n" % name, text, re.M)
     text = text[:head.end()] + "    return %s\n" % value + text[head.end():]
     path.write_text(text, encoding="utf-8")
@@ -309,6 +390,14 @@ def test_an_enrolled_entry_block_states_what_the_guard_decided(tree, rel, status
     counts, out = step([sys.executable, rel], True, cwd=tree)
     assert counts == (CLEAN, VIOLATION, UNMEASURED)[status], out
     assert diagnostics(out) == [], out
+
+
+@pytest.mark.parametrize("rel", ENROLLED)
+def test_an_enrolled_entry_block_removes_the_variable_before_the_check(tree, rel):
+    """What the check cannot see, no child of the check can inherit."""
+    _with_result(tree, rel, "int(%r in os.environ)" % VAR)
+    counts, out = step([sys.executable, rel], True, cwd=tree)
+    assert counts == CLEAN, out
 
 
 def test_the_harness_keeps_its_own_status_3_through_the_runner(tree):

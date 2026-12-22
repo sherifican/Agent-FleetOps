@@ -2,12 +2,15 @@
 
 For an enrolled step the runner puts the path of a file that does not exist yet in
 GUARD_VERDICT_FILE and reads the file after the step ends. An enrolled guard claims the variable
-before it does anything else, so that no child process can answer in its place, and states its
+before it does anything else, so that no child it starts can answer in its place, and states its
 result last:
 
     if __name__ == "__main__":
         verdict = claim()
         raise SystemExit(state(verdict, main()))
+
+The variable is gone from the moment the guard's own code claims it, not before. A Python startup
+hook (sitecustomize, or a .pth file) runs earlier, and a child that it starts inherits the path.
 
 Run by hand there is no variable: claim() returns None and state() only returns the status.
 """
