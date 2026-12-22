@@ -6,6 +6,8 @@ unreadable record could exit 0. Tests marked CONTROL also passed before that was
 The same for a stage nobody declared, a repeated key, a ledger that cannot be opened, and a ledger that
 changes while it is checked: none of them may end in a clean answer about counts nobody checked.
 """
+import builtins
+import io
 import json
 import os
 import subprocess
@@ -376,6 +378,11 @@ def test_an_undeclared_loss_is_printed_beside_an_unmeasured_stage(tmp_path, caps
     assert (rc, out) == (2, "UNMEASURED: a — declared but never recorded\n" + LOST_12 + "\n")
 
 
+def test_an_undeclared_loss_is_reported_when_a_later_undeclared_stage_closes(tmp_path, capsys):
+    path = write(tmp_path, rec("a"), rec("zz", 25, 13), rec("yy"))
+    assert run(path, "a", capsys) == (1, LOST_12 + "\n")
+
+
 def test_control_a_declared_loss_is_reported_once(tmp_path, capsys):
     """CONTROL."""
     assert run(write(tmp_path, rec("a"), rec("zz", 25, 13)), "zz", capsys) == (1, LOST_12 + "\n")
@@ -385,6 +392,20 @@ def test_control_an_undeclared_stage_that_closes_is_no_finding(tmp_path, capsys)
     """CONTROL: being undeclared is not a finding, and an undeclared stage has no place in the chain."""
     path = write(tmp_path, rec("a"), rec("zz", 25, 13, dropped={"late": 12}))
     assert run(path, "a", capsys) == (0, "a: 5 in, 5 out\nzz: 25 in, 13 out\n")
+
+
+# --- several records for one stage ---------------------------------------------------------------------
+
+@pytest.mark.parametrize("stages", ["a", "b", "a,a"], ids=["declared", "undeclared", "declared-twice"])
+@pytest.mark.parametrize("outs", [(3, 10), (10, 3), (3, 3), (10, 3, 10), (10, 10, 3), (3, 4, 5)], ids=str)
+def test_every_record_that_does_not_close_is_reported_once(tmp_path, stages, outs):
+    violations, _ = check_file(write(tmp_path, *[rec("a", 10, o) for o in outs]), "r1", stages.split(","))
+    lost = [v for v in violations if v.endswith("items unexplained")]
+    assert sorted(lost) == sorted(f"a: 10 in, {o} out + 0 dropped = {o} accounted — {10 - o} items unexplained"
+                                  for o in outs if o != 10)
+    assert [v for v in violations if v.startswith("Duplicate")] == [
+        "Duplicate record for (run_id, stage) = (r1, a): "
+        f"first: 10 in, {outs[0]} out; second: 10 in, {outs[1]} out"]
 
 
 # --- a repeated key ------------------------------------------------------------------------------------
@@ -464,11 +485,58 @@ def test_checking_through_a_dangling_link_does_not_create_its_target(tmp_path, c
 
 
 def test_control_a_ledger_without_records_yet_can_be_read_and_then_written(tmp_path):
-    """CONTROL: record() creates the file."""
-    ledger = Ledger(str(tmp_path / "new.jsonl"), "r1", ["a"])
-    assert ledger.records() == [] and ledger.read() == ([], [], set())
+    """CONTROL: only record() creates the file."""
+    path = tmp_path / "new.jsonl"
+    ledger = Ledger(str(path), "r1", ["a"])
+    assert not path.exists()
+    assert ledger.records() == [] and not path.exists()
+    assert ledger.read() == ([], [], set()) and not path.exists()
+    assert ledger.check()[1] and not path.exists()
     ledger.record("a", 5, 5)
+    assert path.exists()
     assert ledger.check() == ([], []) and [r.stage for r in ledger.records()] == ["a"]
+
+
+class FailsAfter:
+    """An open file whose reading fails after some lines."""
+
+    def __init__(self, f, lines, error):
+        self.f, self.lines, self.error = f, lines, error
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.f.close()
+
+    def __iter__(self):
+        for _ in range(self.lines):
+            yield next(self.f)
+        raise self.error
+
+
+@pytest.mark.parametrize("error", [FileNotFoundError(2, "gone"), OSError(5, "I/O error")], ids=["gone", "io"])
+@pytest.mark.parametrize("rows, violations", [
+    ([b"{not json", rec("a", 5, 1), rec("zz", 25, 13)],
+     ["ledger line 1: unparseable JSON", "a: 5 in, 1 out + 0 dropped = 1 accounted — 4 items unexplained", LOST_12]),
+    ([without(rec("b"), "items_out")], ["ledger line 1: unreadable record - missing 'items_out'"]),
+    ([rec("a", 0, 0)], ["a: 0 in / 0 out — this stage contributed no evidence."]),
+    ([rec("a")], []),
+    ([], []),
+], ids=["losses", "unreadable", "zero", "clean", "nothing"])
+def test_a_read_that_fails_keeps_the_findings_of_the_lines_before(tmp_path, capsys, monkeypatch, rows, violations, error):
+    """b is in the part that was not read, so nothing is said about it, and the run is not called empty."""
+    import guard.stage_ledger as sl
+    path = write(tmp_path, *rows, rec("b"))
+    monkeypatch.setattr(sl, "open", lambda *a, **k: FailsAfter(open(*a, **k), len(rows), error), raising=False)
+    rc, out = run(path, "a,b", capsys)
+    lines = out.splitlines()
+    assert rc == 2 and lines[0] == f"UNMEASURED: the ledger cannot be read - {error}"
+    assert len(lines) == 1 + len(violations)
+    assert all(line.startswith(v) for line, v in zip(lines[1:], violations)), lines
+    for read in (Ledger(path, "r1", ["a"]).read, Ledger(path, "r1", ["a"]).records):
+        with pytest.raises(type(error)):
+            read()
 
 
 def test_control_an_empty_ledger_leaves_its_stages_never_recorded(tmp_path, capsys):
@@ -493,6 +561,21 @@ def test_the_clean_summary_shows_the_records_that_were_checked(tmp_path, capsys,
     monkeypatch.setattr(sl, "open", open_then_replace, raising=False)
     assert run(path, "a", capsys) == (0, "a: 5 in, 5 out\n")
     assert not later.exists(), "the file must have changed after the first read"
+
+
+@pytest.mark.parametrize("row, code", [(rec("a"), 0), (rec("a", 5, 1), 1), (rec("b"), 2)])
+def test_the_ledger_is_opened_exactly_once(tmp_path, capsys, monkeypatch, row, code):
+    path, opened, real = write(tmp_path, row), [], open
+
+    def counting(file, *args, **kwargs):
+        if str(file) == path:
+            opened.append(file)
+        return real(file, *args, **kwargs)
+
+    for module in (builtins, io):  # pathlib uses the second name
+        monkeypatch.setattr(module, "open", counting)
+    assert run(path, "a", capsys)[0] == code
+    assert len(opened) == 1
 
 
 # --- controls ------------------------------------------------------------------------------------------

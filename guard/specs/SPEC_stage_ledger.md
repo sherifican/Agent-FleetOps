@@ -69,8 +69,8 @@ Returns `(violations, unmeasured)`, both lists of strings.
 1. *Closure*: `items_in != items_out + sum(dropped)`. Message must name the stage, both totals, and the
    unexplained count, e.g.
    `dispatch: 25 in, 13 out + 0 dropped = 13 accounted — 12 items unexplained`
-   It is checked for every stage of the run, declared or not. That a stage is not declared is not by itself a
-   finding.
+   Every record of the run whose counts do not close is reported once: of a declared stage or not, and also when
+   its stage has another record. That a stage is not declared is not by itself a finding.
    It is computed for any numbers, a float included, but not when a count is a boolean, is not a number, or
    is too large to add to a float; violation 3 then reports that count. When the two totals can be compared
    but their difference cannot be computed, the failure says so in place of the number.
@@ -111,8 +111,10 @@ escapes any character that stdout cannot encode. No value may stop a finding fro
 **unmeasured** — one per declared stage with NO record in this run:
 `UNMEASURED: <stage> — declared but never recorded`, or, when the only lines naming the stage could not be
 read, `UNMEASURED: <stage> — declared, but its record could not be read`. When the ledger itself cannot be opened or
-read (no such file, a directory, no permission), nothing was measured: the only finding is
-`UNMEASURED: the ledger cannot be read - <reason>`, whether or not any stage was declared.
+read (no such file, a directory, no permission), the only unmeasured entry is
+`UNMEASURED: the ledger cannot be read - <reason>`, whether or not any stage was declared. When reading fails after
+some lines, the violations found in those lines are reported too; the run is then not called empty and no stage is
+called never recorded, because the rest is not known.
 
 An unmeasured stage is NOT a violation and NOT a pass. It is its own category with its own exit code,
 because "it failed" and "no inspection ran" need different responses.

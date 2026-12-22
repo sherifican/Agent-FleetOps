@@ -150,22 +150,24 @@ class Ledger:
 
         errors names, by 1-based line number, every line that could not be read and that does not say
         it belongs to another run. unread_stages holds the stage names given by those lines, if any.
-        A ledger that does not exist yet has no records. Any other failure to read it raises.
+        A ledger that does not exist yet has no records. Any other failure to open or read it raises.
         """
+        found = [], [], set()
         try:
-            return self._read()
+            f = self._open()
         except FileNotFoundError:
-            return [], [], set()
+            return found
+        self._read_into(f, *found)
+        return found
 
-    def _read(self) -> Tuple[List[StageRecord], List[str], Set[str]]:
-        """read(), but a missing file raises too."""
-        records = []
-        errors = []
-        unread_stages = set()
+    def _open(self):
+        # Bytes that are not UTF-8 are let through here and refused in _read_into(), on their own line,
+        # so one undecodable line cannot stop the others.
+        return open(self.path, 'r', encoding='utf-8', errors='surrogateescape')
 
-        # Bytes that are not UTF-8 are let through here and refused below, on their own line, so
-        # one undecodable line cannot stop the others.
-        with open(self.path, 'r', encoding='utf-8', errors='surrogateescape') as f:
+    def _read_into(self, f, records: list, errors: list, unread_stages: set) -> None:
+        """Add what each line of f gives, see read(). When reading fails, the lines before are added."""
+        with f:
             for line_num, line in enumerate(f, 1):
                 if not line.strip():
                     continue
@@ -190,34 +192,37 @@ class Ledger:
                     continue
                 records.append(StageRecord(**{field: data[field] for field in _FIELDS}))
 
-        return records, errors, unread_stages
-
     def check(self) -> Tuple[List[str], List[str]]:
         return self._check()[:2]
 
     def _check(self) -> Tuple[List[str], List[str], List[StageRecord]]:
         """check(), with the records it checked. The file is read once and never created."""
+        records, violations, unread_stages = [], [], set()
+        unmeasured = []
         try:
-            records, violations, unread_stages = self._read()
+            self._read_into(self._open(), records, violations, unread_stages)
         except (OSError, ValueError) as e:  # ValueError: a path that open() refuses, such as one with a NUL
-            return [], [f"UNMEASURED: the ledger cannot be read - {e}"], []
+            # The lines read before the failure are still checked. What the rest holds is not known.
+            unmeasured.append(f"UNMEASURED: the ledger cannot be read - {e}")
+        read_to_the_end = not unmeasured
 
         # Build a mapping from stage to record
         stage_to_record = {r.stage: r for r in records}
 
-        unmeasured = []
-        
         # Check each declared stage
         for i, stage in enumerate(self.declared_stages):
-            if stage not in stage_to_record and stage in unread_stages:
+            if stage not in stage_to_record and not read_to_the_end:
+                continue  # its record may be in the part that was not read
+            elif stage not in stage_to_record and stage in unread_stages:
                 unmeasured.append(f"UNMEASURED: {_name(stage)} — declared, but its record could not be read")
             elif stage not in stage_to_record:
                 unmeasured.append(f"UNMEASURED: {_name(stage)} — declared but never recorded")
             else:
                 record = stage_to_record[stage]
-                # Check closure. Counts that cannot be added up are reported below.
+                # Check closure, once when a stage is declared twice. Counts that cannot be added up and
+                # the closure of the stage's earlier records are reported below.
                 closure = _closure(record)
-                if closure and not closure[0]:
+                if closure and not closure[0] and stage not in self.declared_stages[:i]:
                     violations.append(closure[1])
                 
                 # Check chain with previous stage if both are recorded
@@ -287,7 +292,7 @@ class Ledger:
         # adjudicates — not a crash. What is not acceptable is silence.
         # Only integers count as zero, and a run with any other dropped count is not an empty one.
         zero = [r for r in records if _is_zero(r.items_in) and _is_zero(r.items_out)]
-        all_zero = len(zero) == len(records)
+        all_zero = read_to_the_end and len(zero) == len(records)
         if records and all_zero and all(_is_zero(c) for r in zero for c in r.dropped.values()):
             violations.append(
                 f"EMPTY RUN: all {len(records)} recorded stage(s) report 0 in / 0 out — the closure "
@@ -306,8 +311,9 @@ class Ledger:
                         f"{_name(record.stage)}: 0 in / 0 out — this stage contributed no evidence. Its "
                         f"closure holds vacuously; assert it was meant to receive nothing."
                     )
-                elif not closes and record.stage not in self.declared_stages:
-                    violations.append(failure)  # a declared stage's failure is reported above
+                elif not closes and not (record.stage in self.declared_stages
+                                         and record is stage_to_record[record.stage]):
+                    violations.append(failure)  # that of a declared stage's last record is reported above
 
         return (violations, unmeasured, records)
 
