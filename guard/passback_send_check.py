@@ -44,13 +44,14 @@ Local files are keyed and printed by their path relative to the outbox. The remo
 The text report shows control characters in a path escaped, so one row is one line, and also the bytes of a
 name that is not valid text, which cannot be printed. --json keeps the exact path.
 
-LIMIT: when the recipient cannot be reached, readable files are not listed. Nothing was compared, so they have
-no state; the exit is 2, and the UNREADABLE paths are still named because that was learned locally.
+LIMIT: when the recipient cannot be reached, or its output is not valid text, readable files are not listed.
+Nothing was compared, so they have no state; the exit is 2, and the UNREADABLE paths are still named because
+that was learned locally.
 
 EXIT CODES — and this script is a DELIBERATE, NARROW EXCEPTION to the subsystem's "2 DOMINATES 1":
-  0 = every OBSERVABLE file matches  ·  1 = DIVERGED  ·  2 = the recipient was unreachable (nothing learned),
-  or a file was UNREADABLE or AMBIGUOUS. The exception covers the NOT-PUSHED set and nothing else: 2 still
-  dominates 1 here, and the DIVERGED rows are printed either way.
+  0 = every OBSERVABLE file matches  ·  1 = DIVERGED  ·  2 = the recipient was unreachable or its output was
+  not valid text (nothing learned), or a file was UNREADABLE or AMBIGUOUS. The exception covers the NOT-PUSHED
+  set and nothing else: 2 still dominates 1 here, and the DIVERGED rows are printed either way.
 ★ Why the exception, found by this script's OWN teeth test (2026-08-03): the first cut rolled the
 not-pushed set in as UNMEASURED. That set is PERMANENTLY non-empty, so the exit code was permanently 2 and a
 real DIVERGED violation could never surface in it — the check detected the defect and returned an unusable
@@ -118,7 +119,8 @@ def local_files():
 def remote_files():
     """name -> sha256, hashed ON THE PC, or "" for a file they could not hash.
 
-    Returns None if the recipient could not be reached at all."""
+    Returns None if the recipient could not be reached at all, and raises UnicodeDecodeError if its output is
+    not valid text. No row of such output is used: a name could be one that was cut or changed."""
     ps = (
         f'$d = Get-ChildItem -Path "{REMOTE_GLOB}" -Directory -ErrorAction SilentlyContinue; '
         'if (-not $d) {{ Write-Output "NODIRS" }} else {{ '
@@ -169,7 +171,13 @@ def main():
         _print_unread(unread, sys.stderr)
         return UNMEASURED
 
-    remote = remote_files()
+    try:
+        remote = remote_files()
+    except UnicodeDecodeError as err:
+        print(f"2 UNMEASURED: the output of the recipient's command is not valid {err.encoding} ({err.reason} at\n"
+              f"   byte {err.start}), so none of it was used and NOTHING about delivery was verified.", file=sys.stderr)
+        _print_unread(unread, sys.stderr)
+        return UNMEASURED
     if remote is None:
         print("2 UNMEASURED: the PC could not be reached, so NOTHING about delivery was verified.\n"
               "   An unreachable recipient is exactly when we know least — this is not 'clean'.",

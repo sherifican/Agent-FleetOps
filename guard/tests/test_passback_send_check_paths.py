@@ -570,6 +570,30 @@ def test_control_an_unhashed_name_that_no_local_file_has_changes_nothing(rig):
     assert doc["sent"] == ["ok.md"]
 
 
+# ── output that is not valid text ─────────────────────────────────────────────
+
+
+@pytest.mark.parametrize("flags", [[], ["--quiet"], ["--json"]], ids=["text", "quiet", "json"])
+def test_a_reply_that_is_not_valid_text_is_unmeasured_as_a_whole(rig, flags):
+    """It ended in a traceback, exit 1. The rows that can be read are not judged: changed.md differs."""
+    rig.put("changed.md", b"new\n")
+    rig.refuse_open(rig.put("locked.md", b"x"))
+    rig._stub("printf 'changed.md\\t%064d\\ncaf\\202.md\\tAB\\n' 0\n")
+    rc, out, err = rig.run(*flags)
+    assert (rc, out) == (2, "")
+    assert "2 UNMEASURED" in err and "not valid utf-8 (invalid start byte" in err
+    assert "DIVERGED" not in err and "changed.md" not in err
+    assert list(_rows(err, "UNREADABLE")) == ["locked.md"]
+
+
+def test_control_a_reply_with_other_letters_in_valid_utf8_is_compared(rig):
+    rig.put("caf\u00e9.md", b"text\n")
+    rig.put("changed.md", b"new\n")
+    rig.recipient_holds(("caf\u00e9.md", b"text\n"), ("changed.md", b"old\n"))
+    rc, doc = rig.report()
+    assert (rc, doc["sent"], doc["diverged"]) == (1, ["caf\u00e9.md"], ["changed.md"])
+
+
 # ── a name that is not valid UTF-8 ────────────────────────────────────────────
 
 NOT_UTF8 = os.fsdecode(b"caf\xe9.md")
