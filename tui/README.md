@@ -156,6 +156,9 @@ set up, and with none set up there is no row.
 | `telegram` | `hermes-gateway` listed in `FLEET_TUI_SERVICES` |
 | `codex↔<host_label>` | a `codex_link.json` file; `"enabled": false` in it turns the bridge off |
 
+A `codex_link.json` that is there but holds no readable JSON object, or a port that is no number, is not taken for a
+setup: the row says `codex settings could not be read`, and nothing is probed.
+
 The two `PC` addresses are independent. The PC is pinged only when `FLEET_PC_IP` is set, and this
 machine's interfaces are searched only when `FLEET_LINK_IP` is set. The row says `not set` for the half
 without an address, for example `PC not set (link up)` or `PC up (link not set)`.

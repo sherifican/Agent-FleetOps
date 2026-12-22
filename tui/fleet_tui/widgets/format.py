@@ -323,7 +323,9 @@ def format_health(snap: HealthSnapshot, frame=None, hist=None, net=None) -> str:
         tg_s = f"[{okc}]up[/]" if tg.get("gateway_up") else f"[{failc}]down[/]"
         _cxst = cx.get("state")
         seg = [s for bridge, s in ((pc, f"PC {pc_s}"), (tg, f"telegram {tg_s}")) if bridge]
-        if _cxst and _cxst != "disabled":   # owner-disabled bridge is omitted entirely, not shown as "off"
+        if _cxst == "unreadable":   # no label: it stands in the file
+            seg.append("codex [yellow]settings could not be read[/]")
+        elif _cxst and _cxst != "disabled":   # owner-disabled bridge is omitted entirely, not shown as "off"
             cx_s = f"[{okc}]up[/]" if _cxst == "up" else (f"[{failc}]down[/]" if _cxst == "down" else "[gray]off[/]")
             cx_label = _line(cx.get("host_label") or codex_link.DEFAULT_HOST_LABEL)
             seg.append(f"codex↔{cx_label} {cx_s}")

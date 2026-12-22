@@ -26,6 +26,9 @@
 - One unusable line in the automation alerts, or one unusable entry in `jobs.json`, costs only itself: before, a line
   without `job` stopped the panels, and a number of more than 4,300 digits emptied the JOBS panel. The inbox detail
   counts the lines it could not read and quotes the first five, because ✓ ack clears them with the rest.
+- A `codex_link.json` that cannot be read, or whose port is no number, is reported in the `bridges:` row as
+  `codex settings could not be read`, and nothing is probed. Before, the default port was probed, even if the file
+  said `"enabled": false`. This includes an empty file; write `{}` for the defaults.
 - A group in `dispatch_targets.json` that is no object costs only itself, and the dispatch window, its legend and
   `fleet targets` name it. Before, it stopped all three, and `fleet preflight` let every target pass.
 - `▶ hand off` works again when the action queue holds a line that is no JSON object. Such a line stays where it is,

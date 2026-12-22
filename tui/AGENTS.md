@@ -126,7 +126,8 @@ its server stand-in never opens a socket.
 ## Roster configuration
 
 The bridge `host_label` in `codex_link.json` defaults to `peer`; without that
-file the bridge is `disabled` and unprobed. `network.status()` returns only bridges that are set up
+file the bridge is `disabled` and unprobed, and with one that cannot be read it is
+`unreadable`, shown and unprobed. `network.status()` returns only bridges that are set up
 (README.md, Roster configuration), so a missing key means "not set up", never "down".
 Inside `pc`, `reachable` and `link_up` are None when their own address is not set, which means the same.
 `FLEET_TUI_SERVICES` is a JSON list of service

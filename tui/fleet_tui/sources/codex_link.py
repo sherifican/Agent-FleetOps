@@ -6,7 +6,8 @@ The link is: an SSH tunnel forwards Fleet 127.0.0.1:<port> -> the Windows codex 
 is listening but the app-server isn't ready; OFF = the tunnel isn't up. Subprocess checks are CACHED
 (~12s) because the TUI refresh loop is ~1s and must never hammer ss/curl (crash-hardening rule).
 Config: ~/.fleet_tui/codex_link.json  {"port": 4500, "host_label": "peer"}. Without that file there
-is no link: state "disabled", nothing probed.
+is no link: state "disabled", nothing probed. A file that is there and cannot be read says nothing about the link:
+state "unreadable", nothing probed either.
 """
 import json
 import os
@@ -24,17 +25,20 @@ def _config_path():
 
 
 def _read_config():
-    """(port, host_label, enabled) from the config; safe defaults (4500, peer, True) on any error.
-    enabled=False fully disables the bridge (no probing, omitted from the TUI). Never raises."""
+    """(port, host_label, enabled) from the config; the defaults (4500, peer, True) if there is no file.
+    enabled=False fully disables the bridge (no probing, omitted from the TUI). enabled=None: the file is there and
+    could not be read, or its port is no number, so nothing may be probed because of it. Never raises."""
     try:
         with open(_config_path()) as f:
             d = json.load(f)
         if isinstance(d, dict):
             return (int(d.get("port", 4500)), str(d.get("host_label") or DEFAULT_HOST_LABEL),
                     bool(d.get("enabled", True)))
-    except (json.JSONDecodeError, OSError, TypeError, ValueError):
+    except (FileNotFoundError, NotADirectoryError):
+        return 4500, DEFAULT_HOST_LABEL, True
+    except Exception:
         pass
-    return 4500, DEFAULT_HOST_LABEL, True
+    return 4500, DEFAULT_HOST_LABEL, None
 
 
 def _port_listening(port) -> bool:
@@ -61,6 +65,9 @@ def _readyz(port) -> int:
 
 def _compute() -> dict:
     port, label, enabled = _read_config()
+    if enabled is None:
+        return {"state": "unreadable", "port": None, "host_label": label,
+                "http_code": None, "detail": "codex_link.json could not be read; nothing is probed"}
     if not os.path.exists(_config_path()):
         return {"state": "disabled", "port": port, "host_label": label,
                 "http_code": None, "detail": "not set up (no codex_link.json)"}
@@ -84,7 +91,7 @@ def _compute() -> dict:
 
 
 def read_status(force: bool = False) -> dict:
-    """Cached Codex-PC-Link status: {state: up|down|off|disabled, port, host_label, http_code, detail}.
+    """Cached Codex-PC-Link status: {state: up|down|off|disabled|unreadable, port, host_label, http_code, detail}.
     Safe default on any error; NEVER raises (the panel degrades to a muted cell)."""
     now = time.time()
     if not force and _cache["v"] is not None and now - _cache["t"] < 12:

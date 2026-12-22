@@ -56,7 +56,7 @@ def test_never_raises_on_bad_config(monkeypatch, tmp_path):
     monkeypatch.setenv("FLEET_CODEX_LINK_CONFIG", str(bad))
     monkeypatch.setattr(cl, "_port_listening", lambda p: False)
     s = cl.read_status(force=True)
-    assert s["state"] == "off" and s["port"] == 4500 and s["host_label"] == "peer"
+    assert s["state"] == "unreadable" and s["port"] is None and s["host_label"] == "peer"
     bad.unlink()
     assert cl._read_config() == (4500, "peer", True)
     bad.write_text('{"host_label": "", "enabled": false}')
@@ -136,3 +136,53 @@ def test_a_longer_port_does_not_put_the_bridge_up_for_a_shorter_one(monkeypatch,
 def test_control_only_the_local_tunnel_end_counts(monkeypatch, address):
     _ss(monkeypatch, address)
     assert cl._port_listening(4500) is False
+
+
+UNREADABLE = {"no-json": b"{ not json", "empty": b"", "list": b"[1]", "null": b"null", "no-text": b"\xff", "nested": b"[" * 100_000,
+              "long-number": b'{"port": ' + b"9" * 5000 + b"}", "off-with-a-bad-port": b'{"enabled": false, "port": "x"}',
+              "null-port": b'{"port": null}', "endless-port": b'{"port": Infinity}'}
+
+
+def _status(monkeypatch, tmp_path, content):
+    """The status for a settings file with this content, and the ports that were asked."""
+    from fleet_tui.models import HealthSnapshot
+    from fleet_tui.widgets import format as fmt
+    _reset()
+    path, asked = tmp_path / "c.json", []
+    if content is not None:
+        path.write_bytes(content)
+    monkeypatch.setenv("FLEET_CODEX_LINK_CONFIG", str(path))
+    monkeypatch.setattr(cl.subprocess, "run", lambda *args, **kw: pytest.fail("started a program"))
+    monkeypatch.setattr(cl, "_port_listening", lambda port: asked.append(port) or False)
+    status = cl.read_status()
+    row = [line for line in fmt.format_health(HealthSnapshot(), net={"codex": status}).split("\n") if line.startswith("bridges")]
+    return status, asked, row
+
+
+@pytest.mark.parametrize("content", UNREADABLE.values(), ids=UNREADABLE)
+def test_settings_that_cannot_be_read_are_reported_and_nothing_is_probed(monkeypatch, tmp_path, content):
+    """They counted as a bridge that is set up on the default port."""
+    status, asked, row = _status(monkeypatch, tmp_path, content)
+    assert status == {"state": "unreadable", "port": None, "host_label": "peer", "http_code": None,
+                      "detail": "codex_link.json could not be read; nothing is probed"}
+    assert asked == [] and row == ["bridges: codex [yellow]settings could not be read[/]"]
+
+
+def test_a_settings_file_that_may_not_be_opened_is_not_a_missing_one(monkeypatch, tmp_path):
+    (tmp_path / "c.json").mkdir()
+    status, asked, row = _status(monkeypatch, tmp_path, None)
+    assert status["state"] == "unreadable" and asked == [] and len(row) == 1
+    (tmp_path / "c.json").rmdir()
+    (tmp_path / "c.json").write_text("{}")
+    (tmp_path / "c.json").chmod(0)
+    status, asked, row = _status(monkeypatch, tmp_path, None)
+    assert status["state"] == "unreadable" and asked == [] and len(row) == 1
+
+
+@pytest.mark.parametrize("content,state,asked,row", [
+    (None, "disabled", [], []), (b'{"enabled": false}', "disabled", [], []),
+    (b"{}", "off", [4500], ["bridges: codex↔peer [gray]off[/]"]),
+    (b'{"port": "4599", "host_label": "x"}', "off", [4599], ["bridges: codex↔x [gray]off[/]"])], ids=["missing", "off", "empty-object", "set-up"])
+def test_control_readable_and_missing_settings_are_as_before(monkeypatch, tmp_path, content, state, asked, row):
+    status, ports, shown = _status(monkeypatch, tmp_path, content)
+    assert (status["state"], ports, shown) == (state, asked, row)
