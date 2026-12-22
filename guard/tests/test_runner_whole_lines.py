@@ -214,6 +214,15 @@ def test_control_nothing_is_added_after_a_line_end_or_no_output(tmp_path, text):
     assert run(tmp_path, "out.write(%r)\n" % text) == (text, text, CLEAN)
 
 
+@pytest.mark.parametrize("text,added", [(b"half", b"\n"), (b"half\0", b"\n"), (b"whole\n", b""), (b"", b"")])
+def test_a_step_with_verdict_starts_a_new_line_too(tmp_path, text, added):
+    """The last two are controls. The guard writes no verdict file, so the runner prints a line of its own."""
+    program = script(tmp_path, "out.write(%r)\n" % text).replace("run_guard_step probe", "run_guard_step --verdict probe")
+    screen = screen_of(program).partition(b"\n")[2]
+    said = "   UNMEASURED — probe exited 0; no verdict file\n%s\n" % UNMEASURED
+    assert screen == text + added + said.encode()
+
+
 @pytest.mark.parametrize("keeps", ["stdout", "stderr", "both"])
 def test_control_a_child_that_keeps_a_stream_open_is_waited_for_and_heard(tmp_path, keeps):
     silent = {"stdout": ", stderr=subprocess.DEVNULL", "stderr": ", stdout=subprocess.DEVNULL", "both": ""}[keeps]

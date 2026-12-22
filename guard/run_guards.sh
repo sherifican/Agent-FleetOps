@@ -164,10 +164,10 @@ sys.exit(len(bad))
     if [ "${statuses[1]}" = 0 ]; then LC_ALL=C grep -Eq "$crash" "$errors/text"; scan_rc=$?; fi
     rm -rf "$errors"
     statuses[1]=${statuses[2]}
-    # Every line the runner prints itself starts a line, also after an unfinished one. The last byte is
-    # read as its number, because bash cannot hold a NUL.
-    case $(tail -c 1 "$capture" | od -An -tu1 | tr -d '[:space:]') in ''|10) ;; *) echo ;; esac
   fi
+  # Every line the runner prints itself starts a line, also after an unfinished one. The last byte is
+  # read as its number, because bash cannot hold a NUL.
+  case $(tail -c 1 "$capture" | od -An -tu1 | tr -d '[:space:]') in ''|10) ;; *) echo ;; esac
   rc=${statuses[0]}; tee_rc=${statuses[1]}
   if [ "$tee_rc" != 0 ]; then
     printf '   UNMEASURED — %s capture failed (tee %s, child %s)\n' "$step" "$tee_rc" "$rc"
