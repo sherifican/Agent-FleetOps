@@ -153,23 +153,46 @@ def test_a_window_with_nothing_but_merges_is_not_empty(tmp_path):
 
 def test_the_text_names_the_ways_past_the_hook(tmp_path):
     out = _lines(_empty(tmp_path, ["a"]))
-    for way in ("the hook exempts the commit", "`fixup!`", "`--no-verify`", "a clone without the hook"):
+    for way in ("the hook exempts the commit", "a revert", "`fixup!`", "`squash!`", "it did not run",
+                "`--no-verify`", "a clone without the hook", "a commit git makes without asking it", "`git am`"):
         assert way in out, (way, out)
 
 
+def test_no_character_of_a_message_ends_it(tmp_path):
+    """U+001E was the mark between two commits, so a message that holds one lost what came after."""
+    repo = _empty(tmp_path, ["a\x1eb\n\nDelegated-to: a model", "c\n\n\x1e\x1f\x1d\n\nAuthored-directly: wiring"])
+    out = _lines(repo)
+    assert "commits: 2   tagged: 2   UNTAGGED: 0" in out, out
+    assert "DELEGATED 1/2 (50%)   AUTHORED-DIRECTLY 1/2 (50%)" in out, out
+
+
+def test_a_message_that_is_not_utf8_is_read(tmp_path):
+    """`git commit` writes none, other tools do. The tally ended in a traceback."""
+    repo = _empty(tmp_path, ["a"])
+    raw = subprocess.run(["git", "-C", str(repo), "cat-file", "commit", "HEAD"], capture_output=True, check=True).stdout
+    made = subprocess.run(["git", "-C", str(repo), "hash-object", "-t", "commit", "-w", "--stdin"], check=True,
+                          input=raw + b"\nDelegated-to: \xff\n", capture_output=True).stdout.decode()
+    _git(repo, "update-ref", "HEAD", made.strip())
+    assert "commits: 1   tagged: 1   UNTAGGED: 0" in _lines(repo)
+
+
 def test_the_tally_and_the_hook_agree_on_what_a_trailer_is(tmp_path):
-    """The hook refuses an empty value. The tally took the next line, or a blank, for the value."""
+    """The hook refuses an empty value. The tally took the next line, or a blank, for the value. What
+    is blank depended on the hook's locale, and in the tally on Unicode: now it is ASCII in both."""
     messages = {"a\n\nDelegated-to: x": 1, "a\n\nAuthored-directly:x": 1, "a\n\nDelegated-to: x\n\nmore": 1,
                 "Delegated-to: x": 1, "a\n\nDelegated-to:\t x \t": 1, "a": 0, "a\n\nDelegated-to:": 0,
                 "a\n\nDelegated-to:   ": 0, "a\n\nDelegated-to:\n\nmore": 0, "a\n\nDelegated-to:  \nmore": 0,
-                "a\n\n Delegated-to: x": 0, "a\n\ndelegated-to: x": 0, "a\n\nDelegated-to : x": 0}
+                "a\n\n Delegated-to: x": 0, "a\n\ndelegated-to: x": 0, "a\n\nDelegated-to : x": 0,
+                "a\n\nDelegated-to:\u00a0": 1, "a\n\nDelegated-to: \u2003 ": 1, "a\n\nDelegated-to: \udcff": 1,
+                "a\n\nDelegated-to: \r\v\f": 0, "a\n\nb\rDelegated-to: x": 0, "a\n\nDelegated-to: \x1f": 1}
     differ = {}
     for n, (message, tagged) in enumerate(messages.items()):
         where = tmp_path / str(n)
         where.mkdir()
-        (where / "message").write_text(message + "\n")
-        hook = subprocess.run(["bash", HOOK, str(where / "message")], capture_output=True, cwd=where)
-        out = _lines(_empty(where, [message]))
-        if (1 - hook.returncode, "tagged: %d " % tagged in out) != (tagged, True):
-            differ[message] = (hook.returncode, out)
+        (where / "message").write_bytes(os.fsencode(message) + b"\n")
+        hook = {subprocess.run(["bash", HOOK, str(where / "message")], capture_output=True, cwd=where,
+                               env=dict(os.environ, LC_ALL=locale)).returncode for locale in ("C", "C.UTF-8")}
+        r = _run(_empty(where, [message]), "2026-08-04")
+        if (hook, "tagged: %d " % tagged in r.stdout) != ({1 - tagged}, True):
+            differ[message] = (hook, r.stdout + r.stderr)
     assert not differ, differ

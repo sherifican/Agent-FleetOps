@@ -16,7 +16,7 @@ COMMITS ARE COUNTED, NOT TRAILERS. A commit with one trailer is delegated or aut
 both kinds, or with two or more of one kind, says neither: it is named with its trailers and counted in a
 line of its own, so the parts of `x/y` add up to y. A merge (two or more parents) needs no trailer when git
 makes it, so merges stand in their own line and in no other number, whatever trailer they carry. As in the
-hook, a trailer is a line of the message, and one whose value is empty is none.
+hook, a trailer is a line of the message, and one whose value is empty, or nothing but ASCII blanks, is none.
 
 GUARD-CLASS: reporter — reads out the commit-msg hook's trailers; it has no pass/fail verdict
 
@@ -28,7 +28,8 @@ HOOK_START = "2026-08-03"          # the day the commit-msg hook went in; nothin
 # `Authored-directly` is the tool-neutral name the hook asks for. The third alternative is the
 # name that trailer carried before 2026-08-30 and is kept for READING history only — dropping it
 # would silently re-bucket every earlier commit as untagged, which is a fabricated datum.
-TRAILER = re.compile(r"^(Delegated-to|Authored-directly|Claude-direct):[^\S\n]*(\S.*?)[^\S\n]*$", re.M)
+TRAILER = re.compile(r"^(Delegated-to|Authored-directly|Claude-direct):[^\S\n]*(\S.*?)[^\S\n]*$",
+                     re.M | re.ASCII)
 
 
 def main():
@@ -46,8 +47,10 @@ def main():
     # 21:51 on day one and called the result zero. Pin midnight explicitly.
     if re.fullmatch(r"\d{4}-\d{2}-\d{2}", since):
         since += " 00:00:00"
-    log = subprocess.run(["git", "-C", repo, "log", f"--since={since}", "--format=%H%x00%P%x00%B%x1e"],
-                         capture_output=True, text=True)
+    # NUL is the one character a message cannot hold. The bytes are decoded here, because `text=True` would
+    # make a line break of a carriage return and fail on a message that is not UTF-8.
+    log = subprocess.run(["git", "-C", repo, "log", "-z", f"--since={since}", "--format=%H%x00%P%x00%B"],
+                         capture_output=True)
     if log.returncode != 0:
         print("2 UNMEASURED: could not read the git log", file=sys.stderr)
         return 2
@@ -55,10 +58,8 @@ def main():
     delegated, direct, untagged = collections.Counter(), collections.Counter(), 0
     total = merges = tagged_merges = 0
     both, repeated = [], []
-    for rec in log.stdout.split("\x1e"):
-        if "\x00" not in rec:
-            continue
-        commit, parents, body = rec.split("\x00", 2)
+    fields = log.stdout.decode("utf-8", "replace").split("\0")
+    for commit, parents, body in zip(fields[0::3], fields[1::3], fields[2::3]):
         found = TRAILER.findall(body)
         if len(parents.split()) > 1:
             merges += 1
@@ -69,7 +70,7 @@ def main():
             untagged += 1
         elif len(found) > 1:
             (both if len({kind == "Delegated-to" for kind, _ in found}) > 1 else repeated).append(
-                (commit.strip()[:12], found))
+                (commit[:12], found))
         else:
             kind, val = found[0]
             (delegated if kind == "Delegated-to" else direct)[val] += 1
