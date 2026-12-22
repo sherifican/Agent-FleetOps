@@ -307,3 +307,26 @@ async def test_a_gpu_log_that_could_not_be_read_is_not_a_clean_one(files, monkey
         lines = str(app.query_one("#health").render()).split("\n")
     assert f"up 3d 4h  ·  Xid: {shown}" in lines
     assert [alert for alert in data["alerts"] if "GPU" in alert] == ([f"⚠ GPU error logged: {shown}"] if how in ("hit", "nothing-after-KERR") else [])
+
+@pytest.mark.parametrize("how,note", [("pipe", True), ("no-permission", True), ("directory", True), ("missing", False), ("whole", False)])
+async def test_a_background_agent_file_that_could_not_be_read_is_named(files, how, note):
+    """It looked like a file without agents. The last two are controls."""
+    app_module = pytest.importorskip("fleet_tui.app")
+    path = files["ledger.json"]
+    if how == "no-permission":
+        path.chmod(0)
+    elif how != "whole":
+        path.unlink()
+    if how == "pipe":
+        os.mkfifo(path)
+    elif how == "directory":
+        path.mkdir()
+    with _at_most(5):
+        data = files["gather"]()
+    app = app_module.FleetTUI()
+    app.refresh_panels = lambda: None
+    async with app.run_test(size=(120, 60)) as pilot:
+        await pilot.pause()
+        app._apply(data)
+        lines = str(app.query_one("#models").render()).split("\n")
+    assert [line for line in lines if "background-agent" in line] == ["⚠ 1 background-agent file could not be read"] * note

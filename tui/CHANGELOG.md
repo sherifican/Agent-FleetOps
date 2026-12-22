@@ -43,6 +43,8 @@
 - A pipe or a device in the place of any file that a refresh reads no longer holds the refresh: the logs, `jobs.json`, the
   dispatch files, `boxes.json` and its relay files, `paths.json` and the others count as files that cannot be read. An
   output of a dispatch that cannot be read costs its row only the last lines; before, it cut the list off there.
+- The MODELS panel says `1 background-agent file could not be read` for a `ledger_path` that is there and cannot be read;
+  before, it looked like one without agents.
 - The text filter of the operations list looks at each row as it is drawn: a job that became late since the last read is
   found by `overdue`.
 - The digest counts overdue jobs, and those whose state could not be read, in its line about jobs. It does not count

@@ -46,8 +46,10 @@ def read_bg_agents(path=None, ttl_s=3600):
     try:
         with open(path or DEFAULT_LEDGER, "rb", opener=regular) as f:
             data = f.read()
-    except Exception:
+    except (FileNotFoundError, NotADirectoryError):
         return Rows()
+    except Exception:
+        return Rows(unread=1)
     count = _not_agent_rows(data)
     if count is not None:
         return Rows((), count)

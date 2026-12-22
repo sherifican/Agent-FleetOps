@@ -65,16 +65,17 @@ def _tighten_svg(svg: str) -> str:
 
 
 def _read_bg_agents(fleet_boxes):
-    """Agents of the first box whose ledger has any, plus the unusable-row count of every ledger."""
-    shown, unusable = (), 0
+    """Agents of the first box whose ledger has any, plus the counts of unusable rows and unread files."""
+    shown, unusable, unread = (), 0, 0
     for box in fleet_boxes:
         ledger = getattr(box, "ledger_path", "")
         if ledger:
             # The ledger's model label is already its source of truth; no local name mapping.
             rows = bg_agents.read_bg_agents(ledger)
             unusable += rows.unusable
+            unread += rows.unread
             shown = shown or rows
-    return receipts.Rows(shown, unusable)
+    return receipts.Rows(shown, unusable, unread=unread)
 
 
 def gather_data() -> dict:
@@ -1436,6 +1437,9 @@ class FleetTUI(App):
         def models_body():
             cloud = list(d.get("cloud", [])) + list(d.get("bg_agents", []))
             agent_note = fmt.format_unusable(getattr(d.get("bg_agents"), "unusable", 0), "background-agent ")
+            unread = getattr(d.get("bg_agents"), "unread", 0)
+            if unread:
+                agent_note += "\n" * bool(agent_note) + f"[yellow]⚠ {unread} background-agent file{'s' * (unread > 1)} could not be read[/]"
             return "\n".join((fmt.format_models(d["models"], f),
                               fmt.format_box_models(d.get("boxes", []), d.get("models_by_box", {}), d.get("throughput", {})),
                               fmt.format_cloud_legs(cloud, f) + ("\n" + agent_note if agent_note else ""),

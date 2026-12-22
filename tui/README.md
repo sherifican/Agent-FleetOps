@@ -58,7 +58,8 @@ The receipt, download and background-agent readers skip a bad row and keep the r
 blank and is not valid UTF-8, not a JSON object, or lacks a value its reader needs. The MODELS panel shows how many
 were skipped, next to that data: `2 download rows could not be used`. Receipt counts stand under the grid and name
 the box, also for a box that has no column. The count covers the whole file, not only the newest rows on screen.
-A last row still being written counts until it is complete. A missing or unreadable file shows no rows and no count.
+A last row still being written counts until it is complete. A missing or unreadable file shows no rows and no count;
+for an unreadable background-agent file the panel says `1 background-agent file could not be read`.
 
 - Downloads need `file`. A `ts` that is missing, null, `""`, `false`, `[]` or `{}` is read as 0, and the row is
   used. Rows are sorted by this number, highest first, so 0 comes before a negative one. Any other
