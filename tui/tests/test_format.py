@@ -309,7 +309,7 @@ ODD_TEXT = {
     "boolean": (True, "True", "True"),
     "negative": (-5, "-5", "-5"),
 }
-MODAL_TEXT = ("unfinished-tag", "capital-tag", "closing-tag", "backslash", "line-break", "escape", "long-number", "boolean")
+MODAL_TEXT = ("plain", "unfinished-tag", "capital-tag", "closing-tag", "backslash", "line-break", "escape", "long-number", "boolean")
 odd_text = pytest.mark.parametrize("value,line,block", ODD_TEXT.values(), ids=ODD_TEXT)
 
 
