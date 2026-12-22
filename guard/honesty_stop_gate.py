@@ -1935,15 +1935,21 @@ def select_records(records, payload):
     return selected, pairs, metadata, bool(observed) or not prompt_mode
 
 
-def _error_result_credit(content):
-    """Screen the exact flagged exit-1 body; per-candidate command eligibility is checked by _status_credit."""
+def _result_text(content):
+    """The text of a tool result, or None when it is anything but text."""
     if isinstance(content, str):
-        text = content
-    elif isinstance(content, list) and content and all(
+        return content
+    if isinstance(content, list) and content and all(
             isinstance(block, dict) and block.get("type") == "text"
             and isinstance(block.get("text"), str) for block in content):
-        text = "\n".join(block["text"] for block in content)
-    else:
+        return "\n".join(block["text"] for block in content)
+    return None
+
+
+def _error_result_credit(content):
+    """Screen the exact flagged exit-1 body; per-candidate command eligibility is checked by _status_credit."""
+    text = _result_text(content)
+    if text is None:
         return False
     lines = text.splitlines()
     refusal = re.search(
@@ -2053,6 +2059,11 @@ def scan_turn(turn, claim_re, completion_re, measurement_re, subj_re, non_subjec
                         continue
                     _, (view, candidates, use) = pending.pop(index)
                 exit1 = c.get("is_error") is True
+                if (exit1 and issued.get(id(use), writes) == writes
+                        and re.match(r"Exit code \d+(?:\n|$)", _result_text(c.get("content")) or "")):
+                    # Started after the write, and it came to an end, so it was not refused. For the reason only.
+                    withheld.update((subject, "failed") for subject in _status_credit(view, candidates, False)[1]
+                                    if withheld.get(subject) == "written")
                 if exit1 and not _error_result_credit(c.get("content")):
                     continue
                 earned, ran, causes = _status_credit(view, candidates, exit1)
@@ -2088,6 +2099,10 @@ def block_message(bad, verify_hint, status_notes=None, *, file_findings=()):
                 continue
             if cause == "written":
                 lines.append(f"  • Test run of {subject}: a file was written after it; run the tests after the last write.")
+                continue
+            if cause == "failed":
+                lines.append(f"  • Test run of {subject}: a file was written after it, and the last attempt to run it "
+                             "again did not pass.")
                 continue
             explanation = {
                 "background": "run in the background, so its status was not observed",

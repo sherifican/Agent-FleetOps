@@ -88,6 +88,45 @@ def test_a_new_run_earns_it_again(gate):
     assert "status masked by a later command" in masked.reason and NOTE not in masked.reason
 
 
+FAILED_AGAIN = "  • Test run of suite: a file was written after it, and the last attempt to run it again did not pass."
+FAILS = {"err": True, "body": "Exit code 1\n1 failed, 2 passed"}
+
+
+def again(id="t2", cmd="pytest -q suite", err=True, body=FAILS["body"]):
+    return [U(id, cmd), R(id, body=body, err=err)]
+
+
+@pytest.mark.parametrize("steps", [
+    (ran(), tool("Edit"), again()), (ran(), tool("Edit"), again(body="Exit code 2")),
+    (ran(), tool("Edit"), again(body=[{"type": "text", "text": FAILS["body"]}])),
+    (ran(), tool("Edit"), again(cmd="cd x && pytest -q suite")), (ran(), tool("Edit"), again("t2"), again("t3")),
+    (ran(), tool("Edit"), again(), tool("Edit", "w2")),
+], ids=["exit-1", "exit-2", "text-blocks", "after-cd", "twice", "and-a-write"])
+def test_a_new_run_that_fails_is_the_reason(gate, steps):
+    """It said that the tests had to be run after the last write, and they had been."""
+    result = run(gate, *steps)
+    assert_verdict(result, "UCB")
+    assert result.reason.count("  • ") == 2 and FAILED_AGAIN in result.reason.splitlines(), result.reason
+    assert "[never checked: suite]" in result.reason
+
+
+def test_control_what_is_no_failed_run_after_the_write_keeps_its_sentence(gate):
+    """Green before and after. A refused call did not run, one that began before the write tested the old file, and the
+    status of a pipe is not the one of the tests."""
+    refused = again(body="Permission to use Bash has been denied."), again(body="PreToolUse:Bash hook error: no")
+    for last in (*refused, again(cmd="pytest -q deploy"), again(cmd="ls suite"), again()[:1],
+                 again(cmd="pgrep -af suite", body="Exit code 2"), again(cmd="pytest suite | head", body="Exit code 2")):
+        stale(run(gate, ran(), tool("Edit"), last))
+    test, write = again(), tool("Edit")
+    stale(run(gate, ran(), [test[0], write[0], write[1], test[1]]))
+    assert_verdict(run(gate, ran(), tool("Edit"), again(), ran("t3")), "P")
+    masked = run(gate, ran(), tool("Edit"), again(), ran("t3", "pytest suite; echo done"))
+    assert "status masked by a later command" in masked.reason and "did not pass" not in masked.reason
+    alone = run(gate, again())
+    assert_verdict(alone, "UCB")
+    assert "Test run of" not in alone.reason
+
+
 def test_control_before_the_write_the_credit_holds(gate):
     """In the reply, and in the body of the write itself. Green before and after."""
     assert_verdict(run(gate, ran()), "P")
@@ -179,12 +218,6 @@ STATED_LIMITS = ["uv run --with x python -m pytest a", "sudo pytest a", "nice py
                  "./verify a"]
 
 
-def test_which_commands_run_tests(gate):
-    module = gate.module()
-    assert [c for c in RUNS if module._tested(c, {"a"}) != {"a"}] == []
-    assert [c for c in OTHERS if module._tested(c, {"a"})] == []
-    assert [c for c in STATED_LIMITS if module._tested(c, {"a"})] == []
-    assert module._tested("ctl show", {"a", "suite", "unit-tests", "api-test", "test-runner", "latest", "spec"}) == {"suite", "unit-tests", "spec"}
 def test_a_search_for_the_word_test_is_no_test_run(gate):
     """It lost its credit to a write, and the reason called it a test run."""
     claim, config = "The deploy is running.", {**CONFIG, "verification_commands": [r"grep\b"]}
@@ -192,3 +225,9 @@ def test_a_search_for_the_word_test_is_no_test_run(gate):
         assert_verdict(run(gate, ran(cmd=f"grep {word} deploy.log"), tool("Edit"), final=claim, config=config), "P")
 
 
+def test_which_commands_run_tests(gate):
+    module = gate.module()
+    assert [c for c in RUNS if module._tested(c, {"a"}) != {"a"}] == []
+    assert [c for c in OTHERS if module._tested(c, {"a"})] == []
+    assert [c for c in STATED_LIMITS if module._tested(c, {"a"})] == []
+    assert module._tested("ctl show", {"a", "suite", "unit-tests", "api-test", "test-runner", "latest", "spec"}) == {"suite", "unit-tests", "spec"}
