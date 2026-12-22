@@ -921,7 +921,7 @@ def main():
         git_dir, why = _git_dir(args.repo)
         if git_dir is None:
             print("CANNOT CHECK — git finds no repository it can read at %s, so there is no "
-                  "lock to look at: %s" % (shown(args.repo), no_command(why)))
+                  "lock to look at: %s" % (shown(args.repo), why))
             return 2
         holder, why = _read_lock(os.path.join(git_dir, LOCK_NAME))
         if why:
@@ -970,7 +970,7 @@ def main():
     else:
         rc, foreign, dirty, why, entries = _check(args.repo, args.claim)
     if rc == 2:
-        print(no_command(cannot_check(args.repo, why)))
+        print(cannot_check(args.repo, why))
     elif rc == 1:
         print("WOULD REFUSE — the tree carries %d dirty file(s) outside this job's claim; "
               "commit or stash between passes:" % len(foreign))
