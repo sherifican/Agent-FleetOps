@@ -182,8 +182,9 @@ def test_a_umask_that_takes_the_users_own_rights_ends_in_unmeasured_and_not_in_a
 
 
 @pytest.mark.parametrize("umask", ["077", "0177", "0"])
-def test_control_other_umasks_change_nothing(tmp_path, umask):
-    assert run(tmp_path, "print('ok')\n", "umask " + umask) == (b"ok\n", b"ok\n", CLEAN)
+def test_the_pipe_has_its_own_mode_whatever_the_umask_is(tmp_path, umask):
+    body = "print('%o' % (os.fstat(2).st_mode & 0o777))\n"
+    assert run(tmp_path, body, "umask " + umask) == (b"600\n", b"600\n", CLEAN)
 
 
 def test_a_reader_that_failed_is_unmeasured_also_when_its_copy_cannot_be_removed(tmp_path):
