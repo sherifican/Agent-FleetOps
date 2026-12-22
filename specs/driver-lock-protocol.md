@@ -72,6 +72,13 @@ What the refusal reads:
   is not a directory. A path through a symlink whose target is missing, such as `a/../broken/f`, covers
   the file under the missing target, which matters when that file was deleted together with its
   directory.
+- **What could not be read is not an answer.** When git cannot list the changed files, because of a
+  damaged index for example, the result is CANNOT CHECK with git's reason, and the lock is given back.
+  `--status` says the same where git finds no repository it can read, and for a lock file that is there
+  and cannot be read; only a lock file that is not there is a free lock. A lock file that was read and
+  carries no usable record, such as one that is not a JSON object, is held by a holder nobody can name.
+- **Files are looked for from the top of the repository**, as git names them, also when the gate is
+  started for a directory below it.
 - **No two names print alike.** A name that is not printable text is shown as its bytes, one space
   after the status letters where a printable name has two. In a note about a claim every name is
   quoted, and one shown as its bytes has a `b` before the quote.
@@ -80,7 +87,7 @@ Enforcement and gate: `guard/one_writer_gate.py` and `guard/tests/test_one_write
 gate races contenders and proves exactly one acquires, proves the refusal fires on a foreign dirty
 file, and checks every named path against the filesystem rather than by re-running the parser
 under test). `guard/tests/test_one_writer_gate_inputs.py` covers the listing, the inherited
-environment, claims and holder liveness.
+environment, claims, the lock file and holder liveness.
 
 ## The lock file
 

@@ -24,12 +24,14 @@ import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 from guard.one_writer_gate import (  # noqa: E402
-    _race, check, describe, held_by, open_transaction, release, selftest)
+    _git_env, _race, check, describe, held_by, open_transaction, release, selftest)
 
 MARKER = "ONE WRITER GATE HAS TEETH - ALL CHECKS PASSED"
 
-_ENV = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t",
-            GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t")
+# The gate's own environment for git: without the variables that would send a fixture's
+# `init` and `commit` to the repository of whoever started this file.
+_ENV = _git_env(GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t",
+                GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t")
 
 
 def _repo(d):

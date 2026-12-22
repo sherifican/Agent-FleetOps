@@ -78,12 +78,14 @@ Usage: one_writer_gate.py [--repo DIR] [--claim FILE ...] [--owner NAME] [--pid 
   --release      release a lock this owner holds.
 
 Exit codes: 0 proceed · 1 refuse (lock held elsewhere, or foreign dirty files, each
-named) · 2 CANNOT CHECK (not a version-controlled tree — absence of the ledger is never
-a pass).
+named) · 2 CANNOT CHECK (not a version-controlled tree, or git could not list its files —
+absence of the ledger is never a pass). `--status`: 0 free · 1 held · 2 CANNOT CHECK (no
+repository git can read, or a lock file that is there and could not be read). A lock file
+that was read and carries no usable record is held, by nobody knows whom.
 Gate: guard/tests/test_one_writer_gate.py, and guard/tests/test_one_writer_gate_inputs.py
-for the listing, the environment, claims and liveness. Red demos: OW1 blinds the foreign-file
-detection; OW2 drops O_EXCL so both contenders acquire; OW3 restores the blind " -> "
-split so a refusal fabricates a path.
+for the listing, the environment, claims, the lock file and liveness. Red demos: OW1 blinds
+the foreign-file detection; OW2 drops O_EXCL so both contenders acquire; OW3 restores the
+blind " -> " split so a refusal fabricates a path.
 """
 import argparse
 import contextvars
@@ -122,19 +124,25 @@ def _git_env(**extra):
 
 
 def _git(repo, *args):
-    """(returncode, stdout) of a git call about `repo`.
+    """(returncode, stdout, stderr) of a git call about `repo`.
 
     The variables in REPO_LOCAL_ENV are removed first. Everything else the caller inherited
     is kept, so the user's own git configuration, ignore rules included, still applies.
     Decoded the way Python decodes file names and arguments, so a name that is not valid
     text still compares equal to the same name given as a claim."""
     p = subprocess.run(["git", "-C", repo] + list(args), capture_output=True, env=_git_env())
-    return p.returncode, os.fsdecode(p.stdout)
+    return p.returncode, os.fsdecode(p.stdout), os.fsdecode(p.stderr)
+
+
+def _reason(err):
+    """What git printed on a failure, as one printable line."""
+    lines = [line.strip() for line in err.splitlines() if line.strip()]
+    return shown("; ".join(lines)) or "git gave no reason"
 
 
 def repo_root(repo):
     """The repository root, or None when this is not a version-controlled tree."""
-    rc, out = _git(repo, "rev-parse", "--show-toplevel")
+    rc, out, _ = _git(repo, "rev-parse", "--show-toplevel")
     if rc != 0:
         return None
     return out.strip() or None
@@ -162,16 +170,30 @@ def _parse_porcelain_z(blob):
     return entries
 
 
-def dirty_entries(repo):
-    """[(xy, path), ...] as version control reports them, or None when not a repo."""
-    rc, out = _git(repo, "status", "--porcelain", "-z", "--untracked-files=all")
+def _list_dirty(repo):
+    """(entries, "") as version control reports them, or (None, git's reason)."""
+    rc, out, err = _git(repo, "status", "--porcelain", "-z", "--untracked-files=all")
     if rc != 0:
-        return None
-    return _parse_porcelain_z(out)
+        return None, _reason(err)
+    return _parse_porcelain_z(out), ""
+
+
+def dirty_entries(repo):
+    """[(xy, path), ...] as version control reports them, or None when it cannot."""
+    return _list_dirty(repo)[0]
+
+
+def cannot_check(repo):
+    """The line for a tree check() answered 2 about: no repository, or git's own reason."""
+    if repo_root(repo) is None:
+        return ("CANNOT CHECK — %s is not a version-controlled tree; the one-writer rule "
+                "cannot be established here" % shown(repo))
+    return ("CANNOT CHECK — git could not list the changed files of %s: %s"
+            % (shown(repo), _list_dirty(repo)[1] or "it failed once, and not when asked again"))
 
 
 def dirty_files(repo):
-    """Paths git reports as modified/untracked, or None when this is not a git tree."""
+    """Paths git reports as modified/untracked, or None when it cannot list them."""
     entries = dirty_entries(repo)
     if entries is None:
         return None
@@ -272,38 +294,55 @@ def describe(repo, paths):
     read as a file the operator can go and look at.
 
     The status letters are followed by two spaces for a printable name and by one for a
-    name shown as bytes, so a file literally called `b'x'` cannot pass for the byte form."""
+    name shown as bytes, so a file literally called `b'x'` cannot pass for the byte form.
+
+    Git names files from the top of the repository, and `repo` can be a directory below it."""
     entries = dict((path, xy) for xy, path in (dirty_entries(repo) or []))
+    up = _git(repo, "rev-parse", "--show-cdup")[1].rstrip("\n")     # "" at the top
     out = []
     for p in paths:
         xy = entries.get(p, "??")
-        on_disk = os.path.exists(os.path.join(repo, p))
+        on_disk = os.path.exists(os.path.join(repo, up, p))
         out.append("%s %s%s%s" % (xy, " " if p.isprintable() else "", shown(p),
                                   "" if on_disk else "   (deleted — not on disk)"))
     return out
 
 
 # ── the lock ────────────────────────────────────────────────────────────────────────────
+def _git_dir(repo):
+    """(the git directory, "") or (None, git's reason)."""
+    rc, out, err = _git(repo, "rev-parse", "--absolute-git-dir")
+    if rc != 0 or not out.strip():
+        return None, _reason(err)
+    return out.strip(), ""
+
+
 def lock_path(repo):
     """Inside the git directory, so taking the lock never dirties the working tree."""
-    rc, out = _git(repo, "rev-parse", "--absolute-git-dir")
-    base = out.strip() if rc == 0 and out.strip() else os.path.abspath(repo)
-    return os.path.join(base, LOCK_NAME)
+    return os.path.join(_git_dir(repo)[0] or os.path.abspath(repo), LOCK_NAME)
+
+
+def _read_lock(path):
+    """(holder, why): the holder as held_by() returns it, and the reason when the lock file
+    is there and could not be read. Only a file that is not there is a free lock."""
+    try:
+        with open(path, encoding="utf-8") as fh:
+            record = json.load(fh)
+    except (FileNotFoundError, NotADirectoryError) as exc:
+        if not os.path.islink(path):
+            return None, ""
+        return {}, str(exc)     # a link to nothing: `--acquire` finds the name taken
+    except OSError as exc:
+        return {}, str(exc)
+    except (ValueError, RecursionError):    # not UTF-8, not JSON, or nested too deeply
+        return {}, ""
+    return (record if isinstance(record, dict) else {}), ""
 
 
 def held_by(repo):
     """The holder's record, {} when the lock file exists but carries no readable record,
     or None when the lock is free."""
-    path = lock_path(repo)
-    try:
-        with open(path, encoding="utf-8") as fh:
-            raw = fh.read()
-    except OSError:
-        return None
-    try:
-        return json.loads(raw)
-    except ValueError:
-        return {}
+    return _read_lock(lock_path(repo))[0]
 
 
 def _liveness(pid):
@@ -366,9 +405,11 @@ def acquire(repo, owner, scope, pid=OWN_PID):
 
 def release(repo, owner):
     """Release a lock THIS owner holds. Returns (True, "") or (False, reason)."""
-    holder = held_by(repo)
+    holder, why = _read_lock(lock_path(repo))
     if holder is None:
         return False, "no lock is held; nothing to release"
+    if why:
+        return False, "the lock could not be read, so its owner is not known: %s" % why
     if holder.get("owner") != owner:
         return False, ("the lock is held by %r, not %r — releasing another owner's lock is "
                        "how a one-writer rule becomes a no-writer rule"
@@ -410,8 +451,7 @@ def open_transaction(repo, owner, claimed, pid=OWN_PID):
     Returns (rc, lines, acquired). A refusal releases anything it took. `pid` as in
     acquire()."""
     if repo_root(repo) is None:
-        return 2, ["CANNOT CHECK — %s is not a version-controlled tree; the one-writer "
-                   "rule cannot be established here" % repo], False
+        return 2, [cannot_check(repo)], False
     names, unusable = set(), []
 
     def resolve():
@@ -431,6 +471,8 @@ def open_transaction(repo, owner, claimed, pid=OWN_PID):
     rc, foreign, dirty = check(repo, claimed, names)
     if rc != 0:
         try:
+            if rc == 2:
+                return 2, [cannot_check(repo)], False
             lines = ["REFUSED — the tree carries %d dirty file(s) outside this job's claim; "
                      "commit or stash between passes:" % len(foreign)]
             lines += ["  " + d for d in describe(repo, foreign)]
@@ -602,7 +644,15 @@ def main():
     if args.selftest:
         return selftest()
     if args.status:
-        holder = held_by(args.repo)
+        git_dir, why = _git_dir(args.repo)
+        if git_dir is None:
+            print("CANNOT CHECK — git finds no repository it can read at %s, so there is no "
+                  "lock to look at: %s" % (shown(args.repo), why))
+            return 2
+        holder, why = _read_lock(os.path.join(git_dir, LOCK_NAME))
+        if why:
+            print("CANNOT CHECK — the one-writer lock is there and could not be read: %s" % why)
+            return 2
         if holder is None:
             print("one-writer lock: free")
             return 0
@@ -627,8 +677,7 @@ def main():
         return rc
     rc, foreign, dirty = check(args.repo, args.claim)
     if rc == 2:
-        print("CANNOT CHECK — %s is not a version-controlled tree; the one-writer rule "
-              "cannot be established here" % args.repo)
+        print(cannot_check(args.repo))
     elif rc == 1:
         print("WOULD REFUSE — the tree carries %d dirty file(s) outside this job's claim; "
               "commit or stash between passes:" % len(foreign))

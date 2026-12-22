@@ -1,11 +1,13 @@
 """Gate for the INPUTS guard/one_writer_gate.py decides from: the file listing, the
-environment its git calls inherit, the spelling of a claim, and the liveness of a holder.
+environment its git calls inherit, the spelling of a claim, the lock file it reads, and the
+liveness of a holder.
 
 Each red case is labelled with the direction the fault pushed the verdict:
     HIDDEN         a foreign file existed and the refusal did not name it, or let it pass
     RETARGETED     the gate read, or locked, a repository other than the one it was given
     FALSE REFUSAL  the job's own claimed file was refused as foreign
     BROKEN LOCK    a lock whose holder was not shown to be gone was reported stale, or cleared
+    NOT MEASURED   something that could not be read was answered as free, or as a violation
 Tests named `test_control_*` hold behaviour that was already right and must stay right.
 
 Holder liveness is exercised only with `os.kill` patched, or on this process and on child
@@ -263,6 +265,34 @@ def test_the_selftest_does_not_touch_an_inherited_repository():
                          if before.get(k, "absent") != after.get(k, "absent"))
         assert not changed, "with %s inherited the selftest changed %r" % (names, changed)
         assert rc == 0, "with %s inherited:\n%s" % (names, buf.getvalue())
+
+
+def test_the_other_test_file_does_not_touch_an_inherited_repository():
+    """RETARGETED: `test_one_writer_gate.py` built its fixtures with the environment it was
+    started in, so under an inherited GIT_DIR it committed to the caller's repository. The
+    repository inherited here is a scratch one."""
+    other_file = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                              "test_one_writer_gate.py")
+    touched, red = {}, {}
+    for names in (("GIT_DIR", "GIT_WORK_TREE"), ("GIT_DIR",), ("GIT_WORK_TREE",),
+                  ("GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY")):
+        with tempfile.TemporaryDirectory() as t:
+            other = _repo(t, "other")
+            where = {"GIT_DIR": os.path.join(other, ".git"), "GIT_WORK_TREE": other,
+                     "GIT_INDEX_FILE": os.path.join(other, ".git", "index"),
+                     "GIT_OBJECT_DIRECTORY": os.path.join(other, ".git", "objects")}
+            before = _snapshot(other)
+            p = subprocess.run([sys.executable, "-B", other_file], capture_output=True,
+                               text=True, env=dict(_ISOLATED, **{n: where[n] for n in names}))
+            after = _snapshot(other)
+        changed = sorted(k for k in set(before) | set(after)
+                         if before.get(k, "absent") != after.get(k, "absent"))
+        if changed:
+            touched[names] = changed
+        if p.returncode != 0:
+            red[names] = p.stdout + p.stderr
+    assert not touched, "the tests changed the inherited repository: %r" % touched
+    assert not red, red
 
 
 def test_the_selftest_ignores_the_users_git_configuration():
@@ -626,6 +656,154 @@ def test_a_claim_note_never_shows_two_claims_alike():
             assert imitated != claimed, "two claims both print as %s" % claimed
             _, imitated = note(d, before + "/../f")
             assert imitated != before, "two parts both print as %s" % before
+
+
+def test_a_refusal_from_a_subdirectory_looks_for_the_files_at_the_top():
+    """Git names files from the top of the repository. Looked for below the directory given,
+    each file that exists was printed as deleted. The lock is the repository's own."""
+    with tempfile.TemporaryDirectory() as t:
+        d = _claims_fixture(t)
+        _write(d, "victim", text="another job's edit\n")
+        _write(d, "nested", "new", text="another job's file\n")
+        # On disk below the directory given, gone from the top.
+        _write(d, "nested", "secret.txt", text="another job's edit\n")
+        os.remove(os.path.join(d, "secret.txt"))
+        want = [" M  nested/secret.txt", " D  secret.txt   (deleted — not on disk)",
+                " M  victim", "??  nested/new"]
+        got = {}
+        for name, start in (("top", d), ("nested", os.path.join(d, "nested")),
+                            ("nested/dir", os.path.join(d, "nested", "dir")),
+                            ("a link to nested/dir", os.path.join(d, "jump"))):
+            for mode in ((), ("--acquire",)):
+                rc, out = _cli(start, *mode)
+                rows = [ln[2:] for ln in out.splitlines() if ln.startswith("  ")]
+                if (rc, rows) != (1, want):
+                    got[(name,) + mode] = (rc, rows)
+        _cli(os.path.join(d, "nested"), "--acquire", "--owner", "job-a", "--claim",
+             "secret.txt", "new", "../secret.txt", "../victim")
+        locks = [os.path.relpath(os.path.join(base, gate.LOCK_NAME), d)
+                 for base, _, files in os.walk(d) if gate.LOCK_NAME in files]
+    assert not got, "the rows must be %r, not %r" % (want, got)
+    assert locks == [os.path.join(".git", gate.LOCK_NAME)], locks
+
+
+# ── what could not be read ──────────────────────────────────────────────────────────────
+def test_a_lock_file_that_cannot_be_read_is_not_a_free_lock():
+    """NOT MEASURED: `--status` said "free", exit 0, and `--release` and `--break-stale` said
+    that no lock is held, for a lock file that was there and could not be opened."""
+    def no_permission(path):
+        with open(path, "w", encoding="utf-8"):
+            pass
+        os.chmod(path, 0)
+
+    plants = {"a directory": os.mkdir, "a link to nothing": lambda p: os.symlink("no", p)}
+    if os.geteuid() != 0:       # root may read it
+        plants["no permission"] = no_permission
+    wrong = []
+    for name, plant in plants.items():
+        with tempfile.TemporaryDirectory() as t:
+            d = _repo(t)
+            path = os.path.join(d, ".git", gate.LOCK_NAME)
+            plant(path)
+            got = {m: _cli(d, "--" + m) for m in ("status", "release", "break-stale",
+                                                  "acquire")}
+            kept, free = os.path.lexists(path), gate.held_by(d) is None
+        rc, out = got["status"]
+        if rc != 2 or "CANNOT CHECK" not in out or path not in out:
+            wrong.append("%s: --status exits %d: %s" % (name, rc, out))
+        for mode in ("release", "break-stale"):
+            if got[mode][0] != 1 or path not in got[mode][1]:
+                wrong.append("%s: --%s must name the file: %r" % (name, mode, got[mode]))
+        if got["acquire"][0] != 1 or not kept or free:
+            wrong.append("%s: %r, still there: %r, read as free: %r"
+                         % (name, got["acquire"], kept, free))
+    assert not wrong, "\n".join(wrong)
+
+
+def test_status_where_git_finds_no_repository_is_cannot_check():
+    """NOT MEASURED: there is no lock to look at, and `--status` said "free", exit 0."""
+    wrong = []
+    with tempfile.TemporaryDirectory() as t:
+        os.makedirs(os.path.join(t, "plain"))
+        _write(t, "file")
+        for name in ("plain", "absent", "file", os.fsdecode(b"absent\xff")):
+            where = os.path.join(t, name)
+            why = subprocess.run(["git", "-C", where, "rev-parse", "--git-dir"],
+                                 capture_output=True, env=_ENV).stderr
+            rc, out = _cli(where, "--status")
+            if rc != 2 or "CANNOT CHECK" not in out or not why:
+                wrong.append((name, rc, out))
+            elif name.isprintable() and any(line.strip() not in out for line in
+                                            os.fsdecode(why).splitlines()):
+                wrong.append((name, "git's reason is missing", out))
+    assert not wrong, wrong
+
+
+def test_control_status_of_a_free_and_of_a_held_lock():
+    """From the top, a subdirectory, the git directory and, with no work tree, a bare one."""
+    with tempfile.TemporaryDirectory() as t:
+        d = _repo(t)
+        os.makedirs(os.path.join(d, "sub"))
+        bare = os.path.join(t, "bare")
+        _git(t, "init", "-q", "--bare", bare)
+        places = (d, os.path.join(d, "sub"), os.path.join(d, ".git"))
+        free = [_cli(p, "--status") for p in places + (bare,)]
+        gate.acquire(d, "job-a", [])
+        held = [_cli(p, "--status") for p in places]
+    assert free == [(0, "one-writer lock: free\n")] * 4, free
+    assert all(rc == 1 and "held by 'job-a'" in out for rc, out in held), held
+
+
+def test_a_record_that_is_not_an_object_is_a_held_lock():
+    """NOT MEASURED: a record of `null` read as "free", exit 0. The others raised, in
+    `--status`, `--acquire`, `--release` and `--break-stale`, as did a file that is not
+    UTF-8 or is nested too deeply. Each must get the answers of a file that is not JSON."""
+    def answers(raw):
+        with tempfile.TemporaryDirectory() as t:
+            d = _repo(t)
+            path = _plant_lock(d, raw="")
+            with open(path, "wb") as fh:
+                fh.write(raw)
+            got = {m: _cli(d, "--" + m, "--owner", "job-b") for m in (
+                "status", "acquire", "release", "break-stale")}
+            with open(path, "rb") as fh:
+                kept = fh.read() == raw
+            return {m: (rc, out.replace(d, "")) for m, (rc, out) in got.items()}, kept
+
+    want, kept = answers(b"not JSON")
+    assert kept and {m: rc for m, (rc, _) in want.items()} == {
+        "status": 1, "acquire": 1, "release": 1, "break-stale": 1}, want
+    assert "cannot tell" in want["status"][1] and "Traceback" not in str(want), want
+    wrong = {}
+    for raw in (b"[]", b'[{"owner": "job-b"}]', b"3", b"1.5", b'"x"', b"null", b"true",
+                b"false", b'{"owner": "\xff"}', b"[" * 200000):
+        got, kept = answers(raw)
+        if (got, kept) != (want, True):
+            wrong[raw[:24]] = (kept, {m: (got[m][0], got[m][1][-80:])
+                                      for m in got if got[m] != want[m]})
+    assert not wrong, wrong
+
+
+def test_a_listing_git_cannot_make_is_cannot_check_and_leaves_no_lock_behind():
+    """NOT MEASURED: `--acquire` on a damaged index refused, exit 1, over "0 dirty file(s)",
+    and the preflight said the tree is not under version control."""
+    with tempfile.TemporaryDirectory() as t:
+        d = _repo(t)
+        _write(d, ".git", "index", text="this is not an index\n")
+        why = subprocess.run(["git", "-C", d, "status"], capture_output=True, text=True,
+                             env=_ENV).stderr.strip()
+        acquire = _cli(d, "--acquire", "--owner", "job-a")
+        left = os.path.lexists(os.path.join(d, ".git", gate.LOCK_NAME))
+        preflight = _cli(d)
+        _plant_lock(d)
+        held = _cli(d, "--acquire", "--owner", "job-b")
+    assert why and "\n" not in why, "the planted index did not stop git: %r" % why
+    assert not left, "a transaction that could not be checked left its lock behind"
+    for rc, out in (acquire, preflight):
+        assert rc == 2 and "CANNOT CHECK" in out and why in out, (rc, out)
+        assert "dirty file(s)" not in out and "not a version-controlled" not in out, out
+    assert held[0] == 1 and "job-a" in held[1], (
+        "a lock held by another job is a refusal, whatever the index: %r" % (held,))
 
 
 # ── the holder's liveness ───────────────────────────────────────────────────────────────
