@@ -66,6 +66,12 @@ thirds = [sum(1 for i in sel3 if ts3[i] < 300), sum(1 for i in sel3 if 300 <= ts
           sum(1 for i in sel3 if ts3[i] >= 600)]
 check("no third of the timeline is starved", all(x > 0 for x in thirds), f"thirds={thirds}")
 
+# With more bins than slots, reserving bin after bin would spend every slot on the start of the timeline.
+selb, _ = vs.select(V3, ts3, budget=5, n_bins=12)
+gotb, missingb = vs.bins_covered(ts3, selb, 5)
+check("more bins than budget: the slots still span the whole timeline", len(selb) == 5 and len(gotb) == 5,
+      f"covered {gotb} of 5 parts, missing {missingb}")
+
 # ---------- 4. Bins are a CONTRACT, not a SELECTOR (the previous attempt's bug) ----------
 print("\n[4] BINS RESERVE, they do not CHOOSE — the failure that killed the Stage-A budget")
 # In each bin: many redundant frames plus ONE distinctive frame placed off-centre. A bin-midpoint
