@@ -622,11 +622,11 @@ def _verify_power_against_raw():
     """
     import statistics
     with open(os.path.join(SOURCE_DIR, 'power_undervolt.csv'), encoding='utf-8') as _fh:
-        raw_text = {(row['condition'], row['box'], row['model'], row['metric']): row
+        raw_text = {tuple(row[k] for k in POWER_KEY): row
                     for row in csv.DictReader(_fh)}
     checked = 0
     for r in _read_power_csv():
-        text = raw_text[(r['condition'], r['box'], r['model'], r['metric'])]
+        text = raw_text[tuple(r[k] for k in POWER_KEY)]        # the cells of this very row, as published
         note = r['notes'] or ''
         if 'label=' not in note or '.jsonl' not in note:
             _power_error(f"row does not name its raw record: {r['condition']} {r['model']}")
