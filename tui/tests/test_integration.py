@@ -300,6 +300,52 @@ async def test_control_panels_that_are_read_are_not_stale():
     assert stale == [] and first != later
 
 
+@pytest.mark.parametrize("fails_in", [None, "gather_data", "_apply"])
+async def test_the_time_of_the_last_read_is_when_it_had_reached_the_panels(monkeypatch, fails_in):
+    """It was when the read began: a read of twelve seconds was old when it came."""
+    import time
+    from types import SimpleNamespace
+    import fleet_tui.app as app_module
+    filled, now, bad, reads = _filled(app_module), [100.0], [], []
+    monkeypatch.setattr(app_module, "time", SimpleNamespace(
+        monotonic=lambda: now[0], strftime=lambda form, *of: f"<{now[0]:.0f}>", time=time.time, localtime=time.localtime))
+    monkeypatch.setattr(app_module.FleetTUI, "refresh_panels", lambda self: None)   # only the reads below
+    apply = app_module.FleetTUI._apply
+
+    def read():
+        now[0] += 12
+        if bad and fails_in == "gather_data":
+            raise OSError("gone")
+        return filled
+
+    def show(self, data):
+        now[0] += 5
+        if bad and fails_in == "_apply":
+            raise OSError("gone")
+        apply(self, data)
+
+    monkeypatch.setattr(app_module, "gather_data", read)
+    monkeypatch.setattr(app_module.FleetTUI, "_apply", show)
+    app = app_module.FleetTUI()
+
+    async def one_read():
+        app._read_and_apply()
+        await app.workers.wait_for_complete()
+        app._show_last_read()
+        reads.append((app._last_read, str(app.query_one("#last_read").render())))
+
+    async with app.run_test():
+        await one_read()
+        bad.append(fails_in)
+        await one_read()
+    assert reads[0] == ((117.0, "<117>"), "last good read <117>")
+    if fails_in is None:
+        assert reads[1] == ((134.0, "<134>"), "last good read <134>")
+    else:   # not moved
+        assert reads[1][0] == reads[0][0] and reads[1][1].startswith("STALE last good read <117> (")
+        assert reads[1][1].endswith(" · refresh failed (OSError: gone)")
+
+
 async def test_before_the_first_read_the_line_says_that_there_was_none(monkeypatch):
     import threading
     import fleet_tui.app as app_module

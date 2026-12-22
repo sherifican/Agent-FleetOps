@@ -21,8 +21,8 @@ PEER_BOX_LABEL = "peer orchestrator"
 
 THEME_FILE = os.path.expanduser("~/.config/fleet_tui/theme")   # persists the chosen theme across reopen
 REFRESH_SECONDS = 1.0   # how often the data is read
-# Ten reads in a row that did not come. One slow probe (fleet-doctor, a ping) can cost a few of them; the panels are then
-# a few seconds old, which the line at the top shows as its time. Later than this, it says so.
+# Ten reads in a row that did not come. One slow probe (fleet-doctor, a ping) can cost a few of them. The age counts
+# from the end of the last good read, so a value can be older than the line says by as long as that read took.
 STALE_SECONDS = 10 * REFRESH_SECONDS
 VERSION = "4.0"  # bump per shipped feature wave; shown in the Header sub-title (next to the clock)
 
@@ -1317,7 +1317,7 @@ class FleetTUI(App):
                 pass
 
     _refreshing = False   # a refresh is running
-    _last_read = None     # when the last good read began: (monotonic seconds, clock time)
+    _last_read = None     # when the last good read was in the panels: (monotonic seconds, clock time)
     _read_error = ""      # why the last refresh failed; "" if it did not
 
     def refresh_panels(self) -> None:
@@ -1329,21 +1329,21 @@ class FleetTUI(App):
 
     @work(thread=True)
     def _read_and_apply(self) -> None:
-        began = time.monotonic(), time.strftime("%I:%M:%S %p")   # the oldest value in the panels can be from here
         try:
             data = gather_data()
             self.call_from_thread(self._apply, data)
-            self._last_read, self._read_error = began, ""
+            self._last_read, self._read_error = (time.monotonic(), time.strftime("%I:%M:%S %p")), ""
         except Exception as error:   # the panels keep their values, and _show_last_read says why
             self._read_error = f"{type(error).__name__}: {error}"
         finally:
             self._refreshing = False
 
     def _show_last_read(self) -> None:
-        """The line above the panels: how old they are, and why if the last refresh failed."""
-        began, clock = self._last_read or (self._started, "")
+        """The line above the panels: how old they are, and why if the last refresh failed. The age does not come from the
+        clock, so that setting the clock changes neither it nor STALE; only the time beside it is the clock's."""
+        since, clock = self._last_read or (self._started, "")
         for line in self.query("#last_read"):   # none while the app closes
-            line.update(fmt.format_last_read(time.monotonic() - began, clock, STALE_SECONDS, self._read_error))
+            line.update(fmt.format_last_read(time.monotonic() - since, clock, STALE_SECONDS, self._read_error))
 
     def _apply(self, data: dict) -> None:
         """Called on each 3s DATA refresh: cache the raw data, run the once-per-refresh side effects
