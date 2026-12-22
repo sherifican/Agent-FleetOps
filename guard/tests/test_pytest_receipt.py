@@ -62,6 +62,13 @@ def test_control_a_real_report_whose_counts_and_records_differ_in_number_is_acce
     assert code == 0 and err == "" and out.startswith("pytest receipt: passed="), (out, err)
 
 
+def test_control_one_passed_record_among_skipped_ones_is_enough(tmp_path):
+    p = _real_report(tmp_path, "import pytest\n@pytest.mark.skip\ndef test_a(): pass\ndef test_b(): pass\n")
+    assert p.returncode == 0, p.stdout + p.stderr
+    code, out, err = _receipt(tmp_path / "r.xml")
+    assert (code, out, err) == (0, "pytest receipt: passed=1 tests=2 failures=0 errors=0 skipped=1\n", "")
+
+
 @pytest.mark.parametrize("cases", [FAILED, PASSED + FAILED, PASSED + ERROR])
 def test_a_record_of_a_failure_counts_whatever_the_totals_say(tmp_path, cases):
     path = tmp_path / "r.xml"
@@ -133,10 +140,12 @@ esac
 """
 
 
-def _pytest_steps():
-    jobs = _require_yaml().safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]
+def _pytest_steps(text=None):
+    """Every step with a line that runs tests, as a list: two steps may have one name."""
+    jobs = _require_yaml().safe_load(text or WORKFLOW.read_text(encoding="utf-8"))["jobs"]
     return [(step["name"], step) for job in jobs.values() for step in job["steps"]
-            if "-m pytest" in step.get("run", "") and "--collect-only" not in step["run"]]
+            if any("-m pytest" in line and "--collect-only" not in line
+                   for line in step.get("run", "").splitlines())]
 
 
 def _run_step(tmp_path, step, report, pytest_rc=0):
@@ -158,6 +167,15 @@ def _run_step(tmp_path, step, report, pytest_rc=0):
 def test_the_workflow_runs_pytest_in_two_steps_so_none_escapes_the_arms_below():
     assert sorted(name for name, _ in _pytest_steps()) == [
         "Guard layer — teeth-prover, contract agreement, unit gates", "Run the hermetic suite"]
+
+
+def test_control_the_selection_keeps_steps_of_one_name_and_a_step_that_also_collects():
+    collect, run = "python -m pytest --collect-only -q", "python -m pytest -q"
+    bodies = [run, run + " a", collect + "\n" + run, collect]
+    text = "jobs:\n  j:\n    steps:\n" + "".join(
+        "      - name: one\n        run: |\n" + "".join("          %s\n" % line for line in body.split("\n"))
+        for body in bodies)
+    assert [step["run"].rstrip("\n") for _, step in _pytest_steps(text)] == bodies[:3]
 
 
 @pytest.mark.parametrize("report", ["", _suite("3", skipped="3")], ids=["no-report", "all-skipped"])

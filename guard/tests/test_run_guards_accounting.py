@@ -235,4 +235,6 @@ def test_a_receipt_script_that_exits_1_is_unmeasured_with_or_without_a_traceback
 @pytest.mark.parametrize("rc", [4, 127])
 def test_another_status_of_the_receipt_script_is_named(tmp_path, rc):
     proc, out, _ = _stubbed_runner(tmp_path, abnormal=("guard/pytest_receipt.py", rc))
-    assert proc.returncode == 2 and "UNMEASURED — pytest guard/tests/ exited %d; not a verdict" % rc in out, out
+    assert proc.returncode == 2 and _summary(out)["unmeasured"] == "2", out
+    assert "UNMEASURED — guard/pytest_receipt.py exited %d; not a verdict on the tests" % rc in out, out
+    assert "pytest guard/tests/ exited" not in out, out

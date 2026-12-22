@@ -157,14 +157,14 @@ run_guard_step() {
   fi
 }
 
-# pytest_receipt <report> — only called after pytest's exit 0, so an exit 1 here is a script that broke
-# and not a failed test, which is what roll would take it for.
+# pytest_receipt <report> — only called after pytest's exit 0, so any exit but 0 and 2 is a script that
+# broke. roll would take a 1 for a failed test, and would name pytest beside every other status.
 pytest_receipt() {
   local rc
   python3 guard/pytest_receipt.py "$1"
   rc=$?
-  [ "$rc" = 1 ] || return "$rc"
-  printf '   UNMEASURED — guard/pytest_receipt.py exited 1; not a verdict on the tests\n'
+  case "$rc" in 0|2) return "$rc" ;; esac
+  printf '   UNMEASURED — guard/pytest_receipt.py exited %s; not a verdict on the tests\n' "$rc"
   return 2
 }
 
