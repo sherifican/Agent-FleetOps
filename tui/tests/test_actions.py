@@ -1,5 +1,9 @@
 """Gate for sources/actions.py — the owner 'hand off' queue. No textual; no real Telegram/subprocess."""
 import json
+import os
+
+import pytest
+
 from fleet_tui.sources import actions
 
 
@@ -34,3 +38,83 @@ def test_missing_queue_and_errors_are_safe(tmp_path, monkeypatch):
     monkeypatch.setattr(actions, "ACTION_QUEUE", str(tmp_path / "sub" / ".action_requests"))
     assert actions.request_action("github", "action item", "") is True
     assert actions.pending_count() == 1
+
+
+A, B = b'{"source": "a", "title": "t"}\n', b'{"source": "b", "title": "t"}\n'
+FOREIGN = {"list": b"[1, 2]\n", "text": b'"x"\n', "null": b"null\n", "number": b"5\n", "no-json": b"  note to self \t\n",
+           "cut-off": b'{"source": "n", "ti\n', "no-text": b"caf\xe9 \xff\x00\n", "odd-byte-in-an-object": b'{"title": "caf\xe9"}\n',
+           "nested": b"[" * 100_000 + b"\n",
+           "long-number": b'{"n": ' + b"9" * 5000 + b"}\n", "next-line": b"\xc2\x85\n", "byte-order-mark": b"\xef\xbb\xbf{}\n",
+           "windows-line-end": b"note\r\n"}
+
+
+def _queue(tmp_path, monkeypatch, content):
+    path = tmp_path / "queue"
+    path.write_bytes(content)
+    monkeypatch.setattr(actions, "ACTION_QUEUE", str(path))
+    return path
+
+
+@pytest.mark.parametrize("line", FOREIGN.values(), ids=FOREIGN)
+@pytest.mark.parametrize("position", [0, 1, 2])
+def test_a_line_that_is_no_object_blocks_nothing_and_stays_in_its_place(tmp_path, monkeypatch, line, position):
+    """It made every later request fail, or it was dropped by the next one."""
+    lines = [A, B]
+    lines.insert(position, line)
+    path = _queue(tmp_path, monkeypatch, b"".join(lines))
+    assert actions.pending_count() == 3
+    assert actions.request_action("n", "new") is True
+    *before, last = path.read_bytes().splitlines(keepends=True)
+    assert before == lines and json.loads(last)["title"] == "new"
+    # A second one replaces the first, and an older line of the same source and title goes as well.
+    assert actions.request_action("n", "new") is True and actions.request_action("a", "t") is True
+    lines.remove(A)
+    assert path.read_bytes().startswith(b"".join(lines)) and actions.pending_count() == 4
+    assert [entry.name for entry in tmp_path.iterdir()] == ["queue"]
+
+
+def test_a_foreign_last_line_without_a_line_end_gets_one(tmp_path, monkeypatch):
+    path = _queue(tmp_path, monkeypatch, A + b"half a li")
+    assert actions.request_action("n", "new") is True
+    assert path.read_bytes().startswith(A + b"half a li\n{") and actions.pending_count() == 3
+
+
+@pytest.mark.parametrize("step", ["write", "replace"])
+def test_an_interrupted_rewrite_leaves_the_old_queue(tmp_path, monkeypatch, step):
+    path = _queue(tmp_path, monkeypatch, A + B)
+
+    def fails(*args):
+        raise OSError("no space left")
+    monkeypatch.setattr(actions.os, "fsync" if step == "write" else "replace", fails)
+    assert actions.request_action("n", "new") is False
+    assert path.read_bytes() == A + B and [entry.name for entry in tmp_path.iterdir()] == ["queue"]
+
+
+def test_the_old_queue_is_whole_until_the_new_one_takes_its_place(tmp_path, monkeypatch):
+    """A process that is killed runs no handler, so look at the queue at the moment before it is replaced."""
+    path = _queue(tmp_path, monkeypatch, A + B)
+    replace, seen = os.replace, []
+    monkeypatch.setattr(actions.os, "replace", lambda new, old: (seen.append((path.read_bytes(), os.path.dirname(new))), replace(new, old)))
+    assert actions.request_action("n", "new") is True
+    assert seen == [(A + B, str(tmp_path))] and path.read_bytes().startswith(A + B)
+
+
+def test_control_blank_lines_are_dropped_and_not_counted(tmp_path, monkeypatch):
+    path = _queue(tmp_path, monkeypatch, A + b"\n \t\r\n" + B)
+    assert actions.pending_count() == 2 and actions.request_action("n", "new") is True
+    assert path.read_bytes().startswith(A + B + b"{") and actions.pending_count() == 3
+
+
+def test_control_the_queue_keeps_its_mode_and_its_link(tmp_path, monkeypatch):
+    path = _queue(tmp_path, monkeypatch, A)
+    path.chmod(0o640)
+    (tmp_path / "link").symlink_to(path)
+    monkeypatch.setattr(actions, "ACTION_QUEUE", str(tmp_path / "link"))
+    assert actions.request_action("n", "new") is True
+    assert (tmp_path / "link").is_symlink() and path.stat().st_mode & 0o777 == 0o640 and len(path.read_bytes().splitlines()) == 2
+
+
+def test_control_a_queue_that_may_not_be_written_is_refused(tmp_path, monkeypatch):
+    path = _queue(tmp_path, monkeypatch, A)
+    path.chmod(0o400)
+    assert actions.request_action("n", "new") is False and path.read_bytes() == A

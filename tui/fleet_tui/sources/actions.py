@@ -8,37 +8,56 @@ it to the responsible agent/script. Owner-initiated only (a button press), never
 from fleet_tui.paths import resolve
 import json
 import os
+import shutil
 import time
 
 ACTION_QUEUE = resolve("curation_dir", ".action_requests")
+BLANK = " \t\r\n"   # JSON's whitespace; a line of nothing else is no line
 
 
 def request_action(source: str, title: str, detail: str = "") -> bool:
     """Queue a pending alert for the orchestrator to action/route. Appends one JSON line; returns True on success.
-    Deduped by (source,title): re-handing-off the same alert won't pile up duplicates."""
+    Deduped by (source,title): re-handing-off the same alert won't pile up duplicates.
+
+    A line that is no JSON object stays where it is, byte for byte. The queue is written to a new file beside it,
+    which then takes its place, so an interrupted write leaves the old queue."""
     if ACTION_QUEUE is None:
         return False
     try:
         rec = {"ts": time.strftime("%Y-%m-%d %H:%M"), "source": str(source),
                "title": str(title)[:200], "detail": str(detail or "")[:500], "status": "requested"}
+        queue = os.path.realpath(ACTION_QUEUE)   # a link stays a link
+        as_bytes = {"encoding": "utf-8", "errors": "surrogateescape", "newline": ""}   # any byte comes back unchanged
         existing = []
-        if os.path.exists(ACTION_QUEUE):
-            for ln in open(ACTION_QUEUE, encoding="utf-8"):
-                ln = ln.strip()
-                if not ln:
-                    continue
-                try:
-                    existing.append(json.loads(ln))
-                except Exception:
-                    pass
-        # drop any prior open request for the same (source,title) — this one supersedes it
-        existing = [e for e in existing
-                    if not (e.get("source") == rec["source"] and e.get("title") == rec["title"])]
-        existing.append(rec)
-        os.makedirs(os.path.dirname(ACTION_QUEUE), exist_ok=True)
-        with open(ACTION_QUEUE, "w", encoding="utf-8") as f:
-            for e in existing:
-                f.write(json.dumps(e) + "\n")
+        if os.path.exists(queue):
+            with open(queue, "r+", **as_bytes) as f:   # "+": a queue that may not be written is refused
+                for ln in f:
+                    if not ln.strip(BLANK):
+                        continue
+                    try:
+                        ln.encode()   # raises on a byte that is no text
+                        e = json.loads(ln)
+                        # drop any prior open request for the same (source,title) — this one supersedes it
+                        if e.get("source") == rec["source"] and e.get("title") == rec["title"]:
+                            continue
+                        existing.append(json.dumps(e) + "\n")
+                    except Exception:   # not ours to understand
+                        existing.append(ln if ln.endswith(("\n", "\r")) else ln + "\n")
+        existing.append(json.dumps(rec) + "\n")
+        os.makedirs(os.path.dirname(queue), exist_ok=True)
+        new = f"{queue}.{os.getpid()}.tmp"
+        try:
+            with open(new, "w", **as_bytes) as f:
+                f.writelines(existing)
+                f.flush()
+                os.fsync(f.fileno())
+            if os.path.exists(queue):
+                shutil.copymode(queue, new)
+            os.replace(new, queue)
+        except BaseException:
+            if os.path.exists(new):
+                os.remove(new)
+            raise
         return True
     except Exception:
         return False
@@ -51,6 +70,6 @@ def pending_count() -> int:
     try:
         if not os.path.exists(ACTION_QUEUE):
             return 0
-        return sum(1 for ln in open(ACTION_QUEUE, encoding="utf-8") if ln.strip())
+        return sum(1 for ln in open(ACTION_QUEUE, encoding="utf-8", errors="replace") if ln.strip(BLANK))
     except Exception:
         return 0
