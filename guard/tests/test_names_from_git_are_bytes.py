@@ -45,7 +45,10 @@ def voice(root, rel):
 
 
 def counts(root, rel):
-    _code, report = doc_count_drift.check(str(root), measured={check[0]: (8, "") for check in doc_count_drift.CHECKS})
+    with pytest.MonkeyPatch.context() as only:             # the other checks find no claim here, which is a 2
+        only.setattr(doc_count_drift, "CHECKS", doc_count_drift.CHECKS[:1])
+        code, report = doc_count_drift.check(str(root), measured={doc_count_drift.CHECKS[0][0]: (8, "")})
+    assert code == 1, report
     assert "                  %s:2 says 7" % shown(rel) in report, report
     assert not [ln for ln in report if "document " in ln], report
 

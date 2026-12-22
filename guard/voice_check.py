@@ -34,8 +34,10 @@ named with the reason. It is not counted as scanned, and an exemption for it is 
 same holds for a directory that cannot be listed, when the files come from the directories and not from
 git: any directory can hold a README. And it holds there for a link to a directory, or to something that
 may not be looked up. No such link is followed, because it can lead out of the tree or back into it. An
-index holds the link and nothing below it, so with one there is nothing to name. A violation found
-elsewhere keeps status 1; without one the status is 2.
+index holds the link and nothing below it, so with one such a link is named only when it has the name of a
+prose file, as a prose file that is no regular file. An empty index counts as no list from git: the
+directories are read, and these rules hold. A violation found elsewhere keeps status 1; without one the
+status is 2.
 
 A name that holds a character that does not print is shown in its repr() form, on one line.
 

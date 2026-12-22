@@ -23,8 +23,8 @@ OLD = re.compile(r"(?<![A-Za-z0-9])s" + r"k-(?!ant-)[A-Za-z0-9]+-(?=[A-Za-z0-9_-
 
 @pytest.mark.parametrize("unit", [SK + "a-", SK, SK + "word_" + SK + "word-", SK + ANT, "ta" + SK, "a-", "-", "a"],
                          ids=["segments", "prefixes", "underscores", "ant", "words", "no prefix", "hyphens", "letters"])
-@pytest.mark.parametrize("before", ["", SK + "a-"], ids=["alone", "after a prefix"])
-def test_the_time_for_a_run_without_a_digit_grows_with_the_run(before, unit):
+@pytest.mark.parametrize("before", ["", SK + "a-", "7-"], ids=["alone", "after a prefix", "after a digit"])
+def test_the_time_for_a_run_without_a_digit_behind_its_prefix_grows_with_the_run(before, unit):
     """Growth, not speed: for eight times the text a linear pass needs about 8 times the time, a quadratic one 64."""
     def best(size):
         times, text = [], before + unit * (size // len(unit))
