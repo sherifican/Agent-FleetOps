@@ -5,7 +5,8 @@ opens, and nobody is told. Two links from docs/diagrams/README.md to the section
 of the research protocol had come to end just where that section begins. A section now has a link to
 its heading, which moves with it. For every other link LINES holds what its lines say: the words the
 first line begins with and words of the last one, so that a shift by one line is seen, and between
-them what the sentence is about.
+them what the sentence is about. Named limit: this holds what a range says, not that the sentence
+beside the link chose the right one, so one range of LINES in place of another is not noticed.
 
 When a test here is red because a source moved: read the sentence, find its evidence in the source
 again, and set the link. Change LINES only when the evidence itself was reworded.
@@ -127,17 +128,29 @@ def test_every_link_to_lines_shows_the_text_it_stands_for():
 
 def _anchors(text):
     """The anchors a Markdown page gives its headings."""
-    found, times, fenced = set(), {}, False
+    found, times, fence = set(), {}, ""
     for line in text.splitlines():
-        if line.lstrip().startswith(("```", "~~~")):
-            fenced = not fenced
-        heading = None if fenced else re.match(r"#{1,6} +(.*?)[ #]*$", line)
+        if fence:       # it ends with its own character, at least as many, and nothing after them
+            mark = line.strip()
+            if len(mark) >= len(fence) and not mark.strip(fence[0]):
+                fence = ""
+            continue
+        opened = re.match(r"\s*(`{3,}(?=[^`]*$)|~{3,})", line)
+        fence = opened[1] if opened else ""
+        heading = re.match(r"#{1,6} +(.*?)[ #]*$", line)
         if heading:
             words = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", heading[1])
             anchor = re.sub(r"[^\w\- ]", "", words.lower()).replace(" ", "-")
             times[anchor] = times.get(anchor, -1) + 1
             found.add(anchor + ("-%d" % times[anchor] if times[anchor] else ""))
     return found
+
+
+def test_control_a_heading_inside_a_fence_has_no_anchor():
+    """A fence is not closed by the other character, by fewer of its own, or by a line that says more."""
+    text = "\n".join(["# One", "~~~", "```", "# in tildes", "```", "~~~", "# Two", "````sh", "~~~~", "```", "# in backticks",
+                      "```` more", "# still", "`````", "## One", "```inline``` text", "# Three"])
+    assert _anchors(text) == {"one", "two", "one-1", "three"}
 
 
 def test_every_link_to_a_heading_has_one():
