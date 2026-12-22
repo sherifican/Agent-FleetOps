@@ -211,3 +211,19 @@ def test_control_a_link_to_a_regular_file_is_read(tmp_path, monkeypatch, mark):
     mark()
     _mk(tmp_path / "there", "# Then", 1000)
     assert _new() == {"PASSBACK_x.md": True}
+
+
+def test_a_read_that_fails_early_leaves_no_descriptor_open(tmp_path, monkeypatch):
+    path = tmp_path / "x.md"
+    path.write_text("# X")
+    called = []
+
+    def fail(fd):
+        called.append(fd)
+        raise OSError(5, "Input/output error")
+    before = os.listdir("/proc/self/fd")
+    with monkeypatch.context() as patch:
+        patch.setattr(passback.os, "fstat", fail)
+        for _ in range(5):
+            assert passback._content(path) is None and passback._title(path) == "x"
+    assert len(called) == 10 and len(os.listdir("/proc/self/fd")) == len(before)

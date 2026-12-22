@@ -2,11 +2,11 @@
 Pure headless reader for the peer orchestrator->Fleet passback files.
 """
 from fleet_tui.paths import resolve
+from fleet_tui.sources.inbox import regular
 import glob
 import hashlib
 import json
 import os
-import stat
 import time
 
 DOCS_GLOB = resolve("passback_docs_glob")
@@ -34,19 +34,10 @@ def _save_seen(d):
         pass
 
 
-def _regular(path, flags):
-    """An opener for open(): a pipe cannot make it wait, and a device, which may never end, is refused as well."""
-    fd = os.open(path, flags | os.O_NONBLOCK)
-    if stat.S_ISREG(os.fstat(fd).st_mode):
-        return fd
-    os.close(fd)
-    raise OSError("not a regular file")
-
-
 def _content(path):
     """The sha256 of the file's content, or None if it cannot be read."""
     try:
-        with open(path, "rb", opener=_regular) as f:
+        with open(path, "rb", opener=regular) as f:
             return hashlib.file_digest(f, "sha256").hexdigest()
     except Exception:
         return None
@@ -67,7 +58,7 @@ def _is_new(was, key, mtime):
 def _title(path):
     """Extract title from Markdown file. Return first heading or first line."""
     try:
-        with open(path, "r", encoding="utf-8", errors="ignore", opener=_regular) as f:
+        with open(path, "r", encoding="utf-8", errors="ignore", opener=regular) as f:
             # Read at most 4KB
             content = f.read(4096)
         
