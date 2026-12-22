@@ -24,7 +24,8 @@
   negative or fractional size, or with `true` as its exit code, is one of them; before, it was shown
   with a changed value. One undecodable byte no longer empties a whole file.
 - `~` in the paths of `boxes.json` stands for the home directory.
-- Names from outside are shown as they are, on one row, also with brackets or a backslash in them.
+- A lane, download, model or receipt name that comes from outside keeps its brackets and backslashes, and a line
+  break in it no longer starts a new row.
 
 ## v4.0 — 2026-08-22 — Generalized multi-box fleet monitor
 

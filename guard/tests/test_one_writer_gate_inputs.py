@@ -1269,8 +1269,13 @@ def test_a_lock_taken_by_a_command_that_has_exited_is_not_stale():
         unnamed = _cli(d, "--acquire")
         given = (gate.held_by(d) or {}).get("owner")
         plain = _cli(d, "--release")
-        as_told = _cli(d, *unnamed[1].split("release this lock with ")[-1].split())
+        as_told = _cli(d, *unnamed[1].split("to release it: the same --repo, ")[-1].split())
         after = _cli(d, "--status")
+        with_pid = _cli(d, "--acquire", "--pid", str(os.getpid()))
+        _cli(d, *with_pid[1].split("the same --repo, ")[-1].split())
+        inside = subprocess.run([sys.executable, CLI, "--acquire"], cwd=d, capture_output=True,
+                                text=True)
+        told_inside = _cli(d, *inside.stdout.split("to release it: ")[-1].split())
     assert first[0] == 0 and pid is None, (first, pid)
     assert status[0] == 1 and "GONE" not in status[1] and "cannot tell" in status[1], status
     assert second[0] == 1 and "job-a" in second[1] and "--break-stale" not in second[1], second
@@ -1279,9 +1284,15 @@ def test_a_lock_taken_by_a_command_that_has_exited_is_not_stale():
     assert wrong_owner[0] == 1 and released[0] == 0 and fourth[0] == 0, (
         wrong_owner, released, fourth)
     # Without --owner the recorded name differs for every call, so the command prints it.
-    assert "release this lock with" not in first[1] + second[1], (first, second)
-    assert unnamed[0] == 0 and given in unnamed[1] and plain[0] == 1, (unnamed, given, plain)
-    assert as_told == (0, "released\n") and after[0] == 0, (as_told, after)
+    # It stands on the "proceed" line, because nobody may be told to proceed before it is written.
+    assert first == (0, "proceed — lock held by 'job-a'; 0 dirty file(s), all claimed\n"), first
+    assert unnamed == (0, "proceed — lock held by %r; 0 dirty file(s), all claimed; to release it: "
+                          "the same --repo, --release --owner %s\n" % (given, given)), unnamed
+    assert plain[0] == 1 and as_told == (0, "released\n") and after[0] == 0, (
+        plain, as_told, after)
+    assert "to release it: the same --repo, --release --owner one-writer-" in with_pid[1], with_pid
+    assert "--repo" not in inside.stdout and told_inside == (0, "released\n"), (
+        inside, told_inside)
 
 
 def test_a_named_holder_process_decides_whether_the_lock_is_stale():

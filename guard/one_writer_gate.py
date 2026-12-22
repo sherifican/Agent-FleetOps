@@ -759,8 +759,10 @@ def main():
     if args.acquire:
         rc, lines, acquired = open_transaction(args.repo, args.owner, args.claim, args.pid)
         if acquired and unnamed:
-            lines = list(lines) + ["no --owner was given: release this lock with --release "
-                                   "--owner %s" % args.owner]
+            # On the "proceed" line: a later line could fail after a reader was told to proceed.
+            same = "the same --repo, " if args.repo != "." else ""
+            lines = lines[:-1] + ["%s; to release it: %s--release --owner %s"
+                                  % (lines[-1], same, args.owner)]
         try:
             for ln in lines:
                 print(ln, flush=True)
