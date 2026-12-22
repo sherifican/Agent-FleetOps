@@ -25,7 +25,7 @@ Integrity rules baked in:
     At the start of a full run, `git status --porcelain` is observed. The comparison with a second
     observation at the end happens only when execution reaches it and both observations succeeded;
     it compares porcelain output, not file bytes. `--verify-anchors`, unknown `--only` IDs, an
-    unavailable initial observation, a failed baseline, and an uncaught exception raised before the
+    unavailable initial observation, a file that cannot be read, a failed baseline, and an uncaught exception raised before the
     comparison end the run without it; an unavailable final observation is not compared. After a
     successful initial observation, a failed baseline aborts with exit 2 before mutations and takes
     no final Git status observation. The full mutation-harness run requires a Git worktree;
@@ -56,7 +56,7 @@ Integrity rules baked in:
 Run:  python3 guard/mutation_harness.py [-v] [--only ID [ID ...]]
 Exit: 0 all killed, none of them only by another check · 1 at least one SURVIVED (or
       ABSTAINED/ANOMALY/ERROR) or caught only by another check · 2 harness integrity
-      failure or unavailable Git observation · 3 observed working-tree status changed
+      failure, a file that cannot be read or unavailable Git observation · 3 observed working-tree status changed
 
 When both Git status observations succeed but their porcelain outputs differ, exit 3 is returned
 after any accumulated integrity errors are printed, including target-match, restored-control,
@@ -989,14 +989,24 @@ def main():
     results, integrity_errors = [], []
     try:
         # ── build the sandbox: copy + retarget the hardcoded repo paths ─────────────────────
-        pristine = {}
+        pristine, unreadable = {}, []
         for rel in FILES:
             src = os.path.join(REPO, rel)
-            content = open(src, encoding="utf-8").read().replace(REPO, sandbox)
+            try:
+                with open(src, encoding="utf-8") as fh:
+                    content = fh.read().replace(REPO, sandbox)
+            except (OSError, ValueError) as e:             # ValueError: the file is not UTF-8
+                unreadable.append((rel, str(e)))
+                continue
             dst = os.path.join(sandbox, rel)
             os.makedirs(os.path.dirname(dst), exist_ok=True)
             open(dst, "w", encoding="utf-8").write(content)
             pristine[rel] = content
+        if unreadable:
+            for rel, e in unreadable:
+                print(f"  ? {rel}: UNREADABLE — {e}")
+            print("2 UNMEASURED — a file could not be read, so no mutation was run")
+            return 2
 
         # ── control: every guard must be green in the sandbox before any mutation ──────────
         print(f"sandbox: {sandbox}")

@@ -279,6 +279,23 @@ def test_a_mutated_file_that_is_not_utf_8_is_unmeasured(anchors, expect):
     assert rc == 2 and "code.py: UNREADABLE" in out and "2 UNMEASURED" in out, out
 
 
+@pytest.mark.parametrize("spoil", [lambda path: path.write_bytes(b"value = 1  # \xe9\n"), Path.unlink],
+                         ids=["not-utf-8", "missing"])
+def test_a_full_run_names_a_file_that_it_cannot_read(run, monkeypatch, tmp_path, spoil):
+    """As --verify-anchors does, and it runs no guard."""
+    monkeypatch.setattr(m, "run_guard", lambda *a, **k: pytest.fail("a guard was run"))
+
+    def sandbox(prefix):                         # the last call before the files are copied
+        spoil(tmp_path / "guard/tiny.py")
+        (tmp_path / "box").mkdir()
+        return str(tmp_path / "box")
+    monkeypatch.setattr(m.tempfile, "mkdtemp", sandbox)
+    rc, out = run({"tiny": ("", 1), "other": ("", 1)}, [("T1", "tiny", ())])
+    assert rc == 2 and "  ? guard/tiny.py: UNREADABLE — " in out, out
+    assert "guard/other.py" not in out and "\n2 UNMEASURED — a file could not be read, so no mutation was run\n" in out
+    assert not (tmp_path / "box").exists()
+
+
 def test_control_without_expect_the_script_is_not_read(anchors):
     assert anchors((), script=None)[0] == 0
 
