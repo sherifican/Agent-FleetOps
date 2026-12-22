@@ -37,8 +37,6 @@ _RE_ID_SLUG = re.compile(r"(?<![%s])[%s]*_([%s]{11})(?![%s])" % (_ID, _ID, _ID, 
 # contexts above, so slugs and URLs in registry files are picked up too).
 _RE_ID_RUN = re.compile(r"(?<![%s])([%s]{11})(?![%s])" % (_ID, _ID, _ID))
 
-_RE_RELEVANCE = re.compile(r"^\s*RELEVANCE:\s*(.+?)\s*=\s*(\S+)\s*$", re.MULTILINE)
-
 
 @dataclass(frozen=True)
 class Property:
@@ -57,12 +55,17 @@ def _clean_cell(cell):
 
 
 def _relevance_pairs(text):
-    """All (project, rating) pairs from RELEVANCE lines whose project is in PROJECTS."""
+    """All (project, rating) pairs from RELEVANCE lines whose project is in PROJECTS.
+
+    An entry is one line, `RELEVANCE: <Project> = <RATING>`, and the rating is one word. Parts of an entry on
+    several lines are no entry. Plain splits, because a pattern with several `\\s*` takes quadratic time on blanks.
+    """
     pairs = []
-    for m in _RE_RELEVANCE.finditer(text):
-        proj, rating = m.group(1).strip(), m.group(2).strip()
-        if proj in PROJECTS:
-            pairs.append((proj, rating))
+    for line in LINE_END.split(text):
+        key, _, entry = line.strip().partition("RELEVANCE:")
+        proj, _, rating = entry.partition("=")
+        if not key and proj.strip() in PROJECTS and len(rating.split()) == 1:
+            pairs.append((proj.strip(), rating.strip()))
     return pairs
 
 

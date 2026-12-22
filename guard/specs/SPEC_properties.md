@@ -69,6 +69,8 @@ the section they describe is absent (then `ok=False`).
 
 1. `relevance_lines_present` — all six `RELEVANCE: <Project> = <RATING>` lines found, one per entry in
    PROJECTS. value = tuple of the project names actually found, sorted. detail names the missing ones.
+   An entry is one line; blanks around its parts are allowed, and the rating is one word. Parts on several lines
+   are no entry, so a rating that is missing is not taken from the line below.
 
 2. `relevance_values_valid` — every rating found is in RATINGS (compare uppercased).
    value = tuple of the offending "Project=Rating" strings. ok=True when none offend.
