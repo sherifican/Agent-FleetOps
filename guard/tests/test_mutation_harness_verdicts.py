@@ -77,7 +77,7 @@ def tiny_main(monkeypatch, tmp_path, capsys):
     monkeypatch.setattr(m.shutil, "rmtree", cleanup)
 
     def execute(inject=None, *, status_results=None, expect_initial_unavailable=False,
-                mutant_result=(1, "FAIL")):
+                mutant_result=(1, "FAIL"), baseline_result=None):
         assert Path(m.__file__).resolve().is_relative_to(Path(__file__).resolve().parents[2])
         queue.extend(status_results if status_results is not None else [
             CompletedProcess(["git", "status", "--porcelain"], 0, stdout="", stderr=""),
@@ -92,7 +92,7 @@ def tiny_main(monkeypatch, tmp_path, capsys):
             assert content == ("value = 2\n" if number == 2 else "value = 1\n")
             calls.append((number, key, content))
             result = (mutant_result if number == 2 else
-                      (0, "TINY OK" + ("\n" + TB if number == inject else "")))
+                      baseline_result or (0, "TINY OK" + ("\n" + TB if number == inject else "")))
             guard_returns.append((number, *result))
             return result
 
@@ -129,6 +129,15 @@ def test_red_main_baseline_traceback(tiny_main):
     assert "running 1 mutations:" not in out
     assert calls == [(1, "tiny", "value = 1\n")]
     assert len(statuses) == 1
+
+
+def test_the_report_of_a_failed_baseline_is_no_ci_command_wherever_the_cut_falls(tiny_main):
+    """2000 characters are printed. The cut falls in front of the first `::`."""
+    report = "::error::cut\n  ::warning::line\nx ##[group]y\nstd::error::type\n"
+    report += "x" * (2000 - len(report))
+    rc, out, _calls, _statuses = tiny_main(1, baseline_result=(1, "a.py" + report))
+    assert rc == 2 and "BASELINE FAILED" in out
+    assert "\n\\x3a:error::cut\n  \\x3a:warning::line\nx ##\\x5bgroup]y\nstd::error::type\nxxx" in out
 
 
 def test_red_main_restore_traceback(tiny_main):

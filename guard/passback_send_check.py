@@ -190,7 +190,8 @@ def run_group(cmd, timeout, text=False, **popen):
 def end_through_cleanup():
     """Let SIGTERM, SIGHUP and SIGQUIT end this process by SystemExit, so that run_group stops what it started.
     Its programs have sessions of their own, so a signal to this process's group misses them. Nothing can be
-    done at SIGKILL: what was started then runs on."""
+    done at SIGKILL: what was started then runs on. A signal that the caller has set to be ignored stays
+    ignored, as for a job started in the background of a shell without job control."""
     for number in (signal.SIGTERM, signal.SIGHUP, signal.SIGQUIT):
         if signal.getsignal(number) is signal.SIG_DFL:
             signal.signal(number, lambda n, _frame: sys.exit(128 + n))

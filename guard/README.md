@@ -752,7 +752,8 @@ SIGKILL and waits until they are gone before it uses the sandbox again. If one i
 seconds, that is an integrity error and never a verdict on the mutation: the run stops there, prints the
 scoreboard for the mutations it judged, and exits 2. A guard that ended in time keeps its own exit
 status, whatever it left running. SIGTERM, SIGHUP and SIGQUIT end the harness through the same clean-up,
-with exit status 143, 129 or 131. A process that made a session or a group of its own has left the
+with exit status 143, 129 or 131; one that the caller has set to be ignored stays ignored, as for a job
+started in the background of a shell without job control. A process that made a session or a group of its own has left the
 guard's group: it is neither stopped nor seen. SIGKILL cannot be caught, so a guard that runs when the
 harness is killed with it runs on, and the sandbox stays. In a session of its own a guard has no terminal
 either: one that asks for a password on `/dev/tty` fails. All of this also holds for the checkers that

@@ -29,7 +29,7 @@ import scan_gate  # noqa: E402
 sys.path.insert(0, str(REPO))
 import check_leg_contract  # noqa: E402
 
-COMMAND = re.compile(r"^\s*::error::|##\[error\]", re.I)
+COMMAND = re.compile(r"^\s*::|##\[")                 # any command, not only `error`
 ADDRESS = ".".join(["10", "20", "30", "40"])         # assembled, so this file does not trip the scrub arm
 STEMS = ["a\n::error::x", "b\r::error::x", "c\n##[error]x", "d ##[error]x"]
 
@@ -45,6 +45,13 @@ def assert_no_command(out, *shown):
     assert [ln for ln in lines if COMMAND.search(ln)] == [], out
     for text in shown:
         assert text in out, out
+
+
+@pytest.mark.parametrize("line", ["x ##[group]y", "  ::warning::y", "::add-mask::y"])
+def test_control_a_command_is_seen(line):
+    with pytest.raises(AssertionError):
+        assert_no_command("one\n%s\n" % line)
+    assert_no_command("one x::warning::y\n## [group]\n")
 
 
 def plant(root, prefix="", suffix=".txt", body="x"):
