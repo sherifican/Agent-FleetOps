@@ -32,7 +32,8 @@ Rules enforced:
      Names are matched as words; a following or preceding combining mark continues
      the word, except the default-ignorable marks in DEFAULT_IGNORABLE_MARK_RANGES,
      so a person whose name is also a model's name
-     (Gemma, Kimi) is refused too; the report shows the whole line.
+     (Gemma, Kimi) is refused too; the report shows the whole line, unless the line stands in a
+     tag whose text holds a secret (rule 4).
      A name split by an invisible character inside it (a default-ignorable mark such as
      U+FE00, or a format character such as U+200B), and a trailer that begins after a
      Unicode line separator (U+2028) rather than a line break, are not caught: a trailer
@@ -44,7 +45,8 @@ Rules enforced:
      text. A tag, or a scanner, that cannot be read makes the gate refuse with 2. The PERSONAL
      class of scan_gate.py is not applied: its list of terms is private and a CI checkout does
      not have it. Nor is the owner-phrase list. Commit messages are not scanned here; the
-     pre-push hook does that.
+     pre-push hook does that. Where it is unclear at which line the header of a tag ends, both
+     this rule and rule 3 read more of the tag, not less.
      Two limits. The tags of this repository are lightweight today: they have no text and name
      nobody, so this rule has nothing to read, and who made a tag is not checked. And the workflow
      that runs this gate starts on a push to main and on a pull request, not when only a tag is
@@ -197,10 +199,32 @@ def publish_anchor(repo, ref):
     return None, None, "absent"
 
 
+# The header lines git writes, and the empty line after them, however that line ends.
+TAG_HEADER = re.compile(rb"object [^\r\n]*\ntype [^\r\n]*\ntag [^\r\n]*\n(?:tagger [^\r\n]*\n)?(?:\r\n|\r|\n)?")
+EMPTY_LINE = re.compile(rb"(?:\r\n|\r(?!\n)|\n){2}")
+
+
+def tag_text_starts(raw):
+    """Every offset at which the text of this tag object may begin, the earliest first.
+
+    THE ONE PLACE THAT DECIDES WHERE A TAG'S HEADER ENDS. Git ends it at the first LF LF, but it
+    also accepts a tag whose empty line is CR LF: the text then looks like more header, or git
+    finds no end at all. A header line that git does not write is unclear in the same way. So the
+    trailer check reads from the earliest of these offsets, and the secret scan reads from each of
+    them, because text in a wide encoding is only found from its own first byte. In a tag that git
+    tag made they are all the same offset.
+    """
+    known, empty, end = TAG_HEADER.match(raw), EMPTY_LINE.search(raw), raw.find(b"\n\n")
+    starts = {known.end() if known else 0, end + 2 if end != -1 else 0}
+    if empty:
+        starts.add(empty.end())
+    return sorted(starts)
+
+
 def tag_chain(repo, sha):
     """Follow an annotated-tag chain to its final object.
 
-    Returns (final_object_sha, final_object_type, [(tag_sha, message, message_bytes), ...]).
+    Returns (final_object_sha, final_object_type, [(tag_sha, tag_object_bytes), ...]).
     """
     obj = sha
     messages = []
@@ -213,16 +237,9 @@ def tag_chain(repo, sha):
             raise RuntimeError(f"tag chain loops at {sha}")
         seen.add(obj)
         raw = git_bytes(["cat-file", "tag", obj], repo)
-        body = raw.decode("utf-8", "surrogateescape").replace("\r\n", "\n").replace("\r", "\n")
-        header, _, message = body.partition("\n\n")
-        _, separator, message_bytes = raw.partition(b"\n\n")
-        # Without the blank line that ends the header, all of the object counts as its text.
-        messages.append((obj, message, message_bytes if separator else raw))
-        obj = None
-        for line in header.split("\n"):
-            if line.startswith("object "):
-                obj = line[len("object "):].strip()
-                break
+        messages.append((obj, raw))
+        first = re.match(rb"object ([0-9a-f]+)\r?\n", raw)
+        obj = first and first[1].decode()
         if obj is None:
             raise RuntimeError(f"tag chain malformed at {sha}")
 
@@ -361,14 +378,13 @@ def trailer_matches(body):
 
 
 def annotated_tags(repo):
-    """Every annotation reachable from EVERY ref, not only refs/tags/: [(sha, text, bytes), ...]."""
+    """Every annotation reachable from EVERY ref, not only refs/tags/: [(sha, object bytes), ...]."""
     seen = {}
     for line in git(["for-each-ref", "--format=%(objecttype) %(objectname)"], repo).split("\n"):
         objtype, _, sha = line.partition(" ")
         if objtype == "tag":
-            for tag_sha, message, raw in tag_chain(repo, sha)[2]:
-                seen.setdefault(tag_sha, (tag_sha, message, raw))
-    return list(seen.values())
+            seen.update(tag_chain(repo, sha)[2])
+    return list(seen.items())
 
 
 def _load_scan_gate():
@@ -378,38 +394,50 @@ def _load_scan_gate():
     module = importlib.util.module_from_spec(spec)
     try:
         spec.loader.exec_module(module)
-    except Exception as error:
+        if not module.SECRET_PATTERNS:   # a scanner with no pattern cannot say "clean"
+            raise ValueError("no pattern")
+    except (Exception, SystemExit) as error:
         raise RuntimeError(f"cannot load the secret scan of _tools/scan_gate.py ({type(error).__name__}), "
                            "so the text of the tags was not scanned") from None
     return module
 
 
-def tag_secrets(repo):
+def tag_secrets(repo, tags=None):
     """Rule 4 — secrets in the text of an annotated tag.
 
-    Returns (number of annotated tags read, [(tag, line number, pattern name), ...]).
+    Returns (number of annotated tags read, [(tag, line number, pattern name), ...]). A caller
+    that has read the tags already passes them. Lines count from the earliest start of the text.
     """
-    tags = annotated_tags(repo)
+    if tags is None:
+        tags = annotated_tags(repo)
     if not tags:
         return 0, []
     scanner = _load_scan_gate()
-    hits = []
-    for sha, _, raw in tags:
+    hits = {}
+    for sha, raw in tags:
         tag = "tag " + sha[:9]
-        try:
-            views = list(scanner._text_views(raw, tag))
-        except scanner.ScanRefused as error:
-            raise RuntimeError(f"cannot read the text of {tag}: {error}") from None
-        for view in views:
-            for number, line in enumerate(view.split("\n"), 1):
-                probe = scanner.DOC_IP.sub("", line)
-                hits.extend((tag, number, name) for name, pattern in scanner.SECRET_PATTERNS
-                            if pattern.search(probe))
-    return len(tags), hits
+        starts = tag_text_starts(raw)
+        for start in starts:
+            before = raw.count(b"\n", starts[0], start)
+            try:
+                for view in scanner._text_views(raw[start:], tag):
+                    for number, line in enumerate(view.split("\n"), before + 1):
+                        probe = scanner.DOC_IP.sub("", line)
+                        hits.update(((tag, number, name), None) for name, pattern in scanner.SECRET_PATTERNS
+                                    if pattern.search(probe))
+            except Exception as error:
+                # The scanner's own refusal has a reason; of any other failure only the type is shown.
+                reason = getattr(error, "reason_class", type(error).__name__)
+                raise RuntimeError(f"cannot read the text of {tag} ({reason}), "
+                                   "so the text of the tags was not scanned") from None
+    return len(tags), list(hits)
 
 
-def banned_trailers(repo):
-    """Rule 3 — AI-attribution trailers on any reachable commit or tag message."""
+def banned_trailers(repo, tags=None):
+    """Rule 3 — AI-attribution trailers on any reachable commit or tag message.
+
+    A caller that has read the annotated tags already passes them.
+    """
     out = git(["log", "--all", "--format=%H%x00%B%x00%x00"], repo)
     hits = []
     for rec in out.split("\x00\x00"):
@@ -419,8 +447,10 @@ def banned_trailers(repo):
         for m in trailer_matches(body):
             hits.append((sha.strip()[:9], m.group(0).strip()))
 
-    for tag_sha, message, _ in annotated_tags(repo):
-        for m in trailer_matches(message):
+    for tag_sha, raw in annotated_tags(repo) if tags is None else tags:
+        # Universal newlines, as for the output of git log above.
+        text = raw[tag_text_starts(raw)[0]:].decode("utf-8", "surrogateescape")
+        for m in trailer_matches(text.replace("\r\n", "\n").replace("\r", "\n")):
             hits.append(("tag " + tag_sha[:9], m.group(0).strip()))
 
     return hits
@@ -486,8 +516,9 @@ def check(repo, quiet=False):
 
         strays = stray_refs(repo, allowed=allowed, target=target)
         objs = banned_objects(repo)
-        trailers = banned_trailers(repo)
-        tags_read, secrets = tag_secrets(repo)
+        tags = annotated_tags(repo)      # read once: both checks judge the same bytes
+        trailers = banned_trailers(repo, tags=tags)
+        tags_read, secrets = tag_secrets(repo, tags)
     except RuntimeError as error:
         sys.stderr.write(f"ref_gate: {error} — refusing to emit a verdict\n")
         return 2

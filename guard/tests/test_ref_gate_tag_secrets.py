@@ -151,6 +151,76 @@ def test_a_trailer_line_that_holds_a_secret_is_not_printed(repo, capsys):
     assert KEY not in out + err
 
 
+NOT_SHOWN = "(not shown: the text of this tag holds a secret)"
+LINE = f"{TRAILER} {KEY}\n".encode()
+UNCLEAR = {  # bytes after the last header line, whether git itself accepts the object, the line of the secret
+    "empty-line-is-cr-lf": (b"\n\r\nrelease\r\n" + LINE + b"\nlater\n", True, 2),
+    # Git finds no end of this header: all of the object counts, so its header lines count too.
+    "empty-line-is-cr-lf-and-no-other": (b"\n\r\nrelease\r\n" + LINE, True, 7),
+    "empty-line-is-cr": (b"\n\rrelease\n" + LINE + b"\nlater\n", False, 2),
+    "cr-inside-a-header-line": (b"\r" + LINE + b"\nlater\n", False, 1),
+    "a-line-git-does-not-write": (b"\nnote x\n" + LINE + b"\nlater\n", False, 2),
+}
+
+
+@pytest.mark.parametrize("case", sorted(UNCLEAR))
+def test_an_unclear_end_of_the_header_hides_nothing(repo, capsys, case):
+    rest, accepted, number = UNCLEAR[case]
+    if accepted:
+        head = _git(repo, "rev-parse", "HEAD")
+        body = f"object {head}\ntype commit\ntag v1\ntagger t <t@example.invalid> 0 +0000".encode() + rest
+        sha = subprocess.run(["git", "hash-object", "-t", "tag", "-w", "--stdin"], cwd=repo, input=body,
+                             check=True, capture_output=True).stdout.decode().strip()
+        _git(repo, "update-ref", "refs/tags/v1", sha)
+        tag = "tag " + sha[:9]
+    else:
+        tag = _raw_tag(repo, "v1", rest, separator=b"")
+    status, out, err = _check(repo, capsys)
+    assert status == 1, out + err
+    assert _findings(out) == [f"{tag}:{number}  SECRET  anthropic-key"]
+    assert "1 AI-attribution trailer(s)" in out and f"         {tag}  {NOT_SHOWN}" in out.split("\n")
+    assert KEY[7:15] not in out + err
+
+
+@pytest.mark.parametrize("between,number", [(b"note xy\n\n", 3), (b"note x\n\r\n", 7), (b"aa\r\nb\r\n\r\n", 8)])
+def test_wide_text_after_a_line_git_does_not_write_is_found(repo, capsys, between, number):
+    """An odd number of bytes stands before the text, so only its own first byte decodes it.
+
+    Without an LF LF anywhere the four header lines count too.
+    """
+    assert len(between) % 2
+    tag = _raw_tag(repo, "v1", KEY.encode("utf-16-le"), separator=b"\n" + between)
+    status, out, _ = _check(repo, capsys)
+    assert status == 1, out
+    assert _findings(out) == [f"{tag}:{number}  SECRET  anthropic-key"]
+
+
+def test_a_tag_that_git_made_has_one_start_of_its_text(repo):
+    gate = _load("ref_gate")
+    _tag(repo, "v1", "release\n\nnotes\r\n\r\nmore")
+    raw = gate.git_bytes(["cat-file", "tag", "refs/tags/v1"], str(repo))
+    assert [raw[start:start + 7] for start in gate.tag_text_starts(raw)] == [b"release"]
+
+
+def test_both_checks_judge_one_read_of_a_tag(repo, monkeypatch, capsys):
+    tag = _outside_tags(repo)            # not under refs/tags, so rule 1 does not read it
+    gate = _load("ref_gate")
+    real, reads = gate.git_bytes, []
+
+    def once(args, cwd, **kwargs):
+        if args[:2] == ["cat-file", "tag"]:
+            reads.append(args[2])
+        return real(args, cwd, **kwargs)
+
+    monkeypatch.setattr(gate, "git_bytes", once)
+    assert _check(repo, capsys, gate)[0] == 1
+    assert ["tag " + sha[:9] for sha in reads] == [tag]
+
+
+def test_the_readme_names_what_stands_in_place_of_the_line():
+    assert NOT_SHOWN in (ROOT / "guard" / "README.md").read_text(encoding="utf-8")
+
+
 def test_an_annotated_tag_without_a_secret_passes(repo, capsys):
     _tag(repo, "v1", "release\n\nask-antelope, token: none, sk-ant-short")
     status, out, _ = _check(repo, capsys)
@@ -188,20 +258,32 @@ def test_a_tag_that_cannot_be_read_is_not_clean(repo, capsys, case):
     assert "CLEAN" not in out
 
 
-@pytest.mark.parametrize("broken", ["missing", "not-python"])
+SCANNERS = {  # what stands in scan_gate.py
+    "missing": None,
+    "not-python": "def (\n",
+    "only-a-docstring": '"""nothing"""\n',
+    "no-patterns": "import re\nDOC_IP = re.compile('x')\nScanRefused = ValueError\nSECRET_PATTERNS = []\n"
+                   "def _text_views(raw, rel):\n    return [raw.decode()]\n",
+    "leaves-with-0": "import sys\nsys.exit(0)\n",
+    "fails-at-work": "import re\nDOC_IP = re.compile('x')\nScanRefused = ValueError\nSECRET_PATTERNS = [('a', DOC_IP)]\n"
+                     "def _text_views(raw):\n    return [raw.decode()]\n",
+}
+
+
+@pytest.mark.parametrize("broken", sorted(SCANNERS))
 def test_a_gate_without_its_scanner_refuses_only_when_there_is_text_to_scan(repo, tmp_path, capsys, broken):
     tools = tmp_path / "tools"
     tools.mkdir()
     shutil.copy(ROOT / "_tools" / "ref_gate.py", tools)
-    if broken == "not-python":
-        (tools / "scan_gate.py").write_text("def (\n", encoding="utf-8")
+    if SCANNERS[broken] is not None:
+        (tools / "scan_gate.py").write_text(SCANNERS[broken], encoding="utf-8")
     gate = _load("ref_gate", tools / "ref_gate.py")
     _git(repo, "tag", "light")
     assert _check(repo, capsys, gate)[0] == 0
     _tag(repo, "v1", "release")
     status, out, err = _check(repo, capsys, gate)
     assert status == 2, out + err
-    assert "the text of the tags was not scanned" in err
+    assert "the text of the tags was not scanned" in err and "refusing to emit a verdict" in err
 
 
 TEXTS = {

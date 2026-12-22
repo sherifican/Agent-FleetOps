@@ -849,7 +849,7 @@ def test_reach_reports_both_a_silent_object_detector_and_a_premature_trailer(mon
     def silent_objects(repo):
         return [] if os.path.basename(repo) == "reach" else real_objects(repo)
 
-    def premature_trailer(repo):
+    def premature_trailer(repo, **kwargs):
         if os.path.basename(repo) == "reach":
             return [("fixture", "premature trailer")]
         return real_trailers(repo)
@@ -1077,7 +1077,7 @@ def test_the_self_test_rejects_ref_tip_only_content_scanners(monkeypatch, capsys
     elif scanner == "side-tip-trailers":
         # The global tip-message mutant already fails the round-1 object-trailer
         # pair. Keep main's history so this tests the still-uncovered side ref.
-        def side_tip_trailers(repo):
+        def side_tip_trailers(repo, **kwargs):
             bodies = [gate.git(["log", "HEAD", "--format=%B"], repo)]
             for ref in gate.git(["for-each-ref", "--format=%(refname)"], repo).split():
                 bodies.append(gate.git(["log", "-1", "--format=%B", ref], repo))
@@ -1086,7 +1086,7 @@ def test_the_self_test_rejects_ref_tip_only_content_scanners(monkeypatch, capsys
         monkeypatch.setattr(gate, "banned_trailers", side_tip_trailers)
     else:
         # The literal R3(c) mutant: only each ref tip's own message is read.
-        def tip_trailers(repo):
+        def tip_trailers(repo, **kwargs):
             bodies = [gate.git(["log", "-1", "--format=%B", ref], repo)
                       for ref in gate.git(["for-each-ref", "--format=%(refname)"], repo).split()]
             return [("tip", m.group(0)) for body in bodies for m in gate.trailer_matches(body)]
