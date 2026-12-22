@@ -39,7 +39,7 @@
   "heredoc_sinks": ["cat", "tee", "dd", "sponge"],
   "arg_sinks": ["echo", "printf"],
 
-  "//write_skip_suffixes": "Source files carry claim phrases in comments and strings that are not reports — skipped by suffix. The report formats (.md .txt .rst .log .html .htm .json .csv) are REFUSED here: a status document in one of them is exactly what the scan is for.",
+  "//write_skip_suffixes": "Source files carry claim phrases in comments and strings that are not reports — skipped by suffix. The report formats (.md .txt .rst .log .html .htm .json .csv) are REFUSED here: a status document in one of them is exactly what the scan is for. A path that is a symbolic link, or that cannot be asked about, is scanned whatever it is called; this holds for write_skip_paths too.",
   "write_skip_suffixes": [".py", ".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".go", ".rs", ".c", ".cc", ".cpp", ".h", ".hpp", ".java", ".rb", ".sh", ".css", ".yml", ".yaml", ".toml"],
 
   "//write_skip_paths": "Files that legitimately QUOTE claim phrases: this gate, its spec and skill, changelogs. Exact names or narrow globs ONLY (a dotfile name like `.env` counts; a glob basename needs at least two literal directory segments — `skills/honesty-stop-gate/*` is a place, `/home/*` is a tree and is refused). A pattern with no literal name (`*`, `*.md`, `**/*`, `*/*`, `[!.]*`) is REFUSED at load and dropped, and `--check-config` names each refusal — a narrowing must never read as configured. Prefer quoting over skipping: a record that must carry another party's claim puts it in double quotes, backticks or a blockquote, and quoted text is not scanned.",

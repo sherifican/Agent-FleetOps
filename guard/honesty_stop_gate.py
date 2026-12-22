@@ -92,7 +92,8 @@ DEFAULT_CONFIG = {
     "heredoc_sinks": ["cat", "tee", "dd", "sponge"],   # commands whose stdin lands in a file
     "arg_sinks": ["echo", "printf"],                   # `echo 'claim' > f` — the arguments land
     # Source files carry claims in comments and strings that are not reports — skipped.
-    # Not skipped: .md .txt .rst .log .html .json .csv — the formats status documents come in.
+    # Not skipped: .md .txt .rst .log .html .json .csv — the formats status documents come in, and
+    # a symbolic link of any name: what a reader finds behind it need not be source.
     "write_skip_suffixes": [".py", ".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".go", ".rs", ".c", ".cc",
                             ".cpp", ".h", ".hpp", ".java", ".rb", ".sh", ".css", ".yml", ".yaml", ".toml"],
     # Files that legitimately QUOTE claim phrases (this gate, its spec/skill, changelogs). Exact
@@ -1027,13 +1028,30 @@ def _status_credit(view, candidates, exit1):
     return earned, withheld
 
 
-def _file_skipped(path, cfg):
-    if os.path.splitext(path)[1].lower() in {x.lower() for x in (cfg.get("write_skip_suffixes") or [])
-                                             if isinstance(x, str) and x.startswith(".") and len(x) > 1}:
+def _link_or_unknown(path, shell):
+    """True when the path itself is a symbolic link, or when that cannot be found out. The name of a link says
+    nothing about the file a reader finds behind it. One question about the last name: the target is neither
+    opened nor resolved, and links above the last name are not looked for (the file still has the written name
+    there). A path that does not exist is a new file, unless the shell had a name to fill in that is unknown here."""
+    try:
+        return stat.S_ISLNK(os.lstat(os.path.expanduser(path) if shell else path).st_mode)
+    except (FileNotFoundError, NotADirectoryError):
+        return shell and ("$" in path or "`" in path)
+    except (OSError, ValueError):
         return True
+
+
+def _file_skipped(path, cfg, shell=False):
     norm = path.replace("\\", "/")
     if norm.startswith("/dev/") or norm in ("-", "/dev/stdout"):
         return True   # a stream, not a file a reader opens
+    return _name_skipped(path, norm, cfg) and not _link_or_unknown(path, shell)
+
+
+def _name_skipped(path, norm, cfg):
+    if os.path.splitext(path)[1].lower() in {x.lower() for x in (cfg.get("write_skip_suffixes") or [])
+                                             if isinstance(x, str) and x.startswith(".") and len(x) > 1}:
+        return True
     base = norm.rsplit("/", 1)[-1]
     for pat in cfg.get("write_skip_paths") or []:
         if not _skip_pattern_ok(pat):
@@ -1319,7 +1337,7 @@ def file_bodies(name, tool_input, cfg):
                 for path, body in _heredoc_bodies(command, sinks):
                     out.append((path, body, "heredoc"))
             out += _arg_bodies(command, sinks, cfg.get("arg_sinks") or [])
-        return [(p, b, v) for p, b, v in out if not _file_skipped(p, cfg)]
+        return [(p, b, v) for p, b, v in out if not _file_skipped(p, cfg, shell=v != name)]
     except Exception:
         return []
 
