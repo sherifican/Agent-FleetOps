@@ -127,6 +127,8 @@ CASES = {
     "workflow-changed": _case([_file(".github/workflows/a.yml")], 1),
     "specs-deleted": _case([_file("specs/a.md", "removed")], 1),
     "renamed-from": _case([_file("docs/a.py", "renamed", previous_filename="guard/a.py")], 1),
+    "old-name-and-another-status": _case([_file("docs/a.py", "modified", previous_filename="guard/a.py")], 1),
+    "old-name-and-no-status": _case([_file("docs/a.py", None, previous_filename="guard/a.py")], 1),
     "renamed-to": _case([_file("guard/a.py", "renamed", previous_filename="docs/a.py")], 1),
     "folder-replaced-by-a-file": _case([_file("guard", "added")], 1),
     "one-among-others": _case(_many(3, *GUARD), 1),
@@ -155,8 +157,12 @@ CASES = {
     "one-file-twice-hides-another": _case([_file("docs/a"), _file("docs/a")], 2),
     "pull-request-refused": _case(_many(2), 2, broken="pull", answer=(404, b"{}")),
     "no-count": _case(_many(2), 2, pull={"changed_files": None}),
+    "another-base": _case(_many(2), 2, pull={"base": {"ref": "other"}}),
+    "another-base-and-the-label": _case(GUARD, 2, "labeled", LABEL, [LABEL], pull={"base": {"ref": "other"}}),
+    "no-base": _case(_many(2), 2, pull={"base": None}),
     "newer-commit": _case(_many(2), 2, pull={"head": {"sha": "b" * 40}}),
     "rename-without-the-old-name": _case([_file("docs/a", "renamed")], 2),
+    "rename-with-an-empty-old-name": _case([_file("docs/a", "renamed", previous_filename=None)], 2),
     "file-without-a-name": _case([{"status": "modified"}], 2),
     "file-with-an-empty-name": _case([_file("")], 2),
     "label-set-but-files-refused": _case(GUARD, 2, "labeled", LABEL, [LABEL], broken="files",
@@ -181,7 +187,8 @@ class _Handler(BaseHTTPRequestHandler):
             page, size = int(query.get("page", ["1"])[0]), int(query.get("per_page", ["30"])[0])
             kind, data = "files", case["files"][(page - 1) * size:page * size]
         elif url.path == "/repos/o/r/pulls/7":
-            kind, data = "pull", {"head": {"sha": HEAD}, "changed_files": len(case["files"]),
+            kind, data = "pull", {"head": {"sha": HEAD}, "base": {"ref": "main"},
+                                  "changed_files": len(case["files"]),
                                   "labels": [{"name": name} for name in case["labels"]],
                                   **case.get("pull", {})}
         else:
@@ -211,7 +218,8 @@ def server():
 def _run(server, tmp_path, case, text=TEXT):
     """The run block as a runner starts it: a file for bash -e, and the event in a file."""
     server.case = case
-    event = {"action": case["action"], "pull_request": {"number": 7, "head": {"sha": HEAD}}}
+    event = {"action": case["action"],
+             "pull_request": {"number": 7, "head": {"sha": HEAD}, "base": {"ref": "main"}}}
     if case["set_label"]:
         event["label"] = {"name": case["set_label"]}
     (tmp_path / "event.json").write_text(json.dumps(case.get("event", event)), encoding="utf-8")
@@ -284,7 +292,12 @@ BROKEN = {  # name: (old text, new text, the text rule or the case that has to c
     "specs-not-protected": (', "specs/")', ")", "specs-deleted"),
     "too-much-protected": ('"guard/"', '"guard"', "names-that-only-look-alike"),
     "folder-itself-not-protected": ('path == name.rstrip("/") or ', "", "folder-replaced-by-a-file"),
-    "old-name-not-read": ('if entry["status"] == "renamed"', "if False", "renamed-from"),
+    "old-name-not-read": ('if entry["status"] == "renamed" or entry.get("previous_filename") is not None:',
+                          "if False:", "renamed-from"),
+    "old-name-only-with-one-status": (' or entry.get("previous_filename") is not None', "",
+                                      "old-name-and-another-status"),
+    "rename-without-old-name-accepted": ('entry["status"] == "renamed" or ', "", "rename-without-the-old-name"),
+    "another-base-accepted": ('now["base"]["ref"] != base', "False", "another-base-and-the-label"),
     "new-name-not-read": ("touched.update(names)", "touched.add(names[-1])", "renamed-to"),
     "deleted-not-read": ("                  for entry in entries:\n",
                          "                  for entry in entries:\n"

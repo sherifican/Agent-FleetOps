@@ -62,7 +62,7 @@ jobs:
           try:
               with open(os.environ["GITHUB_EVENT_PATH"], encoding="utf-8") as handle:
                   event = json.load(handle)
-              head = event["pull_request"]["head"]["sha"]
+              head, base = event["pull_request"]["head"]["sha"], event["pull_request"]["base"]["ref"]
               pull = f"/repos/{os.environ['GITHUB_REPOSITORY']}/pulls/{event['pull_request']['number']:d}"
               files, touched = set(), set()
               # The hosting side lists at most 3000 files, 30 pages; the count below finds a cut.
@@ -74,7 +74,7 @@ jobs:
                       break
                   for entry in entries:
                       names = [entry["filename"]]
-                      if entry["status"] == "renamed":
+                      if entry["status"] == "renamed" or entry.get("previous_filename") is not None:
                           names.append(entry["previous_filename"])
                       if not all(isinstance(name, str) and name for name in names):
                           raise ValueError("a file has no name")
@@ -83,6 +83,8 @@ jobs:
               now = ask(pull)
               if now["head"]["sha"] != head:
                   raise ValueError("the pull request has a newer commit; its own run decides")
+              if now["base"]["ref"] != base:
+                  raise ValueError("the pull request has another base now; the run for that base decides")
               if now["changed_files"] != len(files):
                   raise ValueError(f"{len(files)} files were listed, not all that were changed")
               found = sorted(name for name in touched if is_protected(name))
