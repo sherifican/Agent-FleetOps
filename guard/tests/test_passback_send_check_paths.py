@@ -6,6 +6,9 @@ Two ways a local file used to leave the report without a word:
     sub-directories only the one walked last was compared, and the verdict followed the walk order;
   * a file or sub-directory that could not be read was skipped.
 
+Two ways it used to get a verdict it had not earned: a file the recipient could not hash was called
+different, and a name that is not valid UTF-8 ended the text report with a traceback.
+
 Every arm uses a temporary outbox and a stub script in place of the recipient shell. Nothing here
 contacts another machine. The arms marked "Control" also pass on the source before the fix.
 """
@@ -62,6 +65,12 @@ class Rig:
         listing = self.tmp_path / "listing.txt"
         listing.write_text("".join(f"{name}\t{_sha(data).upper()}\n" for name, data in pairs))
         self._stub(f'cat "{listing}"\n')
+
+    def recipient_lists_without_a_hash(self, unhashed, *pairs):
+        """What the real query prints for a file whose hash could not be computed: the name and a tab."""
+        self.recipient_holds(*pairs)
+        with open(self.tmp_path / "listing.txt", "a") as fh:
+            fh.write(f"{unhashed}\t\n")
 
     def walk_order(self, backwards):
         real = os.walk
@@ -521,6 +530,90 @@ def test_many_not_pushed_files_still_exit_0(rig):
     rc, out, _err = rig.run()
     assert rc == 0, out
     assert "NOT-PUSHED 40 file(s)" in out
+
+
+# ── a file the recipient could not hash ───────────────────────────────────────
+
+
+def test_a_file_the_recipient_could_not_hash_is_unmeasured_and_named(rig):
+    """It read as DIVERGED with exit 1, although nothing was compared."""
+    rig.put("a/note.md", b"text\n")
+    rig.put("b/note.md", b"other\n")
+    rig.put("ok.md", b"fine\n")
+    rig.recipient_lists_without_a_hash("note.md", ("ok.md", b"fine\n"))
+    rc, doc = rig.report()
+    assert rc == 2, doc
+    assert _states_of(doc, "a/note.md") == _states_of(doc, "b/note.md") == ["unreadable"]
+    assert doc["sent"] == ["ok.md"]
+    rc, out, _err = rig.run("--quiet")
+    assert rc == 2
+    assert [(state, path) for state, path, _rest in _all_rows(out)] == [
+        ("UNREADABLE", "a/note.md"), ("UNREADABLE", "b/note.md")]
+    assert all("the recipient lists this name without a hash" in rest for _s, _p, rest in _all_rows(out))
+
+
+def test_a_file_the_recipient_could_not_hash_does_not_hide_a_diverged_file(rig):
+    rig.put("note.md", b"text\n")
+    rig.put("changed.md", b"new\n")
+    rig.recipient_lists_without_a_hash("note.md", ("changed.md", b"old\n"))
+    rc, out, _err = rig.run("--quiet")
+    assert rc == 2, "not everything was checked, and 2 dominates 1"
+    assert [(state, path) for state, path, _rest in _all_rows(out)] == [
+        ("DIVERGED", "changed.md"), ("UNREADABLE", "note.md")]
+
+
+def test_control_an_unhashed_name_that_no_local_file_has_changes_nothing(rig):
+    rig.put("ok.md", b"fine\n")
+    rig.recipient_lists_without_a_hash("else.md", ("ok.md", b"fine\n"))
+    rc, doc = rig.report()
+    assert rc == 0, doc
+    assert doc["sent"] == ["ok.md"]
+
+
+# ── a name that is not valid UTF-8 ────────────────────────────────────────────
+
+NOT_UTF8 = os.fsdecode(b"caf\xe9.md")
+utf8_names = pytest.mark.skipif(sys.getfilesystemencoding() != "utf-8", reason="names are not UTF-8 here")
+
+
+@utf8_names
+def test_a_name_that_is_not_utf8_is_shown_escaped_in_every_state(rig):
+    """Printing it raised UnicodeEncodeError. The traceback exits 1, which reads as a violation."""
+    raw, esc = os.fsdecode(b"d\xe9r"), r"d\udce9r"
+    rig.refuse_open(rig.put(f"{raw}/lost.md", b"x"))
+    for rel, data in {"pair.md": b"2", "z/pair.md": b"3", "changed.md": b"4", "new.md": b"5"}.items():
+        rig.put(f"{raw}/{rel}", data)
+    rig.recipient_holds(("pair.md", b"2"), ("changed.md", b"old"))
+    rc, out, _err = rig.run()
+    assert rc == 2
+    rows = _all_rows(out)
+    assert [(state, path) for state, path, _rest in rows] == [
+        ("DIVERGED", f"{esc}/changed.md"),
+        ("AMBIGUOUS", f"{esc}/z/pair.md"),
+        ("UNREADABLE", f"{esc}/lost.md"),
+        ("NOT-PUSHED", f"{esc}/new.md"),
+    ]
+    assert f"({esc}/pair.md); whether" in rows[1][2]
+
+
+@utf8_names
+@pytest.mark.parametrize("listed, expected", [("other.md", 0), ("changed.md", 1)], ids=["clean", "diverged"])
+def test_a_name_that_is_not_utf8_leaves_the_exit_status_to_the_comparison(rig, listed, expected):
+    rig.put(NOT_UTF8, b"text\n")
+    rig.put("changed.md", b"new\n")
+    rig.recipient_holds((listed, b"old\n"))
+    rc, out, _err = rig.run()
+    assert rc == expected
+    assert r"      · caf\udce9.md" in out.splitlines()
+
+
+@utf8_names
+def test_control_the_json_report_keeps_a_name_that_is_not_utf8(rig):
+    rig.put(NOT_UTF8, b"text\n")
+    rig.recipient_holds(("else.md", b"x"))
+    rc, doc = rig.report()
+    assert rc == 0
+    assert doc["unsent"] == [NOT_UTF8]
 
 
 # ── controls ──────────────────────────────────────────────────────────────────

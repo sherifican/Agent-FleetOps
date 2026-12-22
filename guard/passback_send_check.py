@@ -30,7 +30,8 @@ The first run flagged 17 files this way; that number is a QUESTION, not a verdic
 absence becomes evidence. That is a process decision, not something this script can assume.
 
 TWO CASES THE COMPARISON CANNOT DECIDE, and both exit 2 with the path named:
-  UNREADABLE  a local file or sub-directory that could not be read. It was not compared with anything.
+  UNREADABLE  a local file or sub-directory that could not be read, or a file the recipient lists without a
+              hash, because it could not hash its own copy. It was not compared with anything.
   AMBIGUOUS   the recipient lists bare file names, so two local files with one name in two sub-directories
               share one remote hash (the last one listed, if several transfer dirs hold the name). A file
               whose bytes match it is SENT. If another file matches and this one does not, the hash says
@@ -40,7 +41,8 @@ TWO CASES THE COMPARISON CANNOT DECIDE, and both exit 2 with the path named:
               Otherwise, if no local file of that name matches, every one is DIVERGED, as a file with a name
               of its own would be. An unreadable directory changes no other file's state.
 Local files are keyed and printed by their path relative to the outbox. The remote key is still the bare name.
-The text report shows control characters in a path escaped, so one row is one line. --json keeps the exact path.
+The text report shows control characters in a path escaped, so one row is one line, and also the bytes of a
+name that is not valid text, which cannot be printed. --json keeps the exact path.
 
 LIMIT: when the recipient cannot be reached, readable files are not listed. Nothing was compared, so they have
 no state; the exit is 2, and the UNREADABLE paths are still named because that was learned locally.
@@ -114,7 +116,9 @@ def local_files():
 
 
 def remote_files():
-    """name -> sha256, hashed ON THE PC. Returns None if the recipient could not be reached at all."""
+    """name -> sha256, hashed ON THE PC, or "" for a file they could not hash.
+
+    Returns None if the recipient could not be reached at all."""
     ps = (
         f'$d = Get-ChildItem -Path "{REMOTE_GLOB}" -Directory -ErrorAction SilentlyContinue; '
         'if (-not $d) {{ Write-Output "NODIRS" }} else {{ '
@@ -138,9 +142,11 @@ def remote_files():
 
 
 def _shown(path):
-    """The path with control characters and Unicode line separators escaped, so its row is one line."""
-    return "".join(c.encode("unicode_escape").decode() if unicodedata.category(c) in ("Cc", "Zl", "Zp") else c
-                   for c in path)
+    """The path with control characters and Unicode line separators escaped, so its row is one line.
+
+    Also lone surrogates: Python's stand-in for a byte that is not valid text, which print() refuses."""
+    return "".join(c.encode("unicode_escape").decode() if unicodedata.category(c) in ("Cc", "Cs", "Zl", "Zp")
+                   else c for c in path)
 
 
 def _print_unread(unread, stream=None):
@@ -183,6 +189,8 @@ def main():
         rh = remote.get(name)
         if rh is None:
             (unverifiable if pre else unsent).append(key)
+        elif not rh:
+            unread[key] = "the recipient lists this name without a hash, so it could not hash its own copy"
         elif rh == lh:
             sent.append(key)
         elif (name, rh) in keys_by_copy:
@@ -203,8 +211,9 @@ def main():
     # is a declared SCOPE LIMIT, not a failure to measure. So:
     #   1  DIVERGED — positive evidence the recipient holds something different (the only real violation)
     #   2  the recipient could not be reached at all — genuinely nothing was learned (handled above), or a
-    #      local file was unreadable or shares its name with the one they (may) hold. Those are exceptional and
-    #      fixable (restore access, rename the file), and the DIVERGED rows are printed whatever the code
+    #      local file was unreadable or shares its name with the one they (may) hold, or they could not hash
+    #      theirs. Those are exceptional and fixable (restore access, rename the file), and the DIVERGED rows
+    #      are printed whatever the code
     #   0  every observable file matches, WITH the scope limit stated out loud on every run, never silently
     worst = _roll(VIOLATION if diverged else CLEAN, UNMEASURED if unread or ambiguous else CLEAN)
 
