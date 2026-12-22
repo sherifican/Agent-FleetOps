@@ -150,13 +150,13 @@ def test_p4_banner_scope_note(monkeypatch):
     assert texts.count(note) == 1
     assert len(note) == 26
     index = texts.index(note)
-    assert texts[index - 2:index + 1] == ["27", "guards", note]
+    assert texts[index - 2:index + 1] == ["28", "guards", note]
     counter = _module("guard/doc_count_drift.py", monkeypatch)
     notes = [(banner.count("\n", 0, match.start(1)) + 1, match.group(1))
              for match in counter.TEXT_NODE.finditer(banner) if match.group(1) == note]
     assert notes == [(52, note)]
     assert [(line, count) for line, pair in counter._svg_numbered(banner)
-            for count in counter._claims_guards(pair, "docs/banner.svg")] == [(50, 27)]
+            for count in counter._claims_guards(pair, "docs/banner.svg")] == [(50, 28)]
 
 
 def test_v0110_stop_stdout_contract():
