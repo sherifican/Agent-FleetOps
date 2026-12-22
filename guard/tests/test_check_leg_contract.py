@@ -312,6 +312,56 @@ def test_control_a_later_table_outside_the_section_or_without_an_action_is_not_j
     assert check(tmp_path, S5 + HEADER + GOOD + claims + "\n## §6 — APPENDIX\n\n" + HEADER + BAD) == (1, [])
 
 
+SWAPPED = "| Action | Item |\n| --- | --- |\n"
+
+
+@pytest.mark.parametrize("second", [TWO + "| pip | TRY |\n", SWAPPED + "| TRY | pip |\n"], ids=["same-order", "swapped"])
+def test_a_table_directly_below_another_starts_its_own(tmp_path, second):
+    """Its header was read as a row of the table above, and its rows by the columns of that table."""
+    assert check(tmp_path, S5 + TWO + "| uv | GET |\n" + second) == (
+        2, ["row 'pip': INVENTED VERB 'TRY' — use VET or EXPLORE"])
+
+
+def test_a_header_with_a_separator_wins_over_a_line_above_that_looks_like_one(tmp_path):
+    assert check(tmp_path, S5 + "| Item list | Action plan |\n" + SWAPPED + "| TRY | pip |\n") == (
+        1, ["row 'pip': INVENTED VERB 'TRY' — use VET or EXPLORE"])
+
+
+LEGEND = "| Word | Meaning |\n| --- | --- |\n| Item | Action to take |\n"
+
+
+@pytest.mark.parametrize("below", ["| - | - |\n", "| :-: | - |\n", "---\n", "| a -- b | c |\n"],
+                         ids=["dashes", "colons", "rule", "two-hyphens-in-text"])
+def test_a_legend_row_without_a_real_separator_below_is_not_a_header(tmp_path, below):
+    """A dash means "nothing" in a cell. The row above it became a header and the next one a finding."""
+    assert check(tmp_path, S5 + TWO + "| uv | GET |\n\n" + LEGEND + below + "| x | TRY y |\n") == (1, [])
+
+
+def test_control_a_row_of_single_dashes_inside_a_table_is_not_data(tmp_path):
+    rows, violations = check(tmp_path, S5 + TWO + "| uv | GET |\n| - | - |\n| pip | TRY |\n")
+    assert rows == 2 and violations == ["row 'pip': INVENTED VERB 'TRY' — use VET or EXPLORE"]
+
+
+def test_control_single_dashes_below_the_first_line_of_a_block_are_its_separator(tmp_path):
+    one = "| Item | Action |\n| - | - |\n"
+    assert check(tmp_path, S5 + one + "| uv | GET |\n\n" + one + "| pip | VET |\n") == (2, [])
+
+
+# --- the action cell is one of the words, as a whole -----------------------------------------------------
+
+@pytest.mark.parametrize("cell", ["GET.", "GET!", "_GET_", "GET 1", "G\x0cET", "\u2705 GET"],
+                         ids=["stop", "bang", "underscores", "digit", "form-feed", "sign"])
+def test_an_action_with_anything_else_in_the_cell_is_not_in_the_vocabulary(tmp_path, cell):
+    """Everything but letters was dropped before the comparison, so the properties refused what this accepted."""
+    rows, violations = check(tmp_path, S5 + TWO + f"| uv | {cell} |\n")
+    assert rows == 1 and violations == [f"row 'uv': action '{cell}' not in the closed vocabulary"]
+
+
+@pytest.mark.parametrize("cell", ["GET", "get", "**GET**", "`GET`", "**`Get`**", " GET\t"])
+def test_control_letter_case_and_emphasis_do_not_change_the_word(tmp_path, cell):
+    assert check(tmp_path, S5 + TWO + f"| uv | {cell} |\n") == (1, [])
+
+
 def test_the_exit_code_reports_a_missing_section(tmp_path, monkeypatch, capsys):
     path = tmp_path / "RESULT_x.md"
     path.write_text("# RESULT\n\n" + RELEVANCE + "\n" + FILLED_S4, encoding="utf-8")

@@ -85,7 +85,8 @@ the section they describe is absent (then `ok=False`).
    count could be determined at all**, including zero — this property REPORTS, it does not judge.
    (A count is evidence; only the closure checks turn a count into a verdict.)
 
-6. `actions_in_vocab` — every action cell is one of ACTIONS. value = tuple of offending raw cells.
+6. `actions_in_vocab` — every action cell is one of ACTIONS, as a whole: `GET.` is not (the contract
+   checker says the same). value = tuple of offending raw cells.
 
 7. `no_banned_verbs` — no action cell contains a BANNED key. value = tuple of (row_label, banned_verb).
    Kept SEPARATE from `actions_in_vocab` deliberately: a banned verb is a known-synonym error with a
@@ -132,6 +133,8 @@ the section they describe is absent (then `ok=False`).
 - A row whose item cell is empty or consists only of `:`, `-` and spaces is a separator, not data.
 - Use every table in §5 that qualifies, each with its own columns. After the first one, a header must be the
   first line of its block of `|` lines or have the separator below it: a row of another table is not a header.
+  A header with a separator below it ends the table above, also without a blank line between them. Inside a
+  block, a separator has two hyphens in a row somewhere; a row of single dashes is data.
 - Never assume a column exists; a missing optional column means that property has nothing to judge for
   that row, not a violation.
 

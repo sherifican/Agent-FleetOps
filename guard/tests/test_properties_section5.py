@@ -86,6 +86,33 @@ def test_every_cell_property_judges_a_later_table_of_the_section(name, old, new,
     assert p["row_count"].value == 2
 
 
+def test_a_table_directly_below_another_is_read_by_its_own_columns():
+    """The verb was looked for in the item column, so no_banned_verbs found nothing."""
+    p = extract(report(S5 + "| Item | Action |\n| --- | --- |\n| uv | GET |\n"
+                       "| Action | Item |\n| --- | --- |\n| TRY | pip |\n"))
+    assert p["row_count"].value == 2
+    assert p["actions_in_vocab"].value == ("TRY",)
+    assert p["no_banned_verbs"].value == (("pip", "TRY (use VET or EXPLORE)"),)
+
+
+def test_a_legend_row_above_single_dashes_is_not_a_header():
+    p = extract(report(S5 + HEADER + GOOD + "\n| Word | Meaning |\n| --- | --- |\n| Item | Action to take |\n"
+                       "| - | - |\n| x | TRY y |\n"))
+    assert p["row_count"].value == 1 and p["no_banned_verbs"].ok and p["actions_in_vocab"].ok
+
+
+@pytest.mark.parametrize("cell, accepted", [
+    ("GET", True), ("get", True), ("**GET**", True), ("`GET`", True), ("G*ET", True), ("\x0cGET", True),
+    ("GET.", False), ("_GET_", False), ("GET 1", False), ("G\x0cET", False), ("GET/VET", False), ("(GET)", False),
+    ("PIP", False), ("\u2014", False),
+])
+def test_the_checker_and_the_properties_accept_the_same_action_cells(tmp_path, cell, accepted):
+    body = report(S5 + "| Item | Action |\n| --- | --- |\n| uv | " + cell + " |\n")
+    path = tmp_path / "RESULT_x.md"
+    path.write_text(body, encoding="utf-8")
+    assert (clc.check(str(path))[1] == [], extract(body)["actions_in_vocab"].ok) == (accepted, accepted)
+
+
 NOT_A_TABLE_TO_THE_CHECKER = {
     "item-inside-a-longer-phrase": S5 + HEADER.replace("| Item |", "| Line item |") + GOOD,
     "action-inside-a-longer-phrase": S5 + HEADER.replace("| Action |", "| Recommended action |") + GOOD,
@@ -133,6 +160,7 @@ def test_the_contract_checker_and_the_properties_agree(tmp_path):
     bodies = dict(NO_SECTION_TABLE, **NOT_A_TABLE_TO_THE_CHECKER, **{k: v[0] for k, v in LOOKS_RIGHT.items()}, **{
         "filled": S5 + HEADER + GOOD + BAD,
         "empty-table": FILLED_S4 + S5 + HEADER,
+        "adjacent-tables": S5 + HEADER + GOOD + "| Action | Item |\n| --- | --- |\n| TRY | pip |\n",
         "two-tables": S5 + HEADER + GOOD + "\n### More\n\n" + HEADER + BAD,
         "none-inside": S5 + "NONE — nothing in this video.\n",
         "title-only": "## ACTIONABLE ITEMS\n\n" + HEADER + GOOD,

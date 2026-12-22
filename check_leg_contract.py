@@ -87,8 +87,11 @@ def find_tables(lines):
     A header cell counts when it STARTS with the column's name. `columns` maps item, bucket, action and
     priority to an index, or None for a column the table lacks. `rows` holds the raw cells of each data row; a
     row whose item cell is empty is not data. Known limit: an escaped pipe (`\\|`) still ends a cell.
-    After the first table, a header is the first line of a block of `|` lines or has a separator line below it,
-    so a row of some other table that starts its cells with these words is not read as a header.
+    A header with a separator line below it ends the table above it and starts its own, also without a blank
+    line between them. After the first table, a header is the first line of a block of `|` lines or has a
+    separator below it, so a row of some other table that starts its cells with these words is not read as one.
+    Such a separator is a line of `|`, `:`, `-` and spaces with two hyphens in a row somewhere: a row of single
+    dashes is data. Below a header on the first line of a block, any line is taken for the separator.
     Known limit: a table in a code fence is read like any other.
     """
     def split(line):
@@ -99,16 +102,10 @@ def find_tables(lines):
             line = line[:-1]
         return line.split("|")
 
-    def is_separator(line):
-        return "-" in line and set(line) <= set("|:- \t")
-
-    tables, end = [], 0                  # end: the first line below the last table found
-    for i, l in enumerate(lines):
-        if i < end or not l.lstrip().startswith("|"):
-            continue
-        if tables and lines[i - 1].lstrip().startswith("|") and not is_separator("".join(lines[i + 1:i + 2])):
-            continue
-        hdr = [c.strip().lower() for c in split(l)]
+    def header(line):                    # the columns, or None for a line that is not a header
+        if not line.lstrip().startswith("|"):
+            return None
+        hdr = [c.strip().lower() for c in split(line)]
 
         def col(*names):
             for n in names:
@@ -118,12 +115,27 @@ def find_tables(lines):
             return None
         columns = {"item": col("item"), "bucket": col("bucket"),
                    "action": col("action", "suggested"), "priority": col("prior")}
-        ci = columns["item"]
-        if ci is None or columns["action"] is None or ci == columns["action"]:
+        if columns["item"] is None or columns["action"] is None or columns["item"] == columns["action"]:
+            return None
+        return columns
+
+    def starts_table(i):                 # a header with a separator line below it
+        below = "".join(lines[i + 1:i + 2])
+        return "|" in below and "--" in below and set(below) <= set("|:- \t") and header(lines[i]) is not None
+
+    tables, end = [], 0                  # end: the first line below the last table found
+    for i, l in enumerate(lines):
+        if i < end or starts_table(i + 1):
             continue
+        if tables and lines[i - 1].lstrip().startswith("|") and not starts_table(i):
+            continue
+        columns = header(l)
+        if columns is None:
+            continue
+        ci = columns["item"]
         rows, end = [], i + 2
         for body in lines[i + 2:]:
-            if not body.lstrip().startswith("|"):
+            if not body.lstrip().startswith("|") or starts_table(end):
                 break
             end += 1
             cells = split(body)
@@ -185,7 +197,8 @@ def check(path):
         lbl = g("item")[:38]
         a = g("action").upper().strip()
         a_clean = re.sub(r"[^A-Z/]", "", a)
-        if a_clean not in ACTIONS:
+        # The whole cell counts, without its emphasis: "GET." is not one of the words.
+        if a.replace("*", "").replace("`", "").strip() not in ACTIONS:
             hit = next((b for b in BANNED if b in a_clean), None)
             if hit:
                 v.append(f"row '{lbl}': INVENTED VERB '{hit}' — use {BANNED[hit]}")
