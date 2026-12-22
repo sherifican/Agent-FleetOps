@@ -5,6 +5,7 @@ went on and could write into the sandbox while the next mutation was judged; and
 the output open turned a program that had answered in time into a timeout.
 """
 import importlib
+import inspect
 import os
 import shutil
 import signal
@@ -19,7 +20,7 @@ GUARD = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(GUARD))
 import mutation_harness as harness  # noqa: E402
 
-MODULES = ["mutation_harness"]
+MODULES = ["mutation_harness", "population_arm", "passback_send_check"]
 
 # Writes one byte after another to `beat` until something stops it, with its pid in `pid`.
 CHILD = ("import os, time\n"
@@ -256,3 +257,96 @@ def test_the_harness_itself_ends_through_its_clean_up(tmp_path, box):
     assert proc.wait(60) == 143
     assert not writes_on(box)
     assert list(temp.iterdir()) == []            # the sandbox is gone too
+
+
+# --- the two other guards that start a program ---------------------------------------------------
+
+def test_the_three_guards_carry_the_same_lines():
+    """One shared file would be a new dependency for the two guards that are copied out alone."""
+    for name in MODULES[1:]:
+        other = importlib.import_module(name)
+        assert other.CLEANUP_S == harness.CLEANUP_S
+        for function in ("_group_can_run", "_stop_group", "run_group", "end_through_cleanup"):
+            assert inspect.getsource(getattr(other, function)) == inspect.getsource(getattr(harness, function))
+
+
+def test_the_population_arm_stops_a_checker_with_its_children_at_the_limit(monkeypatch, box):
+    import population_arm as arm
+    cmd = write_program(box, START % "" + "time.sleep(600)\n")
+    monkeypatch.chdir(box)
+    monkeypatch.setattr(arm, "TIMEOUT_S", 3)
+    assert arm.run_checker(" ".join(cmd) + " {}", "x") == ("error", None, "timed out after 3s")
+    assert not writes_on(box)
+
+
+@pytest.mark.parametrize("status,outcome", [(0, "clean"), (1, "flagged"), (3, "error")])
+def test_the_population_arm_takes_the_answer_of_a_checker_whose_child_keeps_the_output(
+        monkeypatch, box, status, outcome):
+    import population_arm as arm
+    cmd = write_program(box, START % "" + "sys.stderr.write('e')\nsys.exit(%d)\n" % status)
+    monkeypatch.chdir(box)
+    monkeypatch.setattr(arm, "TIMEOUT_S", 10)
+    assert arm.run_checker(" ".join(cmd) + " {}", "x") == (outcome, status, "e")
+    assert not writes_on(box)
+
+
+@pytest.mark.parametrize("body,shown", [
+    ("raise SystemExit(0)", "-> exit 0  clean-up failed: planted"),
+    ("raise SystemExit(1)", "-> exit 1  clean-up failed: planted"),
+    ("import time; time.sleep(600)", "-> exit None  timed out after 1s; clean-up failed: planted"),
+], ids=["clean", "flagged", "timeout"])
+def test_the_population_arm_cannot_check_after_a_failed_clean_up(monkeypatch, box, body, shown):
+    import population_arm as arm
+    real = arm._stop_group
+    monkeypatch.setattr(arm, "_stop_group", lambda proc: real(proc) or "planted")
+    monkeypatch.setattr(arm, "TIMEOUT_S", 60 if "exit" in body.lower() else 1)
+    rc, lines = arm.review([str(box)], " ".join(write_program(box, body)) + " {}", 1.0, [])
+    assert rc == 2 and lines[0].startswith("CANNOT CHECK"), lines
+    assert lines[1].endswith(shown), lines
+
+
+def recipient(monkeypatch, box, body):
+    import passback_send_check as check
+    shell = box / "recipient-shell"
+    shell.write_text("#!/bin/sh\n'%s' '%s'\nexit $?\n" % tuple(write_program(box, body)))
+    shell.chmod(0o755)
+    monkeypatch.chdir(box)
+    monkeypatch.setattr(check, "PCSH", str(shell))
+    return check
+
+
+def test_the_passback_check_stops_what_the_recipient_shell_started(monkeypatch, box):
+    """The shell is often a script around ssh; stopping only the script left ssh running."""
+    check = recipient(monkeypatch, box, CHILD)
+    monkeypatch.setattr(check, "TIMEOUT_S", 3)
+    assert check.remote_files() is None
+    assert not writes_on(box)
+
+
+def test_a_failed_clean_up_does_not_change_what_the_recipient_answered(monkeypatch, box, capsys):
+    check = recipient(monkeypatch, box, "print('a.md\\tAB')\n")
+    real = check._stop_group
+    monkeypatch.setattr(check, "_stop_group", lambda proc: real(proc) or "planted")
+    assert check.remote_files() == {"a.md": "ab"}
+    assert "clean-up after the recipient's command failed: planted" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("name", ["population_arm.py", "passback_send_check.py"])
+def test_the_entry_block_ends_through_the_clean_up(name, box):
+    program = write_program(box, START % "" + "time.sleep(600)\n")
+    env, args = dict(os.environ), []
+    if name == "population_arm.py":
+        (box / "corpus").write_text(str(box / "program.py") + "\n")
+        args = ["--corpus", "corpus", "--checker", " ".join(program) + " {}"]
+    else:
+        (box / "outbox").mkdir()
+        (box / "outbox/a.md").write_text("a")
+        (box / "shell").write_text("#!/bin/sh\n'%s' '%s'\n" % tuple(program))
+        (box / "shell").chmod(0o755)
+        env.update(PASSBACK_OUTBOX=str(box / "outbox"), PASSBACK_RECIPIENT_SHELL=str(box / "shell"))
+    proc = subprocess.Popen([sys.executable, "-B", str(GUARD / name), *args], cwd=box, env=env,
+                            stdout=subprocess.DEVNULL, start_new_session=True)
+    wait_for(box / "beat", proc)
+    os.killpg(proc.pid, signal.SIGTERM)
+    assert proc.wait(60) == 143
+    assert not writes_on(box)

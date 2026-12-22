@@ -595,6 +595,8 @@ def sh(cmd, cwd=None):
     return subprocess.run(cmd, cwd=cwd, capture_output=True, text=True)
 
 
+# population_arm.py and passback_send_check.py carry the same lines from here to CleanupFailed, because
+# each guard can be copied out alone. guard/tests/test_stopped_process_groups.py compares them.
 CLEANUP_S = 10       # how long the processes of a stopped group may take to be gone
 
 

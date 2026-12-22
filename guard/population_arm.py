@@ -21,6 +21,11 @@ So the population is measured before the invariant ships:
 CHECKER CONTRACT: the candidate guard is invoked once per file with `{}` replaced by the
 path. ONE exit code is the semantic flag — exit 1, FLAG_EXIT below. Exit 0 is clean.
 EVERY other exit code, and a timeout, is an ERROR, not a flag.
+Each run is a session of its own. When it ends, or reaches the time limit, every process still in its
+group is stopped and waited for before the next file. If that fails, the file is an ERROR as well: what
+still runs could change the files that follow. A process that made a session or a group of its own has
+left the group, so it is neither stopped nor seen. SIGTERM and SIGHUP end this arm the same way, with
+exit status 143 or 129.
 
     Counting every nonzero as a successful flag was measured wrong in the direction that
     looks like success: a checker returning 70 only on the labelled positive — a crash on
@@ -73,9 +78,11 @@ import errno
 import math
 import os
 import shlex
+import signal
 import subprocess
 import sys
 import tempfile
+import time
 
 
 FLAG_EXIT = 1        # the ONE exit code that means "this file is flagged"
@@ -172,13 +179,84 @@ def read_list(path):
         return None
 
 
+# mutation_harness.py carries the same lines from here to end_through_cleanup, because each guard can be
+# copied out alone. guard/tests/test_stopped_process_groups.py compares them.
+CLEANUP_S = 10       # how long the processes of a stopped group may take to be gone
+
+
+def _group_can_run(pgid):
+    """Whether a process of the group can still run. A dead one that nobody has reaped cannot; where
+    there is no /proc to tell it by, or /proc shows no member, the answer is yes."""
+    states = []
+    try:
+        for pid in filter(str.isdigit, os.listdir("/proc")):
+            try:
+                with open("/proc/%s/stat" % pid, "rb") as fh:
+                    state, _parent, group = fh.read().rpartition(b")")[2].split()[:3]
+            except (OSError, ValueError):
+                continue                         # it ended while the list was read
+            if int(group) == pgid:
+                states.append(state)
+    except OSError:
+        pass
+    return not states or any(state not in (b"Z", b"X") for state in states)
+
+
+def _stop_group(proc):
+    """Stop every process in the group that `proc` leads and wait for the end of all of them.
+    Returns "" or, when one is still there after CLEANUP_S seconds, a line that says so."""
+    deadline = time.monotonic() + CLEANUP_S
+    while True:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            return ""                            # no member is left, and `proc` has been reaped
+        except PermissionError:
+            pass                                 # another user's process; on macOS also a dead one
+        if proc.poll() is not None and not _group_can_run(proc.pid):
+            return ""
+        if time.monotonic() > deadline:
+            return "process group %d still ran %d seconds after it was stopped" % (proc.pid, CLEANUP_S)
+        time.sleep(0.01)
+
+
+def run_group(cmd, timeout, text=False, **popen):
+    """Run `cmd` in a session of its own. Returns (CompletedProcess, trouble).
+
+    returncode is None when the time limit passed. At the limit, and also after a program that ended
+    in time, whatever is still in its process group is stopped and waited for. trouble is "" or says
+    that this failed; it says nothing about the program. The output goes to files, not pipes, so a
+    child that keeps it open delays nothing. Not covered: a child that made a session or a group of
+    its own has left this one, so it is neither stopped nor seen."""
+    mode = "w+" if text else "w+b"
+    with tempfile.TemporaryFile(mode) as out, tempfile.TemporaryFile(mode) as err:
+        proc = subprocess.Popen(cmd, stdout=out, stderr=err, start_new_session=True, **popen)
+        try:
+            status = proc.wait(timeout)
+        except subprocess.TimeoutExpired:
+            status = None
+        finally:
+            trouble = _stop_group(proc)
+        out.seek(0)
+        err.seek(0)
+        return subprocess.CompletedProcess(cmd, status, out.read(), err.read()), trouble
+
+
+def end_through_cleanup():
+    """Let SIGTERM and SIGHUP end this process by SystemExit, so that run_group stops what it started.
+    Its programs have sessions of their own, so a signal to this process's group misses them."""
+    for number in (signal.SIGTERM, signal.SIGHUP):
+        if signal.getsignal(number) is signal.SIG_DFL:
+            signal.signal(number, lambda n, _frame: sys.exit(128 + n))
+
+
 def run_checker(checker, path):
     r"""Returns (outcome, rc, stderr). outcome is "clean", "flagged", or "error".
 
     The outcome comes from the exit code alone. The checker's output is display only: stdout
     is captured and discarded, stderr is kept as text for the report.
 
-    Output is captured as BYTES and decoded here, never by subprocess. With
+    Output is captured as BYTES and decoded here, never by run_group. With
     text=True, a checker that wrote bytes that are not UTF-8 made subprocess.run raise
     UnicodeDecodeError, and the CLI exited 1 with a traceback. Exit 1 is "review FAIL", so a
     crash read as a verdict. Text mode also rewrote every "\r" and "\r\n" as "\n", so the report
@@ -205,11 +283,12 @@ def run_checker(checker, path):
     """
     cmd = [path if a == "{}" else a for a in shlex.split(checker)]
     try:
-        p = subprocess.run(cmd, capture_output=True, timeout=TIMEOUT_S)
-    except subprocess.TimeoutExpired:
-        return "error", None, "timed out after %ds" % TIMEOUT_S
+        p, trouble = run_group(cmd, TIMEOUT_S)
     except (OSError, ValueError) as exc:
         return "error", None, str(exc)
+    late = "timed out after %ds" % TIMEOUT_S if p.returncode is None else ""
+    if late or trouble:
+        return "error", p.returncode, "; ".join(filter(None, (late, trouble and "clean-up failed: " + trouble)))
     p.stderr = p.stderr.decode("utf-8", errors="surrogateescape")
     if p.returncode == 0:
         return "clean", 0, p.stderr
@@ -751,4 +830,5 @@ def main():
 
 
 if __name__ == "__main__":
+    end_through_cleanup()
     sys.exit(main())

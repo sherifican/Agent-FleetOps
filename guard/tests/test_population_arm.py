@@ -1851,19 +1851,19 @@ def _c8_form(n, is_byte):
 
 
 class _C8Run:
-    """subprocess.run stand-in: the process wrote `stderr` (bytes) and exited `rc`."""
+    """run_group stand-in: the process wrote `stderr` (bytes) and exited `rc`."""
 
     def __init__(self):
         self.stderr, self.rc = b"", 3
 
-    def __call__(self, cmd, **kwargs):
-        return subprocess.CompletedProcess(cmd, self.rc, b"", self.stderr)
+    def __call__(self, cmd, timeout):
+        return subprocess.CompletedProcess(cmd, self.rc, b"", self.stderr), ""
 
 
 def _c8_whole_problems(payloads, rcs=(3,)):
     """Why run_checker does not return each payload whole (as surrogateescape text), per case."""
-    fake, real = _C8Run(), _pa.subprocess.run
-    _pa.subprocess.run = fake
+    fake, real = _C8Run(), _pa.run_group
+    _pa.run_group = fake
     failures = []
     try:
         for rc in rcs:
@@ -1876,7 +1876,7 @@ def _c8_whole_problems(payloads, rcs=(3,)):
                 if got[0] != "returned" or not _c3_exact(got[1]) or got[1] != want:
                     failures.append("stderr %r, exit %d: %s" % (p[:16], rc, _c3_show(got)))
     finally:
-        _pa.subprocess.run = real
+        _pa.run_group = real
     return failures
 
 
@@ -2133,7 +2133,7 @@ def test_stored_value_control_the_oracles_and_probes_can_fail():
     assert isinstance(claims, str) and type(claims) is not str
     assert lying == "anything" and hash(lying) == hash("a.txt") and str(lying) == "a.txt"
     assert str.__str__(lying) == "b.flag"
-    # the subprocess.run stand-in reaches run_checker, and a stripping run_checker is caught
+    # the run_group stand-in reaches run_checker, and a stripping run_checker is caught
     assert not _c8_whole_problems([b"\x00X\x00"])
     real = _pa.run_checker
     _pa.run_checker = lambda checker, path: (lambda r: (r[0], r[1], r[2].strip("\x00")))(

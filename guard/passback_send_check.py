@@ -68,7 +68,7 @@ judge reports a cleanliness it did not measure.
 
 Usage:  passback_send_check.py [--json] [--quiet]
 """
-import base64, hashlib, json, os, subprocess, sys, unicodedata
+import base64, hashlib, json, os, signal, subprocess, sys, tempfile, time, unicodedata
 
 # NO DEFAULT. A fallback here would ship one machine's directory layout to every adopter, and
 # a check pointed at a path that does not exist on this box reads "outbox empty" — a clean-
@@ -76,6 +76,7 @@ import base64, hashlib, json, os, subprocess, sys, unicodedata
 OUTBOX = os.path.expanduser(os.environ.get("PASSBACK_OUTBOX", "") or "")
 PCSH = os.environ.get("PASSBACK_RECIPIENT_SHELL", "pcsh")
 REMOTE_GLOB = r"C:\Users\<user>\Downloads\fleet-to-peer_*"
+TIMEOUT_S = 180
 CONVENTION_START = "2026-07-28"          # first dated transfer dir; older sends are unverifiable from here
 
 CLEAN, VIOLATION, UNMEASURED = 0, 1, 2
@@ -116,11 +117,85 @@ def local_files():
     return out, unread, unread_by_name
 
 
+# mutation_harness.py carries the same lines from here to end_through_cleanup, because each guard can be
+# copied out alone. guard/tests/test_stopped_process_groups.py compares them.
+CLEANUP_S = 10       # how long the processes of a stopped group may take to be gone
+
+
+def _group_can_run(pgid):
+    """Whether a process of the group can still run. A dead one that nobody has reaped cannot; where
+    there is no /proc to tell it by, or /proc shows no member, the answer is yes."""
+    states = []
+    try:
+        for pid in filter(str.isdigit, os.listdir("/proc")):
+            try:
+                with open("/proc/%s/stat" % pid, "rb") as fh:
+                    state, _parent, group = fh.read().rpartition(b")")[2].split()[:3]
+            except (OSError, ValueError):
+                continue                         # it ended while the list was read
+            if int(group) == pgid:
+                states.append(state)
+    except OSError:
+        pass
+    return not states or any(state not in (b"Z", b"X") for state in states)
+
+
+def _stop_group(proc):
+    """Stop every process in the group that `proc` leads and wait for the end of all of them.
+    Returns "" or, when one is still there after CLEANUP_S seconds, a line that says so."""
+    deadline = time.monotonic() + CLEANUP_S
+    while True:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            return ""                            # no member is left, and `proc` has been reaped
+        except PermissionError:
+            pass                                 # another user's process; on macOS also a dead one
+        if proc.poll() is not None and not _group_can_run(proc.pid):
+            return ""
+        if time.monotonic() > deadline:
+            return "process group %d still ran %d seconds after it was stopped" % (proc.pid, CLEANUP_S)
+        time.sleep(0.01)
+
+
+def run_group(cmd, timeout, text=False, **popen):
+    """Run `cmd` in a session of its own. Returns (CompletedProcess, trouble).
+
+    returncode is None when the time limit passed. At the limit, and also after a program that ended
+    in time, whatever is still in its process group is stopped and waited for. trouble is "" or says
+    that this failed; it says nothing about the program. The output goes to files, not pipes, so a
+    child that keeps it open delays nothing. Not covered: a child that made a session or a group of
+    its own has left this one, so it is neither stopped nor seen."""
+    mode = "w+" if text else "w+b"
+    with tempfile.TemporaryFile(mode) as out, tempfile.TemporaryFile(mode) as err:
+        proc = subprocess.Popen(cmd, stdout=out, stderr=err, start_new_session=True, **popen)
+        try:
+            status = proc.wait(timeout)
+        except subprocess.TimeoutExpired:
+            status = None
+        finally:
+            trouble = _stop_group(proc)
+        out.seek(0)
+        err.seek(0)
+        return subprocess.CompletedProcess(cmd, status, out.read(), err.read()), trouble
+
+
+def end_through_cleanup():
+    """Let SIGTERM and SIGHUP end this process by SystemExit, so that run_group stops what it started.
+    Its programs have sessions of their own, so a signal to this process's group misses them."""
+    for number in (signal.SIGTERM, signal.SIGHUP):
+        if signal.getsignal(number) is signal.SIG_DFL:
+            signal.signal(number, lambda n, _frame: sys.exit(128 + n))
+
+
 def remote_files():
     """name -> sha256, hashed ON THE PC, or "" for a file they could not hash.
 
     Returns None if the recipient could not be reached at all, and raises UnicodeDecodeError if its output is
-    not valid text. No row of such output is used: a name could be one that was cut or changed."""
+    not valid text. No row of such output is used: a name could be one that was cut or changed.
+
+    The command is often a script around ssh, so what it started is stopped with it. A clean-up that fails
+    is only said: this check reads, so what still runs cannot change its answer."""
     ps = (
         f'$d = Get-ChildItem -Path "{REMOTE_GLOB}" -Directory -ErrorAction SilentlyContinue; '
         'if (-not $d) {{ Write-Output "NODIRS" }} else {{ '
@@ -129,11 +204,12 @@ def remote_files():
     ).replace("{{", "{").replace("}}", "}")
     enc = base64.b64encode(ps.encode("utf-16-le")).decode()
     try:
-        r = subprocess.run([PCSH, f"powershell -NoProfile -EncodedCommand {enc}"],
-                           capture_output=True, text=True, timeout=180)
-    except (subprocess.TimeoutExpired, OSError):
+        r, trouble = run_group([PCSH, f"powershell -NoProfile -EncodedCommand {enc}"], TIMEOUT_S, text=True)
+    except OSError:
         return None
-    if r.returncode != 0:
+    if trouble:
+        print(f"   clean-up after the recipient's command failed: {trouble}", file=sys.stderr)
+    if r.returncode != 0:                    # None at the time limit
         return None
     got = {}
     for line in r.stdout.splitlines():
@@ -266,4 +342,5 @@ def _is_pre_convention(name):
 
 
 if __name__ == "__main__":
+    end_through_cleanup()
     sys.exit(main())
