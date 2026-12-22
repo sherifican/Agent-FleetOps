@@ -573,8 +573,10 @@ MUTATIONS = [
       expect="a slow drift eventually REGISTERS (anchor is the last KEPT frame, not the previous)"),
     # ── artifact transaction: mode preservation ─────────────────────────────────────────────
     M("TX1", "txn_mode", "guard/artifact_txn.py",
-      "mode-preservation chmod dropped — a 0755 target rewritten through the transaction returns 0644",
-      "'a rewrite preserves the target's permission bits' (0644 and 0700 likewise)",
+      "mode-preservation chmod dropped — a rewritten target returns with the mode of a new file: 0755 and 0700 "
+      "lose the execute bit, 0640 and 0600 open to others",
+      "'a rewrite preserves the target's permission bits' (0755, 0700, 0640 and 0600; under the usual umask a new "
+      "file has 0644, so the 0644 check cannot see this). `expect` names the two that fail under any umask",
       "                    os.chmod(tmp_path, stat.S_IMODE(os.stat(path).st_mode))\n",
       "",
       expect=("test_0755_target_keeps_its_mode", "test_0700_target_keeps_its_mode")),
