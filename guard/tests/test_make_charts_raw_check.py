@@ -10,6 +10,7 @@ from datetime import datetime
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -153,9 +154,17 @@ def test_a_stored_rate_that_disagrees_with_the_cell_fails(bench, label, column):
 
 
 def _all_runs(bench, row, tokens, nanoseconds, stored=None):
-    _edit_runs(bench, row, lambda run: run.update(
-        eval_count=tokens, eval_duration=nanoseconds,
-        gen_toks_per_s=tokens / (nanoseconds / 1e9) if stored is None else stored))
+    """Give every run of ROW this speed in the fields its plotted cell comes from."""
+    count, duration, rate = RATES[row["tok_source"] + "_tok_per_sec"]
+    _edit_runs(bench, row, lambda run: run.update({
+        count: tokens, duration: nanoseconds,
+        rate: tokens / (nanoseconds / 1e9) if stored is None else stored}))
+
+
+def _cells(bench, label, source, plotted):
+    """Publish SOURCE in the column the row plots, and PLOTTED in tok_per_sec."""
+    return _edit_row(bench, label, lambda row: row.update({row["tok_source"] + "_tok_per_sec": source,
+                                                          "tok_per_sec": plotted}))
 
 
 def test_a_rate_that_is_not_finite_rounds_to_nothing(bench):
@@ -165,33 +174,81 @@ def test_a_rate_that_is_not_finite_rounds_to_nothing(bench):
     _refused(_run(bench), f"{FIRST}: published gen_tok_per_sec=106.4 but eval_count/eval_duration give inf")
 
 
+PLOTTED = {"gen": LABELS[0], "prompt": LABELS[2]}
+FROM_COUNTS = {"gen": "eval_count/eval_duration", "prompt": "prompt_eval_count/prompt_eval_duration"}
+
+
+@pytest.mark.parametrize("kind", sorted(PLOTTED))
 @pytest.mark.parametrize("source,plotted", [("106.35", "106.4"), ("106.4", "106.35"), ("106.35", "106"),
                                             ("106.35", "106.350")])
-def test_the_plotted_cell_and_its_source_column_each_have_their_own_precision(bench, source, plotted):
-    row = _edit_row(bench, FIRST, lambda row: row.update(gen_tok_per_sec=source, tok_per_sec=plotted))
+def test_the_plotted_cell_and_its_source_column_each_have_their_own_precision(bench, kind, source, plotted):
+    row = _cells(bench, PLOTTED[kind], source, plotted)
+    assert row["tok_source"] == kind
     _all_runs(bench, row, 2127, 20_000_000_000)
     result = _run(bench)
     assert result.returncode == 0, result.stderr
 
 
+@pytest.mark.parametrize("kind", sorted(PLOTTED))
 @pytest.mark.parametrize("plotted", ["106.36", "106.34", "106.5", "106.2", "107"])
-def test_a_wrong_last_digit_in_the_plotted_cell_fails(bench, plotted):
-    row = _edit_row(bench, FIRST, lambda row: row.update(gen_tok_per_sec="106.35", tok_per_sec=plotted))
+def test_a_wrong_last_digit_in_the_plotted_cell_fails(bench, kind, plotted):
+    row = _cells(bench, PLOTTED[kind], "106.35", plotted)
     _all_runs(bench, row, 2127, 20_000_000_000)
-    _refused(_run(bench), f"{FIRST}: published tok_per_sec={float(plotted)} but eval_count/eval_duration give 106.350")
+    _refused(_run(bench), f"{PLOTTED[kind]}: published tok_per_sec={float(plotted)} but "
+                          f"{FROM_COUNTS[kind]} give 106.350")
 
 
-def test_a_plotted_cell_that_only_repeats_its_source_column_fails(bench):
+@pytest.mark.parametrize("kind", sorted(PLOTTED))
+def test_a_plotted_cell_that_only_repeats_its_source_column_fails(bench, kind):
     # 106.41 a second: 106.4 is honest at one decimal, 106.40 claims a second decimal and is wrong.
-    row = _edit_row(bench, FIRST, lambda row: row.update(gen_tok_per_sec="106.4", tok_per_sec="106.40"))
+    row = _cells(bench, PLOTTED[kind], "106.4", "106.40")
     _all_runs(bench, row, 10641, 100_000_000_000)
-    _refused(_run(bench), f"{FIRST}: published tok_per_sec=106.4 but eval_count/eval_duration give 106.410")
+    _refused(_run(bench), f"{PLOTTED[kind]}: published tok_per_sec=106.4 but {FROM_COUNTS[kind]} give 106.410")
 
 
-def test_the_plotted_cell_has_to_round_from_the_stored_rates_too(bench):
-    row = _edit_row(bench, FIRST, lambda row: row.update(gen_tok_per_sec="106.4", tok_per_sec="106.35"))
+@pytest.mark.parametrize("kind", sorted(PLOTTED))
+def test_the_plotted_cell_has_to_round_from_the_stored_rates_too(bench, kind):
+    row = _cells(bench, PLOTTED[kind], "106.4", "106.35")
     _all_runs(bench, row, 2127, 20_000_000_000, stored=106.41)
-    _refused(_run(bench), f"{FIRST}: published tok_per_sec=106.35 but the raw median is 106.410")
+    _refused(_run(bench), f"{PLOTTED[kind]}: published tok_per_sec=106.35 but the raw median is 106.410")
+
+
+def test_an_exponent_cannot_make_a_plotted_cell_coarse(bench):
+    row = _cells(bench, FIRST, "106.35", "10641e-2")
+    _all_runs(bench, row, 2127, 20_000_000_000)
+    _refused(_run(bench), "tok_per_sec='10641e-2' is not plain digits with at most one point: ")
+
+
+# Every column whose cell goes through _published_tolerance.
+ROUNDED = ["tok_per_sec", "prompt_tok_per_sec", "gen_tok_per_sec", "watts_med", "watts_max",
+           "sclk_med_mhz", "sclk_min_mhz"]
+# The first five leave the number of the cell as it is, so only the spelling can be refused.
+SPELLINGS = {"exponent": "{}e0", "sign": "+{}", "underscore": "0_{}", "zeros-in-the-exponent": "{}E+00",
+             "other-digits": "\uff10{}", "nan": "nan", "infinity": "inf", "negative": "-{}", "empty": "",
+             "point-without-digits": "5.", "two-points": "1.2.3", "no-digit-before-the-point": ".5"}
+
+
+def test_the_columns_are_the_callers_of_the_tolerance():
+    script = (BENCH / "make_charts.py").read_text(encoding="utf-8")
+    direct = set(re.findall(r"_published_tolerance\(text\['(\w+)'\]\)", script))
+    assert direct | {"tok_per_sec", *RATES} == set(ROUNDED)
+    assert len(re.findall(r"_published_tolerance\(", script)) == len(direct) + 2   # its def and _rounds_to
+    assert len(re.findall(r"_rounds_to\(", script)) == 3                           # its def and both medians
+
+
+@pytest.mark.parametrize("spelling", sorted(SPELLINGS))
+@pytest.mark.parametrize("column", ROUNDED)
+def test_a_cell_that_is_not_plain_digits_is_an_error(bench, column, spelling):
+    row = _edit_row(bench, FIRST, lambda row: row.update({column: SPELLINGS[spelling].format(row[column])}))
+    key = tuple(row[name] for name in ("date", "box", "device", "model", "metric", "condition"))
+    _refused(_run(bench), f": {column}={row[column]!r} is not plain digits with at most one point: {key}; ")
+
+
+@pytest.mark.parametrize("column", ROUNDED)
+def test_blanks_around_a_cell_are_accepted(bench, column):
+    _edit_row(bench, FIRST, lambda row: row.update({column: f" {row[column]}\t"}))
+    result = _run(bench)
+    assert result.returncode == 0, result.stderr
 
 
 REQUIRED = ["model", "t_start", "t_end", "temp_max", *[name for names in RATES.values() for name in names]]

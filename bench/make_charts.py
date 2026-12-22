@@ -407,6 +407,10 @@ _verify_against_csv()
 # ---------------------------------------------------------------- power-study CSV and panel
 POWER_COLUMNS = set('date box device model arch metric condition voltage_offset_mv power_cap_w n tok_per_sec tok_source watts_med watts_max temp_max_c temp_kind sclk_med_mhz sclk_min_mhz gen_tokens prompt_tok_per_sec gen_tok_per_sec hashes serving_stack notes source_kind power_scope'.split())
 POWER_KEY = ('date', 'box', 'device', 'model', 'metric', 'condition')
+# The cells whose own spelling says how far they were rounded: _published_tolerance counts the digits
+# after the point. `10641e-2` has no point and would be read as rounded to a whole number.
+ROUNDED_COLUMNS = ('tok_per_sec', 'prompt_tok_per_sec', 'gen_tok_per_sec', 'watts_med', 'watts_max',
+                   'sclk_med_mhz', 'sclk_min_mhz')
 NO_UNDERVOLT = 'undervolt: not yet measured'
 
 
@@ -451,6 +455,8 @@ def _read_power_csv():
             for field in ('tok_per_sec', 'prompt_tok_per_sec', 'gen_tok_per_sec',
                           'watts_med', 'watts_max', 'sclk_med_mhz', 'sclk_min_mhz',
                           'temp_max_c', 'power_cap_w'):
+                if field in ROUNDED_COLUMNS and not re.fullmatch(r'[0-9]+(\.[0-9]+)?', r[field].strip()):
+                    raise ValueError(f'{field}={r[field]!r} is not plain digits with at most one point: {key}')
                 r[field] = float(r[field])
                 if not math.isfinite(r[field]) or r[field] <= 0:
                     raise ValueError(f'{field} must be finite and positive: {key}')
