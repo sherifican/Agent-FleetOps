@@ -3,12 +3,14 @@
 Two faults are pinned here. Rollback used to read "is there a .prev file?" as "did this path exist
 before the commit?", so a .prev left by an older transaction brought a deleted file back. And it
 copied .prev over the live file in place, although the spec allows only os.replace on a live path.
-The last section pins what happens when one path cannot be restored: the others still are.
+Later sections pin a second commit of a path that fails, one path that cannot be restored while the
+others are, and which error leaves a `with` block.
 
 Rows marked CONTROL also pass on the source that had both faults. They pin behaviour that the fix
 must keep.
 """
 import os
+import re
 import shutil
 import stat
 import sys
@@ -55,17 +57,33 @@ def _deleted_path_with_an_older_prev(tmp_path):
     return path
 
 
+def _fail_replace_once(patch, target):
+    """Make the next os.replace onto target fail; every other replace, and later ones, are real."""
+    error = OSError(f"injected replace failure for {os.path.basename(target)}")
+    real_replace = os.replace
+    pending = [error]
+
+    def replace(src, dst, *args, **kwargs):
+        if pending and os.fspath(dst) == target:
+            raise pending.pop()
+        return real_replace(src, dst, *args, **kwargs)
+
+    patch.setattr(os, "replace", replace)
+    return error
+
+
 # ── a path that did not exist before the commit ────────────────────────────────────────────────
 
-def test_failed_commit_does_not_bring_back_a_file_deleted_before_it(tmp_path):
+def test_failed_commit_does_not_bring_back_a_file_deleted_before_it(tmp_path, monkeypatch):
     path = _deleted_path_with_an_older_prev(tmp_path)
     other = _write(tmp_path / "b.txt", V0)
     txn = Transaction()
     txn.stage(path, V2)
     txn.stage(other, V2)
-    os.remove(other + ".dl.tmp")  # the second replace fails after the first one landed
-    with pytest.raises(TransactionError):
+    error = _fail_replace_once(monkeypatch, other)  # after the first replace landed
+    with pytest.raises(TransactionError) as caught:
         txn.commit()
+    assert caught.value.__context__ is error
     assert _state(path) is None, "the path did not exist before this transaction"
     assert _state(other) == (V0, 0o644)
 
@@ -206,9 +224,11 @@ def test_control_rollback_after_two_commits_of_one_path_undoes_the_latest(tmp_pa
     txn.commit()
     txn.rollback()
     assert _state(path)[0] == V1
+    assert _state(path + ".prev")[0] == V1
 
 
-def test_control_a_failed_commit_also_undoes_an_earlier_commit_of_the_same_transaction(tmp_path):
+def test_control_a_failed_commit_also_undoes_an_earlier_commit_of_the_same_transaction(
+        tmp_path, monkeypatch):
     """CONTROL. The undo covers everything this Transaction has committed so far."""
     first = _write(tmp_path / "a.txt", V0, 0o700)
     created = str(tmp_path / "b.txt")
@@ -218,9 +238,10 @@ def test_control_a_failed_commit_also_undoes_an_earlier_commit_of_the_same_trans
     txn.stage(created, V1)
     txn.commit()
     txn.stage(later, V1)
-    os.remove(later + ".dl.tmp")
-    with pytest.raises(TransactionError):
+    error = _fail_replace_once(monkeypatch, later)
+    with pytest.raises(TransactionError) as caught:
         txn.commit()
+    assert caught.value.__context__ is error
     assert _state(first) == (V0, 0o700)
     assert _state(created) is None
     assert _state(later) == (V0, 0o644)
@@ -297,8 +318,8 @@ def test_failed_commit_continues_past_a_failed_middle_path(tmp_path, monkeypatch
     txn = Transaction()
     for path in (a, b, c, d, e):
         txn.stage(path, V1)
-    os.remove(d + ".dl.tmp")  # a, b and c land; d fails; e is never reached
     with monkeypatch.context() as patch:
+        error = _fail_replace_once(patch, d)  # a, b and c land; d fails; e is never reached
         _fail_restore(patch, b)
         with pytest.raises(TransactionError) as caught:
             txn.commit()
@@ -307,10 +328,10 @@ def test_failed_commit_continues_past_a_failed_middle_path(tmp_path, monkeypatch
     assert _state(b + ".prev") == (V0, 0o755)
     assert _no_tmp_left(tmp_path)
     message = str(caught.value)
-    assert "Commit failed" in message and d + ".dl.tmp" in message, "names the commit failure"
+    assert "Commit failed" in message and str(error) in message, "names the commit failure"
     assert b in message and "injected for b.txt" in message, "names the path left behind"
     assert a not in message and c not in message and e not in message
-    assert isinstance(caught.value.__cause__, FileNotFoundError), "the commit failure came first"
+    assert caught.value.__cause__ is error, "the commit failure came first"
     assert txn.rollback() == [b]
     assert _state(b) == (V0, 0o755)
 
@@ -398,6 +419,7 @@ def test_a_path_committed_twice_is_restored_and_returned_once(tmp_path, monkeypa
 @pytest.mark.parametrize("fault", ["later error", "failed commit"])
 def test_leaving_the_block_names_both_the_error_and_the_path_left(tmp_path, monkeypatch, fault):
     a, b, c, d = _existing(tmp_path, "abcd")
+    later_error = RuntimeError("later error")
     with monkeypatch.context() as patch:
         _fail_restore(patch, b)
         with pytest.raises(TransactionError) as caught:
@@ -405,15 +427,342 @@ def test_leaving_the_block_names_both_the_error_and_the_path_left(tmp_path, monk
                 for path in (a, b, c, d):
                     txn.stage(path, V1)
                 if fault == "failed commit":
-                    os.remove(d + ".dl.tmp")
+                    commit_error = _fail_replace_once(patch, d)
                 txn.commit()
-                raise RuntimeError("later error")
+                raise later_error
     message = str(caught.value)
     assert b in message
+    assert message.count("was not returned") == 1
     assert ("Commit failed" if fault == "failed commit" else "later error") in message
+    assert caught.value.__cause__ is (commit_error if fault == "failed commit" else later_error)
     assert [_state(path)[0] for path in (a, b, c, d)] == [V0, V1, V0, V0]
     assert _no_tmp_left(tmp_path)
     assert txn.rollback() == [b]
+
+
+# ── a second commit of a path that does not finish ─────────────────────────────────────────────
+
+def _committed_once(tmp_path, before):
+    """a.txt committed as V1 by an open transaction, with V2 staged. An older .prev is on disk."""
+    path = str(tmp_path / "a.txt")
+    _write(tmp_path / "a.txt.prev", "older transaction\n")
+    if before == "existed":
+        _write(tmp_path / "a.txt", V0, 0o750)
+    txn = Transaction()
+    txn.stage(path, V1)
+    txn.commit()
+    os.chmod(path, 0o700)
+    txn.stage(path, V2)
+    return txn, path
+
+
+def _before(before):
+    """What the live path and its .prev must hold once the failed second commit is undone."""
+    if before == "existed":
+        return (V0, 0o750), (V0, 0o750)
+    return None, ("older transaction\n", 0o644)
+
+
+both_starts = pytest.mark.parametrize("before", ["existed", "absent"])
+
+
+@both_starts
+def test_second_commit_whose_live_replace_fails_returns_to_the_first_state(
+        tmp_path, monkeypatch, before):
+    txn, path = _committed_once(tmp_path, before)
+    error = _fail_replace_once(monkeypatch, path)
+    with pytest.raises(TransactionError) as caught:
+        txn.commit()
+    assert caught.value.__context__ is error
+    assert (_state(path), _state(path + ".prev")) == _before(before)
+    assert _no_tmp_left(tmp_path)
+
+
+@both_starts
+def test_second_commit_whose_snapshot_is_torn_returns_to_the_first_state(
+        tmp_path, monkeypatch, before):
+    txn, path = _committed_once(tmp_path, before)
+    real_copy2 = shutil.copy2
+    error = OSError("disk full")
+
+    def copy2(src, dst, *args, **kwargs):
+        if os.fspath(src) == path:
+            with open(dst, "w", encoding="utf-8") as fh:
+                fh.write(V1[:4])
+            raise error
+        return real_copy2(src, dst, *args, **kwargs)
+
+    monkeypatch.setattr(shutil, "copy2", copy2)
+    with pytest.raises(TransactionError) as caught:
+        txn.commit()
+    assert caught.value.__context__ is error
+    assert (_state(path), _state(path + ".prev")) == _before(before)
+    assert _no_tmp_left(tmp_path)
+
+
+@both_starts
+def test_second_commit_whose_new_prev_cannot_be_placed_returns_to_the_first_state(
+        tmp_path, monkeypatch, before):
+    """The live replace has landed here, but neither .prev nor the record has moved on."""
+    txn, path = _committed_once(tmp_path, before)
+    error = _fail_replace_once(monkeypatch, path + ".prev")
+    with pytest.raises(TransactionError) as caught:
+        txn.commit()
+    assert caught.value.__context__ is error
+    assert (_state(path), _state(path + ".prev")) == _before(before)
+    assert _no_tmp_left(tmp_path)
+
+
+def test_second_commit_whose_staged_tmp_is_missing_returns_to_the_first_state(tmp_path):
+    """Fails at the chmod of the tmp, before the live replace."""
+    txn, path = _committed_once(tmp_path, "existed")
+    os.remove(path + ".dl.tmp")
+    with pytest.raises(TransactionError) as caught:
+        txn.commit()
+    assert isinstance(caught.value.__context__, FileNotFoundError)
+    assert (_state(path), _state(path + ".prev")) == _before("existed")
+
+
+def test_control_first_commit_fails_before_the_live_replace_when_prev_cannot_be_written(
+        tmp_path, monkeypatch):
+    """CONTROL. Neither a copy nor a replace onto .prev works here."""
+    path = _write(tmp_path / "a.txt", V0)
+    error = _fail_replace_once(monkeypatch, path + ".prev")
+    real_copy2, real_replace, replaced = shutil.copy2, os.replace, []
+
+    def copy2(src, dst, *args, **kwargs):
+        if os.fspath(dst) == path + ".prev":
+            raise error
+        return real_copy2(src, dst, *args, **kwargs)
+
+    def replace(src, dst, *args, **kwargs):
+        replaced.append(os.fspath(dst))
+        return real_replace(src, dst, *args, **kwargs)
+
+    monkeypatch.setattr(shutil, "copy2", copy2)
+    monkeypatch.setattr(os, "replace", replace)
+    txn = Transaction()
+    txn.stage(path, V1)
+    with pytest.raises(TransactionError) as caught:
+        txn.commit()
+    assert caught.value.__context__ is error
+    assert path not in replaced, "the live path must not be replaced without a snapshot"
+    assert _state(path) == (V0, 0o644)
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root can write a read-only file")
+def test_control_a_read_only_older_prev_stops_a_new_transaction(tmp_path):
+    """CONTROL."""
+    path = _write(tmp_path / "a.txt", V0, 0o444)
+    _commit(path, V1)
+    txn = Transaction()
+    txn.stage(path, V2)
+    with pytest.raises(TransactionError) as caught:
+        txn.commit()
+    assert isinstance(caught.value.__context__, PermissionError)
+    assert (_state(path), _state(path + ".prev")) == ((V1, 0o444), (V0, 0o444))
+
+
+# ── the copy that a restore works from ─────────────────────────────────────────────────────────
+
+def test_a_restore_leaves_another_file_at_the_tmp_name_alone(tmp_path):
+    path = _write(tmp_path / "a.txt", V0)
+    txn = Transaction()
+    txn.stage(path, V1)
+    txn.commit()
+    other = _write(tmp_path / "a.txt.dl.tmp", "somebody else's\n", 0o600)
+    assert txn.rollback() == [path]
+    assert _state(path) == (V0, 0o644)
+    assert _state(other) == ("somebody else's\n", 0o600)
+
+
+def test_a_restore_never_works_in_a_file_that_already_exists(tmp_path, monkeypatch):
+    """Occupy the name one restore used, then restore again: a fixed name is overwritten."""
+    path = _write(tmp_path / "a.txt", V0)
+    real_copy2, used = shutil.copy2, []
+
+    def copy2(src, dst, *args, **kwargs):
+        if os.fspath(src) == path + ".prev":
+            used.append(os.fspath(dst))
+        return real_copy2(src, dst, *args, **kwargs)
+
+    monkeypatch.setattr(shutil, "copy2", copy2)
+    for _ in range(2):
+        txn = Transaction()
+        txn.stage(path, V1)
+        txn.commit()
+        if used:
+            with open(used[0], "w", encoding="utf-8") as fh:
+                fh.write("somebody else's\n")
+        assert txn.rollback() == [path]
+        assert _state(path) == (V0, 0o644)
+    assert os.path.dirname(used[0]) == str(tmp_path), "os.replace needs the same filesystem"
+    assert _state(used[0])[0] == "somebody else's\n"
+
+
+def test_a_failed_copy_and_a_failed_removal_of_that_copy_are_both_named(tmp_path, monkeypatch):
+    path = _write(tmp_path / "a.txt", V0)
+    txn = Transaction()
+    txn.stage(path, V1)
+    txn.commit()
+    copies, copy_error = [], OSError("copy interrupted")
+
+    def copy2(src, dst, *args, **kwargs):
+        copies.append(os.fspath(dst))
+        raise copy_error
+
+    def remove(target, *args, **kwargs):
+        raise PermissionError("cleanup denied")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(shutil, "copy2", copy2)
+        patch.setattr(os, "remove", remove)
+        with pytest.raises(TransactionError) as caught:
+            txn.rollback()
+    message = str(caught.value)
+    assert "copy interrupted" in message and "cleanup denied" in message
+    assert path in message and copies[0] in message
+    assert caught.value.__cause__ is copy_error
+    assert txn.rollback() == [path]
+    assert _state(path) == (V0, 0o644)
+    assert _no_tmp_left(tmp_path), "the retry also removes the copy that was left"
+
+
+# ── only "not found" means absent ──────────────────────────────────────────────────────────────
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root can look up any path")
+def test_a_directory_without_access_does_not_make_its_files_absent(tmp_path):
+    sub = tmp_path / "sub"
+    sub.mkdir()
+    created, staged = str(sub / "a.txt"), str(sub / "b.txt")
+    txn = Transaction()
+    txn.stage(created, V1)
+    txn.commit()
+    txn.stage(staged, V1)
+    sub.chmod(0)
+    try:
+        with pytest.raises(TransactionError) as caught:
+            txn.rollback()
+    finally:
+        sub.chmod(0o700)
+    assert created in str(caught.value) and staged + ".dl.tmp" in str(caught.value)
+    assert isinstance(caught.value.__cause__, PermissionError)
+    assert txn.rollback() == [created]
+    assert os.listdir(sub) == []
+
+
+def test_control_a_created_file_that_is_already_gone_counts_as_returned(tmp_path):
+    """CONTROL."""
+    path = str(tmp_path / "a.txt")
+    txn = Transaction()
+    txn.stage(path, V1)
+    txn.commit()
+    os.remove(path)
+    assert txn.rollback() == [path]
+
+
+# ── which error leaves a with block ────────────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("leaving", [KeyboardInterrupt(), SystemExit(3)], ids=["interrupt", "exit"])
+def test_an_incomplete_rollback_does_not_replace_an_interrupt_or_an_exit(
+        tmp_path, monkeypatch, leaving):
+    a, b, c = _existing(tmp_path, "abc")
+    with monkeypatch.context() as patch:
+        _fail_restore(patch, b)
+        with pytest.raises(type(leaving)) as caught:
+            with Transaction() as txn:
+                for path in (a, b, c):
+                    txn.stage(path, V1)
+                txn.commit()
+                raise leaving
+    assert caught.value is leaving
+    assert getattr(leaving, "code", 3) == 3
+    assert len(leaving.__notes__) == 1
+    assert "Rollback incomplete" in leaving.__notes__[0] and b in leaving.__notes__[0]
+    assert [_state(path)[0] for path in (a, b, c)] == [V0, V1, V0]
+
+
+def test_control_a_complete_rollback_lets_the_original_error_through(tmp_path):
+    """CONTROL."""
+    path = _write(tmp_path / "a.txt", V0)
+    error = RuntimeError("later error")
+    with pytest.raises(RuntimeError) as caught:
+        with Transaction() as txn:
+            txn.stage(path, V1)
+            txn.commit()
+            raise error
+    assert caught.value is error and not hasattr(error, "__notes__")
+    assert _state(path) == (V0, 0o644)
+
+
+def test_control_an_interrupt_during_commit_rolls_back_only_what_was_recorded(tmp_path, monkeypatch):
+    """CONTROL for a named limit: b was replaced, but the interrupt came before it was recorded."""
+    a, b, c = _existing(tmp_path, "abc")
+    real_replace = os.replace
+
+    def replace(src, dst, *args, **kwargs):
+        real_replace(src, dst, *args, **kwargs)
+        if os.fspath(dst) == b:
+            raise KeyboardInterrupt
+
+    monkeypatch.setattr(os, "replace", replace)
+    with pytest.raises(KeyboardInterrupt):
+        with Transaction() as txn:
+            for path in (a, b, c):
+                txn.stage(path, V1)
+            txn.commit()
+    assert [_state(path)[0] for path in (a, b, c)] == [V0, V1, V0]
+    assert _no_tmp_left(tmp_path)
+
+
+@pytest.mark.parametrize("left", ["", "c"], ids=["nothing left", "one path left"])
+def test_the_error_that_leaves_the_block_describes_what_the_second_rollback_left(
+        tmp_path, monkeypatch, left):
+    """commit() leaves b and c behind; leaving the block returns b, and c in one of the two cases."""
+    a, b, c, d = _existing(tmp_path, "abcd")
+    with monkeypatch.context() as patch:
+        commit_error = _fail_replace_once(patch, d)
+        with pytest.raises(TransactionError) as caught:
+            with Transaction() as txn:
+                for path in (a, b, c, d):
+                    txn.stage(path, V1)
+                with monkeypatch.context() as first_rollback:
+                    _fail_restore(first_rollback, b, c)
+                    try:
+                        txn.commit()
+                    except TransactionError as error:
+                        assert b in str(error) and c in str(error)
+                        raise
+                    finally:
+                        first_rollback.undo()
+                        if left:
+                            _fail_restore(patch, c)
+    message = str(caught.value)
+    assert message.startswith(f"Commit failed: {commit_error}")
+    assert caught.value.__cause__ is commit_error
+    assert b not in message
+    assert ("Rollback incomplete" in message) == (c in message) == bool(left)
+    assert [_state(path)[0] for path in (a, b, c, d)] == [V0, V0, V1 if left else V0, V0]
+
+
+# ── the spec's fault table ─────────────────────────────────────────────────────────────────────
+
+def test_every_covered_row_of_the_fault_table_names_a_test_that_exists():
+    here = os.path.dirname(os.path.abspath(__file__))
+    spec = os.path.join(os.path.dirname(here), "specs", "SPEC_artifact_txn.md")
+    with open(spec, encoding="utf-8") as fh:
+        table = fh.read().split("## Fault table")[1].split("## Hard rules")[0]
+    rows = [line for line in table.splitlines() if line.startswith("|")][2:]
+    assert rows
+    known = set()
+    for name in ("test_artifact_txn.py", "test_artifact_txn_rollback.py"):
+        with open(os.path.join(here, name), encoding="utf-8") as fh:
+            known.update(re.findall(r"^def (test_\w+)", fh.read(), re.M))
+    for row in rows:
+        fault, outcome, shown_by = [cell.strip() for cell in row.strip("|").split("|")]
+        named = re.findall(r"`(test_\w+)`", shown_by)
+        assert named or outcome.startswith("Not covered"), f"no test shows: {fault}"
+        assert set(named) <= known, f"unknown test for: {fault}"
 
 
 if __name__ == "__main__":

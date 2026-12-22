@@ -1,6 +1,7 @@
 import os
 import shutil
 import stat
+import tempfile
 from typing import Callable, List
 
 
@@ -16,6 +17,8 @@ class Transaction:
         self._staged = {}  # path -> tmp_path
         self._committed = []  # list of paths that have been committed
         self._existed = {}  # path -> whether it existed just before its latest commit
+        self._scratch = []  # copies made by _copy_beside that are not in place yet
+        self._incomplete_commit = (None, "")  # commit()'s error if its rollback was incomplete, cause
         self._rolled_back = False
 
     def stage(self, path: str, content: str) -> None:
@@ -63,17 +66,25 @@ class Transaction:
                 
                 # Snapshot the live file if it exists
                 existed = os.path.exists(path)
+                snapshot = None
                 if existed:
                     prev_path = path + self.prev_suffix
-                    shutil.copy2(path, prev_path)
+                    if path in self._committed:
+                        # Rollback still needs the .prev and record of the commit that landed.
+                        snapshot = self._copy_beside(path, path)
+                    else:
+                        shutil.copy2(path, prev_path)
                     # os.replace hands the live path the TMP's mode; keep the target's bits.
                     os.chmod(tmp_path, stat.S_IMODE(os.stat(path).st_mode))
                 
-                # Recorded here, because a .prev may be left over from an older transaction.
-                self._existed[path] = existed
-                
                 # Atomic replace: move tmp to live
                 os.replace(tmp_path, path)
+                
+                # The new .prev first, then the record: a .prev may be left over from an older
+                # transaction, and only the record says whether rollback may use it.
+                if snapshot:
+                    self._put(snapshot, prev_path)
+                self._existed[path] = existed
                 self._committed.append(path)
             
             # Clear staged files after successful commit
@@ -85,7 +96,9 @@ class Transaction:
             try:
                 self.rollback()
             except TransactionError as incomplete:
-                raise TransactionError(f"Commit failed: {e}. {incomplete}") from e
+                error = TransactionError(f"Commit failed: {e}. {incomplete}")
+                self._incomplete_commit = (error, f"Commit failed: {e}")
+                raise error from e
             raise TransactionError(f"Commit failed: {e}")
 
     def rollback(self) -> List[str]:
@@ -110,16 +123,16 @@ class Transaction:
                 restored_paths.append(path)
                 self._committed = [p for p in self._committed if p != path]
         
-        # Remove all tmp files
-        for path, tmp_path in list(self._staged.items()):
+        # Remove all tmp files, and any copy that did not get into place
+        for tmp_path in [*self._staged.values(), *self._scratch]:
             try:
-                if os.path.exists(tmp_path):
-                    os.remove(tmp_path)
+                self._remove(tmp_path)
             except Exception as e:
                 problems.append(f"{tmp_path} was not removed: {e}")
                 first_error = first_error or e
             else:
-                del self._staged[path]
+                self._staged = {p: t for p, t in self._staged.items() if t != tmp_path}
+                self._scratch = [t for t in self._scratch if t != tmp_path]
         
         if problems:
             raise TransactionError("Rollback incomplete: " + "; ".join(problems)) from first_error
@@ -128,19 +141,33 @@ class Transaction:
     def _restore(self, path: str) -> None:
         """Return one committed path to its state before its latest commit."""
         if not self._existed[path]:
-            if os.path.exists(path):
-                os.remove(path)
+            self._remove(path)
             return
         
         # Copy .prev beside the live path, then replace: live is never written in place.
         # A missing .prev raises here; it does not mean the file never existed.
-        restore_tmp = path + self.tmp_suffix
+        self._put(self._copy_beside(path + self.prev_suffix, path), path)
+
+    def _copy_beside(self, source: str, target: str) -> str:
+        """Copy source to a new file in target's directory. Rollback removes it unless _put is done."""
+        fd, scratch = tempfile.mkstemp(
+            prefix="artifact_txn.", suffix=self.tmp_suffix, dir=os.path.dirname(target) or os.curdir)
+        self._scratch.append(scratch)
+        os.close(fd)
+        shutil.copy2(source, scratch)
+        return scratch
+
+    def _put(self, scratch: str, target: str) -> None:
+        os.replace(scratch, target)
+        self._scratch.remove(scratch)
+
+    @staticmethod
+    def _remove(path: str) -> None:
+        """Only "not found" means absent; a path that cannot be looked up is an error."""
         try:
-            shutil.copy2(path + self.prev_suffix, restore_tmp)
-            os.replace(restore_tmp, path)
-        finally:
-            if os.path.exists(restore_tmp):
-                os.remove(restore_tmp)
+            os.remove(path)
+        except FileNotFoundError:
+            pass
 
     def __enter__(self) -> "Transaction":
         return self
@@ -148,11 +175,22 @@ class Transaction:
     def __exit__(self, exc_type, exc, tb) -> bool:
         # Rollback if an exception is propagating OR if commit was never called
         if exc_type is not None or not self._committed:
+            commit_error, commit_failure = self._incomplete_commit
             try:
                 self.rollback()
             except TransactionError as incomplete:
                 if exc is None:
                     raise
-                # Name both: the paths left behind, and the error that was propagating.
-                raise TransactionError(f"{exc!r}. {incomplete}") from exc
+                if not isinstance(exc, Exception):
+                    # KeyboardInterrupt and SystemExit leave as they are.
+                    exc.add_note(str(incomplete))
+                elif exc is commit_error:
+                    exc.args = (f"{commit_failure}. {incomplete}",)
+                else:
+                    # Name both: the paths left behind, and the error that was propagating.
+                    raise TransactionError(f"{exc!r}. {incomplete}") from exc
+            else:
+                if exc is not None and exc is commit_error:
+                    # commit()'s own rollback left paths behind; this one returned them.
+                    exc.args = (commit_failure,)
         return False  # Never swallow exceptions
