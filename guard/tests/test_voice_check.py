@@ -227,3 +227,30 @@ def test_a_finished_exemption_a_comment_and_a_blank_line_are_not_unfinished(tmp_
     code, report = voice_check.check(str(root))
     assert code == 0 and _unfinished(report) == [], report
     assert "1 declared exemption(s)" in report[1], report
+
+
+UNMEASURED = "UNMEASURED: no text files were scanned, so a clean result would mean nothing"
+
+
+@pytest.mark.parametrize("allow, more", [
+    pytest.param(b"# c\nREADME.md\t\n\treason\n", [
+        "UNFINISHED EXEMPTION  %s line 2 exempts nothing \u2014 %s" % (voice_check.ALLOW, NO_REASON),
+        "UNFINISHED EXEMPTION  %s line 3 exempts nothing \u2014 %s" % (voice_check.ALLOW, NO_PATH)],
+        id="two unfinished lines"),
+    pytest.param(b"README.md \xff\n", [voice_check.ALLOW + " could not be read"], id="not text"),
+])
+def test_unfinished_exemptions_are_named_when_there_is_no_file_to_scan(tmp_path, allow, more):
+    """The run stopped before it read the list. Status and first line stay as they were, also when
+    the list cannot be read: that must not turn "not measured" into a traceback."""
+    root = _front_facing_tree(tmp_path)
+    (root / voice_check.ALLOW).write_bytes(allow)
+    code, report = voice_check.check(str(root))
+    assert (code, report[0], [ln.strip() for ln in report[1:]]) == (2, UNMEASURED, more)
+
+
+def test_with_no_file_to_scan_a_finished_exemption_adds_nothing(tmp_path):
+    """Control, green before and after: with a finished line, and with no list at all."""
+    root = _front_facing_tree(tmp_path)
+    assert voice_check.check(str(root)) == (2, [UNMEASURED])
+    (root / voice_check.ALLOW).write_text("README.md\tit quotes a phrase\n", encoding="utf-8")
+    assert voice_check.check(str(root)) == (2, [UNMEASURED])

@@ -27,6 +27,7 @@ permission the way a hand-kept exception list usually does.
 
 A line without a path or without a reason declares nothing and exempts nothing. It is
 reported with its number and what is missing, and the status stays the one the prose earns.
+Blanks and tabs before the path are allowed: an indented line with a path and a reason counts.
 
   0  the published prose is first-person singular
   1  plural voice found in prose, or a stale exemption
@@ -122,6 +123,11 @@ def _allowed(root):
     return out, unfinished
 
 
+def _unfinished_lines(unfinished):
+    return [f"   UNFINISHED EXEMPTION  {ALLOW} line {number} exempts nothing — {missing}"
+            for number, missing in unfinished]
+
+
 def scan(root=ROOT):
     """{path: [(lineno, text)]} for every tracked text file."""
     hits = {}
@@ -148,8 +154,12 @@ def check(root=ROOT):
     files = [f for f in _tracked(root)
              if os.path.splitext(f)[1].lower() in TEXT_EXT and in_scope(f)]
     if not files:
+        try:
+            also = _unfinished_lines(_allowed(root)[1])
+        except (OSError, UnicodeError):
+            also = [f"   {ALLOW} could not be read"]
         return 2, ["UNMEASURED: no text files were scanned, so a clean result would "
-                   "mean nothing"]
+                   "mean nothing"] + also
 
     allow, unfinished = _allowed(root)
     hits = scan(root)
@@ -167,8 +177,7 @@ def check(root=ROOT):
     for p in sorted(stale):
         lines.append(f"   STALE EXEMPTION  {p} no longer contains any — drop its line "
                      f"from {ALLOW}")
-    for number, missing in unfinished:
-        lines.append(f"   UNFINISHED EXEMPTION  {ALLOW} line {number} exempts nothing — {missing}")
+    lines += _unfinished_lines(unfinished)
 
     if offenders or stale:
         head = []
