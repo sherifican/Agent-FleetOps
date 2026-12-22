@@ -197,18 +197,24 @@ def _parse_porcelain_z(blob):
 # What `git status` prints, in the C locale, for something it skips and does not list: a
 # directory it cannot open, and a tracked file it cannot look at because of the directory it
 # is in. The first is cut off, reason and all, when the path is too long. The second is a bare
-# "path: reason"; git's own messages have a prefix.
+# "path: reason", where the path may be empty after a line break in a name.
 _SKIPPED_DIRECTORY = re.compile(
     r"^warning: could not open directory '(.+?)(?:': ([^\n']*)$|\n?\Z)",
     re.MULTILINE | re.DOTALL)
-_SKIPPED_FILE = re.compile(r"^(?!warning: |error: )(.+): (%s)$" % "|".join(
+_SKIPPED_FILE = re.compile(r"^(.*): (%s)$" % "|".join(
     sorted(re.escape(os.strerror(n)) for n in errno.errorcode)), re.MULTILINE)
+# What stands before the reason in a message of git's own, about an ignore file for example:
+# words, a quoted name, words. A path can be spelled like that too.
+_MESSAGE = re.compile(r"(?:warning|error|fatal): [a-z][a-z ]* '.*'(?: [a-z ]+)?")
 
 
-def _skipped(err):
+def _skipped(repo, err):
     """What git could not read while it listed the files, as one printable line, or ""."""
     skipped = _SKIPPED_DIRECTORY.findall(err)
     for path, why in _SKIPPED_FILE.findall(_SKIPPED_DIRECTORY.sub("", err)):
+        if _MESSAGE.fullmatch(path) and not os.path.lexists(
+                os.path.join(repo_root(repo) or repo, path.split("/")[0])):
+            continue
         parent = os.path.dirname(path)
         skipped.append((parent + "/" if parent else path, why))
     return ", ".join("%s could not be read (%s)" % (quoted(path), why or "git gave no reason")
@@ -220,7 +226,9 @@ def _list_dirty(repo):
     that leaves out what git could not read is none."""
     rc, out, err = _git(repo, "status", "--porcelain", "-z", "--untracked-files=all",
                         "--no-renames", LC_ALL="C")     # _skipped() reads the messages
-    why = _reason(err) if rc != 0 else _skipped(err)
+    if rc != 0:
+        return None, _reason(err)
+    why = _skipped(repo, err)
     return (None, why) if why else (_parse_porcelain_z(out), "")
 
 

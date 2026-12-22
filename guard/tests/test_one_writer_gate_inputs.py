@@ -234,6 +234,58 @@ def test_every_directory_git_may_not_read_is_named_as_it_is_called():
     assert rc == 2 and "'.' could not be read" in out, (rc, out)
 
 
+def test_a_name_that_reads_like_a_message_of_git_is_not_taken_for_one():
+    """NOT MEASURED: git names a tracked file it cannot look at with no words of its own, so
+    below a directory called `warning: archive` the line looked like a harmless warning. The
+    same for a line break in a name, which starts a new line there."""
+    lost = {}
+    cases = [("archive", "old.py"), ("warning: archive", "old.py"), ("error: archive", "old.py"),
+             ("fatal: archive", "old.py"), ("warning: archive/sub", "old.py"),
+             ("warning: its 'old' archive", "old.py"), ("warning: unable to access 'x", "y'"),
+             ("warning: unable to access 'x/sub", "y'"), ("a\nwarning: archive", "old.py"), ("archive", "old\n")]
+    with tempfile.TemporaryDirectory() as t:
+        for n, (parent, name) in enumerate(cases):
+            for ignored in (False, True):       # ignored: then git has only this one line
+                d = _repo(t, "repo %d %s" % (n, ignored))
+                try:
+                    _write(d, parent, name)
+                except OSError:
+                    continue        # this filesystem has no such names
+                _git(d, "add", "-A")
+                _git(d, "commit", "-qm", "archive")
+                _write(d, parent, name, text="changed\n")
+                if ignored:
+                    _write(d, ".git", "info", "exclude", text="*\n")
+                with _mode(0o400, os.path.join(d, parent.split("/")[0])):
+                    rc, out = _cli(d)
+                if rc != 2 or "could not be read (Permission denied)" not in out:
+                    lost[(parent, name, ignored)] = (rc, out)
+        d, sub = _repo(t, "above"), _repo(t, "sub")
+        parent = "warning: its 'old' archive"
+        _write(sub, parent, "old.py")
+        _git(sub, "add", "-A")
+        _git(sub, "commit", "-qm", "archive")
+        _git(d, "-c", "protocol.file.allow=always", "submodule", "--quiet", "add", sub, "sub")
+        _git(d, "commit", "-qm", "sub")
+        old = _write(d, "sub", parent, "old.py", text="changed\n")
+        with _mode(0o400, os.path.dirname(old)):
+            rc, out = _cli(d)
+        if rc != 2 or gate.quoted(parent + "/") + " could not be read" not in out:
+            lost["in a submodule"] = (rc, out)
+    assert not lost, lost
+
+
+def test_a_failed_listing_without_a_word_from_git_is_cannot_check():
+    """A git that a signal ended has an exit status and nothing to say."""
+    with tempfile.TemporaryDirectory() as t:
+        d = _repo(t)
+        for reason in ("git gave no reason", ""):
+            with mock.patch.object(gate, "_git", lambda *_a, **_k: (-9, "", "")), \
+                    mock.patch.object(gate, "_reason", lambda _err: reason):
+                got = gate.check(d, []), gate.dirty_entries(d)
+            assert got == ((2, [], []), None), (reason, got)
+
+
 def test_a_directory_with_too_long_a_path_is_cannot_check():
     """NOT MEASURED: git cannot open it, and cuts its warning off before the reason."""
     with tempfile.TemporaryDirectory() as t:
@@ -301,8 +353,16 @@ def test_control_what_git_need_not_read_and_other_messages_change_nothing():
                                       text=True, env=dict(os.environ, LC_ALL="C")).stderr
                 rc, foreign, _ = gate.check(d, [])
                 claimed = _cli(d, "--claim", "sub/.gitignore")[0]
+        # Messages with an error of the system in them, about files that are not the tree's.
+        _git(d, "config", "core.fsmonitor", "/nonexistent/hook")
+        with mock.patch.dict(os.environ, {"GIT_TRACE": "/nonexistent/trace"}):
+            also = subprocess.run(["git", "-C", d, "status"], capture_output=True, text=True,
+                                  env=dict(os.environ, LC_ALL="C")).stderr
+            still = gate.check(d, [])[:2]
     assert "sub/.gitignore': Permission denied" in said and "trace: " in said, said
     assert (rc, foreign, claimed) == (1, ["sub/.gitignore"], 0)
+    assert "/hook': No such file" in also and "for tracing: No such file" in also, also
+    assert still == (1, ["sub/.gitignore"]), still
 
 
 # ── renames, copies and status letters ──────────────────────────────────────────────────
@@ -1225,6 +1285,20 @@ def test_nobody_reads_proceed_when_a_note_after_it_cannot_be_printed():
     assert lines[0].startswith("proceed") and lines[1].startswith("NOTE: the claim"), lines
 
 
+def test_a_proceed_that_never_leaves_the_buffer_gives_the_lock_back():
+    """BROKEN LOCK: on a full disk the write goes into a buffer and only the flush fails."""
+    if not os.path.exists("/dev/full"):
+        raise unittest.SkipTest("no /dev/full here, a file every flush to which fails")
+    with tempfile.TemporaryDirectory() as t:
+        d = _repo(t)
+        with open("/dev/full", "w", encoding="utf-8") as full:
+            p = subprocess.run([sys.executable, CLI, "--repo", d, "--acquire"], stdout=full,
+                               stderr=subprocess.PIPE, text=True, env=_ENV)
+        left = os.path.exists(_lock_file(d))
+    assert p.returncode != 0 and "No space left" in p.stderr, p
+    assert not left, "a command that failed left its lock behind"
+
+
 def test_a_lock_file_that_cannot_be_created_is_refused_with_the_reason():
     """The refusal said the lock is held by '<lock unusable>' and kept the reason back."""
     with tempfile.TemporaryDirectory() as t:
@@ -1371,9 +1445,8 @@ def test_a_repository_git_refuses_has_no_second_lock():
         assert said[0] in got[mode][1] and "no lock is held" not in got[mode][1], got[mode]
 
 
-def test_a_transaction_without_a_git_directory_is_cannot_check():
-    """RETARGETED: when only the call for the git directory fails, the lock was taken in the
-    work tree. That call is a stand-in: no state of a repository makes git fail in it alone."""
+def _no_git_directory():
+    """A stand-in for a git that fails in the one call for the git directory."""
     real = subprocess.run
 
     def run(argv, *a, **kw):
@@ -1381,10 +1454,55 @@ def test_a_transaction_without_a_git_directory_is_cannot_check():
             return subprocess.CompletedProcess(argv, 128, b"", b"fatal: THE REASON\n")
         return real(argv, *a, **kw)
 
+    return mock.patch.object(gate.subprocess, "run", side_effect=run)
+
+
+def test_without_a_git_directory_no_other_place_is_looked_at_for_a_lock():
+    """Every file the gate opens under the name of the lock, through every way in: where git
+    refuses the repository, and where only the call for the git directory fails. The control is
+    the same calls once git names the directory again."""
+    opened = []
+
+    def recorded(real):
+        def opener(path, *a, **kw):
+            if os.path.basename(str(path)) == gate.LOCK_NAME:
+                opened.append(str(path))
+            return real(path, *a, **kw)
+        return opener
+
+    def every_way_in(d):
+        for call in (gate.held_by, gate.break_stale, lambda r: gate.release(r, "job-a"),
+                     lambda r: gate.acquire(r, "job-a", []),
+                     lambda r: gate.open_transaction(r, "job-a", [])):
+            call(d)
+        for mode in ((), ("--status",), ("--release",), ("--break-stale",), ("--acquire",)):
+            _main(d, *mode)
+        seen, opened[:] = set(opened), []
+        return seen
+
+    with tempfile.TemporaryDirectory() as t:
+        d = _repo(t)
+        # A lock another version may have left where the gate once looked.
+        _write(d, gate.LOCK_NAME, text='{"owner": "job-a", "pid": null}')
+        with mock.patch.object(gate, "open", recorded(open), create=True), \
+                mock.patch.object(gate.os, "open", recorded(os.open)):
+            with mock.patch.dict(os.environ, {"GIT_TEST_ASSUME_DIFFERENT_OWNER": "1"}):
+                refused = every_way_in(d)
+            with _no_git_directory():
+                failed = every_way_in(d)
+            named = every_way_in(d)
+        left = os.path.exists(os.path.join(d, gate.LOCK_NAME))
+    assert refused == failed == set() and left, (refused, failed, left)
+    assert named == {_lock_file(d)}, named
+
+
+def test_a_transaction_without_a_git_directory_is_cannot_check():
+    """RETARGETED: when only the call for the git directory fails, the lock was taken in the
+    work tree. That call is a stand-in: no state of a repository makes git fail in it alone."""
     with tempfile.TemporaryDirectory() as t:
         d = _repo(t)
         _write(d, ".git", "info", "exclude", text="*.lock\n")      # nothing else gives it away
-        with mock.patch.object(gate.subprocess, "run", side_effect=run):
+        with _no_git_directory():
             rc, out = _main(d, "--acquire", "--owner", "job-a")
         locks = [base for base, _, files in os.walk(d) if gate.LOCK_NAME in files]
     assert (rc, locks) == (2, []), (rc, out, locks)
