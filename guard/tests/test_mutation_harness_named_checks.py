@@ -228,3 +228,14 @@ def test_a_renamed_check_of_a_shipped_guard_is_found(monkeypatch, tmp_path, caps
     assert m.names_written_in(source)(name)
     renamed = source.replace(name, name + "_now")
     assert renamed != source and not m.names_written_in(renamed)(name)
+
+
+# --- the sandbox ---------------------------------------------------------------------------------
+
+def test_the_brief_guard_is_green_in_the_sandbox(tmp_path):
+    """It reads guard/README.md. Without that file no full run got past the baseline."""
+    for rel in m.FILES:
+        (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / rel).write_text(Path(m.REPO, rel).read_text(encoding="utf-8"), encoding="utf-8")
+    rc, out = m.run_guard(str(tmp_path), "brief")
+    assert m.guard_green("brief", rc, out), out[-1500:]

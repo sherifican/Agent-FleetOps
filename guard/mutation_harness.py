@@ -112,6 +112,7 @@ FILES = [
     "guard/reader_record.py",
     "guard/reconcile_gate.py",
     "guard/brief_scan.py",
+    "guard/README.md",                           # test_brief_scan.py compares a sentence with it
     "guard/curation_gate.py",
     "guard/org_lint.py",
     "guard/leg_failure_class.py",
