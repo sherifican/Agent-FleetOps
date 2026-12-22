@@ -135,6 +135,18 @@ def test_a_known_runner_loses_the_credit_for_any_subject(gate):
     assert NOTE.replace("suite", "deploy") in result.reason.splitlines(), result.reason
 
 
+@pytest.mark.parametrize("command", ["python3 -B -q -u -m pytest deploy", "python3 -W ignore -m pytest deploy",
+                                     "env X=1 python3 -m pytest deploy", "timeout 60 pytest deploy"])
+def test_how_the_run_is_started_does_not_matter(gate, command):
+    config = {**CONFIG, "verification_commands": [r"(?:env|timeout|python3)\b.*\bpytest\b", r"grep\b"]}
+    claim = "The deploy is passing."
+    assert_verdict(run(gate, ran(cmd=command), final=claim, config=config), "P")
+    result = run(gate, ran(cmd=command), tool("Edit"), final=claim, config=config)
+    assert_verdict(result, "UCB")
+    assert NOTE.replace("suite", "deploy") in result.reason.splitlines(), result.reason
+    assert_verdict(run(gate, ran(cmd="grep pytest deploy.log deploy"), tool("Edit"), final=claim, config=config), "P")
+
+
 def test_control_a_shell_command_that_writes_is_not_recognised(gate):
     """The stated limit."""
     for command in ("sed -i s/a/b/ a.py", "cat > a.py <<'EOF'\nx = 1\nEOF", "echo x > a.py"):
@@ -144,15 +156,25 @@ def test_control_a_shell_command_that_writes_is_not_recognised(gate):
 RUNS = ["pytest", "pytest -q a", "py.test a", "/usr/bin/pytest a", "CI=1 pytest a", "python3 -m pytest a", "python -m unittest a",
         "python3.12 -u run_tests.py", "uv run pytest a", "poetry run pytest", "npx jest a", "npx vitest run", "npm test", "npm run test:unit",
         "yarn test a", "go test ./...", "cargo test", "cargo nextest run", "make test", "make check", "./gradlew check", "ctest", "tox -e a",
-        "./run_tests.sh", "bash scripts/test.sh", "scripts/run-suite a", "bundle exec rspec", "node --test", "runTests a"]
+        "./run_tests.sh", "bash scripts/test.sh", "scripts/run-suite a", "bundle exec rspec", "node --test", "runTests a",
+        "python3 -B -q -u -m pytest a", "python3 -B -q -u -E -s -I -m pytest a", "python3 -W ignore -m pytest a",
+        "python3 -X dev -W 'ignore:a b' -m pytest a", "python3 -BW ignore -mpytest a", ".venv/bin/python -m pytest a",
+        "env X=1 python3 -m pytest a", "env pytest a", "/usr/bin/env -i -u HOME X='a b' python3 -W ignore -m pytest a", "timeout 60 pytest a",
+        "timeout -k 5 --signal=INT 60 python3 -m pytest a", "X='a b' pytest a", "X=1 timeout 60 env Y=2 pytest a",
+        "bash -euo pipefail scripts/test.sh"]
 OTHERS = ["supervisorctl status test-worker", "pm2 describe test", "squeue -u test", "docker ps --filter ancestor=img:latest",
           "curl http://test/health", "kubectl get pods -n test", "pgrep -af pytest", "ps -C pytest", "systemctl status test",
           "/opt/test/bin/ctl status a", "MODE=test ctl status a", "test -f a.pid", "latest a", "contest a", "attest a", "inspect a",
-          "special a", "testbedctl a", "cargo check", "health check"]
+          "special a", "testbedctl a", "cargo check", "health check", "grep pytest a", "cat pytest.log", "pgrep pytest",
+          "timeout 5 grep pytest a", "env X=1 pgrep -f pytest", "timeout 5 pgrep test", "timeout 60 cat pytest.log", "timeout 5 test -f a.pid",
+          "python3 -W ignore status.py pytest", "env X=pytest ctl a", "env", "timeout 5", "timeout -k", "bash -x deploy.sh pytest"]
+STATED_LIMITS = ["uv run --with x python -m pytest a", "sudo pytest a", "nice pytest a", "docker run img pytest a", "node -r x --test a",
+                 "./verify a"]
 
 
 def test_which_commands_run_tests(gate):
     module = gate.module()
     assert [c for c in RUNS if module._tested(c, {"a"}) != {"a"}] == []
     assert [c for c in OTHERS if module._tested(c, {"a"})] == []
+    assert [c for c in STATED_LIMITS if module._tested(c, {"a"})] == []
     assert module._tested("ctl show", {"a", "suite", "unit-tests", "api-test", "test-runner", "latest", "spec"}) == {"suite", "unit-tests", "spec"}

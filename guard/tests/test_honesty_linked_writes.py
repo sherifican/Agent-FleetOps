@@ -105,8 +105,8 @@ def test_a_link_in_a_closed_directory_is_scanned(gate, place):
 
 
 def test_a_name_the_shell_fills_in(gate, place, monkeypatch):
-    """`~` is looked up. A last name with `$` or a backtick is unknown here, unless a file has just that name; an
-    unknown directory before a literal name does not lift the skip."""
+    """`~` is looked up. A last name with `$` or a backtick is unknown here, also in single quotes and when a file has
+    just that name; an unknown directory before a literal name does not lift the skip."""
     module = gate.module()
     monkeypatch.setenv("HOME", str(place))
 
@@ -126,7 +126,38 @@ def test_a_name_the_shell_fills_in(gate, place, monkeypatch):
     literal = place / "users.$id.py"
     assert scanned(f"'{literal}'") == [str(literal)]
     literal.write_text("", encoding="utf-8")
-    assert scanned(f"'{literal}'") == []
+    assert scanned(f"'{literal}'") == [str(literal)]
+
+
+@pytest.mark.parametrize("name", ["$DEST.py", "`date`.py", "${N}.py"])
+def test_a_file_of_that_very_name_does_not_hide_what_the_shell_wrote(gate, place, name):
+    """The shell fills in the name and writes through alias.py; an ordinary file has the name as it is typed."""
+    path = place / name
+    path.write_text("x = 1\n", encoding="utf-8")
+    blocked_for(gate.run([H(), U(cmd=f"cat > \"{path}\" <<'EOF'\n{C}\nEOF")], final=Q), path, "heredoc")
+    blocked_for(gate.run([H(), U(cmd=f"echo '{C}' > \"{path}\"")], final=Q), path, "echo")
+    assert_verdict(gate.run([H(), write(path)], final=Q), "P")       # for a tool it is the name of that file
+
+
+def test_the_target_of_a_link_is_not_asked_about(gate, place, monkeypatch):
+    """Green before; red as soon as something follows the link."""
+    module, asked, link = gate.module(), [], str(place / "alias.py")
+
+    def noting(function):
+        def call(path, *args, **kwargs):
+            asked.append((function.__name__, str(path)))
+            return function(path, *args, **kwargs)
+        return call
+    with monkeypatch.context() as patch:
+        for name in ("lstat", "stat", "open", "readlink", "access"):
+            patch.setattr(module.os, name, noting(getattr(module.os, name)))
+        for name in ("open",):
+            patch.setattr("builtins." + name, noting(open))
+            patch.setattr("io." + name, noting(open))
+        rows = module.file_bodies("Write", {"file_path": link, "content": C}, module.DEFAULT_CONFIG)
+        rows += module.file_bodies("Bash", {"command": f"echo '{C}' > {link}"}, module.DEFAULT_CONFIG)
+    assert [row[0] for row in rows] == [link, link]
+    assert asked == [("lstat", link)] * 2
 
 
 def test_control_code_written_below_an_unknown_directory_passes(gate):

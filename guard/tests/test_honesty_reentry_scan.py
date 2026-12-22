@@ -83,6 +83,41 @@ def test_a_scan_that_raises_does_not_block(gate, monkeypatch, capsys, where, err
         "REENTRY", "SKIP_REENTRY", "EVALUATION_ERROR", error.__name__, None]
 
 
+def reenter(module, gate, monkeypatch, capsys):
+    """main() in this process, for faults that no input can cause: what it prints, and the stage record."""
+    monkeypatch.setattr(sys, "argv", ["honesty_stop_gate.py"])
+    monkeypatch.setenv("HONESTY_GATE_STAGE_LOG", str(gate.stage_log))
+    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(gate.payload([H()], stop_hook_active=True))))
+    assert module.main() == 0
+    return capsys.readouterr(), json.loads(gate.stage_log.read_text(encoding="utf-8"))
+
+
+def test_a_fault_beside_the_scan_does_not_block(gate, monkeypatch, capsys):
+    """One that the scan does not catch itself."""
+    def broken(*args):
+        raise RuntimeError("no")
+    module = gate.module()
+    monkeypatch.setattr(module, "_scan_stop", broken)
+    printed, record = reenter(module, gate, monkeypatch, capsys)
+    assert printed == ("", "")
+    assert [record[key] for key in ("stage", "outcome", "reason_code", "exception_class", "protocol_delivery")] == [
+        "REENTRY", "SKIP_REENTRY", "EVALUATION_ERROR", "RuntimeError", "not-required"]
+
+
+def test_a_word_on_stdout_stays_inside(gate, monkeypatch, capsys):
+    """The harness reads stdout as the answer."""
+    module = gate.module()
+    scan_turn = module.scan_turn
+
+    def talking(*args, **kwargs):
+        print("a word on the way")
+        return scan_turn(*args, **kwargs)
+    monkeypatch.setattr(module, "scan_turn", talking)
+    printed, record = reenter(module, gate, monkeypatch, capsys)
+    assert printed == ("", "")
+    assert [record[key] for key in ("stage", "outcome", "reason_code")] == ["REENTRY", "SKIP_REENTRY", "UNBACKED_CLAIM"]
+
+
 def test_a_warning_from_a_configured_pattern_stays_inside(gate):
     config = {"claim_patterns": ["[[]x", "still running"]}
     assert "FutureWarning" in gate.run([H()], config=config).err               # without the flag Python prints it

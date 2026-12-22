@@ -504,7 +504,9 @@ def strip_quoted(text, blank=" "):
 # Stands in for a quotation where blanks are folded: `\s` like the usual blank, but the words around it do not join.
 _QUOTED = "\x1f"
 _BLANK = r"[^\S\r\n\v\f\x1c-\x1f\x85\u2028\u2029]"
+# A line ends with LF, CR LF or a bare CR, here and in the runs below.
 _BLANK_LINE = r"(?:\r\n|\n|\r(?!\n))" + _BLANK + r"*[\r\n]"
+_HEADING = re.compile(r"(?:\A|(?<=[\r\n])) {0,3}#{1,6}[ \t][^\r\n]*")
 # Blanks and line ends that are not one plain space already. In a heredoc that the shell expands, a backslash before
 # the line end belongs to them.
 _SPACES = r"(?:" + _BLANK + r"|[\r\n])"
@@ -532,13 +534,13 @@ def _strip_wrapped_quotes(text):
 def _fold(text, heredoc):
     """(folded, place): every run of blanks with at most one line end is one space; a blank line and the end of a
     heading stay. place(i) is where character i of `folded` stands in `text`. None: nothing to fold."""
-    headings = {m.end() for m in re.finditer(r"(?m)^ {0,3}#{1,6}[ \t].*$", text)}
+    headings = {m.end() for m in _HEADING.finditer(text)}
     out, begins, shifts = [], [0], [0]
     size = end = 0
     for run in (_HEREDOC_RUN if heredoc else _RUN).finditer(text):
         blanks = run.group().replace("\\\n", "") if heredoc else run.group()
         line_ends = blanks.replace("\r\n", "\n").replace("\r", "\n").count("\n")
-        if line_ends > 1 or (line_ends and run.start() + run.group().find("\n") in headings):
+        if line_ends > 1 or (line_ends and run.start() + re.search(r"[\r\n]", run.group()).start() in headings):
             continue
         blank = " " if blanks else ""         # only backslashes and their line ends: the shell joins the words
         out += [text[end:run.start()], blank]
@@ -551,28 +553,39 @@ def _fold(text, heredoc):
     return "".join(out) + text[end:], lambda i: i + shifts[bisect.bisect_right(begins, i) - 1]
 
 
+def _claims_beside_quotations(folded, claim_re):
+    """The places of the claims in a folded text. A match over the place of a removed quotation is none; a shorter
+    one that ends before it, or one that starts inside it, still counts."""
+    spans = [m.span() for m in claim_re.finditer(folded) if m.group() and _QUOTED not in m.group()]
+    if _QUOTED not in folded:
+        return spans
+    barred = folded.replace(_QUOTED, "\0")           # no blank, so `\s+` ends there
+    return sorted({*spans, *(m.span() for m in claim_re.finditer(barred) if m.group() and "\0" not in m.group())})
+
+
 def _broken_claims(text, heredoc, claim_re, subj_re, non_subjects):
     """(claim, as written, clause, subjects) of each claim phrase that is one only when blanks are folded. Clause and
-    subjects come from the text as it was written, where a line end is still a boundary, as for every other claim."""
+    subjects come from the text as it was written, where a line end is still a boundary, as for every other claim.
+    Only if the break lies beside the phrase, where the pattern looks but takes nothing, do they come from the folded
+    text: the line of the phrase alone would not show what it is about."""
     text = _strip_wrapped_quotes(text)
     folded = _fold(text, heredoc)
     if folded is None:
         return
     folded, place = folded
-    read = None
-    for m in claim_re.finditer(folded):
-        if not m.group():
-            continue
-        start, end = place(m.start()), place(m.end() - 1) + 1
-        written = text[start:end]
-        if written == m.group():
-            continue
+    read = {}
+    for first, last in _claims_beside_quotations(folded, claim_re):
+        claim, start, end = folded[first:last], place(first), place(last - 1) + 1
         unfolded = claim_re.match(text, start)
         if unfolded and unfolded.end() == end:
-            continue                          # the pattern allows for this break itself
-        read = read or claim_clauses(text, subj_re, non_subjects, gap=r"\s+")
-        clause, named = read(start, end)
-        yield m.group(), written, clause.replace("\\\n", "") if heredoc else clause, named
+            continue                          # the pattern matches here without folding
+        written = text[start:end]
+        beside = written == claim
+        if beside not in read:
+            source = (folded if beside else text).replace(_QUOTED, " ")
+            read[beside] = claim_clauses(source, subj_re, non_subjects, gap=r"\s+")
+        clause, named = read[beside](first, last) if beside else read[beside](start, end)
+        yield claim, written, clause.replace("\\\n", "") if heredoc else clause, named
 
 
 def subjects(t, subj_re):
@@ -1093,11 +1106,46 @@ _TEST_WORD = (r"(?:[^\s=]*(?<!la)(?<!con)(?<!at)tests?(?![a-z])"
               r"|(?:[^\s=]*[^a-z\s=])?(?:suites?|r?specs?|tox|nox|jest|mocha|karma|cypress|phpunit|bats)(?![a-z]))")
 _TEST_RUN = re.compile(
     r"(?!test\s)" + _TEST_WORD                            # pytest, ctest, ./run_tests.sh; `test -f x` is no test run
-    + r"|(?:(?:ba|da|z)?sh|python[\d.]*|node|npx|bunx|uvx?|poetry|pipenv|pdm|hatch|bundle|coverage)\s+"
+    + r"|(?:\S*/)?(?:(?:ba|da|z)?sh|python[\d.]*|node|npx|bunx|uvx?|poetry|pipenv|pdm|hatch|bundle|coverage)\s+"
       r"(?:(?:run|exec|-\S+)\s+)*" + _TEST_WORD           # python3 -m pytest, uv run pytest, bash scripts/test.sh
     + r"|\S+\s+(?:run\s+)?(?:nex)?tests?(?=[:\s]|$)"      # npm test, go test, npm run test:unit
       r"|(?:g?make|\S*gradlew?)\s+check(?=\s|$)", re.I)
 _TEST_SUBJECT = re.compile(r"(?:^|[-_./])(?:suites?|tests|specs)$|^(?:test|spec)$")    # `api-test` can be a service
+
+
+# Commands that only start another one: which of their options have a value as a word of its own, and how many words
+# come before the command.
+_STARTERS = {"env": (("-u", "--unset", "-C", "--chdir"), 0), "timeout": (("-s", "--signal", "-k", "--kill-after"), 1)}
+# The same for the options of an interpreter: python3 -W ignore, bash -euo pipefail.
+_VALUED = re.compile(r"python[\d.]* -[A-Za-z]*[WX]|(?:ba|da|z)?sh -[A-Za-z]*[oO]")
+
+
+def _command_lines(stage):
+    """The command as it stands, and then without what only says how it is started."""
+    yield re.sub(r"^\s*(?:[A-Za-z_]\w*=\S+\s+)*(?:/\S*/)?", "", stage)
+    words, i = _WORD_RE.findall(stage), 0
+    while i < len(words):
+        name = words[i].rsplit("/", 1)[-1]
+        if name in _STARTERS:
+            valued, before = _STARTERS[name]
+            i += 1
+            while i < len(words) and words[i].startswith("-"):
+                i += 2 if words[i] in valued else 1
+            i += before
+        elif re.match(r"[A-Za-z_]\w*=", words[i]):
+            i += 1
+        else:
+            break
+    if i >= len(words):
+        return
+    line, rest, k = [re.sub(r"^/\S*/", "", words[i])], words[i + 1:], 0
+    name = words[i].rsplit("/", 1)[-1]
+    while k < len(rest) and rest[k].startswith("-"):
+        line.append(rest[k])
+        k += 2 if _VALUED.fullmatch(f"{name} {rest[k]}") else 1
+    line = " ".join(line + rest[k:])
+    if not any(probe.search(line) for probe in (_BUILT_IN_PROBE, _EXIT1_LIVENESS_HEAD, _FILTER_HEAD)):
+        yield line
 
 
 def _tested(stage, named):
@@ -1105,8 +1153,7 @@ def _tested(stage, named):
     themselves a suite, for a runner under a name of its own."""
     if _BUILT_IN_PROBE.search(stage) or _EXIT1_LIVENESS_HEAD.search(stage):
         return set()
-    words = re.sub(r"^\s*(?:[A-Za-z_]\w*=\S+\s+)*(?:/\S*/)?", "", stage).split(None, 5)[:5]
-    if _TEST_RUN.match(" ".join(words)):
+    if any(_TEST_RUN.match(line) for line in _command_lines(stage)):
         return set(named)
     return {subject for subject in named if _TEST_SUBJECT.search(subject)}
 
@@ -1144,16 +1191,20 @@ def _status_credit(view, candidates, exit1):
 
 def _link_or_unknown(path, shell):
     """True when the path itself is a symbolic link, or when that cannot be found out. The name of a link says
-    nothing about the file a reader finds behind it. One question about the last name: the target is neither
-    opened nor resolved, and links above the last name are not looked for (the file still has the written name
-    there). A path that does not exist is a new file, unless the shell fills in its last name, which is unknown here;
-    a directory that only the shell knows does not count, or most code that a command writes would be scanned."""
+    nothing about the file a reader finds behind it. If the shell fills in the last name, nothing is asked: a file
+    that has the name as it is written here need not be the one that was written. A directory that only the shell
+    knows does not count, or most code that a command writes would be scanned.
+    Otherwise one question about the last name: the target is neither opened nor resolved, and links above the last
+    name are not looked for (the file still has the written name there). A path that does not exist is a new file."""
+    if shell:
+        last = path.rsplit("/", 1)[-1]        # `$(cat /a/b).py`: the slash can belong to what is filled in
+        if "$" in last or "`" in last or "$" in path and (
+                last.count(")") > last.count("(") or last.count("}") > last.count("{")):
+            return True
     try:
         return stat.S_ISLNK(os.lstat(os.path.expanduser(path) if shell else path).st_mode)
     except (FileNotFoundError, NotADirectoryError):
-        last = path.rsplit("/", 1)[-1]        # `$(cat /a/b).py`: the slash can belong to what is filled in
-        return shell and ("$" in last or "`" in last or "$" in path and (
-            last.count(")") > last.count("(") or last.count("}") > last.count("{")))
+        return False
     except (OSError, ValueError):
         return True
 
@@ -1397,6 +1448,10 @@ def _heredoc_bodies(command, sinks):
     return out
 
 
+# A backslash that joins its line with the next: the last one of an odd number.
+_JOINT = re.compile(r"(?<!\\)((?:\\\\)*)\\\n")
+
+
 def _continued(lines, strip_tabs, _tag, quoted):
     """The body of a heredoc in which the shell joins lines, or None. Behind an unquoted tag a backslash (one that is
     not itself escaped) goes together with the line end after it; behind a quoted tag both stay. `<<-` strips the
@@ -1525,6 +1580,20 @@ def scan_body(text, verified, claim_re, completion_re, subj_re, non_subjects, wh
             if len(bad) >= _MAX_FINDINGS:
                 break   # the verdict is BLOCK already
     return bad
+
+
+def scan_joined_body(text, continued, *known, where):
+    """scan_body for a heredoc in which the shell joins lines. The file holds the joined text, so that one is judged
+    like any other body: phrase, clause and subject are what a reader finds. The lines as they were written are
+    judged too, and what only they show is kept, so joining never takes a finding away."""
+    bad = scan_body(_JOINT.sub(r"\1", continued), *known, where=where, fold=True)
+
+    def shown(finding):
+        """The joined text has this finding: the same phrase in a clause that contains the written one."""
+        clause = finding[2].replace("\\ ", "").rstrip("\\")
+        return any(finding[0].split() == other[0].split() and clause in other[2] for other in bad)
+    as_written = scan_body(text, *known, where=where, fold=True, continued=continued)
+    return (bad + [finding for finding in as_written if not shown(finding)])[:_MAX_FINDINGS]
 
 
 def normalize_background(payload):
@@ -1903,8 +1972,11 @@ def scan_turn(turn, claim_re, completion_re, measurement_re, subj_re, non_subjec
                             continue
                         bad.extend(scan_background(body, background, contradictions, where))
                         try:
-                            found = scan_body(body, verified, claim_re, completion_re, subj_re,
-                                              non_subjects, where=where, fold=fold, continued=continued)
+                            known = verified, claim_re, completion_re, subj_re, non_subjects
+                            if fold and continued is not None:
+                                found = scan_joined_body(body, continued, *known, where=where)
+                            else:
+                                found = scan_body(body, *known, where=where, fold=fold)
                             if measured:
                                 # A probe in this same call has not returned when the file is written.
                                 found = [(c, m, ctx + " ‖ a probe of " + ", ".join(sorted(measured)) +
@@ -2384,9 +2456,13 @@ def _stop_decision():
                                   "true" if flag is True else "false" if flag is False else "invalid")
         if flag is True:
             # The turn was blocked once. Look again, for the stage record only: what the scan selects is dropped and
-            # what it writes to stderr is caught, so the harness sees an empty answer whatever comes out.
-            with contextlib.redirect_stderr(io.StringIO()):
-                _scan_stop(inp, record)
+            # what it writes is caught, so the harness sees an empty answer whatever comes out.
+            # A fault that _scan_stop itself lets out ends here too: further out it would become a block.
+            try:
+                with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                    _scan_stop(inp, record)
+            except Exception as exc:
+                _evaluation_error(record, exc)
             record.update(stage="REENTRY", outcome="SKIP_REENTRY")
             return None, record
         if record["reentry_flag"] == "invalid":

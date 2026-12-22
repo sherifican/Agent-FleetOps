@@ -28,13 +28,17 @@ def gate(tmp_path):
     return Gate(tmp_path)
 
 
-def scan(text, verified=(), written=None, copied=False):
+def scan(text, verified=(), written=None, copied=False, own=None):
     """The findings for a text in the reply, or `written` to a file by "Write" or as a "heredoc", after a probe of
-    `verified`. copied: with the built-in patterns as a configuration, so without folding."""
+    `verified`. copied: with the built-in patterns as a configuration, so without folding. own: a configured pattern
+    that folds."""
     turn = []
     if verified:
         turn = [U(cmd=" && ".join(f"pgrep -f {name}" for name in sorted(verified))), R()]
     turn.append({None: A, "Write": W, "heredoc": lambda body: U(cmd=f"cat > r.md <<EOF\n{body}\nEOF")}[written](text))
+    if own:
+        cfg = dict(LARGE, claim_patterns=[own], fold_claim_whitespace=True)
+        return gate_module.scan_turn(turn, *gate_module.compile_config(cfg), cfg=cfg)
     return gate_module.scan_turn(turn, *COMPILED, cfg=dict(LARGE, claim_patterns=BUILT_IN) if copied else LARGE)
 
 
@@ -82,7 +86,10 @@ def test_the_quoted_clause_is_the_one_with_the_claim():
 @pytest.mark.parametrize("text", [
     "The deploy is still\n\nrunning late.", "The deploy is still\n \t\nrunning late.", "The deploy is still\r\n\r\nrunning late.",
     "The deploy is still\r\rrunning late.", "The deploy is still running late.",
-    "# What the worker is\nRunning it takes long.", "- what the worker is\n- running it",
+    "The deploy is still\frunning late.", "The deploy is still\vrunning late.", "The deploy is still\x85running late.",
+    "# What the worker is\frunning", "# What the worker is\nRunning it takes long.",
+    "# What the worker is\r\nRunning it takes long.", "# What the worker is\rRunning it takes long.",
+    "x\r## What the worker is \t\rRunning it takes long.", "- what the worker is\n- running it",
     "The deploy is still `not` running.", "The deploy is still “not”\nrunning.", "The deploy is still\n> no\nrunning late.",
     "The deploy is still\n```\nno\n```\nrunning late.",
     "The page shows \"the deploy is still\nrunning\" there.", "The page shows “so” and “the deploy is still\nrunning” there.",
@@ -91,6 +98,40 @@ def test_the_quoted_clause_is_the_one_with_the_claim():
 def test_control_words_that_do_not_stand_together(text):
     """A blank line, a heading, a list item, a quotation between or around. Green before and after."""
     assert scan(text) == scan(text, copied=True) == []
+
+
+@pytest.mark.parametrize("end", ["\n", "\r\n", "\r"], ids=ascii)
+def test_a_heading_ends_with_its_line(end):
+    """What stands below it folds, whichever way the lines end."""
+    assert scan(f"# Status{end}The deploy is still\nrunning.") == scan(f"# Status{end}The deploy is still\rrunning.") != []
+
+
+def test_a_match_over_a_quotation_is_no_claim(gate):
+    pattern = r"still running(?:\s+now)?"
+    assert scan("The deploy is still\nrunning late now.", own=r"still running\s+now") == []
+    for quoted in ('"so"', "`so`", "“so\nso”"):
+        assert scan(f"The deploy is still\nrunning {quoted} now.", own=r"still running\s+now") == []
+        for start in ("The deploy is still\nrunning", "The deploy is still  running"):    # the part before it is one
+            found = scan(f"{start} {quoted} now.", own=pattern)
+            assert [row[:2] for row in found] == [("still running", ["deploy"])], found
+    run = gate.run([H(), A("The deploy is\nstill  running \"so\" now, a `x` job.")], final=Q,
+                   config={"claim_patterns": [pattern], "fold_claim_whitespace": True, "subjects": [r"deploy", r"now,\s+a\s+job"]})
+    assert_verdict(run, "UCB")
+    assert "\x1f" not in run.reason and "\0" not in run.reason
+
+
+def test_control_on_one_line_a_match_over_a_quotation_stays():
+    """As without folding. Green before and after."""
+    assert [row[0] for row in scan('The deploy is still running "so" now.', own=r"still running\s+now")] == ["still running   now"]
+
+
+def test_a_pattern_that_looks_beside_the_phrase():
+    """The phrase has the same characters with and without the line end; the pattern matches only without it."""
+    for pattern, claim in ((r"(?<=still )running", "running"), (r"still(?= running)", "still")):
+        for text in ("widgetsvc is still\nrunning. The deploy is fine.", "widgetsvc is still running. The deploy is fine."):
+            assert scan(text, {"deploy"}, own=pattern) == [
+                (claim, ["widgetsvc"], "widgetsvc is still running.", None)], (pattern, text)
+            assert scan(text.replace("widgetsvc", "The worker"), {"worker"}, own=pattern) == []
 
 
 def test_a_quotation_ends_with_its_paragraph():
@@ -203,6 +244,63 @@ def test_a_backslash_before_a_line_end_follows_the_shell(gate, command, claim, t
     assert_verdict(run, "UCB" if claim else "P")
     if claim:
         assert '"still running"  [never checked: deploy]' in run.reason and "\\" not in run.reason.split("(via")[0], run.reason
+
+
+LONGER = "widgetsvc is still running. The deploy is fine."
+
+
+@pytest.mark.parametrize("typed", [LONGER.replace(a, b) for a, b in (
+    ("still", "sti\\\nll"), ("still ", "still \\\n"), ("still ", "still\\\n "), ("widgetsvc", "widget\\\nsvc"),
+    ("running", "\\\nrun\\\nning"), ("widgetsvc is still ", "widgetsvc \\\nis\\\n \\\nstill \\\n"))] + [
+    'It says "a\\\nb" and widgetsvc is still running "c". The deploy is fine.'], ids=ascii)
+def test_the_text_that_the_file_will_hold_is_judged(gate, typed, tmp_path):
+    """Phrase, subject and clause are those of the joined line, and a probe of another subject backs nothing."""
+    path = tmp_path / "r.md"
+    subprocess.run(["/bin/sh", "-c", f"cat > {path} <<EOF\n{typed}\nEOF"], check=True, timeout=60)
+    held = path.read_text(encoding="utf-8").rstrip("\n")
+    assert "\n" not in held
+    one = [row[:3] for row in scan(held, {"deploy"}, "Write")]
+    assert [row[:2] for row in one] == [("still running", ["widgetsvc"])]
+    assert [row[:3] for row in scan(typed, {"deploy"}, "heredoc")] == one
+
+
+def test_control_a_probe_backs_a_phrase_that_is_joined():
+    """Green before and after."""
+    assert scan("The worker is sti\\\nll running. The deploy is fine.", {"worker"}, "heredoc") == []
+
+
+def test_joining_adds_and_takes_nothing_away():
+    """What the lines show as they are typed stays found, and all that the joined text shows is found too."""
+    words = ["the deploy", "job1", "build", "wor", "ker", "worker", "is", "still", "sti", "ll", "running", "has", "finished", "done", "in",
+             "progress", '"', "`", ".", ";", "- ", "# ", "> ", "\\"]
+    gaps = [" "] * 6 + ["\\\n", " \\\n", "\\\n ", "\n", "\n\n", "  ", ""]
+    rng, more, joined = random.Random(12), 0, 0
+    for _ in range(6000):
+        text = "".join(rng.choice(words) + rng.choice(gaps) for _ in range(rng.randint(2, 30))) + "."
+        verified = {word for word in ("deploy", "job1", "build", "worker") if rng.random() < .4}
+        lines, held = [], ""
+        for line in text.split("\n"):                       # what the shell does with a body behind an unquoted tag
+            held += line
+            if (len(line) - len(line.rstrip("\\"))) % 2:
+                held = held[:-1]
+            else:
+                lines.append(held)
+                held = ""
+        file = scan("\n".join(lines), verified, "Write")
+        after, before = scan(text, verified, "heredoc"), scan(text, verified, "heredoc", copied=True)
+        assert [row[:3] for row in after][:len(file)] == [row[:3] for row in file], ascii(text)
+        assert after or not before, ascii(text)
+        joined += len(lines) <= text.count("\n")
+        more += len(file) > 0 and not before
+    assert joined > 2000 and more > 100, (joined, more)
+
+
+def test_control_what_only_the_typed_lines_show_stays_found():
+    """Green before and after: the second half of a name was asked for, and still is."""
+    for gap, asked in ((" ", ["ker"]), ("\n", ["ker"]), (" \\\n", [])):
+        assert [row[1:3] for row in scan(f"The wor\\\nker is still{gap}running.", {"worker"}, "heredoc")] == [
+            (asked, "ker is still running.")], gap
+    assert scan('It says "a \\\nthe deploy is still running \\\nb".', (), "heredoc") != []
 
 
 def test_control_a_backslash_in_a_file_from_a_tool_stays(gate):
