@@ -102,7 +102,7 @@ them.
   any difference from the interactive run as a defect in the check rather than as flakiness. A
   scheduled job runs stripped of the session bus, most of the search path and per-user services, so a
   failure born there does not reproduce in a shell. This repository ships the scar and not the rule:
-  `guard/leg_canary.py:137-139` records that cron's default PATH lacks the directory every leg binary
+  `prepend_local_bin` in `guard/leg_canary.py` records that cron's default PATH lacks the directory every leg binary
   lives in, so the canary's first five days logged only UNMEASURED.
 - **Display-only cleaners touch the RENDERED string only — never mutate the real value in the source.**
   Pretty-printers (strip a long suffix for display, humanize an interval) exist for the screen; names,

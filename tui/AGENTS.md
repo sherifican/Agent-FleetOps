@@ -22,7 +22,7 @@ assuming presence is enough.
    semaphore (MVP) + (v2) one-key approve that runs the EXISTING gated path.
 4. **Light:** Textual UI with explicit Rich rendering, pyte terminal emulation and
    textual-serve browser serving; `max_lines` cap on scroll logs; async `@work` for every shell-out;
-   ANSI-strip all log text; the data refresh timer is **1 s** (`app.py:1263`) and every heavy probe is
+   ANSI-strip all log text; the data refresh timer is **1 s** (`FleetTUI.on_mount` in `app.py`) and every heavy probe is
    cached behind it — meminfo ~4 s, `/api/ps` 5 s, network ~20 s, `fleet-doctor` ≥ 30 s.
    Target < 50 MB RSS. Read cached state; never hammer `:11434` in a tight loop.
 5. `models.py` is a **FROZEN interface** — do not change a field without updating every source AND

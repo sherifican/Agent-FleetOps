@@ -215,3 +215,20 @@ def test_reconciliation_says_when_a_later_round_may_change_a_verdict():
     rules = normalized(section("skills/dual-model-reconciliation/SKILL.md", "## Hard rules"))
     assert rules.count("A later round changes a verdict only with evidence that was not in the earlier round, "
                        "and it names that evidence.") == 1
+
+
+@pytest.mark.parametrize("rel,names", [
+    ("guard/README.md", ["LEGS", "_default_runner", "main", "prepend_local_bin"]),
+    ("skills/local-lane-build-loop/SKILL.md", ["prepend_local_bin"])], ids=["guard-readme", "build-loop-skill"])
+def test_a_place_in_the_leg_canary_is_named_and_not_numbered(rel, names):
+    """Both gave line numbers, and both numbers had gone stale. A name that goes stale fails here."""
+    text = read(rel)
+    # The paragraph or the list item around each mention of the script.
+    around = [part for part in re.split(r"\n\s*\n|\n(?=[-|*] )", text) if "guard/leg_canary.py" in part]
+    place = [part for part in around if all(f"`{name}`" in part for name in names)]
+    assert len(place) == 1
+    assert not re.search(r"leg_canary\.py`?:\d|\blines? \d", place[0])
+    defined = {getattr(node, "name", None) or getattr(node.targets[0], "id", None)
+               for node in ast.parse(read("guard/leg_canary.py")).body
+               if isinstance(node, (ast.FunctionDef, ast.Assign))}
+    assert set(names) <= defined
