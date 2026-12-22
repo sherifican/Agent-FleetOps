@@ -261,11 +261,14 @@ def read_stability() -> dict:
             pass
         try:
             log = resolve("gpu_forensics_log")
-            if log is not None and os.path.exists(log):
+            if log is not None:
                 with open(log, errors="replace", opener=regular) as f:
                     hits = [ln for ln in f.read().splitlines()
                             if "xid" in ln.lower() or "gpu has fallen" in ln.lower()]
-                out["xid"] = (hits[-1].split("KERR", 1)[-1].strip()[:48]) if hits else "none"
+                # a line that ends at KERR is shown whole: "" is a log that could not be read
+                out["xid"] = (hits[-1].split("KERR", 1)[-1].strip() or hits[-1].strip())[:48] if hits else "none"
+        except (FileNotFoundError, NotADirectoryError):   # there is no log; os.path.exists() also denies one in a closed folder
+            pass
         except Exception:
             out["xid"] = ""
         return out

@@ -36,6 +36,8 @@
 - A backup, supply-chain or upstream log that is there and cannot be read, or that is no UTF-8 text, is named in POSTURE
   as such; before, it looked like none, or like `upstream: all current`. The curation window says the same of the pass log
   and the trigger file, and HEALTH of the GPU log behind `Xid:`, which was `none`.
+  A log in a folder that may not be searched counts as one that cannot be read. A line of the GPU log with nothing after
+  `KERR` is shown whole, and as an alert; before, `Xid:` was empty.
 - A pipe or a device in the place of any file that a refresh reads no longer holds the refresh: the logs, `jobs.json`, the
   dispatch files, `boxes.json` and its relay files, `paths.json` and the others count as files that cannot be read. An
   output of a dispatch that cannot be read costs its row only the last lines; before, it cut the list off there.

@@ -271,9 +271,10 @@ def test_a_pipe_in_place_of_a_brief_does_not_hold_the_window_of_its_dispatch(fil
 
 
 @pytest.mark.parametrize("how,shown", [("pipe", "could not be read"), ("no-permission", "could not be read"), ("missing", "none"), ("quiet", "none"),
-                                       ("hit", "NVRM: Xid 79")])
-async def test_a_gpu_log_that_could_not_be_read_is_not_a_clean_one(files, how, shown):
-    """"Xid: none" stands for a log without an error; the last three are controls. It is no alert either."""
+                                       ("hit", "NVRM: Xid 79"), ("closed-folder", "could not be read"), ("nothing-after-KERR", "Jan 1 Xid 79 KERR")])
+async def test_a_gpu_log_that_could_not_be_read_is_not_a_clean_one(files, monkeypatch, how, shown):
+    """"Xid: none" stands for a log without an error; missing, quiet and hit are controls. It is no alert either. A line with
+    nothing after KERR looked like a log that could not be read, and one in a folder that may not be searched like none."""
     app_module = pytest.importorskip("fleet_tui.app")
     path = files["xid.log"]
     if how in ("pipe", "missing"):
@@ -284,8 +285,19 @@ async def test_a_gpu_log_that_could_not_be_read_is_not_a_clean_one(files, how, s
         path.chmod(0)
     elif how == "hit":
         path.write_text("KERR NVRM: Xid 79\n")
-    with _at_most(5):
-        data = files["gather"]()
+    elif how == "nothing-after-KERR":
+        path.write_text("Jan 1 Xid 79 KERR \n")
+    elif how == "closed-folder":
+        closed = path.parent / "closed"
+        closed.mkdir()
+        monkeypatch.setenv("FLEET_TUI_GPU_FORENSICS_LOG", str(path.rename(closed / "xid.log")))
+        closed.chmod(0)
+    try:
+        with _at_most(5):
+            data = files["gather"]()
+    finally:
+        if how == "closed-folder":
+            closed.chmod(0o755)
     data["health"].uptime = "3d 4h"
     app = app_module.FleetTUI()
     app.refresh_panels = lambda: None
@@ -294,4 +306,4 @@ async def test_a_gpu_log_that_could_not_be_read_is_not_a_clean_one(files, how, s
         app._apply(data)
         lines = str(app.query_one("#health").render()).split("\n")
     assert f"up 3d 4h  ·  Xid: {shown}" in lines
-    assert [alert for alert in data["alerts"] if "GPU" in alert] == (["⚠ GPU error logged: NVRM: Xid 79"] if how == "hit" else [])
+    assert [alert for alert in data["alerts"] if "GPU" in alert] == ([f"⚠ GPU error logged: {shown}"] if how in ("hit", "nothing-after-KERR") else [])
