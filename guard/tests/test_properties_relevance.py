@@ -21,13 +21,14 @@ RELEVANCE = "\n".join(f"RELEVANCE: {p} = {'LOW' if p == 'Memory' else 'NONE'}" f
 def test_parts_on_several_lines_are_no_entry(text):
     """ACTIONABLE_ADDENDUM.md asks for each verdict "on its own line". The pattern joined these to Memory=HIGH."""
     p = extract(text)
-    assert p["relevance_lines_present"].value == () and p["relevance_values_valid"].value == ()
+    assert p["relevance_lines_present"].value == ()
+    assert p["relevance_values_valid"].value == (re.split("[\r\n]", text)[0],)
 
 
 def test_a_missing_rating_is_not_taken_from_the_line_below():
     """The prose below was reported as the rating."""
     p = extract(RELEVANCE.replace("Memory = LOW", "Memory =") + "\nUnclear.\n")
-    assert p["relevance_values_valid"].value == ()
+    assert p["relevance_values_valid"].value == ("RELEVANCE: Memory =",)
     assert p["relevance_lines_present"].detail == "missing RELEVANCE lines for: Memory"
 
 
@@ -95,7 +96,8 @@ def _seen(tmp_path, text):
     the checker in capitals."""
     named = [re.match(r"RELEVANCE (.*): '(.*)' is not one of", v) for v in _check(tmp_path, text)]
     checker = {"%s=%s" % m.groups() for m in named if m and m[1] in clc.PROJECTS}
-    properties = [entry.partition("=") for entry in extract(text + S5)["relevance_values_valid"].value]
+    properties = [entry.partition("=") for entry in extract(text + S5)["relevance_values_valid"].value
+                  if not entry.startswith("RELEVANCE:")]        # that is a line which is no entry
     return sorted(checker), sorted({"%s=%s" % (p, r.upper()) for p, _, r in properties})
 
 
@@ -124,6 +126,9 @@ def test_both_readers_see_the_same_entries_in_generated_texts(tmp_path):
         text = "".join(rng.choices(parts, k=rng.randint(1, 12)))
         checker, properties = _seen(tmp_path, text)
         assert checker == properties, ascii(text)
+        unread = [entry[:60] for entry in extract(text + S5)["relevance_values_valid"].value if entry[:10] == "RELEVANCE:"]
+        named = {v[6:].rpartition("' is no entry")[0] for v in _check(tmp_path, text) if " is no entry " in v}
+        assert named == set(unread), ascii(text)
         seen += bool(checker)
     assert seen > 500
 
@@ -138,6 +143,25 @@ def test_an_unfinished_line_beside_good_ones_stays_a_violation(tmp_path, line):
     first = line.split("\n")[0]
     assert _check(tmp_path, "\n".join([line] + GOOD)) == [
         "line '%s' is no entry — expected `RELEVANCE: <Project> = <RATING>`, alone on one line" % first]
+
+
+@pytest.mark.parametrize("line", ["RELEVANCE: Memory =\nBAD", "RELEVANCE:\nMemory = BAD", "RELEVANCE: Memory = BAD idea",
+                                  "RELEVANCE: = LOW"])
+@pytest.mark.parametrize("place", [0, 3, 6])
+def test_an_unfinished_line_beside_good_ones_is_not_valid_in_the_properties(line, place):
+    """All six entries are there, and all three properties were satisfied. The checker names the line."""
+    p = extract("\n".join(GOOD[:place] + [line] + GOOD[place:]) + S5)
+    first = line.split("\n")[0]
+    assert p["relevance_lines_present"].ok and p["relevance_calibrated"].ok
+    assert (p["relevance_values_valid"].ok, p["relevance_values_valid"].value, p["relevance_values_valid"].detail) == (
+        False, (first,), "RELEVANCE lines that are no entry: " + first)
+
+
+def test_a_bad_rating_and_an_unfinished_line_are_both_named():
+    p = extract(RELEVANCE + "RELEVANCE: Memory = BAD\n  RELEVANCE: Fleet-Ops =  \n")["relevance_values_valid"]
+    assert (p.ok, p.value) == (False, ("Memory=BAD", "RELEVANCE: Fleet-Ops ="))
+    assert p.detail == ("ratings outside the vocabulary: Memory=BAD; "
+                        "RELEVANCE lines that are no entry: RELEVANCE: Fleet-Ops =")
 
 
 def test_a_report_with_only_an_unfinished_line_is_not_told_that_it_has_none(tmp_path):

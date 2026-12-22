@@ -74,8 +74,10 @@ the section they describe is absent (then `ok=False`).
    An entry is one line; blanks around its parts are allowed, and the rating is one word. Parts on several lines
    are no entry, so a rating that is missing is not taken from the line below. The contract checker names such a line.
 
-2. `relevance_values_valid` — every rating found is in RATINGS (compare uppercased).
-   value = tuple of the offending "Project=Rating" strings. ok=True when none offend.
+2. `relevance_values_valid` — every rating found is in RATINGS (compare uppercased), and every line that starts
+   with `RELEVANCE:` is an entry. value = tuple of the offending "Project=Rating" strings and of the lines that are
+   no entry, whole and without the blanks around them. ok=True when none offend. An unfinished line beside a good
+   one for the same project is seen here only.
 
 3. `relevance_calibrated` — NOT every rating is the same non-NONE value. Concretely: ok=False when at
    least one rating was found AND the set of distinct ratings has no intersection with {"NONE","LOW"}.

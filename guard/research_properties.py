@@ -121,9 +121,11 @@ def extract(text, *, id_registry=None, kind="leg"):
     def p_relevance_values_valid():
         pairs = _relevance_pairs(text)
         bad = sorted({"%s=%s" % (p, r) for p, r in pairs if r.upper() not in RATINGS})
-        ok = not bad
-        return Property("relevance_values_valid", ok, tuple(bad),
-                        "" if ok else "ratings outside the vocabulary: " + ", ".join(bad))
+        # A line without a readable rating, which nothing else would show when its project has a good line too.
+        unread = sorted(set(relevance_lines(text)[1]))
+        return Property("relevance_values_valid", not bad and not unread, tuple(sorted(bad + unread)), "; ".join(
+            ["ratings outside the vocabulary: " + ", ".join(bad)] * bool(bad)
+            + ["RELEVANCE lines that are no entry: " + ", ".join(unread)] * bool(unread)))
 
     def p_relevance_calibrated():
         pairs = _relevance_pairs(text)
