@@ -371,7 +371,9 @@ def test_a_model_name_stays_in_its_cell(name, shown, busy):
     """The panel has a header and one row for each model, and its text can be encoded, also when a name is cut."""
     from fleet_tui.models import ModelState
     rows = _shown(format_models([ModelState(name=name, loaded=True, busy=busy, gb=1.0)])).split("\n")
-    assert len(rows) == 2 and f"{'●' if busy else '◍'} {shown}" == rows[1][0 if busy else 30:][:30].rstrip(" —")
+    start = 0 if busy else 30
+    assert len(rows) == 2 and f"{'●' if busy else '◍'} {shown}" == rows[1][start:start + 30].rstrip(" —")
+    assert rows[1][start + 30] == "—", "the next column begins where it always does"
 
 
 @pytest.mark.parametrize("odd", ["[B]", "[/x]", "[link='", "\\"])
