@@ -508,7 +508,8 @@ async def test_every_modal_opens_with_one_odd_text(monkeypatch, tmp_path, value,
     from types import SimpleNamespace
     from fleet_tui.fleet_cli import presets
     from fleet_tui.models import InstalledModel, ModelState
-    leg = {"when": value, "leg": value, "brief": value, "running": False, "outcome": "ok", "rc": 0, "elapsed": 3, "base": "b"}
+    time = "10:02" if value == "nightly sweep" else value   # an ordinary time in the ordinary row
+    leg = {"when": time, "leg": value, "brief": value, "running": False, "outcome": "ok", "rc": 0, "elapsed": 3, "base": "b"}
     job = Job(value, value, kind=value, schedule=value, last_status=value, next_run=value, last_run=value)
     group = {"name": value, "targets": [{"id": value, "cmd": "c", "desc": value}]}
     for source, name, result in (
@@ -522,15 +523,15 @@ async def test_every_modal_opens_with_one_odd_text(monkeypatch, tmp_path, value,
         monkeypatch.setattr(getattr(app_module, source), name, lambda *args, result=result: result)
     monkeypatch.setattr(app_module, "missing", lambda keys: [])
     monkeypatch.setattr(presets, "load_presets", lambda: {"mine": {"cmd": "c", "desc": value}})
-    when = line if value != "a\\" else "a\\"   # the blank follows the bracket's end, not the time in it
+    when = time if value in ("nightly sweep", "a\\") else line   # the blank follows the bracket's end, not the time in it
     model = {"[/x]": "x]", "[/]": "]", "[b]x[/b]": "b]", "\\[/]": "]"}.get(value, line)   # cut at the last "/"
-    name, task = {"name": value, "title": value}, {"when": value, "tool": value, "model": value, "task": value, "error": value}
+    name, task = {"name": value, "title": value}, {"when": time, "tool": value, "model": value, "task": value, "error": value}
     modals = (
         (app_module.DetailModal([InboxItem("dep", value, body=value)]), [f"[•] {line}\n{block}\n"]),
         (app_module.FocusHelpModal(), [f"CURRENT: ● ON  (scope={line})\n"]),
         (app_module.DispatchOutputModal("b", value), [f"DISPATCH OUTPUT — {line} · ✓ done\n"]),
-        (app_module.InFlightTasksModal([{**name, "kind": "service"}, {"name": "m", "title": value, "brief": f"[B] {value}"}]),
-         [f"⚙ {line}  ·  {line}\n", f"▶ m  →  {line}\n[B] {block[:396].rstrip() if value != chr(97) + chr(92) else block}"]),
+        (app_module.InFlightTasksModal([{**name, "kind": "service"}, {"name": "m", "title": value, "brief": f"of: {value}"}]),
+         [f"⚙ {line}  ·  {line}\n", f"▶ m  →  {line}\nof: {block[:396].rstrip() if value != chr(97) + chr(92) else block}"]),
         (app_module.DispatchModal(), [f"[{when}] {line} · 3s · ✓ done\n  {block[:100]}\n", f"\n{line}\n⚡ Presets", f"\n{line}\n⚡ mine\n",
                                       f"\n{line}\n  {line} — {line}\n", f"⚡ mine\n{block}"]),
         (app_module.JobDetailModal(job), [f"JOB — {line}\n", f"kind      {line}\nschedule  {line}\nstatus    {line}\n"
