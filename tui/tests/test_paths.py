@@ -2,6 +2,7 @@
 import importlib
 import json
 import os
+import time
 from pathlib import Path
 from unittest.mock import Mock
 
@@ -330,3 +331,23 @@ async def test_a_background_agent_file_that_could_not_be_read_is_named(files, ho
         app._apply(data)
         lines = str(app.query_one("#models").render()).split("\n")
     assert [line for line in lines if "background-agent" in line] == ["⚠ 1 background-agent file could not be read"] * note
+
+@pytest.mark.parametrize("order", [("bad", "good"), ("good", "bad")], ids=["bad-first", "good-first"])
+async def test_an_agent_of_one_box_does_not_hide_the_unread_file_of_another(files, order):
+    """The panel shows the agents of one box and the counts of all."""
+    app_module = pytest.importorskip("fleet_tui.app")
+    folder = files["boxes.json"].parent
+    (folder / "good.jsonl").write_text(json.dumps({"key": "k", "state": "running", "ts": time.time() - 5, "model": "helper"}) + "\nno row\n")
+    (folder / "bad.jsonl").touch(mode=0)
+    files["boxes.json"].write_text(json.dumps([{"name": name, "kind": "local", "ledger_path": str(folder / f"{name}.jsonl")} for name in order]))
+    with _at_most(5):
+        data = files["gather"]()
+    app = app_module.FleetTUI()
+    app.refresh_panels = lambda: None
+    async with app.run_test(size=(120, 60)) as pilot:
+        await pilot.pause()
+        app._apply(data)
+        lines = str(app.query_one("#models").render()).split("\n")
+    assert [agent["name"] for agent in data["bg_agents"]] == ["helper"] and any("helper" in line for line in lines)
+    assert [line for line in lines if "background-agent" in line] == ["⚠ 1 background-agent row could not be used",
+                                                                      "⚠ 1 background-agent file could not be read"]
