@@ -67,13 +67,16 @@ Returns `(violations, unmeasured)`, both lists of strings.
 1. *Closure*: `items_in != items_out + sum(dropped)`. Message must name the stage, both totals, and the
    unexplained count, e.g.
    `dispatch: 25 in, 13 out + 0 dropped = 13 accounted — 12 items unexplained`
+   It is computed for any numbers, a float included, but not when a count is a boolean, is not a number, or
+   is too large to add to a float; violation 3 then reports that count.
 
 2. *Chain*: for consecutive DECLARED stages both of which recorded, `stage[n].items_out !=
    stage[n+1].items_in`. Message names both stages and both numbers. This is what catches an item
-   vanishing BETWEEN stages, which per-stage closure alone cannot see.
+   vanishing BETWEEN stages, which per-stage closure alone cannot see. Compared only when both sides are
+   numbers and not booleans.
 
 3. *Negative or non-integer counts* — a count that is not a non-negative int is a violation, not a crash.
-   JSON `true` and `false` are not counts. Closure is not computed for a stage with a non-integer count.
+   JSON `true` and `false` are not counts, and neither is `5.0` or `"5"`.
 
 4. *Duplicate record* for the same (run_id, stage) — the second write is a violation naming both sets of
    numbers. Silently keeping the last one would let a re-run overwrite a bad result.
@@ -81,8 +84,20 @@ Returns `(violations, unmeasured)`, both lists of strings.
 5. *Unreadable line* — named by its 1-based line number, and processing continues with the next line. A line
    is unreadable when it is not UTF-8 JSON, is not a JSON object, lacks `stage`, `items_in`, `items_out`,
    `dropped` or `run_id`, or has a `stage` or `run_id` that is not a string or a `dropped` that is not an
-   object. A line whose `run_id` is a string naming another run is ignored, whatever else is wrong with it.
-   A line with no usable `run_id` could belong to this run, so it is reported.
+   object. A line that parses to an object whose `run_id` is a string naming another run is ignored, whatever
+   else is wrong with its fields. A line that does not parse, or has no usable `run_id`, could belong to this
+   run, so it is reported, even if its text seems to name another run.
+   Lines end at `\n`, `\r\n` or `\r`; a line of nothing but Unicode white space is blank and is skipped.
+
+6. *Empty run* — every record of the run has the integers 0 in and 0 out, and every closure was computed and
+   held: `EMPTY RUN: ...`, because a closure over nothing proves nothing. In other runs a stage at 0 in and
+   0 out with nothing dropped is named on its own. When every record is 0 in and 0 out but some closure
+   failed, the stages whose closure held are named on their own, so such a run is never clean.
+
+Every value taken from the ledger is shown as bounded ASCII text in Python's `repr` form, so its type is
+visible: `'5'` is a string, `5` a count. Stage and run names use the same form without the quotes. A value that
+cannot be formatted (nested too deeply, or an integer over the digit limit) is shown by its type. `main` also
+escapes any character that stdout cannot encode. No value may stop a finding from being printed.
 
 **unmeasured** — one per declared stage with NO record in this run:
 `UNMEASURED: <stage> — declared but never recorded`, or, when the only lines naming the stage could not be

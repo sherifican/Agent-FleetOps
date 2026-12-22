@@ -1,6 +1,7 @@
 import argparse
 import json
 import os
+import sys
 from dataclasses import dataclass
 from typing import List, Optional, Set, Tuple
 
@@ -28,6 +29,41 @@ _FIELDS = ('stage', 'items_in', 'items_out', 'dropped', 'run_id')
 def _is_int(value) -> bool:
     """True for an integer; JSON true and false are not counts, although bool is an int subclass."""
     return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _is_number(value) -> bool:
+    """True for a number the closure and chain arithmetic can use, even when it is not a valid count."""
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def _show(value) -> str:
+    """A bounded, printable, ASCII form of any ledger value, in which its type is visible. Never raises."""
+    try:
+        text = ascii(value)
+    except (ValueError, RecursionError):
+        # An integer over the digit limit, or nesting deeper than repr can follow.
+        size = f" of {value.bit_length()} bits" if _is_int(value) else ""
+        return f"<{type(value).__name__}{size}, cannot be shown>"
+    if len(text) > 160:
+        text = f"{text[:100]}...<{len(text) - 120} more characters>...{text[-20:]}"
+    return text
+
+
+def _name(value) -> str:
+    """_show() without the quotes, for a stage or run name, which is known to be a string."""
+    text = _show(value)
+    return text[1:-1] if isinstance(value, str) else text
+
+
+def _closure(record: StageRecord) -> Optional[tuple]:
+    """(dropped, accounted, unexplained, closes), or None when the counts cannot be added up."""
+    if not all(_is_number(c) for c in (record.items_in, record.items_out, *record.dropped.values())):
+        return None
+    try:
+        return (sum(record.dropped.values()), record.accounted,
+                record.items_in - record.accounted, record.closes)
+    except OverflowError:  # an integer too large to add to a float
+        return None
 
 
 def _record_problem(data: dict) -> Optional[str]:
@@ -95,13 +131,15 @@ class Ledger:
         unread_stages = set()
 
         try:
-            # Bytes, decoded one line at a time, so one undecodable line cannot stop the others.
-            with open(self.path, 'rb') as f:
+            # Bytes that are not UTF-8 are let through here and refused below, on their own line, so
+            # one undecodable line cannot stop the others.
+            with open(self.path, 'r', encoding='utf-8', errors='surrogateescape') as f:
                 for line_num, line in enumerate(f, 1):
                     if not line.strip():
                         continue
                     try:
-                        data = json.loads(line.decode('utf-8'))
+                        line.encode('utf-8', 'surrogateescape').decode('utf-8')
+                        data = json.loads(line)
                     except (ValueError, RecursionError) as e:
                         errors.append(f"ledger line {line_num}: unparseable JSON - {str(e)}")
                         continue
@@ -133,19 +171,19 @@ class Ledger:
         # Check each declared stage
         for i, stage in enumerate(self.declared_stages):
             if stage not in stage_to_record and stage in unread_stages:
-                unmeasured.append(f"UNMEASURED: {stage} — declared, but its record could not be read")
+                unmeasured.append(f"UNMEASURED: {_name(stage)} — declared, but its record could not be read")
             elif stage not in stage_to_record:
-                unmeasured.append(f"UNMEASURED: {stage} — declared but never recorded")
+                unmeasured.append(f"UNMEASURED: {_name(stage)} — declared but never recorded")
             else:
                 record = stage_to_record[stage]
-                # Check closure. Counts that are not integers cannot be summed; they are reported below.
-                counts = (record.items_in, record.items_out, *record.dropped.values())
-                if all(_is_int(c) for c in counts) and not record.closes:
-                    unexplained = record.items_in - record.accounted
+                # Check closure. Counts that cannot be added up are reported below.
+                closure = _closure(record)
+                if closure and not closure[-1]:
+                    dropped, accounted, unexplained, _ = closure
                     violations.append(
-                        f"{record.stage}: {record.items_in} in, {record.items_out} out + "
-                        f"{sum(record.dropped.values())} dropped = {record.accounted} accounted — "
-                        f"{unexplained} items unexplained"
+                        f"{_name(record.stage)}: {_show(record.items_in)} in, {_show(record.items_out)} out + "
+                        f"{_show(dropped)} dropped = {_show(accounted)} accounted — "
+                        f"{_show(unexplained)} items unexplained"
                     )
                 
                 # Check chain with previous stage if both are recorded
@@ -154,10 +192,11 @@ class Ledger:
                     if prev_stage in stage_to_record and stage in stage_to_record:
                         prev_record = stage_to_record[prev_stage]
                         curr_record = stage_to_record[stage]
-                        if prev_record.items_out != curr_record.items_in:
+                        passed_on, received = prev_record.items_out, curr_record.items_in
+                        if _is_number(passed_on) and _is_number(received) and passed_on != received:
                             violations.append(
-                                f"Chain break: {prev_stage} output ({prev_record.items_out}) "
-                                f"does not match {stage} input ({curr_record.items_in})"
+                                f"Chain break: {_name(prev_stage)} output ({_show(passed_on)}) "
+                                f"does not match {_name(stage)} input ({_show(received)})"
                             )
         
         # Check for duplicate records
@@ -178,25 +217,26 @@ class Ledger:
                 first = dup_records[0]
                 second = dup_records[1]
                 violations.append(
-                    f"Duplicate record for (run_id, stage) = ({run_stage[0]}, {run_stage[1]}): "
-                    f"first: {first.items_in} in, {first.items_out} out; "
-                    f"second: {second.items_in} in, {second.items_out} out"
+                    f"Duplicate record for (run_id, stage) = "
+                    f"({_name(run_stage[0])}, {_name(run_stage[1])}): "
+                    f"first: {_show(first.items_in)} in, {_show(first.items_out)} out; "
+                    f"second: {_show(second.items_in)} in, {_show(second.items_out)} out"
                 )
         
         # Check for negative or non-integer counts
         for record in records:
             if not _is_int(record.items_in) or record.items_in < 0:
                 violations.append(
-                    f"Invalid items_in count: {record.items_in} in stage {record.stage}"
+                    f"Invalid items_in count: {_show(record.items_in)} in stage {_name(record.stage)}"
                 )
             if not _is_int(record.items_out) or record.items_out < 0:
                 violations.append(
-                    f"Invalid items_out count: {record.items_out} in stage {record.stage}"
+                    f"Invalid items_out count: {_show(record.items_out)} in stage {_name(record.stage)}"
                 )
             for reason, count in record.dropped.items():
                 if not _is_int(count) or count < 0:
                     violations.append(
-                        f"Invalid dropped count for '{reason}': {count} in stage {record.stage}"
+                        f"Invalid dropped count for {_show(reason)}: {_show(count)} in stage {_name(record.stage)}"
                     )
 
         # ── ASSERT THE DENOMINATOR ───────────────────────────────────────────────────────────────
@@ -211,17 +251,21 @@ class Ledger:
         #
         # A legitimately empty run exists (an empty backlog), so this is a VIOLATION the operator
         # adjudicates — not a crash. What is not acceptable is silence.
-        if records and all(r.items_in == 0 and r.items_out == 0 for r in records):
+        # Only integers count as zero, and only a closure that was computed and held is vacuous.
+        zero = [r for r in records if _is_int(r.items_in) and r.items_in == 0
+                and _is_int(r.items_out) and r.items_out == 0]
+        vacuous = [r for r in zero if (_closure(r) or (False,))[-1]]
+        if records and len(vacuous) == len(records):
             violations.append(
                 f"EMPTY RUN: all {len(records)} recorded stage(s) report 0 in / 0 out — the closure "
                 f"check passed only because it had nothing to check (0 == 0 + 0). A run that "
                 f"processed nothing must not report success; confirm the input was genuinely empty."
             )
         else:
-            for record in records:
-                if record.items_in == 0 and record.items_out == 0 and not record.dropped:
+            for record in vacuous:
+                if not record.dropped or len(zero) == len(records):
                     violations.append(
-                        f"{record.stage}: 0 in / 0 out — this stage contributed no evidence. Its "
+                        f"{_name(record.stage)}: 0 in / 0 out — this stage contributed no evidence. Its "
                         f"closure holds vacuously; assert it was meant to receive nothing."
                     )
 
@@ -231,6 +275,12 @@ class Ledger:
 def check_file(path: str, run_id: str, declared_stages: list[str]) -> Tuple[List[str], List[str]]:
     ledger = Ledger(path, run_id, declared_stages)
     return ledger.check()
+
+
+def _print(text: str) -> None:
+    """Print, escaping what stdout cannot encode, so that no finding is lost to an encoding error."""
+    encoding = getattr(sys.stdout, 'encoding', None) or 'utf-8'
+    print(text.encode(encoding, 'backslashreplace').decode(encoding))
 
 
 def main(argv=None) -> int:
@@ -255,24 +305,23 @@ def main(argv=None) -> int:
     
     if unmeasured:
         for u in unmeasured:
-            print(u)
+            _print(u)
         if violations:
             for v in violations:
-                print(v)
+                _print(v)
         return 2
     elif violations:
         for v in violations:
-            print(v)
+            _print(v)
         return 1
     else:
         # Print the records to show a clean run
         ledger = Ledger(args.path, args.run_id, declared_stages)
         records = ledger.records()
         for record in records:
-            print(f"{record.stage}: {record.items_in} in, {record.items_out} out")
+            _print(f"{_name(record.stage)}: {_show(record.items_in)} in, {_show(record.items_out)} out")
         return 0
 
 
 if __name__ == '__main__':
-    import sys
     sys.exit(main())
