@@ -22,7 +22,8 @@ from dataclasses import dataclass
 # a local copy is the exact drift bug this subsystem exists to prevent.
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from check_leg_contract import BUCKETS, ACTIONS, BANNED, PRIOS, PROJECTS, RATINGS  # noqa: E402
-from check_leg_contract import LINE_END, banned_verbs, declares_none, find_tables, is_blank, section5_lines  # noqa: E402
+from check_leg_contract import LINE_END, banned_verbs, declares_none, find_tables, is_blank  # noqa: E402
+from check_leg_contract import relevance_lines, section5_lines  # noqa: E402
 
 _ID = r"A-Za-z0-9_-"  # a YouTube id is 11 chars from this class (yes, '_' and '-' included)
 
@@ -55,18 +56,8 @@ def _clean_cell(cell):
 
 
 def _relevance_pairs(text):
-    """All (project, rating) pairs from RELEVANCE lines whose project is in PROJECTS.
-
-    An entry is one line, `RELEVANCE: <Project> = <RATING>`, and the rating is one word. Parts of an entry on
-    several lines are no entry. Plain splits, because a pattern with several `\\s*` takes quadratic time on blanks.
-    """
-    pairs = []
-    for line in LINE_END.split(text):
-        key, _, entry = line.strip().partition("RELEVANCE:")
-        proj, _, rating = entry.partition("=")
-        if not key and proj.strip() in PROJECTS and len(rating.split()) == 1:
-            pairs.append((proj.strip(), rating.strip()))
-    return pairs
+    """All (project, rating) pairs from RELEVANCE lines whose project is in PROJECTS."""
+    return [(proj, rating) for proj, rating in relevance_lines(text)[0] if proj in PROJECTS]
 
 
 def _section5(text):

@@ -42,6 +42,25 @@ NEGATION = re.compile(r"(?<![^\W_])(?:(?:no(?!\.\s*\d)|not|non)(?:actionable|(?!
 NONE_LINE = re.compile(r"[ \t]*(?:(?:>|(?:[-*+]|\d{1,9}[.)])(?=[ \t]))[ \t]*)*[*_`]*NONE [—-].*[^\W_]")
 
 
+def relevance_lines(text):
+    """The RELEVANCE lines as (entries, unread): [(project, rating), ...], and the lines that are no entry.
+
+    An entry is one line, `RELEVANCE: <Project> = <RATING>`; blanks around its parts are allowed, and the rating is one
+    word. Parts on several lines are no entry. Which projects and ratings are valid is for the caller to say.
+    Plain splits, because a pattern with several `\\s*` takes quadratic time on blanks.
+    """
+    entries, unread = [], []
+    for line in LINE_END.split(text):
+        key, found, entry = line.strip().partition("RELEVANCE:")
+        project, _, rating = entry.partition("=")
+        if found and not key:
+            if project.strip() and len(rating.split()) == 1:
+                entries.append((project.strip(), rating.strip()))
+            else:
+                unread.append(line.strip())
+    return entries, unread
+
+
 def section5_lines(lines):
     """The lines of §5, headings included; [] when no heading marks it.
 
@@ -224,14 +243,19 @@ def check(path):
     v = []
 
     # --- §3b RELEVANCE lines -------------------------------------------------------------------------
+    entries, unread = relevance_lines(t)
     found = {}
-    for m in re.finditer(r"^\s*RELEVANCE:\s*([A-Za-z-]+)\s*=\s*([A-Za-z]+)", t, re.M):
-        proj, rat = m.group(1), m.group(2).upper()
-        found[proj] = rat
+    for proj, rat in entries:
+        rat = rat.upper() if rat.isascii() else rat     # a dotless i must not become the I of HIGH
+        if proj in PROJECTS:
+            found[proj] = rat
         if rat not in RATINGS:
             v.append(f"RELEVANCE {proj}: '{rat}' is not one of HIGH/MED/LOW/NONE")
+    # Named, or an unfinished line would go unseen beside a good one for the same project.
+    v += [f"line '{line[:60]}' is no entry — expected `RELEVANCE: <Project> = <RATING>`, alone on one line"
+          for line in unread]
     missing = [p for p in PROJECTS if p not in found]
-    if len(found) == 0:
+    if not entries and not unread:
         v.append("NO `RELEVANCE:` verdict lines at all — §3b omitted entirely")
     elif missing:
         v.append(f"RELEVANCE lines missing for: {', '.join(missing)}")

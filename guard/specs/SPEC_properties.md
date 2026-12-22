@@ -53,11 +53,13 @@ there is exactly one definition:
     import sys, os
     sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     from check_leg_contract import BUCKETS, ACTIONS, BANNED, PRIOS, PROJECTS, RATINGS
-    from check_leg_contract import LINE_END, banned_verbs, declares_none, find_tables, is_blank, section5_lines
+    from check_leg_contract import LINE_END, banned_verbs, declares_none, find_tables, is_blank
+    from check_leg_contract import relevance_lines, section5_lines
 
-The second line imports the rules for finding §5, its tables and its NONE line, for the same reason: the
+The last two lines import the rules for finding §5, its tables and its NONE line, for the same reason: the
 contract checker and this module must judge the same tables. `actionable_rollup.py` uses `find_tables` too, on
-the whole text. `banned_verbs` decides for both which rejected synonyms a cell holds.
+the whole text. `banned_verbs` decides for both which rejected synonyms a cell holds, and
+`relevance_lines` which lines are a RELEVANCE entry.
 
 If that import fails, raise ImportError at module import time. Do NOT fall back to a local copy — a
 silently-duplicated vocabulary is the exact drift bug this whole subsystem exists to prevent.
@@ -70,7 +72,7 @@ the section they describe is absent (then `ok=False`).
 1. `relevance_lines_present` — all six `RELEVANCE: <Project> = <RATING>` lines found, one per entry in
    PROJECTS. value = tuple of the project names actually found, sorted. detail names the missing ones.
    An entry is one line; blanks around its parts are allowed, and the rating is one word. Parts on several lines
-   are no entry, so a rating that is missing is not taken from the line below.
+   are no entry, so a rating that is missing is not taken from the line below. The contract checker names such a line.
 
 2. `relevance_values_valid` — every rating found is in RATINGS (compare uppercased).
    value = tuple of the offending "Project=Rating" strings. ok=True when none offend.

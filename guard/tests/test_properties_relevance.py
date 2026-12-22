@@ -1,4 +1,4 @@
-"""Gate for the RELEVANCE lines of guard/research_properties.py: an entry is one line, and reading them is linear."""
+"""Gate for the RELEVANCE lines of guard/research_properties.py and check_leg_contract.py: one line, linear time."""
 import random
 import re
 import sys
@@ -76,4 +76,103 @@ def test_the_time_for_relevance_lines_grows_with_the_text(make, size):
             times.append(time.perf_counter() - started)
         return min(times)
     grown = best(make(8 * size)) / best(make(size))
+    assert grown < 25
+
+
+# --- the contract checker reads the same entries ------------------------------------------------------------
+
+S5 = "\n## §5 — ACTIONABLE ITEMS\n\nNONE — nothing here.\n"
+
+
+def _check(tmp_path, text):
+    path = tmp_path / "RESULT_x.md"
+    path.write_bytes((text + S5).encode("utf-8"))
+    return clc.check(str(path))[1]
+
+
+def _seen(tmp_path, text):
+    """The entries for the six projects each reader saw. It names those with a rating outside the vocabulary in full,
+    the checker in capitals."""
+    named = [re.match(r"RELEVANCE (.*): '(.*)' is not one of", v) for v in _check(tmp_path, text)]
+    checker = {"%s=%s" % m.groups() for m in named if m and m[1] in clc.PROJECTS}
+    properties = [entry.partition("=") for entry in extract(text + S5)["relevance_values_valid"].value]
+    return sorted(checker), sorted({"%s=%s" % (p, r.upper()) for p, _, r in properties})
+
+
+@pytest.mark.parametrize("text, entries", [
+    pytest.param("RELEVANCE: Memory = RA\nRELEVANCE: Fleet-Ops = RB\n", ["Fleet-Ops=RB", "Memory=RA"], id="ordinary"),
+    pytest.param("RELEVANCE: Memory = RA\r\nRELEVANCE: Fleet-Ops = RB\r\n", ["Fleet-Ops=RB", "Memory=RA"], id="CRLF"),
+    pytest.param("RELEVANCE: Memory = RA\rRELEVANCE: Fleet-Ops = RB\r", ["Fleet-Ops=RB", "Memory=RA"], id="lone CR"),
+    pytest.param("\n \n\t\n" * 50 + "  RELEVANCE:Memory=RA  \n\n\n\nRELEVANCE: Fleet-Ops =\tRB", ["Fleet-Ops=RB", "Memory=RA"],
+                 id="blank runs"),
+    pytest.param("RELEVANCE:\nMemory\n=\nRA\n", [], id="several lines"),
+    pytest.param("RELEVANCE:\r\nMemory = RA\r\n", [], id="several lines, CRLF"),
+    pytest.param("RELEVANCE: Memory\r= RA\r", [], id="several lines, lone CR"),
+    pytest.param("RELEVANCE: Memory =\nRELEVANCE: Fleet-Ops = RB\n", ["Fleet-Ops=RB"], id="unfinished above a good one"),
+    pytest.param("RELEVANCE:\nRELEVANCE: Memory = RA\n", ["Memory=RA"], id="bare word above a good one"),
+    pytest.param("RELEVANCE: Memory = RA because\nRELEVANCE: Memory = R.B\n", ["Memory=R.B"], id="more than a rating"),
+])
+def test_both_readers_see_the_same_entries(tmp_path, text, entries):
+    assert _seen(tmp_path, text) == (entries, entries)
+
+
+def test_both_readers_see_the_same_entries_in_generated_texts(tmp_path):
+    parts = ["RELEVANCE:", "RELEVANCE: ", "Memory", "Fleet-Ops", " = ", "=", "RA", "RB.", " ", "\n", "\n", "\r\n", "\r", "\n\n",
+             " ", " ", "RELEVANCE: Memory = RC", "**", "x"]
+    rng, seen = random.Random(8), 0
+    for _ in range(8000):
+        text = "".join(rng.choices(parts, k=rng.randint(1, 12)))
+        checker, properties = _seen(tmp_path, text)
+        assert checker == properties, ascii(text)
+        seen += bool(checker)
+    assert seen > 500
+
+
+GOOD = RELEVANCE.splitlines()
+
+
+@pytest.mark.parametrize("line", ["RELEVANCE: Memory =\nHIGHER", "RELEVANCE: Memory\n= HIGHER", "RELEVANCE:\nMemory = HIGHER",
+                                  "RELEVANCE: Memory = HIGHER than usual", "RELEVANCE: = LOW"])
+def test_an_unfinished_line_beside_good_ones_stays_a_violation(tmp_path, line):
+    """All six entries are there. Without a finding of its own such a line would turn this report clean."""
+    first = line.split("\n")[0]
+    assert _check(tmp_path, "\n".join([line] + GOOD)) == [
+        "line '%s' is no entry — expected `RELEVANCE: <Project> = <RATING>`, alone on one line" % first]
+
+
+def test_a_report_with_only_an_unfinished_line_is_not_told_that_it_has_none(tmp_path):
+    found = _check(tmp_path, "RELEVANCE:\n")
+    assert len(found) == 2 and found[0].startswith("line 'RELEVANCE:' is no entry")
+    assert found[1] == "RELEVANCE lines missing for: " + ", ".join(clc.PROJECTS)
+
+
+def test_only_the_six_projects_calibrate_a_report(tmp_path):
+    high = RELEVANCE.replace("LOW", "HIGH").replace("NONE", "HIGH")
+    for more in ("", "RELEVANCE: Some thing = LOW\n", "RELEVANCE: Other = LOW\n"):
+        found = _check(tmp_path, high + more)
+        assert len(found) == 1 and found[0].startswith("every project rated HIGH"), found
+
+
+def test_control_the_checker_answers_as_before_for_ordinary_lines(tmp_path):
+    """Green before and after. The dotless i has I as its capital, and is no letter of HIGH."""
+    assert _check(tmp_path, RELEVANCE) == [] and _check(tmp_path, RELEVANCE.replace("NONE", "none")) == []
+    assert _check(tmp_path, "") == ["NO `RELEVANCE:` verdict lines at all — §3b omitted entirely"]
+    assert _check(tmp_path, RELEVANCE.replace("RELEVANCE: Memory = LOW\n", "")) == ["RELEVANCE lines missing for: Memory"]
+    assert _check(tmp_path, RELEVANCE.replace("LOW", "BAD")) == [
+        "RELEVANCE Memory: 'BAD' is not one of HIGH/MED/LOW/NONE"]
+    assert _check(tmp_path, RELEVANCE + "RELEVANCE: Other = BAD\n") == [
+        "RELEVANCE Other: 'BAD' is not one of HIGH/MED/LOW/NONE"]
+    assert _check(tmp_path, RELEVANCE.replace("LOW", "hıgh")) != []
+
+
+def test_the_time_of_the_checker_for_blank_lines_grows_with_the_text(tmp_path):
+    """Growth, not speed, as above."""
+    def best(size):
+        times = []
+        for _ in range(3):
+            started = time.perf_counter()
+            assert _check(tmp_path, RELEVANCE + "\n" * size) == []
+            times.append(time.perf_counter() - started)
+        return min(times)
+    grown = best(64000) / best(8000)
     assert grown < 25
