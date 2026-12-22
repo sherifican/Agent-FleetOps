@@ -62,7 +62,7 @@
 - The status of a scheduled job is read the same way by the alert, the digest, the JOBS panel and the ops list. `error`,
   `failed`, `delivery_failed` and `blocked_config` are failures, in upper or lower case; before, only `fail` was, so a
   job that ended in `error` raised no alert and had no mark. `delivery_queued` and `cancelled` have marks of their own
-  (`»`, `×`), a status the monitor does not know is shown as `??` with its word, and a job without a recorded status
+  (`»`, `×`), a status the monitor does not know is shown as `??` with its word (also `false`, `0` or `true`), and a job without a recorded status
   stays blank.
 - The `dev` extra now brings PyYAML, which the guard tests import.
 - One refresh runs at a time. Before, a slow one got a second one beside it every second, and could put its older data

@@ -92,7 +92,8 @@ def _job_to_opsitem(job) -> OpsItem | None:
         elif last_line:
             detail = last_line
         else:
-            detail = getattr(job, "last_status", "") or ""
+            recorded = getattr(job, "last_status", None)
+            detail = "" if recorded is None else str(recorded)   # as text: the file may hold false or a number
         if is_overdue(job):   # also behind a failure, which keeps its status
             detail = f"⚠ OVERDUE · {detail}"
 

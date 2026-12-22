@@ -264,3 +264,16 @@ def test_the_grace_is_fifteen_minutes():
     from fleet_tui.sources import ops
     assert ops.OVERDUE_SECONDS == 900
     assert [ops.is_overdue(Job("1", "n", next_run=_due(seconds))) for seconds in (-890, -910)] == [False, True]
+
+
+@pytest.mark.parametrize("recorded,word", [(False, "False"), (0, "0"), (True, "True"), (0.0, "0.0"), ([], "[]"), ({}, "{}")],
+                         ids=["false", "0", "true", "0.0", "list", "object"])
+def test_a_status_that_is_no_text_is_not_recognised(recorded, word):
+    """false and 0 looked like no status at all, true did not."""
+    status, detail, line = _shown_jobs(last_status=recorded)
+    assert (status, detail) == ("unrecognised", word)
+    assert line.startswith("[yellow]??[/] nightly") and f"status: {word}".replace("[", "\\[") in line
+
+
+def test_control_an_empty_status_is_none_at_all():
+    assert [build_jobs([{"id": "1", **entry}], "")[0].last_status for entry in ({"last_status": ""}, {"last_status": None}, {})] == ["unknown"] * 3

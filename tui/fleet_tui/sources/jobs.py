@@ -163,7 +163,7 @@ def build_jobs(hermes_jobs: list, cron_text: str) -> list[Job]:
             # a paused job keeps its old time in the file, but nothing will run it then
             next_run="" if j.get("enabled") is False else (j.get("next_run_at", "") or ""),
             last_run=j.get("last_run_at", "") or "",
-            last_status=(j.get("last_status") or "unknown"),
+            last_status="unknown" if j.get("last_status") in (None, "") else j["last_status"],
             running=running,
         )
         jobs.append(job)
