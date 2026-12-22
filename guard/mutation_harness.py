@@ -31,6 +31,11 @@ Integrity rules baked in:
     "skip  corpus unavailable" — a mutant that crashes there is being SWALLOWED, so that string
     in a mutant run is flagged on the result line.
   * A mutation whose target string does not match exactly once is a hard ERROR, never a verdict.
+  * Each guard runs in a session of its own. At the time limit, and also when the guard ended in time,
+    every process still in its group is stopped and waited for before the sandbox is used again. A
+    clean-up that fails is an integrity error, never a verdict on the mutation: the run stops there,
+    prints what it has, and exits 2. A process that made a session or a group of its own has left the
+    guard's group, so it is neither stopped nor seen.
   * Every SURVIVED mutation is additionally swept against every other guard in GUARDS, so the report
     can distinguish "vacuous here, caught elsewhere" from "no guard would have noticed".
 
@@ -44,9 +49,11 @@ before the scoreboard and before any accumulated integrity errors are printed, i
 import argparse
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
+import time
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 GUARDS = {
@@ -588,16 +595,89 @@ def sh(cmd, cwd=None):
     return subprocess.run(cmd, cwd=cwd, capture_output=True, text=True)
 
 
+CLEANUP_S = 10       # how long the processes of a stopped group may take to be gone
+
+
+def _group_can_run(pgid):
+    """Whether a process of the group can still run. A dead one that nobody has reaped cannot; where
+    there is no /proc to tell it by, or /proc shows no member, the answer is yes."""
+    states = []
+    try:
+        for pid in filter(str.isdigit, os.listdir("/proc")):
+            try:
+                with open("/proc/%s/stat" % pid, "rb") as fh:
+                    state, _parent, group = fh.read().rpartition(b")")[2].split()[:3]
+            except (OSError, ValueError):
+                continue                         # it ended while the list was read
+            if int(group) == pgid:
+                states.append(state)
+    except OSError:
+        pass
+    return not states or any(state not in (b"Z", b"X") for state in states)
+
+
+def _stop_group(proc):
+    """Stop every process in the group that `proc` leads and wait for the end of all of them.
+    Returns "" or, when one is still there after CLEANUP_S seconds, a line that says so."""
+    deadline = time.monotonic() + CLEANUP_S
+    while True:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            return ""                            # no member is left, and `proc` has been reaped
+        except PermissionError:
+            pass                                 # another user's process; on macOS also a dead one
+        if proc.poll() is not None and not _group_can_run(proc.pid):
+            return ""
+        if time.monotonic() > deadline:
+            return "process group %d still ran %d seconds after it was stopped" % (proc.pid, CLEANUP_S)
+        time.sleep(0.01)
+
+
+def run_group(cmd, timeout, text=False, **popen):
+    """Run `cmd` in a session of its own. Returns (CompletedProcess, trouble).
+
+    returncode is None when the time limit passed. At the limit, and also after a program that ended
+    in time, whatever is still in its process group is stopped and waited for. trouble is "" or says
+    that this failed; it says nothing about the program. The output goes to files, not pipes, so a
+    child that keeps it open delays nothing. Not covered: a child that made a session or a group of
+    its own has left this one, so it is neither stopped nor seen."""
+    mode = "w+" if text else "w+b"
+    with tempfile.TemporaryFile(mode) as out, tempfile.TemporaryFile(mode) as err:
+        proc = subprocess.Popen(cmd, stdout=out, stderr=err, start_new_session=True, **popen)
+        try:
+            status = proc.wait(timeout)
+        except subprocess.TimeoutExpired:
+            status = None
+        finally:
+            trouble = _stop_group(proc)
+        out.seek(0)
+        err.seek(0)
+        return subprocess.CompletedProcess(cmd, status, out.read(), err.read()), trouble
+
+
+def end_through_cleanup():
+    """Let SIGTERM and SIGHUP end this process by SystemExit, so that run_group stops what it started.
+    Its programs have sessions of their own, so a signal to this process's group misses them."""
+    for number in (signal.SIGTERM, signal.SIGHUP):
+        if signal.getsignal(number) is signal.SIG_DFL:
+            signal.signal(number, lambda n, _frame: sys.exit(128 + n))
+
+
+class CleanupFailed(Exception):
+    """Processes of a guard could not be stopped, so the sandbox may still change under the next one."""
+
+
 def run_guard(sandbox, guard_key, timeout=180):
-    """Run one guard from the sandbox. Returns (rc, combined_output)."""
+    """Run one guard from the sandbox. Returns (rc, combined_output), or raises CleanupFailed."""
     rel, _marker = GUARDS[guard_key]
     env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1")
-    try:
-        p = subprocess.run([sys.executable, os.path.join(sandbox, rel)], cwd=sandbox,
-                           capture_output=True, text=True, timeout=timeout, env=env)
-        return p.returncode, p.stdout + p.stderr
-    except subprocess.TimeoutExpired:
-        return -1, "<TIMEOUT>"
+    p, trouble = run_group([sys.executable, os.path.join(sandbox, rel)], timeout, text=True,
+                           cwd=sandbox, env=env)
+    rc, out = (-1, "<TIMEOUT>") if p.returncode is None else (p.returncode, p.stdout + p.stderr)
+    if trouble:
+        raise CleanupFailed(f"clean-up after guard {guard_key} (rc={rc}) failed: {trouble}")
+    return rc, out
 
 
 def guard_green(guard_key, rc, out):
@@ -736,6 +816,9 @@ def main():
             rc, out = run_guard(sandbox, key)
             if not guard_green(key, rc, out):
                 integrity_errors.append(f"final sweep: {key} not green on pristine sandbox (rc={rc})")
+    except CleanupFailed as exc:
+        integrity_errors.append(f"{exc}. The sandbox may still change, so the run stopped there; "
+                                f"{len(results)} of {len(muts)} mutations were judged before it")
     finally:
         shutil.rmtree(sandbox, ignore_errors=True)
 
@@ -769,7 +852,7 @@ def main():
           + (f" · {len(other)} abstained/anomaly/error" if other else ""))
     print("=" * 79)
     for r in survived:
-        where = (", ".join(r.get("caught_elsewhere") or []) or "NO guard")
+        where = (", ".join(r["caught_elsewhere"]) or "NO guard") if "caught_elsewhere" in r else "not measured"
         print(f"\n  SURVIVED  {r['id']}  [{r['guard']}]  {r['desc']}")
         print(f"            guard property it exposes as vacuous: {r['claims']}")
         print(f"            caught elsewhere: {where}")
@@ -790,6 +873,7 @@ if __name__ == "__main__":
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # python3 -I leaves it out
     from verdict_file import claim, state
     verdict = claim()
+    end_through_cleanup()
     code = main()
     # 3 (the working tree changed) is not a verdict: leave it unstated, so the runner names it.
     raise SystemExit(code if code == 3 else state(verdict, code))
