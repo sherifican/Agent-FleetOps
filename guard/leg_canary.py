@@ -144,10 +144,36 @@ def save_state(path, state) -> None:
     destination.write_text(json.dumps(state, sort_keys=True, indent=2) + "\n", encoding="utf-8")
 
 
+# How far after now a last-alive stamp may lie and still count as "just now". Stamps are whole hours of
+# this machine's own clock. A correction that sets the clock back by seconds can cross an hour boundary,
+# and then a stamp written moments ago reads one hour ahead. Two hours ahead needs a clock that was wrong
+# by more than an hour.
+CLOCK_TOLERANCE_HOURS = 1
+
+
+def unmeasured_stamps(state, legs, *, now) -> list:
+    """[(leg name, why)] for each enabled leg whose stored stamp says nothing about its age."""
+    found = []
+    for leg in legs:
+        if leg.disabled or leg.name not in state:
+            continue
+        entry = state[leg.name]
+        last_alive = entry.get("last_alive_seq") if isinstance(entry, dict) else entry
+        if isinstance(entry, dict) and last_alive is None:
+            continue                                    # never seen alive: that is stale, not unreadable
+        if not isinstance(entry, dict) or not isinstance(last_alive, int):
+            found.append((leg.name, "is not a whole number of hours"))
+        elif last_alive - now > CLOCK_TOLERANCE_HOURS:
+            found.append((leg.name, f"lies {last_alive - now}h after now"))
+    return sorted(found)
+
+
 def stale(state, legs, *, now, max_age_hours=26) -> list:
+    """The legs never seen alive, or not lately. A leg in unmeasured_stamps() is not among them."""
+    unmeasured = {name for name, _why in unmeasured_stamps(state, legs, now=now)}
     stale_legs = []
     for leg in legs:
-        if leg.disabled:
+        if leg.disabled or leg.name in unmeasured:
             continue
         try:
             last_alive = state[leg.name]["last_alive_seq"]
@@ -157,6 +183,11 @@ def stale(state, legs, *, now, max_age_hours=26) -> list:
         if not isinstance(last_alive, int) or now - last_alive > max_age_hours:
             stale_legs.append(leg.name)
     return sorted(stale_legs)
+
+
+def run_record_path(state_path) -> str:
+    """The file that says a run took place. It is not the state file, which only a live leg may change."""
+    return f"{state_path}.last-run"
 
 
 def _dry_runner(argv: list, prompt: str, timeout: int) -> tuple[int, str]:
@@ -203,8 +234,19 @@ def main(argv=None) -> int:
         selected = [leg for leg in LEGS if leg.name in wanted]
     now = int(time.time() // 3600)
     state, state_status = read_state(args.state)
+    record_path = run_record_path(args.state)
+    record_problem = False
     if state_status == "bootstrap":
-        print(f"BOOTSTRAP: no state file at {args.state} — first run")
+        record, record_status = read_state(record_path)
+        if record_status == "bootstrap":
+            print(f"BOOTSTRAP: no state file at {args.state} — first run")
+        elif isinstance(record.get("last_run_seq"), int):
+            print(f"NOT THE FIRST RUN: no state file at {args.state}, but {record_path} records an "
+                  "earlier run — no leg has been alive yet, or the state file was removed")
+        else:
+            record_problem = True
+            print(f"UNMEASURED: no state file at {args.state}, and the run record at {record_path} "
+                  "could not be read — whether this is the first run is not known")
     elif state_status == "corrupt" and args.dry_run:
         print(f"UNMEASURED: state file at {args.state} did not parse — dry run, no copy written")
     elif state_status == "corrupt":
@@ -217,6 +259,9 @@ def main(argv=None) -> int:
     runner = _dry_runner if args.dry_run else None
     if args.dry_run:
         print("DRY RUN: built-in fake runner; no cloud calls made")
+    # Judged as loaded: a leg that answers now replaces its stamp below, and the bad one would be gone
+    # without a word.
+    bad_stamps = unmeasured_stamps(state, selected, now=now)
     results = probe_all(selected, runner=runner)
 
     for result in results:
@@ -230,6 +275,13 @@ def main(argv=None) -> int:
     if args.dry_run:
         print("DRY RUN: state NOT written (a fake probe must never count as evidence of liveness)")
     else:
+        # Every real run, whatever it found. The state file cannot carry this: a run without a live leg
+        # leaves that file as it is.
+        try:
+            save_state(record_path, {"last_run_seq": now})
+        except OSError as exc:
+            record_problem = True
+            print(f"UNMEASURED: this run could not be recorded at {record_path} ({exc.strerror})")
         if any(r.outcome == "ALIVE" for r in results):
             save_state(args.state, state)
 
@@ -241,12 +293,15 @@ def main(argv=None) -> int:
     stale_legs = stale(state, selected, now=now, max_age_hours=args.max_age_hours)
     for name in stale_legs:
         last_alive = state.get(name, {}).get("last_alive_seq")
-        age = "never" if last_alive is None else f"{now - last_alive}h ago"
+        age = "never" if last_alive is None else f"{max(0, now - last_alive)}h ago"
         print(f"STALE: {name} (last alive {age})")
+    for name, why in bad_stamps:
+        print(f"UNMEASURED: the last-alive stamp of {name} {why} — neither fresh nor stale; the stamp or "
+              "this machine's clock is wrong, and only a live leg replaces the stamp")
 
     if any(result.outcome == "UNMEASURED" for result in results):
         return 2
-    if state_status == "corrupt":
+    if state_status == "corrupt" or bad_stamps or record_problem:
         return 2
     if any(result.outcome == "DEAD" for result in results) or stale_legs:
         return 1

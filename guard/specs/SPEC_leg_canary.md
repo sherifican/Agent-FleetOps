@@ -63,7 +63,9 @@ verdict.
     def load_state(path) -> dict
     def read_state(path) -> tuple[dict, str]   # (state, "bootstrap" | "ok" | "corrupt")
     def save_state(path, state) -> None
+    def unmeasured_stamps(state, legs, *, now) -> list   # [(leg name, why)]
     def stale(state, legs, *, now, max_age_hours=26) -> list
+    def run_record_path(state_path) -> str
     def main(argv=None) -> int
 
 `runner` is `Callable[[list, str, int], tuple[int, str]]` returning `(rc, stdout_text)`. Defaulting it to
@@ -98,6 +100,14 @@ over them on a tick that measured nothing. Collapsing the two makes a destroyed 
 print the same staleness line as a fresh install, which is the one reading that stops anyone
 looking.
 
+A missing state file has two causes, and the state file cannot tell them apart, because only a live
+leg writes it: the canary never ran, or it ran and no leg was alive. So every real run, whatever it
+found, writes `{"last_run_seq": <int>}` to a file of its own, `<state path>.last-run`. A dry run
+writes nothing there either. With no state file and no run record the run says BOOTSTRAP. With a run
+record it says `NOT THE FIRST RUN` instead. A run record that cannot be read, or cannot be written,
+is UNMEASURED for the run (exit 2); a readable state file does not need the record, so it is not
+read then.
+
 `evidence` for a DEAD leg must include the first ~200 chars of what came back instead, so a human can
 tell a quota message from a crash from an empty string without re-running anything.
 
@@ -112,7 +122,8 @@ then refuses on stderr is not read as `<empty response>`.
 
 ## Staleness
 
-State file is JSON: `{ "<leg>": {"last_alive_seq": <int>} }`.
+State file is JSON: `{ "<leg>": {"last_alive_seq": <int>} }`. The run record is a separate file
+(above), so the form of the state file has not changed.
 
 Use an INJECTED integer clock, not a wall clock: `stale(state, legs, *, now, max_age_hours=26)` where
 `now` is an integer hour counter supplied by the caller. `main` derives it from the real clock exactly
@@ -122,6 +133,16 @@ once and passes it down. This keeps every other function deterministic and testa
 `stale()` returns the sorted list of leg names whose `last_alive_seq` is missing or older than
 `max_age_hours`. A leg that has NEVER been alive is stale — absence of evidence is not evidence of
 health, and a fresh state file must not read as a clean bill of health.
+
+A stamp later than `now` is no age. Compared as one it is negative, so the leg would count as fresh
+until the clock caught up, however long it had been dead. `unmeasured_stamps()` returns each enabled
+leg whose stamp lies more than one hour (`CLOCK_TOLERANCE_HOURS`) after `now`, and each whose entry
+holds something other than a whole number; `stale()` leaves both out, and `main` prints
+`UNMEASURED: the last-alive stamp of <leg> ...` and exits 2. The tolerance is the smallest step of
+the counter: a clock set back by seconds can cross an hour boundary, and a stamp written moments ago
+then reads one hour ahead. A stamp within it counts as fresh and is shown as `0h ago` at most, never
+as a negative age. `main` judges the stamp it loaded, before a live probe replaces it, so a leg that
+is alive again reports the bad stamp once, and a leg that is not keeps reporting it.
 
 A leg the roster has disabled is never stale: its history is frozen, not judged. Re-enable it and
 the ordinary rule applies again from its last recorded alive tick.
@@ -134,7 +155,7 @@ Default 26 hours (not 24) so a daily cron does not false-alarm on ordinary jitte
 
 `--dry-run` uses a built-in fake runner that always returns the token — it exercises the wiring without
 spending a cloud call, and must be clearly labelled as such in the output so a dry run can never be
-mistaken for a real probe. A dry run writes nothing: it reports a corrupt state file and leaves the
+mistaken for a real probe. A dry run writes nothing, no run record either: it reports a corrupt state file and leaves the
 copy beside it to a real run.
 
 Print one line per leg: `<outcome padded> <leg>  rc=<rc>  <evidence excerpt>`.
@@ -144,7 +165,8 @@ Exit codes:
 
     0 = every probed leg ALIVE and nothing stale
     1 = any DEAD or any stale leg
-    2 = any UNMEASURED, or every selected leg DISABLED (nothing was probed; printed as
+    2 = any UNMEASURED (a probe, the state file, a last-alive stamp, the run record), or every
+        selected leg DISABLED (nothing was probed; printed as
         `DISABLED ONLY: no active leg was probed -> UNMEASURED`)
 
 Exit 2 dominates: if a leg could not be measured, it is unknown whether the others' results are

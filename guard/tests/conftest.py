@@ -13,6 +13,7 @@ SINK INVENTORY (named list — NOT a tree walk)
   docs/banner.stamp                     the render stamp binding the PNG to the SVG
   leg_canary_state.json                 the canary's CWD-relative default state file
   guard/tests/leg_canary_state.json     the same default, if a test ever ran from this directory
+  <both of these>.last-run              the canary's run record beside its state file
   guard/honesty_stop_gate.stage.jsonl  the Stop-hook stage log
   <real home directory>                 covered by the fixture's own assertions
 
@@ -49,6 +50,8 @@ SINK_INVENTORY: list[tuple[str, str]] = [
     ("docs/banner.stamp", "the render stamp binding the PNG to the SVG"),
     ("leg_canary_state.json", "the canary's CWD-relative default state file"),
     ("guard/tests/leg_canary_state.json", "the same default, if a test ever ran from this directory"),
+    ("leg_canary_state.json.last-run", "the canary's run record beside its default state file"),
+    ("guard/tests/leg_canary_state.json.last-run", "the same record beside the second state file"),
 ]
 # The real home directory itself as a class is covered by the fixture's own
 # assertions (see _env_isolation below).
