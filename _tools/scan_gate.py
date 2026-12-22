@@ -95,7 +95,9 @@ def _identity_terms():
 # The identity-INDEPENDENT shapes. These need no private file, so a test may import them on any
 # clone; the identity term is added by personal_patterns() at scan time.
 PERSONAL_SHAPES = [
-    ("email",              re.compile(r"[a-zA-Z0-9._%+-]+@(gmail|proton|outlook|yahoo)\.[a-z]{2,}")),
+    # A match starts where the run of allowed characters starts. Tried from every character of a long
+    # run without an "@", this pattern took quadratic time. The first match in a line is the same.
+    ("email",              re.compile(r"(?<![a-zA-Z0-9._%+-])[a-zA-Z0-9._%+-]+@(gmail|proton|outlook|yahoo)\.[a-z]{2,}")),
     ("rfc1918-ip",         re.compile(r"\b(192\.168|10\.\d{1,3}|172\.(1[6-9]|2\d|3[01]))\.\d{1,3}\.\d{1,3}\b")),
     ("home-user-path",     re.compile(r"/home/(?!<user>|USER|\$)[a-z][a-z0-9]*")),
 ]
