@@ -344,12 +344,17 @@ def _flag_file(tmp_path, monkeypatch, name, text=FLAG):
 
 
 @acked
-def test_ack_leaves_a_flag_nested_too_deeply_to_be_written_as_it_is(tmp_path, monkeypatch, name):
-    """json.dump() gave up in the middle, and the file was cut there."""
-    text = '{"pending": true, "detail": "keep", "n": ' + "[" * 2000 + "]" * 2000 + "}"
-    path = _flag_file(tmp_path, monkeypatch, name, text)
-    assert inbox.ack(ACKED[name]) is False
-    assert path.read_text() == text and os.listdir(path.parent) == [name]
+def test_ack_leaves_a_flag_as_it_is_if_its_new_text_cannot_be_made(tmp_path, monkeypatch, name):
+    """json.dump() gave up in the middle, and the file was cut there. How deep a nesting does that depends on the Python version."""
+    path = _flag_file(tmp_path, monkeypatch, name)
+
+    def give_up(self, o, _one_shot=False):
+        yield '{"pending": '
+        raise RecursionError
+    with monkeypatch.context() as patch:
+        patch.setattr(inbox.json.JSONEncoder, "iterencode", give_up)
+        assert inbox.ack(ACKED[name]) is False
+    assert path.read_text() == FLAG and os.listdir(path.parent) == [name]
 
 
 @acked
