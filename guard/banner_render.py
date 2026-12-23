@@ -186,7 +186,7 @@ def _svg_viewbox(svg):
 def svg_viewbox(path):
     try:
         return tuple(_svg_viewbox(_svg_tree(path))[2:])
-    except (ET.ParseError, expat.ExpatError, KeyError, ValueError) as exc:
+    except (ET.ParseError, expat.ExpatError, LookupError, ValueError) as exc:  # LookupError: an unknown encoding
         raise Unreadable(f'cannot derive painted ground or SVG viewport: {exc}') from exc
 
 
@@ -465,19 +465,28 @@ def check(root=ROOT):
     # report claimed the banner matched its source: a PNG swapped, re-rendered elsewhere,
     # or altered in a way that still parses passed every check, because nothing ever
     # hashed the image the check was vouching for.
-    recorded = {}
+    recorded, stamped = {}, None
     if not os.path.isfile(stamp):
         unmeasured.append("the render stamp is missing, so a stale PNG would look "
                           "identical to a current one")
         lines.append("   freshness     : no stamp — cannot tell which SVG this PNG came from")
     else:
-        with open(stamp, encoding="utf-8") as fh:
-            for raw in fh.read().split("\n"):
-                parts = raw.split()
-                if len(parts) == 2:
-                    recorded[parts[0]] = parts[1]
-                elif len(parts) == 1 and parts[0]:
-                    recorded.setdefault("svg", parts[0])   # the old single-hash format
+        try:
+            with open(stamp, encoding="utf-8") as fh:
+                stamped = fh.read()
+        except (OSError, UnicodeDecodeError) as exc:
+            # The text of a decoding error is not used: it quotes a byte of the file.
+            why = (f"it is not valid UTF-8 (byte offset {exc.start})" if isinstance(exc, UnicodeDecodeError)
+                   else exc.strerror or type(exc).__name__)
+            unmeasured.append(f"{STAMP} could not be read: {why}")
+            lines.append("   freshness     : unreadable stamp — cannot tell which SVG this PNG came from")
+    if stamped is not None:
+        for raw in stamped.split("\n"):
+            parts = raw.split()
+            if len(parts) == 2:
+                recorded[parts[0]] = parts[1]
+            elif len(parts) == 1 and parts[0]:
+                recorded.setdefault("svg", parts[0])   # the old single-hash format
         # Each half is a separate fact about a separate file, so each is checked and reported on
         # its own. An if/elif chain let the first failure suppress the second, and let a stamp
         # carrying only one digest report the OTHER file as verified when it had never been read.
