@@ -355,10 +355,14 @@ def _parse_allow(lines):
     pattern has that name, so such a row exempts nothing while its author believes it does. Blanks
     AROUND a path or a pattern are kept, not trimmed: a file name may begin or end with one, and the
     comparison is exact. Around the surface they are trimmed.
+
+    Byte order marks at the start of a row are no part of it, as in _own_lines. Left on, one in front of
+    the comment that opens the list refused every scan as a malformed row. A mark inside a row, after its
+    first character, stays. So no row can name a path that itself begins with that character.
     """
     out = []
     for number, ln in enumerate(lines, 1):
-        ln = ln.rstrip("\n")
+        ln = ln.lstrip("\ufeff").rstrip("\n")
         if not ln or ln.startswith("#"):
             continue
         parts = ln.split("\t")

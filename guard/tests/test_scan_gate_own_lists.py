@@ -6,6 +6,7 @@ refusal gives the name, the reason and at most a place, never a term or a byte. 
 Terms are made up.
 """
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -171,14 +172,48 @@ def test_control_a_mark_inside_a_phrase_row_is_malformed(tree: Tree, at: int) ->
     assert run(tree) == refused("malformed-owner-banned-hashes")
 
 
-@pytest.mark.parametrize("mode", ["index", "export"])
-def test_control_an_allow_list_with_a_mark_exempts_nothing_in_its_first_row(tmp_path: Path, mode: str) -> None:
-    """It fails closed, and the line about the row shows the mark. A comment behind the mark is a malformed row."""
+MODES = pytest.mark.parametrize("mode", ["index", "export"])
+ROW = b"docs/a.md\towner-identity\n"
+
+
+@MODES
+@pytest.mark.parametrize("before", [
+    b"", MARK, MARK * 2, MARK + b"# a comment\n", b"# a comment\n" + MARK, MARK + b"# a comment\n" + MARK * 2,
+    MARK + b"# a comment\r\n" + MARK, b"# a comment\r" + MARK, MARK + b"\n"],
+    ids=["no mark", "first row", "two marks", "first comment", "second row", "joined files", "after CRLF",
+         "after CR", "a row of one mark"])
+def test_marks_at_the_start_of_any_row_of_the_allow_list_are_no_part_of_it(tmp_path: Path, mode: str,
+                                                                           before: bytes) -> None:
+    """The row exempts what it names, and is counted by its line in the file."""
     tree = Tree(tmp_path, mode)
     tree.write("docs/a.md", "ask " + TERM + "\n")
-    row = b"docs/a.md\towner-identity\n"
-    assert len(tree.scan_raw(row, code=0)) == 0 and tree.report() == CLEAN
-    (line,) = tree.scan_raw(MARK + row, code=1)
-    assert line.startswith(r"line 1: '\ufeffdocs/a.md' 'owner-identity' content: ") and tree.report() == FOUND
-    tree.scan_raw(MARK + b"# a comment\n" + row, code=2)
-    assert tree.stderr == "scan_gate: REFUSED allowlist-malformed-row '_tools/scan_allow.tsv'\n"
+    assert tree.scan_raw(before + ROW, code=0) == [] and tree.report() == CLEAN
+    number = len(re.split(b"\r\n|\r|\n", before))
+    assert "scan_allow.tsv line %d: 'docs/a.md' 'owner-identity' content: hid 1 matching line\n" % number in tree.stdout
+
+
+@MODES
+@pytest.mark.parametrize("path, shown", [("docs/\ufeffa.md", r"docs/\ufeffa.md"), (" \ufeffdocs/a.md", r" \ufeffdocs/a.md")],
+                         ids=["in the path", "after a blank"])
+def test_control_a_mark_inside_a_row_of_the_allow_list_stays(tmp_path: Path, mode: str, path: str, shown: str) -> None:
+    """The row exempts nothing, and the line about it shows the mark."""
+    tree = Tree(tmp_path, mode)
+    tree.write("docs/a.md", "ask " + TERM + "\n")
+    (line,) = tree.scan_raw(path + "\towner-identity\n", code=1)
+    assert line.startswith("line 1: '%s' 'owner-identity' content: " % shown) and tree.report() == FOUND
+
+
+@MODES
+def test_a_broken_row_behind_a_mark_is_refused_as_without_it(tmp_path: Path, mode: str) -> None:
+    tree = Tree(tmp_path, mode)
+    for row, why in ((b"docs/a.md\n", "malformed-row"), (b"\towner-identity\n", "malformed-row"), (b"# \xe9\n", "not-utf8")):
+        tree.scan_raw(MARK + row, code=2)
+        assert tree.stderr == "scan_gate: REFUSED allowlist-%s '_tools/scan_allow.tsv'\n" % why
+
+
+@MODES
+def test_a_row_behind_a_mark_does_not_exempt_the_file_whose_name_begins_with_one(tmp_path: Path, mode: str) -> None:
+    tree = Tree(tmp_path, mode)
+    tree.write("\ufeffa.md", "ask " + TERM + "\n")
+    (line,) = tree.scan_raw(MARK + b"a.md\towner-identity\n", code=1)
+    assert line.startswith("line 1: 'a.md' 'owner-identity' content: ") and "content" in tree.report()
