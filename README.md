@@ -138,16 +138,17 @@ the model is loaded; the GPU line tells whether it works at that moment. Here it
 **0% / 33°C / 2.0 W**.
 
 Nothing here is painted green. The CPU is at 88°C and the main disk is 87% full. The posture panel reports a `PARTIAL`
-backup and seven dependencies behind upstream, three of them ones I marked as critical. The inbox holds three items,
-the first of them four failed automations. The number in `JOBS (47)` counts the scheduled jobs of this box only, and
+backup and names the dependencies that are behind upstream; which and how many is replaced here. The inbox holds three
+items, the first of them four failed automations. The number in `JOBS (47)` counts the scheduled jobs of this box only, and
 `↓ 35 more` on the lower border says that 35 lines of the panel, both columns together, do not fit. Two DOWNLOADS rows
 carry pieces of a shell command: `$q`, and a file name with the semicolon that followed it. That fault was still open on
 that day. Six past requests for advice are listed with `correct=?`, because nobody has recorded yet whether the advice
 was right. A monitor that only ever showed green would be the one worth distrusting.
 
-*The LAN address is a documentation placeholder, and some private names, titles, paths and questions are replaced by
-neutral text. The [page of screenshots](docs/screenshots/README.md) lists what was replaced. Every reading is real and
-unchanged. As of December 23, 2026, both headers show a newer in-house build than the `tui/` sources exported here.*
+*The LAN address is a documentation placeholder. Some private names, titles, paths and questions are replaced by neutral
+text, and so are the lines that describe the security state of my machines: which dependencies are behind and how many,
+the versions of ollama, a line about the backup, the names of failed automations and of an outside project. The
+[page of screenshots](docs/screenshots/README.md) lists what was replaced. Every measured value is real and unchanged. As of December 23, 2026, both headers show a newer in-house build than the `tui/` sources exported here.*
 
 ### The same fleet from a phone
 
