@@ -822,11 +822,14 @@ def format_research_playlists(playlists, frame=None) -> str:
         return "[yellow]⚠ Research playlists could not be read (~/.fleet_tui/research_playlists.json).[/]"
     # Under the rows, as a click counts them from the top.
     notes = list(filter(None, [format_unusable(getattr(playlists, "unusable", 0), box="research_playlists.json")]))
+    unknown = getattr(playlists, "state_unread", False)
+    if unknown and playlists:
+        notes.append("[yellow]⚠ research_playlists_state.json could not be read and is left as it is[/]")
     if not playlists:
         return "\n".join(notes) or "[dim]No research playlists configured (~/.fleet_tui/research_playlists.json).[/]"
     lines = []
     for p in playlists:
-        lines.append(f"[cyan]▶ check[/]  [b]{_line(p.name)}[/]   [dim]{_human_checked(p.last_checked)}[/]")
+        lines.append(f"[cyan]▶ check[/]  [b]{_line(p.name)}[/]   [dim]{'last check not known' if unknown else _human_checked(p.last_checked)}[/]")
     lines += notes
     lines.append("[dim]click a playlist → the orchestrator checks it for new videos + stages them for the research team[/]")
     return "\n".join(lines)

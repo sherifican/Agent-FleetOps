@@ -2,6 +2,8 @@
 import importlib
 import json
 import os
+import re
+import stat
 import time
 from pathlib import Path
 from unittest.mock import Mock
@@ -525,3 +527,77 @@ async def test_control_boxes_and_playlists_that_can_be_used_look_as_before(files
     first = next(at for at, line in enumerate(lines) if line.endswith(" MODELS"))
     assert [line for line in lines if line.endswith(" MODELS")] == ["desk MODELS", "5 MODELS"] and "IN-FLIGHT" not in lines[first - 1]
     assert "could not be used" not in "\n".join(lines)
+
+
+# ---- an unreadable file of the last checks stays as it is ----
+
+STATE_NOTE = "⚠ research_playlists_state.json could not be read and is left as it is"
+CHECKED = '{"talks": {"last_checked": "2026-01-02T00:00:00+00:00", "last_result": "3 new"}, "ai": {"last_checked": "2026-01-03T00:00:00+00:00"}}'
+STATES = {"empty": "", "cut-off": CHECKED[:-20], "nested": "[" * 100_000, "null": "null", "list": "[]", "no-text": b"\xff" + CHECKED.encode()}
+
+
+def _state(files, how):
+    """`how` in the place of the file of the last checks, and two playlists; the path."""
+    files["playlists.json"].write_text('{"playlists": [{"name": "talks"}, {"name": "ai"}]}')
+    path = files["playlists_state.json"]
+    path.write_bytes(STATES[how] if isinstance(STATES.get(how), bytes) else STATES.get(how, CHECKED).encode())
+    if how not in STATES:
+        _put(path, how)
+    return path
+
+
+def _as_it_is(path):
+    """What stands at `path`: what kind of file and which one, and its bytes if it is a file."""
+    if not os.path.lexists(path):
+        return None
+    found = os.lstat(path)
+    if stat.S_ISREG(found.st_mode):
+        path.chmod(0o600)
+        content = path.read_bytes()
+        path.chmod(stat.S_IMODE(found.st_mode))
+        return found.st_ino, found.st_mode, found.st_mtime_ns, content
+    return found.st_ino, found.st_mode
+
+
+@pytest.mark.parametrize("width", [80, 120, 200])
+@pytest.mark.parametrize("how", [*STATES, "pipe", "directory", "no-permission"])
+async def test_a_request_leaves_an_unreadable_state_of_the_playlists_as_it_is(files, tmp_path, monkeypatch, how, width):
+    """Each playlist said "never checked", and the request wrote the file anew with its one entry. A pipe held the monitor."""
+    from fleet_tui.sources import research_playlists
+    monkeypatch.setenv("FLEET_RESEARCH_REQUEST_DIR", str(tmp_path / "requests"))
+    path = _state(files, how)
+    said = [["▶ check  talks   last check not known", "▶ check  ai   last check not known", STATE_NOTE, HINT], "▼ RESEARCH PLAYLISTS (2)"]
+    with _at_most(5):
+        data = files["gather"]()
+    assert list((await _painted(data, width))["research_playlists"]) == said
+    before = _as_it_is(path)
+    with _at_most(5):
+        assert research_playlists.request_check("talks") and [row["playlist"] for row in research_playlists.pending_requests()] == ["talks"]
+        data = files["gather"]()
+    assert _as_it_is(path) == before
+    assert list((await _painted(data, width))["research_playlists"]) == said
+
+
+@pytest.mark.parametrize("width", [80, 120, 200])
+@pytest.mark.parametrize("how", ["whole", "missing", "dangling-link", "no-entry"])
+async def test_control_a_request_is_recorded_in_a_state_that_can_be_read_or_is_not_there(files, tmp_path, monkeypatch, how, width):
+    from fleet_tui.sources import research_playlists
+    monkeypatch.setenv("FLEET_RESEARCH_REQUEST_DIR", str(tmp_path / "requests"))
+    path = _state(files, "whole" if how == "no-entry" else how)
+    if how == "no-entry":
+        path.write_text("{}")
+    lines = (await _painted(files["gather"](), width))["research_playlists"][0]
+    old = json.loads(CHECKED) if how == "whole" else {}
+    assert [re.sub(r"checked \d+d ago", "checked days ago", line) for line in lines] == [
+        *(f"▶ check  {name}   {'checked days ago' if old else 'never checked'}" for name in ("talks", "ai")), HINT]
+    assert research_playlists.request_check("talks")
+    found = json.loads(path.read_text())
+    assert found == {**old, "talks": {**old.get("talks", {}), "last_checked": found["talks"]["last_checked"]}}
+    lines = (await _painted(files["gather"](), width))["research_playlists"][0]
+    assert lines[0] == "▶ check  talks   checked just now" and STATE_NOTE not in lines
+
+
+def test_without_a_playlist_the_state_is_not_named(files):
+    _state(files, "cut-off")
+    files["playlists.json"].write_text('{"playlists": []}')
+    assert _drawn(files["gather"]())["research_playlists"] == SETTINGS["playlists.json"][3]

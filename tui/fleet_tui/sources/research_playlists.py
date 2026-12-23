@@ -32,21 +32,25 @@ def _request_dir():
     return os.environ.get("FLEET_RESEARCH_REQUEST_DIR", REQUEST_DIR)
 
 
-def _read_state() -> dict:
-    """Read the sidecar last-checked state. Safe default {} on any error; never raises."""
+def _read_state() -> dict | None:
+    """Read the sidecar last-checked state: {} if there is no file, None if it is there and could not be read or holds no
+    object. Never raises."""
     try:
         with open(_state_path(), opener=regular) as f:
             data = json.load(f)
-        return data if isinstance(data, dict) else {}
-    except Exception:   # also a RecursionError, for a file nested too deeply
+        return data if isinstance(data, dict) else None
+    except (FileNotFoundError, NotADirectoryError):
         return {}
+    except Exception:   # also a RecursionError, for a file nested too deeply
+        return None
 
 
 def read_playlists() -> list:
     """Read the configured playlists -> list[Playlist], merging last_checked/last_result from the state
     sidecar. A missing config gives []; one that is there and could not be read, or whose playlists are no list, an empty
-    Rows with `unread` set. An entry that is no object or has no name is left out and counted in `unusable`. NEVER raises
-    (degrade to an empty panel)."""
+    Rows with `unread` set. An entry that is no object or has no name is left out and counted in `unusable`. `state_unread`
+    of the rows says that the sidecar could not be read, so that no last check is known. NEVER raises (degrade to an empty
+    panel)."""
     try:
         with open(_config_path(), opener=regular) as f:
             data = json.load(f)
@@ -55,6 +59,8 @@ def read_playlists() -> list:
             return Rows(unread=1)
         state = _read_state()
         out = Rows()
+        out.state_unread = state is None
+        state = state or {}
         for p in found:
             name = p.get("name") if isinstance(p, dict) else None
             name = "" if name is None else str(name).strip()
@@ -82,10 +88,13 @@ def snapshot() -> list:
 
 
 def _stamp_checked(name: str, ts: str) -> None:
-    """Record last_checked for a playlist in the state sidecar. Best-effort; never raises."""
+    """Record last_checked for a playlist in the state sidecar. Best-effort; never raises. A sidecar that could not be read
+    stays as it is: written anew, it would hold this one playlist and nothing of the others."""
     try:
         sp = _state_path()
         st = _read_state()
+        if st is None:
+            return
         entry = st.get(name) if isinstance(st.get(name), dict) else {}
         entry["last_checked"] = ts
         st[name] = entry

@@ -18,6 +18,10 @@
 - An entry of `boxes.json` without a name or a `kind` of `local` or `remote`, and one of `research_playlists.json` without a
   name, is counted in its panel, for example `boxes.json: 1 row could not be used`. Before, it was left out without a word. A
   playlist whose name is `null` has none; it was shown as `None`.
+- A `research_playlists_state.json` that is there and could not be read, or that holds no object, is named in the RESEARCH
+  PLAYLISTS panel, whose rows then say `last check not known`. Before, they said `never checked`, and the next request replaced
+  the file with one that held only its own playlist. The file now stays as it is; a request is still written, but its time
+  is not recorded until the file is repaired or removed. A pipe in its place no longer holds the monitor on such a request.
 - A playlist file, or the file of its last checks, that is nested too deeply no longer stops the refresh.
 - A target in `dispatch_targets.json` with `"prefix": null` has no prefix. Before, pressing its button ended the monitor. An
   entry whose `prefix` is anything else than text is left out and named, like one without a `cmd`.
