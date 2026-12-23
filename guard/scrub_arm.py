@@ -165,8 +165,9 @@ _FIRST_DASHED_ADDRESS = re.compile(
     r"(?P<quad>" + _FIRST_QUAD + r")", re.IGNORECASE)
 
 
-# Byte order marks before a text, as UTF-8 or UTF-16 gives them and as latin-1 does.
-_MARKS = re.compile("(?:\ufeff|\u00ef\u00bb\u00bf)+")
+# Byte order marks before a text, as UTF-8 or UTF-16 gives them, or as latin-1 does. Never a run of both: behind a
+# real mark the three characters are text.
+_MARKS = re.compile("\ufeff+|(?:\u00ef\u00bb\u00bf)+")
 
 
 def _unescape(m):

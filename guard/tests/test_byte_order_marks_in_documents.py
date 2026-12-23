@@ -136,6 +136,19 @@ def test_control_a_line_is_still_read_as_it_is_written(tmp_path, rule, text, sta
     assert scrub(tmp_path, text, put(tmp_path / "o.txt", rule + "\n"))[0] == status
 
 
+SEEN = "\u00ef\u00bb\u00bf"                      # what a mark looks like when it is read as latin-1, here written as text
+
+
+@pytest.mark.parametrize("rule, text, status", [
+    ("^" + SEEN + "zebra", M + SEEN + "zebra\n", 1), ("^" + SEEN + "zebra", M + M + SEEN + "zebra\n", 1),
+    ("^zebra", M + SEEN + "zebra\n", 0), ("^" + SEEN + "zebra", SEEN + "zebra\n", 1), ("^zebra", M + M + "zebra\n", 1)],
+    ids=["a mark and the characters", "two marks and the characters", "the characters are text",
+         "control, the characters alone", "control, marks alone"])
+def test_a_mark_does_not_take_the_visible_characters_with_it(tmp_path, rule, text, status):
+    rc, out, err = scrub(tmp_path, text, put(tmp_path / "o.txt", rule + "\n"))
+    assert (rc, err, "a.md:1 [private-material/overlay:1] " in out) == (status, "", bool(status)), out
+
+
 PLANTS = [line[len("PLANT: "):].partition("] ") for line in
           (REPO / "guard/tests/fixtures/scrub_plant.txt").read_text(encoding="utf-8").splitlines() if line.startswith("PLANT: ")]
 
