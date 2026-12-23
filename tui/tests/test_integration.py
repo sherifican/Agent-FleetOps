@@ -322,7 +322,8 @@ def _ordinary(app_module):
                 disk_free_gb=500.0, disk_total_gb=2000.0, ram_used_gb=20.0, ram_total_gb=64.0, ram_pct=31),
             "posture": {"backup": {"last": {"ts": "2026-01-02 03:04", "ok": True}, "last_repos_ok": "2026-01-02",
                                    "last_mirror_ok": "2026-01-02"},
-                        "supply": {"ts": "2026-01-02", "alerts": 0, "install_hooks": 1, "new_since_last": 0}},
+                        "supply": {"ts": "2026-01-02", "alerts": 0, "install_hooks": 1, "new_since_last": 0},
+                        "upstream": {"checked": "2026-01-02", "behind": 0, "critical": []}},
             "inbox": [InboxItem("dep", "an update", priority="crit", detail="1.0 to 1.1"), InboxItem("hf", "a digest", priority="fyi")]}
 
 

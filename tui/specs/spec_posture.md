@@ -53,7 +53,8 @@ FUNCTIONS:
     or {ts:None, alerts:0, install_hooks:0, new_since_last:0} if no parseable line. Parse ints defensively.
 
   _parse_upstream(text) -> dict:
-      checked  -> the timestamp string from the LAST "## check <ts>" header, or None
+      checked  -> the timestamp string from the LAST "## check <ts>" header, or None. With None nothing was checked, and
+                  the panel says "upstream: no log" instead of "all current"
       behind   -> count of item lines containing "BEHIND" in that last block (int)
       critical -> list of {name, local, latest} for lines in that last block that contain BOTH "BEHIND" and
                   "CRITICAL", in file order

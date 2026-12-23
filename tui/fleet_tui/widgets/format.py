@@ -314,8 +314,10 @@ def format_posture(p: dict) -> str:
                              f"{_line(c.get('local','?'))}→{_line(c.get('latest','?'))}[/]")
         elif u.get("unread"):
             lines.append("[yellow]upstream: log could not be read[/]")
-        else:
+        elif u.get("checked"):
             lines.append("[green]upstream: all current[/]")
+        else:   # missing, empty, or without a check in it, as for the backup log
+            lines.append("[gray]upstream: no log[/]")
         return "\n".join(lines)
     except Exception:
         return "[gray]posture unavailable[/]"

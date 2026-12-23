@@ -171,7 +171,7 @@ async def _shown(monkeypatch):
         return str(app.query_one("#posture").render()).split("\n")
 
 
-NO_BACKUP, NO_SUPPLY = ["backup: no log", "  no good push recorded"], "supply: no scan log"
+NO_BACKUP, NO_SUPPLY, NO_UPSTREAM = ["backup: no log", "  no good push recorded"], "supply: no scan log", "upstream: no log"
 
 
 @pytest.mark.parametrize("log", ["missing", "empty", "no scan in it"])
@@ -183,12 +183,12 @@ async def test_a_pending_alert_is_shown_without_a_log(tmp_path, monkeypatch, log
         for name in ("BACKUP_LOG.md", "SUPPLY_CHAIN_LOG.md"):
             (tmp_path / name).unlink()
     assert await _shown(monkeypatch) == [
-        "⚠ backup ALERT pending — clear in INBOX", *NO_BACKUP, NO_SUPPLY + "  ⚠ alert pending", "upstream: all current"]
+        "⚠ backup ALERT pending — clear in INBOX", *NO_BACKUP, NO_SUPPLY + "  ⚠ alert pending", NO_UPSTREAM]
 
 
 async def test_control_without_an_alert_or_with_a_log_the_panel_is_as_before(tmp_path, monkeypatch):
     _setup(tmp_path, monkeypatch, "", "", "")
-    assert await _shown(monkeypatch) == [*NO_BACKUP, NO_SUPPLY, "upstream: all current"]
+    assert await _shown(monkeypatch) == [*NO_BACKUP, NO_SUPPLY, NO_UPSTREAM]
     _setup(tmp_path, monkeypatch, upstream="", supply_alert={"pending": True})
     assert (await _shown(monkeypatch))[-2] == "supply 2026-07-07 00:45 · alerts:2 · hooks:3 · new:1  ⚠ alert pending"
 
@@ -236,3 +236,26 @@ async def test_control_a_missing_log_is_not_an_unread_one(tmp_path, monkeypatch,
     (tmp_path / name).unlink()
     assert not any(part.get("unread") for part in posture.snapshot().values())
     assert "could not be read" not in "\n".join(await _shown(monkeypatch))
+
+
+CURRENT = "- ollama: local `0.31.1` / latest `0.31.1` — current\n"
+WITHOUT_A_CHECK = {"missing": None, "empty": "", "blank": " \n\n", "title-only": "# Upstream\n", "no-heading": CURRENT, "heading-without-a-time": "## check\n" + CURRENT}
+
+
+@pytest.mark.parametrize("log", WITHOUT_A_CHECK.values(), ids=WITHOUT_A_CHECK)
+async def test_an_upstream_log_without_a_check_does_not_say_that_all_is_current(tmp_path, monkeypatch, log):
+    """It said "upstream: all current", in green, also without a file."""
+    from fleet_tui.widgets.format import format_posture
+    _setup(tmp_path, monkeypatch, upstream=log or "")
+    if log is None:
+        (tmp_path / "UPSTREAM_UPDATES.md").unlink()
+    assert format_posture(posture.snapshot()).split("\n")[-1] == "[gray]upstream: no log[/]"
+    lines = await _shown(monkeypatch)
+    assert lines[-1] == NO_UPSTREAM and [line for line in lines if "upstream" in line] == [NO_UPSTREAM]
+
+
+@pytest.mark.parametrize("log,shown", [("## check 2026-07-06T15:47:03\n" + CURRENT, ["upstream: all current"]), ("## check 2026-07-06\n", ["upstream: all current"]),
+                                       (UPSTREAM, ["upstream 3 behind, 2 CRITICAL"])], ids=["current", "no-row", "behind"])
+async def test_control_an_upstream_log_with_a_check_is_shown_as_before(tmp_path, monkeypatch, log, shown):
+    _setup(tmp_path, monkeypatch, upstream=log)
+    assert [line for line in await _shown(monkeypatch) if line.startswith("upstream")] == shown
