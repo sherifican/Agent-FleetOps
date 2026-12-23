@@ -106,6 +106,8 @@ def read_surface(name: str, path: str) -> list[Reading]:
         text = Path(path).read_text(encoding="utf-8")
     except OSError as exc:
         return _empty_readings(name, str(exc))
+    except UnicodeDecodeError as exc:       # its own text would quote a byte of the file
+        return _empty_readings(name, f"{path} is not valid UTF-8 (byte offset {exc.start})")
 
     if path.lower().endswith(".md"):
         readings = _markdown_readings(name, text)
