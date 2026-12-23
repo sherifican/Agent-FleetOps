@@ -176,6 +176,7 @@ def fleet_status(args) -> None:
             "disk_free_gb": health_snapshot.disk_free_gb,
             "disk_total_gb": health_snapshot.disk_total_gb,
             "running_jobs_count": len(running_jobs),
+            "jobs_file_unread": bool(getattr(all_jobs, "unread", 0)),
             "active_cloud_legs_count": len(active_cloud_legs)
         }
         
@@ -463,6 +464,7 @@ def fleet_context(args) -> None:
             "disk_free_gb": health_snapshot.disk_free_gb,
             "disk_total_gb": health_snapshot.disk_total_gb,
             "running_jobs_count": len(running_jobs),
+            "jobs_file_unread": bool(getattr(all_jobs, "unread", 0)),
             "active_cloud_legs_count": len(active_cloud_legs)
         }
         

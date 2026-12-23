@@ -12,8 +12,7 @@
 - A `jobs.json`, `boxes.json` or `research_playlists.json` that is there and could not be read, or whose jobs, boxes or
   playlists are no list, is named in its panel. This includes an empty file. Before, the panel said `(no jobs)` or that no
   playlists are configured, or showed one box as if no other was configured. The titles of the JOBS and RESEARCH PLAYLISTS
-  panels, the digest, `fleet status`, `fleet context` and the window of the job outputs say it as well; the `--json` answers do
-  not. The box that is shown without a readable `boxes.json` is still this machine, as its models do not come from that file.
+  panels, the digest, `fleet status`, `fleet context` and the window of the job outputs say it as well. The box that is shown without a readable `boxes.json` is still this machine, as its models do not come from that file.
   Nothing changes without the files.
 - An entry of `boxes.json` without a name or a `kind` of `local` or `remote`, and one of `research_playlists.json` without a
   name, is counted in its panel, for example `boxes.json: 1 row could not be used`. Before, it was left out without a word. A
@@ -22,6 +21,11 @@
   PLAYLISTS panel, whose rows then say `last check not known`. Before, they said `never checked`, and the next request replaced
   the file with one that held only its own playlist. The file now stays as it is; a request is still written, but its time
   is not recorded until the file is repaired or removed. A pipe in its place no longer holds the monitor on such a request.
+- With a `jobs.json` that is there and could not be read, no failed job raises an alert, so the header says `jobs.json not
+  read` in the place of `✓clear`, the dot of HEALTH is yellow unless an alert makes it red, and the window of the alerts names
+  the file and does not say `all clear`. The answers of `fleet status --json` and `fleet context --json`, and the `counts` of
+  `fleet digest --json`, have a new key `jobs_file_unread`, `true` in this case and otherwise `false`. The keys that count jobs
+  are as before.
 - A playlist file, or the file of its last checks, that is nested too deeply no longer stops the refresh.
 - A target in `dispatch_targets.json` with `"prefix": null` has no prefix. Before, pressing its button ended the monitor. An
   entry whose `prefix` is anything else than text is left out and named, like one without a `cmd`.

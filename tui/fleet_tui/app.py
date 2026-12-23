@@ -836,19 +836,22 @@ class AlertsModal(FleetModal):
     """Rolling history of proactive alerts (job-fail / service-down / hot / Xid) that flashed by as toasts."""
     BINDINGS = [("escape", "dismiss", "Close")]
 
-    def __init__(self, history):
+    def __init__(self, history, jobs_unread=0):
         super().__init__()
         self._history = list(history)
+        self._jobs_unread = jobs_unread   # jobs.json is there and could not be read
 
     def compose(self) -> ComposeResult:
         with Vertical(id="modalbox"):
             yield Static("⚠  ALERTS — recent history", id="modaltitle")
             with VerticalScroll(id="modalbody"):
+                if self._jobs_unread:
+                    yield Static(f"[yellow]⚠ {jobs.UNREAD}: its failed jobs raise no alert[/]", classes="itembody")
                 if self._history:
                     for when, msg in reversed(self._history):
                         yield Static(f"[dim]{when}[/]  {_line(msg)}", classes="itembody")
                 else:
-                    yield Static("no alerts this session — all clear.", classes="itembody")
+                    yield Static("no alerts this session" + ("." if self._jobs_unread else " — all clear."), classes="itembody")
             yield Static("click anywhere or Esc to close", id="modalhint")
 
     def on_click(self) -> None:
@@ -1314,6 +1317,8 @@ class FleetTUI(App):
             n_pb = sum(1 for p in d.get("passback", []) if p.get("new"))
             chips = []
             if n_alert:   chips.append(f"⚠{n_alert}")
+            if getattr(d.get("jobs"), "unread", 0):   # a failed job raises no alert then, so nothing here is known to be clear
+                chips.append("jobs.json not read")
             if n_partial: chips.append(f"partial{n_partial}")
             if n_fb:      chips.append(f"fb{n_fb}")
             if n_pb:      chips.append(f"pb{n_pb}")
@@ -1454,9 +1459,9 @@ class FleetTUI(App):
         # titles: collapse chevron + live count + an active spinner (respecting the per-panel anim gate)
         def health_title():
             # HEALTH heartbeat: a breathing ● — palegreen when calm, red on alarm, yellow while fleet-doctor's answer or the
-            # state of a critical capability is not known, gray without a fleet-doctor — so the panel always reads "live"
+            # state of a critical capability or a failed job is not known, gray without a fleet-doctor — so the panel always reads "live"
             h_collapsed = self._is_collapsed("health")
-            unknown = d["health"].caps_unread or any(c.get("ok") is None for c in d["health"].critical_caps)
+            unknown = d["health"].caps_unread or getattr(d["jobs"], "unread", 0) or any(c.get("ok") is None for c in d["health"].critical_caps)
             _hb_color = "red" if getattr(self, "_alerts", None) else "yellow" if unknown else "gray" if d["health"].no_doctor else "palegreen"
             _hb = f" {anim.glow('●', _hb_color, self._frame)}" if (fh is not None and not h_collapsed) else ""
             return f"{'▶' if h_collapsed else '▼'}{_hb} HEALTH  (body / x = failures)"
@@ -1710,7 +1715,8 @@ class FleetTUI(App):
         self.push_screen(HelpModal())
 
     def action_alerts(self) -> None:
-        self.push_screen(AlertsModal(getattr(self, "_alert_history", [])))
+        jobs_list = (getattr(self, "_data", None) or {}).get("jobs")
+        self.push_screen(AlertsModal(getattr(self, "_alert_history", []), getattr(jobs_list, "unread", 0)))
 
     def action_show_curation(self) -> None:
         self.push_screen(CurationModal())

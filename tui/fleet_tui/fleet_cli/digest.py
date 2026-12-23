@@ -90,6 +90,7 @@ def build_digest() -> dict:
         "jobs_ok": job_ok,
         "jobs_fail": job_fail,
         "jobs_running": len(job_running),
+        "jobs_file_unread": bool(jobs_unread),
         "dispatches_recent": recent_count,
         "dispatches_running": running_dispatches,
         "open_feedback_debts": open_feedback,

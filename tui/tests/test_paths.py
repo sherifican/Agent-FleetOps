@@ -601,3 +601,84 @@ def test_without_a_playlist_the_state_is_not_named(files):
     _state(files, "cut-off")
     files["playlists.json"].write_text('{"playlists": []}')
     assert _drawn(files["gather"]())["research_playlists"] == SETTINGS["playlists.json"][3]
+
+
+# ---- without the jobs of jobs.json nobody knows that none failed ----
+
+FAILED = '{"jobs": [{"id": "1", "name": "nightly", "last_status": "error", "state": "running"}]}'
+CLEAR = "no alerts this session — all clear."
+JOBS_FILE = {   # what stands there, the counters of the header, the colour of the dot of HEALTH, and the window of the alerts
+    "cut-off": ("  jobs.json not read", "yellow", ["⚠ jobs.json could not be read: its failed jobs raise no alert", "no alerts this session."]),
+    "failed": ("  ⚠1", "red", [CLEAR]), "whole": ("  ✓clear", "palegreen", [CLEAR]), "missing": ("  ✓clear", "palegreen", [CLEAR]),
+    "empty-list": ("  ✓clear", "palegreen", [CLEAR])}
+
+
+@pytest.mark.parametrize("width", [80, 120, 200])
+@pytest.mark.parametrize("how", JOBS_FILE)
+async def test_the_header_is_not_clear_while_the_jobs_are_not_known(files, how, width):
+    """It said ✓clear, and so did the window of the alerts. All but the first are controls."""
+    app_module = pytest.importorskip("fleet_tui.app")
+    _put(files["cron/jobs.json"], "whole" if how == "failed" else how)
+    if how == "failed":
+        files["cron/jobs.json"].write_text(FAILED)
+    data = {**files["gather"](), "inbox": [], "passback": []}
+    data["health"].no_doctor = data["health"].caps_unread = False
+    data["alerts"] = [alert for alert in data["alerts"] if "job" in alert]
+    chips, colour, window = JOBS_FILE[how]
+    app = app_module.FleetTUI()
+    app.refresh_panels = lambda: None
+    async with app.run_test(size=(width, 60)) as pilot:
+        await pilot.pause()
+        app._apply(data)
+        app._apply(data)   # the history begins with the second
+        await pilot.pause()
+        header = "".join(part.text for part in app.query_one("HeaderTitle").render_line(0)).strip()
+        dot = re.findall(r"\[(?:b |dim )?(\w+)\]●", str(app.query_one("#health").border_title))
+        app.action_alerts()
+        await pilot.pause()
+        shown = [str(widget.render()) for widget in app.screen.query("#modalbody Static")]
+    assert header == f"Fleet TUI — v{app_module.VERSION}{chips} · {app.theme}"
+    assert (dot, shown, data["alerts"]) == ([colour], window, ["⚠ job failed: nightly"] * (how == "failed"))
+
+
+async def test_the_window_of_the_alerts_names_the_file_above_older_alerts(files):
+    app_module = pytest.importorskip("fleet_tui.app")
+    app = app_module.FleetTUI()
+    app.refresh_panels = lambda: None
+    async with app.run_test(size=(120, 60)) as pilot:
+        await pilot.pause()
+        app._apply(files["gather"]())
+        app._alert_history.append(("10:00:00", "⚠ an [/x] alert"))
+        shown = []
+        for how in ("whole", "cut-off"):
+            _put(files["cron/jobs.json"], how)
+            app._apply(files["gather"]())
+            app.action_alerts()
+            await pilot.pause()
+            shown.append([str(widget.render()) for widget in app.screen.query("#modalbody Static")])
+            await pilot.press("escape")
+    assert shown == [["10:00:00  ⚠ an [/x] alert"], [JOBS_FILE["cut-off"][2][0], "10:00:00  ⚠ an [/x] alert"]]
+
+
+@pytest.mark.parametrize("how,running,unread", [("cut-off", 0, True), ("directory", 0, True), ("running", 1, False), ("missing", 0, False), ("empty-list", 0, False)])
+def test_the_json_answers_say_that_the_jobs_could_not_be_read(files, monkeypatch, capsys, how, running, unread):
+    """They said 0 and no more. The last three are controls."""
+    import sys
+    from fleet_tui.fleet_cli import __main__ as cli
+    if how == "running":
+        files["cron/jobs.json"].write_text(FAILED)
+    else:
+        _put(files["cron/jobs.json"], how)
+    for verb in ("status", "context", "digest"):
+        capsys.readouterr()
+        monkeypatch.setattr(sys, "argv", ["fleet", verb, "--json"])
+        cli.main()
+        found = json.loads(capsys.readouterr().out)
+        if verb == "digest":
+            assert list(found["counts"]) == ["jobs_ok", "jobs_fail", "jobs_running", "jobs_file_unread", "dispatches_recent", "dispatches_running",
+                                             "open_feedback_debts", "pending_alerts", "services_down"]
+            assert (found["counts"]["jobs_running"], found["counts"]["jobs_file_unread"]) == (running, unread)
+        else:
+            assert list(found) == ["services", "loaded_models", "gpu", "cpu_temp", "ssd_temp", "uptime", "disk_free_gb", "disk_total_gb",
+                                   "running_jobs_count", "jobs_file_unread", "active_cloud_legs_count"]
+            assert (found["running_jobs_count"], found["jobs_file_unread"]) == (running, unread) and type(found["running_jobs_count"]) is int

@@ -14,6 +14,13 @@ So a local model can own the data/format layer in bounded, test-gated tasks with
 
 Also: `fleet_tui/fleet_cli/` (control-plane runners), `tests/` + `tests/fixtures/` (hermetic), `specs/`, `AGENTS.md` (repo DOX root), `CHANGELOG.md`, `pyproject.toml`, `run.sh`, and `restart.sh`.
 
+## JSON answers of the command line
+
+`python -m fleet_tui.fleet_cli status --json` and `context --json` print one object. `running_jobs_count` is the number of jobs
+that run now, always a number. `jobs_file_unread` is `true` if `jobs.json` is there and could not be read, or holds no list of
+jobs; the count then leaves out every job of that file, so 0 does not say that none runs. Otherwise it is `false`, also without
+that file. `digest --json` has the same key in `counts`, for its `jobs_ok`, `jobs_fail` and `jobs_running`.
+
 ## Boxes configuration
 
 Optional `~/.fleet_tui/boxes.json` is a list (or `{ "boxes": [...] }`) of box objects. Each has `name`, `kind` (`local` or `remote`), optional relay paths (`receipts_path`, `models_path`, `ledger_path`, `downloads_path`, `throughput_path`), and `device_labels`. `health_path` is accepted too, but nothing reads it: the HEALTH panel shows only the machine the TUI runs on. A label maps a device key to `{ "badge", "color", "power_cap_w" }`. A `power_cap_w`, or a `gb`, `port`, `tok_s` or `admits` in a relay file, counts as missing if it is not a number of 0 or more with at most 19 digits before the point. With no file, the TUI uses one box named `local` and its existing local readers. So it does with a file that is there and could not be read, or whose boxes are no list; the MODELS panel then says so. An entry without a `name` or without one of the two kinds is left out, and the panel says how many there are. See [`docs/boxes.example.json`](docs/boxes.example.json).
