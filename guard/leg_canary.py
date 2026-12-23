@@ -11,6 +11,7 @@ from dataclasses import dataclass
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import tempfile
 import time
@@ -228,9 +229,9 @@ def prepend_local_bin(env=None) -> str:
 
 def display_value(value):
     """`value` as part of one report line. A name can hold a line break, and a CI log reads a line that
-    begins with `::error::` as a command, and `##[error]` wherever it stands. So a value with a character
-    that does not print is shown by repr(), and `##[` never as such."""
-    return (value if value.isprintable() else repr(value)).replace("##[", "##\\x5b")
+    begins with `::error::` as a command, and `##[error]` or `##vso[...]` wherever it stands. So a value with
+    a character that does not print is shown by repr(), and `##[` and `##vso[`, in any letter case, never as such."""
+    return re.sub(r"(?i)(##(?:vso)?)\[", r"\1\\x5b", value if value.isprintable() else repr(value))
 
 
 def main(argv=None) -> int:

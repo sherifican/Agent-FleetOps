@@ -1,10 +1,12 @@
 """No report line of a guard is a command to the log of a CI job.
 
 A GitHub Actions runner reads a printed line as a command when it begins with `::error::` (or another
-command name) after leading blanks, and when it holds `##[error]` anywhere. A file name can hold a line
-break, so one finding could print such a line of its own, and hide or invent annotations.
+command name) after leading blanks, and when it holds `##[error]` anywhere. `##vso[` is the same for Azure
+Pipelines. A file name can hold a line break, so one finding could print such a line of its own, and hide
+or invent annotations.
 """
 import ast
+import importlib.util
 import json
 import os
 import re
@@ -29,7 +31,7 @@ import scan_gate  # noqa: E402
 sys.path.insert(0, str(REPO))
 import check_leg_contract  # noqa: E402
 
-COMMAND = re.compile(r"^\s*::|##\[")                 # any command, not only `error`
+COMMAND = re.compile(r"(?i)^\s*::|##(?:vso)?\[")     # any command, not only `error`
 ADDRESS = ".".join(["10", "20", "30", "40"])         # assembled, so this file does not trip the scrub arm
 STEMS = ["a\n::error::x", "b\r::error::x", "c\n##[error]x", "d ##[error]x"]
 
@@ -47,7 +49,7 @@ def assert_no_command(out, *shown):
         assert text in out, out
 
 
-@pytest.mark.parametrize("line", ["x ##[group]y", "  ::warning::y", "::add-mask::y"])
+@pytest.mark.parametrize("line", ["x ##[group]y", "  ::warning::y", "::add-mask::y", "x ##vso[task.debug]y", "##VSO[x"])
 def test_control_a_command_is_seen(line):
     with pytest.raises(AssertionError):
         assert_no_command("one\n%s\n" % line)
@@ -503,6 +505,36 @@ def test_every_copy_of_the_display_rule_is_the_same():
             if getattr(node, "name", "") == "display_value":
                 copies[path.relative_to(REPO).as_posix()] = ast.get_source_segment(source, node)
     assert sorted(copies) == COPIES and len(set(copies.values())) == 1
+
+
+@pytest.fixture
+def copy(request, monkeypatch):
+    """The function of one guard, from the module as Python loads it."""
+    spec = importlib.util.spec_from_file_location("a_copy_of_the_display_rule", REPO / request.param)
+    module = importlib.util.module_from_spec(spec)
+    monkeypatch.setitem(sys.modules, spec.name, module)
+    monkeypatch.setattr(sys, "path", list(sys.path))
+    spec.loader.exec_module(module)
+    return module.display_value
+
+
+@pytest.mark.parametrize("copy", COPIES, indirect=True)
+def test_every_copy_escapes_both_prefixes_in_any_letter_case(copy):
+    assert copy("a ##[error]b") == "a ##\\x5berror]b"                                   # CONTROL: as before
+    assert copy("a ##vso[task.debug]b") == "a ##vso\\x5btask.debug]b"
+    assert copy("##VSO[x ##Vso[y ##[z") == "##VSO\\x5bx ##Vso\\x5by ##\\x5bz"           # the letters stay
+    assert copy("a\n##vso[b\\1") == "'a\\n##vso\\x5bb\\\\1'"
+    for value in ("vso[x", "#vso[x", "##vso", "##vso x[y", "##vs[x", "## vso[x"):          # CONTROL: no command
+        assert copy(value) == value
+
+
+def test_a_file_name_with_a_command_of_azure_pipelines(tmp_path):
+    plant(tmp_path / "t")
+    (tmp_path / "t" / (ADDRESS + " ##vso[task.x]y.txt")).write_text("x")
+    (tmp_path / "t" / (ADDRESS + " z\n##VSO[task.x]y.txt")).write_text("x")
+    rc, out = run(REPO / "guard/scrub_arm.py", "--root", tmp_path / "t")
+    assert rc == 1
+    assert_no_command(out, "%s ##vso\\x5btask.x]y.txt:0 " % ADDRESS, "'%s z\\n##VSO\\x5btask.x]y.txt':0 " % ADDRESS)
 
 
 @pytest.mark.parametrize("value", ["a.txt", "dir/a b.md", "é ü 漢.md", "a::error::b", "x ## [y]", "'quoted'", "a\\nb"])
