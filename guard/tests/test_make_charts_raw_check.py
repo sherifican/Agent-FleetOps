@@ -315,13 +315,24 @@ def test_a_row_that_is_not_utf_8_or_cut_off_is_named(bench, case, place):
     assert (result.returncode, result.stderr) == (
         1, f"make_charts: power CSV invalid: {FIRST}: line {index + 1} of boxa_v2.jsonl cannot be read; "
            "images not refreshed\n")
+    _shows_no_row(result)
 
 
-NO_OBJECT = {"array": b"[1]", "empty-array": b"[]", "text": b'"x"', "number": b"5", "true": b"true", "null": b"null"}
-UNREADABLE = {"not-json": b'{"ts": 1,', "not-utf-8": b'{"ts": 1, "note": "\xff"}', "too-deep": b"[" * 200000,
-              "too-many-digits": b'{"ts": ' + b"9" * 5000 + b"}"}
+NO_OBJECT = {"array": b'["rowtextmarker"]', "empty-array": b"[]", "text": b'"rowtextmarker"', "number": b"730197301973",
+             "true": b"true", "null": b"null"}
+UNREADABLE = {"not-json": b'{"note": "rowtextmarker",', "not-utf-8": b'{"note": "rowtextmarker \xff"}',
+              "too-deep": b'["rowtextmarker",' + b"[" * 200000,
+              "too-many-digits": b'{"note": "rowtextmarker", "ts": ' + b"9" * 5000 + b"}"}
 SAID = {**{case: (row, "is not a JSON object") for case, row in NO_OBJECT.items()},
         **{case: (row, "cannot be read") for case, row in UNREADABLE.items()}}
+
+
+def _shows_no_row(result):
+    """The marker in neither stream, and on stdout only what the script itself says before the raw check."""
+    for marker in ("rowtextmarker", "730197301973"):
+        assert marker not in result.stdout + result.stderr
+    assert [line.partition(": OK ")[0] for line in result.stdout.splitlines()] == [
+        "consistency gate", "power consistency gate"], result.stdout
 
 
 def _replace_line(path, number, row):
@@ -343,9 +354,10 @@ def test_a_row_that_is_no_object_or_cannot_be_read_is_named_by_file_and_line(ben
     assert (result.returncode, result.stderr) == (
         1, f"make_charts: power CSV invalid: {FIRST}: line {number} of {name} {said}; images not refreshed\n")
     assert not list(bench.glob("*.png"))
+    _shows_no_row(result)
 
 
-@pytest.mark.parametrize("case", ["array", "not-json", "not-utf-8"])
+@pytest.mark.parametrize("case", ["array", "text", "not-json", "not-utf-8"])
 def test_the_stock_record_of_the_parity_row_is_read_with_the_same_care(bench, case):
     """The parity row reads the file of another row. Standing first, it is the first to read it."""
     path = bench / "power_undervolt.csv"
@@ -356,7 +368,9 @@ def test_the_stock_record_of_the_parity_row_is_read_with_the_same_care(bench, ca
     assert _run(bench).returncode == 0
     row, said = SAID[case]
     _replace_line(bench / "boxb_v2.jsonl", 2, row)
-    _refused(_run(bench), f"B-W2-dense-decode-postD1: line 2 of boxb_v2.jsonl {said}; ")
+    result = _run(bench)
+    _refused(result, f"B-W2-dense-decode-postD1: line 2 of boxb_v2.jsonl {said}; ")
+    _shows_no_row(result)
 
 
 def test_control_blank_lines_in_the_retained_files_are_passed_over(bench):
