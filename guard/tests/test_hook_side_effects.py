@@ -32,6 +32,7 @@ What this cannot see:
 - Bytecode that Python stores beside its own library, and writes to /dev/null, are left out on purpose.
 None of this makes a guard safe. It says that on these inputs it did nothing that is not declared below.
 """
+import ast
 import functools
 import glob
 import hashlib
@@ -580,6 +581,15 @@ def test_every_guard_in_the_seen_running_in_table_has_a_declaration_and_every_ki
 def test_the_specification_has_a_section_for_each_guard():
     text = (ROOT / "guard/specs/SPEC_guard_side_effects.md").read_text(encoding="utf-8")
     assert re.findall(r"^### `([^`]+)`$", text, re.M) == list(DECLARED)
+
+
+def test_the_guards_own_documents_name_what_the_specification_says_they_name():
+    hook = (ROOT / PRE_PUSH).read_text(encoding="utf-8").split("\nset -", 1)[0]
+    scanner, fetch = (ast.get_docstring(ast.parse((ROOT / path).read_text(encoding="utf-8"))) for path in (SCAN, FETCH))
+    for text, names in ((hook, ("Temporary files, in $TMPDIR", "push input", "repository", "tree", "message")),
+                        (scanner, ("scangate_selftest_*", "scangate_m4_*", "starts the copy of this file")),
+                        (fetch, ("`./detect_poison.py` in the working directory of the caller", "its code runs"))):
+        assert [name for name in names if name not in " ".join(text.split())] == []
 
 
 def test_a_row_added_to_the_seen_running_in_table_without_a_declaration_is_named(tmp_path):
