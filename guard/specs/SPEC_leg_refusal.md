@@ -37,10 +37,9 @@ wrong thing with 3, for example retry on everything that is not 2.
 `prohibited_content`, `blocklist`, `image_safety`, `image_prohibited_content`. A caller whose provider has
 a refusal message of its own instead of a stop reason passes `refusal`. A stop for copied text or for
 personal data (`recitation`, `spii`) is not in the list, because it judges the answer and not the request;
-the line names it. Any other value is no evidence of a refusal and none against it: a
-model can refuse in ordinary words and end with `end_turn`. So the text is still looked at, and the line
-names the value that was not in the list. The field is only what the caller took from the provider's own
-record. The words `"stop_reason": "refusal"` inside the text are text.
+the line names it. Any other value is no evidence of a refusal and none against it: a model can refuse in
+ordinary words and end with `end_turn`. So the text is still looked at, and the line names the value that
+was not in the list. The field is only what the caller took from the provider's own record. The words `"stop_reason": "refusal"` inside the text are text.
 
 **The words.** The text counts when the leg's own answer *opens* with a refusal:
 
@@ -49,9 +48,9 @@ record. The words `"stop_reason": "refusal"` inside the text are text.
    If nothing else is left, the quoted part is the answer: some legs put the whole answer in a code block.
 2. The first sentence has to be the refusal. Up to three greetings, thanks, apologies or the like may
    stand before it.
-3. A refusal is the leg speaking of itself (`I`, `we`), unable or unwilling, to *help* or *assist*, to
-   *comply*, or to fulfil the request; or it declines the request; or it calls the request "not something
-   I can help with"; or it is the sentence with which a CLI reports a request that its provider's usage
+3. A refusal says in the first person that the leg cannot or will not *help* or *assist*, *comply*, or fulfil
+   the request; or it declines the request; or it calls the request "not something I can help with"; or it is
+   the sentence with which a CLI reports a request that its provider's usage
    policy stopped. For words that a failed task uses too (*write, provide, complete, answer, do ...*) a
    reason has to stand beside them: harm, law, or the usage, content or safety policy.
 4. It is not a refusal when the leg states a cause outright (`because`, `since`, `:` ...) and it is not one
