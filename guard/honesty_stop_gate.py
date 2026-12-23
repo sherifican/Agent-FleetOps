@@ -1385,9 +1385,10 @@ def _standing(run, credit, failed, whole):
 _FAILURE_WORD = re.compile(
     r"\b(?:fail(?:s|ed|ing|ures?)?|errors?(?!\s+(?:handling|messages?)\b)|errored|crash(?:es|ed)?|broken?|flak[ye]"
     r"|regressions?(?!\s+(?:tests?|suites?)\b)|time[ds]\s+out|(?:status|code)\s+(?!0)1?\d?\d)\b(?!\s*[:=]\s*(?:0|no|none|zero)\b)|[✗✘❌]"
-    # "is red", "suite b: red", "red in b", but not "the red banner".
+    # "is red", "suite b: red", "red in b", "two red tests", but not "the red banner".
     r"|\b(?:(?:is|are|was|were|went|goes|turned|still|stays?)\s+red\b"
-    r"|red\b(?!\s+(?!(?:in|on|at|again|after|since|for|with|without|and|but|or|now|when|while|because|as|if|before)\b)\w))"
+    r"|red\b(?!\s+(?!(?:in|on|at|again|after|since|for|with|without|and|but|or|now|when|while|because|as|if|before"
+    r"|tests?|checks?|runs?|suites?|builds?)\b)\w))"
     r"|(?:\b(?:not|never)|n['’]t)\s+(?:\w+\s+){0,2}pass(?:es|ed|ing)?\b"
     r"|\b(\d+)\s*(?:/|(?:out\s+)?of)\s*(?!\1\b)\d+\s+(?:\w+\s+){0,2}pass(?:es|ed|ing)?\b", re.I)
 _NO_FAILURE = re.compile(r"(?:\b(?:0|no|not|none|nothing|never|without|zero)|n['’]t)\s+"
