@@ -458,7 +458,8 @@ def test_a_temperature_of_a_run_that_is_no_number_is_an_error(bench, label, sens
 @pytest.mark.parametrize("kind", sorted(NO_TEXT))
 def test_a_response_hash_that_is_no_text_is_an_error(bench, kind, only):
     _edit_runs(bench, _edit_row(bench, FIRST, lambda row: None), lambda run: run.update(response_sha=NO_TEXT[kind]), only=only)
-    _said(bench, f"{FIRST}: hashes claimed 5/5 but a retained run has no text as its response hash")
+    _said(bench, f"{FIRST}: hashes claimed 5/5 but run {1 if only is None else 3} of 5 in boxa_v2.jsonl has no text as "
+                 "its response hash")
 
 
 def test_a_stock_hash_that_is_no_text_is_an_error_for_the_parity_row_too(bench):
@@ -468,7 +469,20 @@ def test_a_stock_hash_that_is_no_text_is_an_error_for_the_parity_row_too(bench):
     path = bench / "power_undervolt.csv"
     header, *lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
     path.write_text("".join([header, *sorted(lines, key=lambda line: "overdrive_exposed" not in line)]), encoding="utf-8")
-    _said(bench, f"{DISCRETE}: a run of B-W2-dense-decode in boxb_v2.jsonl has no text as its response hash")
+    records = (bench / "boxb_v2.jsonl").read_text(encoding="utf-8").splitlines()
+    (line,) = [n for n, record in enumerate(records, 1) if json.loads(record)["response_sha"] == ["a"]]
+    _said(bench, f"{DISCRETE}: line {line} of boxb_v2.jsonl has no text as its response hash")
+
+
+def test_control_a_hash_of_a_run_that_no_row_claims_is_not_judged(bench):
+    """A discarded warm-up, in the file of each row and in the file that the parity row compares with."""
+    for name in ("boxa_v2.jsonl", "boxb_v2.jsonl"):
+        path = bench / name
+        records = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+        path.write_text("".join(json.dumps({**r, "response_sha": ["a"]} if r["warmup"] else r) + "\n" for r in records),
+                        encoding="utf-8")
+    result = _run(bench)
+    assert result.returncode == 0, result.stderr
 
 
 @pytest.mark.parametrize("inside", [True, False], ids=["in-a-window", "outside"])

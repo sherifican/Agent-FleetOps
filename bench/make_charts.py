@@ -828,8 +828,10 @@ def _verify_power_against_raw():
             k_txt, n_txt = claim.split('/', 1)
             if not all(shas):
                 _power_error(f'{label}: hashes claimed {claim} but a retained run has no response hash')
-            if not all(isinstance(h, str) for h in shas):
-                _power_error(f'{label}: hashes claimed {claim} but a retained run has no text as its response hash')
+            for i, h in enumerate(shas, 1):
+                if not isinstance(h, str):
+                    _power_error(f'{label}: hashes claimed {claim} but run {i} of {len(runs)} in {fname} has no text as '
+                                 f'its response hash')
             agree = max(sum(1 for h in shas if h == cand) for cand in set(shas))
             if (int(k_txt), int(n_txt)) != (agree, len(shas)):
                 _power_error(f'{label}: hashes claimed {claim} but the retained runs agree {agree}/{len(shas)}')
@@ -920,11 +922,15 @@ def _verify_power_against_raw():
         # overdrive bit was exposed. That is a cross-file claim, so check it across files rather
         # than trusting the prose.
         if r['condition'] == 'overdrive_exposed':
-            stock = [rec.get('response_sha') for rec in _json_rows(os.path.join(SOURCE_DIR, 'boxb_v2.jsonl'), label)
-                     if rec.get('label') == 'B-W2-dense-decode' and not rec.get('warmup')]
-            if not all(h is None or isinstance(h, str) for h in stock):
-                _power_error(f'{label}: a run of B-W2-dense-decode in boxb_v2.jsonl has no text as its response hash')
-            stock_sha = set(stock)
+            def is_stock(rec):
+                return rec.get('label') == 'B-W2-dense-decode' and not rec.get('warmup')
+
+            def hash_fault(rec):
+                sha = rec.get('response_sha')
+                return '' if not is_stock(rec) or sha is None or isinstance(sha, str) else 'has no text as its response hash'
+
+            stock = _json_rows(os.path.join(SOURCE_DIR, 'boxb_v2.jsonl'), label, hash_fault)
+            stock_sha = {rec.get('response_sha') for rec in stock if is_stock(rec)}
             post = {x.get('response_sha') for x in runs}
             if not stock_sha or post != stock_sha:
                 _power_error('the parity row claims the post-overdrive output is identical to stock, '
