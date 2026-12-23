@@ -1,4 +1,4 @@
-from fleet_tui.paths import resolve, missing, notice, panel_notices
+from fleet_tui.paths import regular, resolve, missing, notice, panel_notices
 import os
 import re
 import time
@@ -1279,7 +1279,8 @@ class FleetTUI(App):
         self._trends_built = False
         # restore the last-chosen theme (Textual doesn't persist it) BEFORE arming the save-on-change
         try:
-            saved = open(THEME_FILE).read().strip()
+            with open(THEME_FILE, opener=regular) as f:   # a pipe would hold the start, and the write below a refresh
+                saved = f.read().strip()
             if saved and saved in self.available_themes:
                 self.theme = saved
         except Exception:
@@ -1325,7 +1326,7 @@ class FleetTUI(App):
         if getattr(self, "_theme_loaded", False):
             try:
                 os.makedirs(os.path.dirname(THEME_FILE), exist_ok=True)
-                with open(THEME_FILE, "w") as f:
+                with open(THEME_FILE, "w", opener=regular) as f:
                     f.write(theme)
             except Exception:
                 pass

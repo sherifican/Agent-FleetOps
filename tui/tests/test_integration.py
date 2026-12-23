@@ -3,6 +3,9 @@
 Formalizes the Phase-D live smoke. Uses Textual's run_test() (asyncio_mode=auto in pyproject).
 The focus lock is pointed at a tmp path so pressing 'f' never touches the real watchers.lock.
 """
+import os
+import stat
+
 import pytest
 from textual.widgets import Static
 
@@ -596,3 +599,74 @@ async def test_the_posture_title_marks_an_alert_that_could_not_be_read(part, sta
         app._toggle_section("posture")
         collapsed = str(app.query_one("#posture", Static).border_title)
     assert (("attn" in title), ("attn" in collapsed), active) == (attention,) * 3
+
+
+# ---- what stands in the place of the theme file ----
+
+def _place(path, how):
+    if path.is_symlink() or path.exists():
+        path.unlink()
+    other = path.parent / "other"
+    if how == "pipe":
+        os.mkfifo(path)
+    elif how == "link-to-a-pipe":
+        os.mkfifo(other)
+    elif how == "folder":
+        path.mkdir()
+    elif how == "link":
+        other.write_text("nord")
+    else:
+        path.write_text("nord")
+    if how.startswith("link"):
+        path.symlink_to(other)
+
+
+async def _with_theme_file(tmp_path, monkeypatch, how, when):
+    """The theme after the start and the one in the header after a refresh, with `how` in the place of the theme file; and
+    whether the monitor waited for it. A thread then opens the pipe from its other side, so that the test itself ends."""
+    import threading
+    import fleet_tui.app as app_module
+    path, done, held = tmp_path / "theme", threading.Event(), []
+    path.write_text("nord")
+    monkeypatch.setattr(app_module, "THEME_FILE", str(path))
+
+    def free():
+        while not done.wait(0.05 if held else 10):
+            held.append(how)
+            os.close(os.open(path, os.O_RDWR | os.O_NONBLOCK))
+    data = app_module.gather_data()
+    if when == "start":
+        _place(path, how)
+    app = app_module.FleetTUI()
+    app.refresh_panels = lambda: None
+    waiter = threading.Thread(target=free, daemon=True)
+    waiter.start()
+    try:
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            first = app.theme
+            if when == "running":
+                _place(path, how)
+            app._apply(data)
+            app.theme = "gruvbox"
+            await pilot.pause()
+            return first, app.sub_title.rsplit(" ", 1)[1], bool(held)
+    finally:
+        done.set()
+        waiter.join(5)
+
+
+@pytest.mark.parametrize("when", ["start", "running"])
+@pytest.mark.parametrize("how", ["pipe", "link-to-a-pipe", "folder"])
+async def test_a_theme_file_that_is_no_file_holds_neither_the_start_nor_a_refresh(tmp_path, monkeypatch, how, when):
+    """A pipe held both until somebody opened its other side. The folder is a control."""
+    first, header, held = await _with_theme_file(tmp_path, monkeypatch, how, when)
+    assert (first == "nord") is (when == "running") and header == "gruvbox" and not held
+    kind = os.lstat(tmp_path / "theme").st_mode
+    assert {"pipe": stat.S_ISFIFO, "folder": stat.S_ISDIR}.get(how, stat.S_ISLNK)(kind)   # it is left as it is
+
+
+@pytest.mark.parametrize("how", ["file", "link"])
+async def test_control_a_theme_file_and_a_link_to_one_are_read_and_written(tmp_path, monkeypatch, how):
+    assert await _with_theme_file(tmp_path, monkeypatch, how, "start") == ("nord", "gruvbox", False)
+    assert (tmp_path / "theme").read_text() == "gruvbox" and (tmp_path / "theme").is_symlink() is (how == "link")
