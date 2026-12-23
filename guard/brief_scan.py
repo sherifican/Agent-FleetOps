@@ -52,7 +52,8 @@ IT WAS WRONG IN BOTH DIRECTIONS, AND BOTH WERE MEASURED
     by stopping at the first occurrence.
 
 Exit codes: 0 clean (within the pattern list's width) · 1 leak flagged (file:line and
-pattern named) · 2 CANNOT CHECK (unreadable input).
+pattern named) · 2 CANNOT CHECK (unreadable input). A brief that is not valid UTF-8 is named, the
+other briefs of the run are still scanned, and 2 comes before 1.
 Gate: guard/tests/test_brief_scan.py. Red demos: BS1 neuters a pattern; BS2 disables the
 negation suppression so the mandated wording is flagged again; BS3 narrows the
 expected-answer pattern back so its plant stops firing.
@@ -338,7 +339,7 @@ def main():
     if not args.briefs:
         print("CANNOT CHECK — no brief given (or run --selftest)")
         return 2
-    hits = []
+    hits, unread = [], 0
     for path in args.briefs:
         try:
             with open(path, encoding="utf-8") as fh:
@@ -346,12 +347,18 @@ def main():
         except OSError as exc:
             print("CANNOT CHECK — unreadable brief: %s" % display_value(str(exc)))
             return 2
+        except UnicodeDecodeError as exc:       # its own text would quote a byte of the brief
+            print("CANNOT CHECK — unreadable brief: %s is not valid UTF-8 (byte offset %d)"
+                  % (display_value(path), exc.start))
+            unread += 1
     for h in hits:
         print(h)
     if hits:
         print("LEAK FLAGGED — %d line(s) hand the leg a conclusion. Rewrite the brief to "
               "ask for refutation, not confirmation." % len(hits))
-        return 1
+        return 2 if unread else 1
+    if unread:
+        return 2
     print("clean within the pattern list's width — structural isolation still applies")
     return 0
 
