@@ -339,7 +339,7 @@ def _counts(line, label, before=None):
     return out
 
 
-_LINE_START = r"\A\s*"
+_LINE_START = r"\A\ufeff*\s*"      # a byte order mark is no part of the line: left on, its claim was not read
 # "#12", "§5" and a footnote mark point at something. They state no number, wherever they stand.
 _REFERENCE = re.compile(r"[#§]\d+|\[\^[^\]]*\]")
 
