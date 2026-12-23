@@ -361,7 +361,7 @@ SETTINGS = {   # the file -> the panel, what is said in it, its title, and its l
     "cron/jobs.json": ("jobs", "⚠ jobs.json could not be read", "JOBS (0, file not read) · body / o = output", ["(no jobs)"]),
     "playlists.json": ("research_playlists", "⚠ Research playlists could not be read (~/.fleet_tui/research_playlists.json).",
                        "RESEARCH PLAYLISTS (0, file not read)", ["No research playlists configured (~/.fleet_tui/research_playlists.json)."]),
-    "boxes.json": ("models", "⚠ boxes.json could not be read: only this machine is shown, without its relay files", "MODELS", ["local MODELS", "n/a"])}
+    "boxes.json": ("models", "⚠ boxes.json could not be read: only this machine is shown, without its relay files", "MODELS (boxes.json not read)", ["local MODELS", "n/a"])}
 KEY = {"cron/jobs.json": "jobs", "playlists.json": "playlists", "boxes.json": "boxes"}
 NOT_READ = {"empty": "", "cut-off": '{"KEY": [{', "nested": "[" * 100_000, "null": "null", "number": "5", "null-list": '{"KEY": null}',
             "number-as-list": '{"KEY": 5}', "object-as-list": '{"KEY": {"a": {"name": "a"}}}', "no-text": b"\xff"}
@@ -682,3 +682,57 @@ def test_the_json_answers_say_that_the_jobs_could_not_be_read(files, monkeypatch
             assert list(found) == ["services", "loaded_models", "gpu", "cpu_temp", "ssd_temp", "uptime", "disk_free_gb", "disk_total_gb",
                                    "running_jobs_count", "jobs_file_unread", "active_cloud_legs_count"]
             assert (found["running_jobs_count"], found["jobs_file_unread"]) == (running, unread) and type(found["running_jobs_count"]) is int
+
+
+# ---- what a collapsed panel and the command line say of an unreadable settings file ----
+
+@pytest.mark.parametrize("width", [80, 120, 200])
+@pytest.mark.parametrize("name,how", [(name, how) for name in SETTINGS for how in ("cut-off", "directory", "whole", "missing")])
+async def test_a_collapsed_panel_names_the_file_that_could_not_be_read(files, name, how, width):
+    """The title of MODELS did not. The last two are controls."""
+    from textual.geometry import Region
+    app_module = pytest.importorskip("fleet_tui.app")
+    _put(files[name], how)
+    data = {**files["gather"](), "path_notices": {}, "bg_agents": []}
+    panel, _, title, _ = SETTINGS[name]
+    if how in ("whole", "missing"):
+        title = {"jobs": "JOBS (N) · body / o = output", "research_playlists": "RESEARCH PLAYLISTS (N)", "models": "MODELS"}[panel].replace("N", str(int(how == "whole")))
+    app = app_module.FleetTUI()
+    app.refresh_panels = lambda: None
+    async with app.run_test(size=(width, 60)) as pilot:
+        await pilot.pause()
+        app._apply({**data, "cloud": [{"name": "leg"}] if panel == "models" else []})
+        app._toggle_section(panel)
+        await pilot.pause()
+        widget = app.query_one("#" + panel)
+        lines = ["".join(part.text for part in line) for line in widget.render_lines(Region(0, 0, widget.outer_size.width, widget.outer_size.height))]
+    assert len(lines) == 3 and lines[0].strip("╭╮─ ") == f"▶ {title}" + " · ☁ 1" * (panel == "models") and lines[1].strip("│ ") == ""
+
+
+UNREAD_LINES = {"boxes.json": "⚠ boxes.json could not be read", "playlists.json": "⚠ research_playlists.json could not be read"}
+
+
+@pytest.mark.parametrize("how", ["cut-off", "empty", "pipe", "no-permission", "whole", "missing", "no-key", "empty-list"])
+@pytest.mark.parametrize("names", [["boxes.json"], ["playlists.json"], list(UNREAD_LINES)], ids=["boxes", "playlists", "both"])
+def test_the_command_line_names_an_unreadable_settings_file_at_the_end(files, monkeypatch, capsys, names, how):
+    """It said nothing. The last four are controls: their output is the same as with the files as they were."""
+    import sys
+    from fleet_tui.fleet_cli import __main__ as cli
+
+    def views():
+        found = {}
+        for verb in (("status",), ("context",), ("digest",), ("status", "--json"), ("context", "--json")):
+            monkeypatch.setattr(sys, "argv", ["fleet", *verb])
+            cli.main()
+            found[verb] = capsys.readouterr().out.split("\n")
+        return found
+    before = views()
+    for name in names:
+        _put(files[name], how)
+    with _at_most(5):
+        after = views()
+    said = [UNREAD_LINES[name] for name in names] if how in ("cut-off", "empty", "pipe", "no-permission") else []
+    assert after.pop(("digest",)) == before[("digest",)][:-2] + said + before.pop(("digest",))[-2:]   # the last line says that nothing was sent
+    assert after.pop(("status",)) == before.pop(("status",))[:-1] + said + [""]
+    assert after.pop(("context",)) == before.pop(("context",))[:-1] + ["- " + line for line in said] + [""]
+    assert after == before   # the JSON answers

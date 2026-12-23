@@ -28,6 +28,9 @@
   are as before.
 - In JOBS and RESEARCH PLAYLISTS a click opens the row it is on, also under a `not configured` note. Before, a click on the first
   row took the second, and one on the note the first. A click on the note now does what one below the rows does.
+- An unreadable `boxes.json` is also named in the title of MODELS, which is all that a collapsed panel shows, and it and an
+  unreadable `research_playlists.json` in `fleet status`, `fleet context` and the digest. The `--json` answers of the first two
+  hold neither boxes nor playlists and do not name these files.
 - A playlist file, or the file of its last checks, that is nested too deeply no longer stops the refresh.
 - A target in `dispatch_targets.json` with `"prefix": null` has no prefix. Before, pressing its button ended the monitor. An
   entry whose `prefix` is anything else than text is left out and named, like one without a `cmd`.

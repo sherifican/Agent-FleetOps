@@ -13,6 +13,7 @@ from fleet_tui.sources.inbox import regular
 from fleet_tui.sources.receipts import Rows, amount, load_json
 
 CONFIG_PATH = Path.home() / ".fleet_tui" / "boxes.json"
+UNREAD = "boxes.json could not be read"   # what the views of the command line say if `unread` of read_boxes() is set
 
 
 def _label(raw):

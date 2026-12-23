@@ -12,9 +12,16 @@ import time
 import urllib.request
 
 from fleet_tui.models import NO_SERVICES
-from fleet_tui.sources import dispatch, health, inbox, jobs, ops
+from fleet_tui.sources import boxes, dispatch, health, inbox, jobs, ops, research_playlists
 
 LOCAL_LLM_URL = "http://localhost:11434/api/chat"
+
+
+def unread_settings() -> list[str]:
+    """One line for each settings file of the panels that is there and could not be read. No view of the command line shows
+    boxes or playlists, so nothing else in it would say so. jobs.json is named beside the count of the jobs."""
+    return [f"⚠ {source.UNREAD}" for source, read in ((boxes, boxes.read_boxes), (research_playlists, research_playlists.read_playlists))
+            if getattr(read(), "unread", 0)]
 
 
 def build_digest() -> dict:
@@ -122,6 +129,7 @@ def build_digest() -> dict:
         lines.append(f"disk: {disk_free_gb}/{disk_total_gb} GB free")
     if uptime:
         lines.append(f"uptime: {uptime}")
+    lines += unread_settings()
 
     return {"raw": "\n".join(lines), "counts": counts}
 

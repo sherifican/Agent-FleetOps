@@ -202,6 +202,9 @@ def fleet_status(args) -> None:
             print(f"Disk: {health_snapshot.disk_free_gb:.1f}/{health_snapshot.disk_total_gb:.1f} GB free")
             print(f"Running jobs: {len(running_jobs)}" + f" ({jobs.UNREAD})" * bool(getattr(all_jobs, "unread", 0)))
             print(f"Active cloud legs: {len(active_cloud_legs)}")
+            from fleet_tui.fleet_cli import digest
+            for line in digest.unread_settings():
+                print(line)
             
     except Exception as e:
         handle_error(f"Failed to get status: {str(e)}")
@@ -512,6 +515,9 @@ def fleet_context(args) -> None:
             print("### Jobs & Cloud")
             print(f"- Running jobs: {len(running_jobs)}" + f" ({jobs.UNREAD})" * bool(getattr(all_jobs, "unread", 0)))
             print(f"- Active cloud legs: {len(active_cloud_legs)}")
+            from fleet_tui.fleet_cli import digest
+            for line in digest.unread_settings():
+                print(f"- {line}")
             
     except Exception as e:
         handle_error(f"Failed to get context: {str(e)}")

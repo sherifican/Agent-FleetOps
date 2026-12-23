@@ -1473,7 +1473,8 @@ class FleetTUI(App):
 
         def models_title():
             cloud_n = len(d.get("cloud", [])) + len(d.get("bg_agents", []))
-            return self._title("models", "MODELS" + (f" · ☁ {cloud_n}" if cloud_n else ""), bool(cloud_n) and f is not None)
+            unread = " (boxes.json not read)" * bool(getattr(d.get("boxes"), "unread", 0))   # a collapsed panel shows only this
+            return self._title("models", "MODELS" + unread + (f" · ☁ {cloud_n}" if cloud_n else ""), bool(cloud_n) and f is not None)
 
         def counted(rows):   # a collapsed panel shows only this
             return f"({len(rows)}{', file not read' if getattr(rows, 'unread', 0) else ''})"

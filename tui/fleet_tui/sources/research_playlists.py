@@ -18,6 +18,7 @@ from fleet_tui.sources.receipts import Rows
 CONFIG = os.path.expanduser("~/.fleet_tui/research_playlists.json")
 STATE = os.path.expanduser("~/.fleet_tui/research_playlists_state.json")   # last-checked per playlist
 REQUEST_DIR = os.path.expanduser("~/.fleet_tui/research_requests")         # under ~ (trusted root)
+UNREAD = "research_playlists.json could not be read"   # what the views of the command line say if `unread` of read_playlists() is set
 
 
 def _config_path():
