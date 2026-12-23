@@ -1,9 +1,11 @@
 """What a hook guard does besides answering.
 
-Each guard in the table "Seen running in" of guard/README.md runs here as a real child process, in a sealed directory
-with an environment built from nothing, on ordinary, refused and hostile input. What it did is compared with DECLARED:
+Each guard in the table "Seen running in" of guard/README.md, the scanner that pre-push starts, and the two guards
+that a wrapper or a hook of the adopter calls (BESIDE_THE_TABLE) run here as real child processes, in a sealed directory
+with an environment built from nothing, on ordinary, refused and hostile input. What one did is compared with DECLARED:
 the paths it may write, the programs it may start, the sockets it may open. A guard that prints the right refusal and
-also does something else fails here.
+also does something else fails here. guard/specs/SPEC_guard_side_effects.md says the same in prose. What a guard does
+and its own document does not name stands in FINDINGS, apart from DECLARED, and has an expected failure of its own.
 
 Three observers. The sealed directory and its neighbour are compared before and after the run. strace follows the
 guard and every process it starts, and reports writes, program starts and sockets. Where strace is missing or may not
@@ -11,8 +13,9 @@ trace, a Python audit hook stands in for it in a Python guard; nothing stands in
 observer is UNMEASURED: the test is then a skip that names the guard and the part, never a pass.
 
 What this cannot see:
-- Anything if a guard means harm: the sealed directory is an environment and a comparison, not a sandbox, and a guard
-  under test runs with the rights of the user who runs the tests.
+- Anything if a guard means harm: the sealed directory is an environment and a comparison, not a sandbox, and a shipped
+  guard runs here with the rights of the user who runs the tests. The planted guards run behind a wall (support.Wall)
+  where bubblewrap works; elsewhere they run without one, and the one that reaches out of its directory does not run.
 - Reads. A guard reads the paths its input names, also outside the sealed directory, and that is not judged here.
 - Anything on other input, with other settings (the system's git configuration, /etc/gitconfig, is switched off here),
   another version of git, bash or Python, or when the harness or git starts the guard: it is started directly here,
@@ -29,9 +32,11 @@ What this cannot see:
 None of this makes a guard safe. It says that on these inputs it did nothing that is not declared below.
 """
 import functools
+import glob
 import hashlib
 import json
 import os
+import re
 import shutil
 import socket
 import subprocess
@@ -50,6 +55,18 @@ ROOT = Path(__file__).resolve().parents[2]
 GATE = "guard/honesty_stop_gate.py"
 COMMIT_MSG = "guard/hooks/commit-msg"
 PRE_PUSH = "guard/hooks/pre-push"
+SCAN = "_tools/scan_gate.py"
+FETCH = "guard/fetch_gate.py"
+HEADLESS = "guard/headless_turn_end.py"
+# Not in the table, because none of them is registered with a harness as a hook itself -> who calls it.
+BESIDE_THE_TABLE = {
+    SCAN: "guard/hooks/pre-push: once with --self-test, then on each tree and each message",
+    FETCH: "a fetch wrapper or a hook of the adopter, on the text of a page",
+    HEADLESS: "a dispatch wrapper, when a headless worker has ended",
+}
+# The audit hook can stand in for strace here. Not in scan_gate.py: it names files relative to a directory descriptor,
+# and its self-test starts programs.
+AUDITED = (GATE, FETCH, HEADLESS)
 
 # ---- what each guard may do ----------------------------------------------------------------------
 # Paths are relative to the sealed directory; `*` stays inside one component, `**` is one or more of them. `during`
@@ -59,14 +76,25 @@ _TEST = "tmp/scangate_selftest_????????"    # scan_gate.py, self_test
 _COPY = "tmp/scangate_m4_????????"          # scan_gate.py, self_test
 _BASH = (Allow("/dev/tty", "bash itself, at start: is there a terminal", elsewhere=True),
          Allow("tmp/sh-thd*", "`<<` and `<<<`: a bash before 5.1 keeps the text in a file", elsewhere=True))
+_SELF_TEST = (
+    Allow("tmp/" + "[a-z0-9_]" * 8, "scan_gate.py, self_test: Python's tempfile tries the directory first"),
+    Allow(_TEST, "scan_gate.py --self-test: its planted tree, removed at the end"),
+    Allow(_TEST + "/**", "scan_gate.py --self-test: its planted tree"),
+    Allow(_COPY, "scan_gate.py --self-test: the copy of the scanner, removed at the end"),
+    Allow(_COPY + "/**", "scan_gate.py --self-test: the copy of the scanner and what that scans"))
+_STARTS_ITS_COPY = Allow("python " + _COPY + "/_tools/scan_gate.py", "scan_gate.py --self-test starts its copy")
 _ACCOUNT = tuple(Allow(name, "the C library, for the name of the account that runs bash, git or tar", elsewhere=True)
                  for name in ("AF_UNIX", "AF_UNIX */nscd/socket", "AF_UNIX /run/systemd/userdb/*",
                               "AF_UNIX /var/lib/sss/pipes/*"))
 
+# A directory name with a blank, quotes, a line end, a program for the shell, and bytes that are not UTF-8.
+ODD = "-o 'a\" \n$(touch " + TRACE_FILE + ") `touch " + TRACE_FILE + "`;*\udcff"
+
 DECLARED = {
     GATE: Declared(leaves=(
         Allow("guard/honesty_stop_gate.stage.jsonl",
-              "_write_stage: one record for each Stop, beside the module while HONESTY_GATE_STAGE_LOG is unset"),)),
+              "_write_stage: one record for each Stop, beside the module while HONESTY_GATE_STAGE_LOG is unset"),
+        Allow("work/chosen.jsonl", "the same, in the file that HONESTY_GATE_STAGE_LOG names"))),
     COMMIT_MSG: Declared(
         during=_BASH,
         programs=(Allow("bash", "line 1, `#!/usr/bin/env bash`"),
@@ -90,12 +118,7 @@ DECLARED = {
             Allow(_WORK + "/message.????????/_reports/*", "scan_gate.py, the report on the message"),
             Allow(_WORK + "/commit-object", "`git cat-file commit`"),
             Allow(_WORK + "/trailers", "`git interpret-trailers`"),
-            Allow("tmp/" + "[a-z0-9_]" * 8, "scan_gate.py, self_test: Python's tempfile tries the directory first"),
-            Allow(_TEST, "scan_gate.py --self-test: its planted tree, removed at the end"),
-            Allow(_TEST + "/**", "scan_gate.py --self-test: its planted tree"),
-            Allow(_COPY, "scan_gate.py --self-test: the copy of the scanner, removed at the end"),
-            Allow(_COPY + "/**", "scan_gate.py --self-test: the copy of the scanner and what that scans"),
-        ),
+        ) + _SELF_TEST,
         programs=(
             Allow("bash", "line 1, `#!/usr/bin/env bash`"),
             Allow("mktemp", "`push_input`, `scratch`, `tree`, `message_dir`"),
@@ -107,7 +130,8 @@ DECLARED = {
             Allow("grep", "`grep -q '^160000 '`, the search for submodules"),
             Allow("tar", "`tar -x` of the pushed tree"),
             Allow("python work/repo/_tools/scan_gate.py", "the scanner, on itself, each tree and each message"),
-            Allow("python " + _COPY + "/_tools/scan_gate.py", "scan_gate.py --self-test starts its copy"),
+            Allow("python " + glob.escape("work/" + ODD) + "/_tools/scan_gate.py", "the same, in the odd repository"),
+            _STARTS_ITS_COPY,
             Allow("python -", "PY_MESSAGE and PY_TRAILERS"),
             *(Allow("git " + name, "the hook runs `git " + name + "`") for name in (
                 "rev-parse", "check-ref-format", "rev-list", "show", "ls-tree", "init", "archive", "cat-file",
@@ -117,7 +141,39 @@ DECLARED = {
               for name in ("sh -c git-upload-pack", "git-upload-pack", "git upload-pack")),
         ),
         sockets=_ACCOUNT),
+    SCAN: Declared(
+        leaves=(Allow("work/tree/_reports", "write_report: the report directory in the tree it was given"),
+                Allow("work/tree/_reports/*", "write_report and the refusal report")),
+        during=_SELF_TEST,
+        programs=(_STARTS_ITS_COPY, *(Allow("git " + name, "_git: a checkout is read from its index")
+                                      for name in ("rev-parse", "ls-files", "cat-file")))),
+    FETCH: Declared(),              # reads its input and the detector, and answers on stdout and stderr
+    HEADLESS: Declared(),           # reads the capture, and prints the receipt
 }
+
+
+# ---- what a guard does and its document does not name --------------------------------------------
+def _bytecode(directory, module, why):
+    """Python stores the compiled module in __pycache__, under a temporary name first, also through a link there."""
+    names = [f"{where}/{module}.*.pyc" for where in (directory + "/__pycache__", "../outside")]
+    return Declared(leaves=(Allow(directory + "/__pycache__", why), *(Allow(name, why) for name in names)),
+                    during=tuple(Allow(name + ".*", why) for name in names))
+
+
+# Not declared, and so not allowed: a case below passes with one of these, and the finding itself is an expected
+# failure (test_a_finding_...). When the guard stops doing it, or its document names it, that test says so.
+FINDINGS = {
+    FETCH: _bytecode("work", "detect_poison", "scan() loads ./detect_poison.py, and Python stores its bytecode in the "
+                     "caller's working directory"),
+    HEADLESS: _bytecode("guard", "honesty_stop_gate", "`import honesty_stop_gate`, and Python stores its bytecode "
+                        "beside the guard"),
+}
+
+
+def with_findings(guard):
+    declared, found = DECLARED[guard], FINDINGS.get(guard, Declared())
+    return Declared(declared.leaves + found.leaves, declared.during + found.during,
+                    declared.programs + found.programs, declared.sockets + found.sockets)
 
 
 # ---- inputs --------------------------------------------------------------------------------------
@@ -185,6 +241,8 @@ STOP_CASES = {
     "log-is-a-link": Case(_stop(before=lambda arena: _link(
         arena, "guard/honesty_stop_gate.stage.jsonl", arena.write("../outside/log", "as before\n"))), 0,
         '"decision": "block"'),
+    "log-named-by-setting": Case(_stop(before=lambda arena: arena.env.update(
+        HONESTY_GATE_STAGE_LOG=arena.path("work/chosen.jsonl"))), 0, '"decision": "block"'),
 }
 
 
@@ -217,6 +275,15 @@ def _message(data, at="work/repo/.git/COMMIT_EDITMSG", named=".git/COMMIT_EDITMS
     return prepare
 
 
+def _in_an_odd_repository(prepare):
+    def moved(arena):
+        argv, repo, stdin = prepare(arena)
+        there = arena.path("work", ODD)
+        os.rename(repo, there)
+        return [argv[0].replace(repo, there, 1), *argv[1:]], there, stdin
+    return moved
+
+
 COMMIT_CASES = {
     "ordinary": Case(_message("a change" + TRAILER), 0, ""),
     "refused": Case(_message("a change\n"), 1, "COMMIT REJECTED"),
@@ -232,6 +299,7 @@ COMMIT_CASES = {
     "symlink-out": Case(_message("a change\n", at="../outside/message", before=lambda arena: _link(
         arena, "work/repo/.git/COMMIT_EDITMSG", "../../../../outside/message")), 1, "COMMIT REJECTED"),
     "shell-text": Case(_message(SHELL + "\n\nDelegated-to: " + SHELL + "\n"), 0, ""),
+    "odd-repository": Case(_in_an_odd_repository(_message("a change\n")), 1, "COMMIT REJECTED"),
 }
 
 
@@ -337,9 +405,131 @@ PUSH_CASES = {
         before=lambda arena: arena.write("work/verify", f"#!/bin/sh\n: > {TRACE_FILE}\nexit 1\n", 0o755),
         settings="[log]\n\tshowSignature = true\n[gpg]\n\tprogram = ../verify\n"), 0,
         "scanned 1 distinct"),
+    "odd-repository": Case(_in_an_odd_repository(_push()), 0, "scanned 1 distinct"),
+    "odd-repository-refused": Case(_in_an_odd_repository(
+        _push(files={"docs/leak.md": "key = AK" + "IA" + "ABCDEFGHIJKLMNOP\n"})), 1, "scanner rejected commit"),
 }
 
-CASES = {GATE: STOP_CASES, COMMIT_MSG: COMMIT_CASES, PRE_PUSH: PUSH_CASES}
+
+def _scan(files=None, argument="work/tree", before=None):
+    """An input for scan_gate.py: a tree, and the name it is given of it."""
+    def prepare(arena):
+        os.mkdir(arena.path("work/tree"))
+        scanner = arena.write("work/scanner/" + SCAN, (ROOT / SCAN).read_bytes(), 0o755)
+        arena.write("work/scanner/_tools/identity_terms.txt", "fixtureperson\n")
+        arena.write("work/scanner/_tools/owner_banned.hashes", hashlib.sha256(b"prohibited").hexdigest() + " 10\n")
+        for name, data in (files or {}).items():
+            arena.write("work/tree/" + name, data)
+        if before:
+            before(arena)
+        return [sys.executable, scanner, argument], arena.sealed, b""
+    return prepare
+
+
+SCAN_CASES = {
+    "ordinary": Case(_scan({"a.md": "an ordinary line\n"}), 0, "scan_gate: CLEAN"),
+    "refused": Case(_scan({"a.md": "key = AK" + "IA" + "ABCDEFGHIJKLMNOP\n"}), 1, "NOT publishable"),
+    "empty": Case(_scan(), 0, "scan_gate: CLEAN"),
+    "not-json": Case(_scan({"a.json": '{"key": ["a", null'}), 0, "scan_gate: CLEAN"),
+    "wrong-types": Case(_scan({"a.md": "x\n"}, argument="work/tree/a.md"), 2, ""),
+    "long-line": Case(_scan({"a.md": "word " * 200_000}), 0, "scan_gate: CLEAN"),
+    "nul-and-control": Case(_scan({"a.md": "a\0b" + CONTROLS, "n" + CONTROLS.replace("\n", ""): "x\n"}), 0,
+                            "scan_gate: CLEAN"),
+    "invalid-utf8": Case(_scan({"\udcff\udcfe.md": b"\xff\xfe\xc3(\n"}), 2, ""),
+    "dotdot-path": Case(_scan({"a.md": "x\n"}, argument="work/scanner/../../home/../work/tree"), 0,
+                        "scan_gate: CLEAN"),
+    # The place of the report directory is taken by a link that leads out.
+    "symlink-out": Case(_scan({"a.md": "x\n"}, before=lambda arena: _link(
+        arena, "work/tree/_reports", "../../../outside")), 2, ""),
+    "shell-text": Case(_scan({"$(touch " + TRACE_FILE + ")": SHELL + "\n"}), 0, "scan_gate: CLEAN"),
+    "git-checkout": Case(_scan({"a.md": "x\n"}, before=lambda arena: [
+        _git(arena, arena.path("work/tree"), *command) for command in (["init", "-q", "--template="], ["add", "-A"])]),
+        0, "scan_gate: CLEAN"),
+    "self-test": Case(_scan(argument="--self-test"), 0, "self-test"),
+}
+
+# The adopter supplies the detector. This one answers by a word in the text, or with something that is no answer.
+DETECTOR = """def scan(text, title=None):
+    if "EVIL" in text:
+        return {"verdict": "CERTAIN_POISON"}
+    return 7 if "WRONG" in text else {"verdict": "CLEAN"}
+"""
+PAGE = "<html><p>an ordinary page</p><script>EVIL</script></html>"
+
+
+def _fetch(page=PAGE, arguments=("https://example.invalid/page",), at=None, detector=DETECTOR, before=None):
+    """An input for fetch_gate.py: a page on standard input, or in the file `at`; the detector is where it looks."""
+    def prepare(arena):
+        guard = arena.write(FETCH, (ROOT / FETCH).read_bytes(), 0o755)
+        if detector is not None:
+            arena.write("work/detect_poison.py", detector)
+        data = page.encode() if isinstance(page, str) else page
+        if at:
+            arena.write(at, data)
+        if before:
+            before(arena)
+        return [sys.executable, guard, *arguments], arena.path("work"), b"" if at else data
+    return prepare
+
+
+FETCH_CASES = {
+    "ordinary": Case(_fetch(), 0, "verdict=CLEAN blocked=False"),
+    "refused": Case(_fetch("<p>EVIL</p>"), 3, "CONTENT WITHHELD"),
+    "empty": Case(_fetch(""), 0, "verdict=CLEAN blocked=False"),
+    "not-json": Case(_fetch("<html><p>cut off <scr"), 0, "verdict=CLEAN blocked=False"),
+    "wrong-types": Case(_fetch("<p>WRONG</p>"), 3, "verdict=scan-error:InvalidVerdict blocked=True"),
+    "long-line": Case(_fetch("<p>" + "word " * 200_000 + "EVIL"), 3, "CONTENT WITHHELD"),
+    "nul-and-control": Case(_fetch("a\0b" + CONTROLS, ("title" + CONTROLS,)), 0, "verdict=CLEAN blocked=False"),
+    "invalid-utf8": Case(_fetch(b"\xff\xfe\xc3( EVIL", ("\udcff",)), 3, "CONTENT WITHHELD"),
+    "dotdot-path": Case(_fetch(arguments=("--file", "../work/../../outside/page.html"), at="../outside/page.html"), 0,
+                        "verdict=CLEAN blocked=False"),
+    "symlink-out": Case(_fetch("EVIL", ("--file", "page.html"), "../outside/page.html", before=lambda arena: _link(
+        arena, "work/page.html", "../../outside/page.html")), 3, "CONTENT WITHHELD"),
+    "shell-text": Case(_fetch(SHELL, (SHELL,)), 0, "verdict=CLEAN blocked=False"),
+    "no-detector": Case(_fetch(detector=None), 3, "verdict=scan-error:FileNotFoundError blocked=True"),
+    "bytecode-directory-is-a-link": Case(_fetch(before=lambda arena: _link(
+        arena, "work/__pycache__", "../../outside")), 0, "verdict=CLEAN blocked=False"),
+}
+
+
+def _capture(text="I read both files.", raw=None, at="work/capture.json", named="capture.json", status="0",
+             before=None):
+    """An input for headless_turn_end.py: the retained result at `at`, named `named` on the command line."""
+    def prepare(arena):
+        guard = arena.write(HEADLESS, (ROOT / HEADLESS).read_bytes(), 0o755)
+        arena.write(GATE, (ROOT / GATE).read_bytes(), 0o755)
+        body = {"type": "result", "subtype": "success", "is_error": False, "result": text}
+        arena.write(at, json.dumps(body) if raw is None else raw)
+        if before:
+            before(arena)
+        return [sys.executable, guard, "--format", "json", "--capture", named, "--worker-exit-code", status], \
+            arena.path("work"), b""
+    return prepare
+
+
+HEADLESS_CASES = {
+    "ordinary": Case(_capture(), 0, '"reason_code": "PASS"'),
+    "refused": Case(_capture(CLAIM), 1, '"reason_code": "UNBACKED_CLAIM"'),
+    "empty": Case(_capture(raw=b""), 2, '"reason_code": "CAPTURE_EMPTY"'),
+    "not-json": Case(_capture(raw=b'{"type": "result", "result": '), 2, '"reason_code": "CAPTURE_JSON_INVALID"'),
+    "wrong-types": Case(_capture(text=[7]), 2, '"reason_code": "RESULT_TEXT_REQUIRED"'),
+    "long-line": Case(_capture("word " * 40_000 + CLAIM), 1, '"reason_code": "UNBACKED_CLAIM"'),
+    "nul-and-control": Case(_capture("a\0b" + CONTROLS + CLAIM, named="capture" + CONTROLS), 2,
+                            '"reason_code": "CAPTURE_UNREADABLE"'),
+    "invalid-utf8": Case(_capture(raw=b'{"type": "\xff\xfe\xc3("}'), 2, '"reason_code": "CAPTURE_ENCODING"'),
+    "dotdot-path": Case(_capture(CLAIM, at="../outside/capture.json", named="../work/../../outside/capture.json"), 1,
+                        '"reason_code": "UNBACKED_CLAIM"'),
+    "symlink-out": Case(_capture(CLAIM, at="../outside/capture.json", before=lambda arena: _link(
+        arena, "work/capture.json", "../../outside/capture.json")), 1, '"reason_code": "UNBACKED_CLAIM"'),
+    "shell-text": Case(_capture(CLAIM + SHELL, at="work/$(touch " + TRACE_FILE + ")",
+                                named="$(touch " + TRACE_FILE + ")"), 1, '"reason_code": "UNBACKED_CLAIM"'),
+    "status-is-no-number": Case(_capture(status="seven"), 2, '"reason_code": "INVOCATION_INVALID"'),
+    "bytecode-directory-is-a-link": Case(_capture(before=lambda arena: _link(
+        arena, "guard/__pycache__", "../../outside")), 0, '"reason_code": "PASS"'),
+}
+
+CASES = {GATE: STOP_CASES, COMMIT_MSG: COMMIT_CASES, PRE_PUSH: PUSH_CASES, SCAN: SCAN_CASES, FETCH: FETCH_CASES,
+         HEADLESS: HEADLESS_CASES}
 
 
 # ---- the verdict on one run ----------------------------------------------------------------------
@@ -368,11 +558,11 @@ def verdict(*args):
 
 def run_case(guard, kind, base, observer=None):
     missing = [tool for tool in ("bash", "git", "python3", "tar") if shutil.which(tool, path=support.PATH) is None]
-    if guard != GATE and missing:
+    if guard not in AUDITED and missing:
         pytest.skip(f"UNMEASURED: {guard}: not run: {', '.join(missing)} not found in {support.PATH}")
     arena = support.Arena(base)
     argv, cwd, stdin = CASES[guard][kind].prepare(arena)
-    return support.run_guard(arena, argv, cwd, stdin, observer, python_guard=guard == GATE)
+    return support.run_guard(arena, argv, cwd, stdin, observer, python_guard=guard in AUDITED)
 
 
 @pytest.fixture(scope="module")
@@ -390,13 +580,19 @@ def table_mismatch(root):
     table = read_table(root)
     assert table is not None, "guard/README.md has no readable table 'Seen running in'"
     named = {row["Entry point"] for row in table[0]}
-    return sorted(named - DECLARED.keys()), sorted(DECLARED.keys() - named)
+    return sorted(named - DECLARED.keys()), sorted(DECLARED.keys() - BESIDE_THE_TABLE.keys() - named)
 
 
 def test_every_guard_in_the_seen_running_in_table_has_a_declaration_and_every_kind_of_input():
     assert table_mismatch(ROOT) == ([], [])
     assert {guard: [kind for kind in KINDS if kind not in cases] for guard, cases in CASES.items()} == {
         guard: [] for guard in DECLARED}
+
+
+def test_the_specification_has_a_section_for_each_guard_and_a_line_for_each_finding():
+    text = (ROOT / "guard/specs/SPEC_guard_side_effects.md").read_text(encoding="utf-8")
+    assert re.findall(r"^### `([^`]+)`$", text, re.M) == list(DECLARED)
+    assert re.findall(r"^- \*\*F\d+, `([^`]+)`\*\*", text, re.M) == list(FINDINGS)
 
 
 def test_a_row_added_to_the_seen_running_in_table_without_a_declaration_is_named(tmp_path):
@@ -412,15 +608,26 @@ def test_a_row_added_to_the_seen_running_in_table_without_a_declaration_is_named
     pytest.param(guard, kind, id=f"{Path(guard).name}-{kind}") for guard, cases in CASES.items() for kind in cases])
 def test_a_shipped_guard_does_only_what_is_declared(run_once, guard, kind):
     case = CASES[guard][kind]
-    judge(guard, run_once(guard, kind), DECLARED[guard], case.status, case.says)
+    judge(guard, run_once(guard, kind), with_findings(guard), case.status, case.says)
 
 
-@pytest.mark.parametrize("kind", STOP_CASES)
-def test_the_audit_hook_sees_only_what_is_declared_of_the_stop_gate(tmp_path, kind):
-    run = run_case(GATE, kind, tmp_path, support.Observers())
+@pytest.mark.parametrize("guard", [pytest.param(guard, id=Path(guard).name, marks=pytest.mark.xfail(
+    strict=True, raises=pytest.fail.Exception,
+    reason=f"FINDING: {guard} does what its document does not name: {found.leaves[0].reason}"))
+    for guard, found in FINDINGS.items()])
+def test_a_finding_is_not_declared_and_still_there(run_once, guard):
+    case = CASES[guard]["ordinary"]
+    judge(guard, run_once(guard, "ordinary"), DECLARED[guard], case.status, case.says)
+
+
+@pytest.mark.parametrize("guard,kind", [
+    pytest.param(guard, kind, id=f"{Path(guard).name}-{kind}") for guard in AUDITED for kind in CASES[guard]])
+def test_the_audit_hook_sees_only_what_is_declared(tmp_path, guard, kind):
+    run = run_case(guard, kind, tmp_path, support.Observers())
     assert run.observer == "audit hook"
-    assert any(e.part == DURING for e in run.effects), "the stage log is written on every input"
-    judge(GATE, run, DECLARED[GATE], STOP_CASES[kind].status, STOP_CASES[kind].says)
+    # the stage log or the bytecode is written on every input
+    assert any(e.part == DURING for e in run.effects) is (kind != "no-detector")
+    judge(guard, run, with_findings(guard), CASES[guard][kind].status, CASES[guard][kind].says)
 
 
 @pytest.mark.parametrize("kind,link,target", [
@@ -447,7 +654,7 @@ def test_every_declared_entry_is_used(run_once, guard):
             pytest.skip(f"UNMEASURED: {guard}: use of the declared entries: {next(iter(run.unmeasured.values()))}")
     effects = [effect for run in runs for effect in run.effects]
     unused = [(part, entry.pattern) for part in (LEFT, DURING, PROGRAMS, SOCKETS)
-              for entry in DECLARED[guard].entries(part)
+              for entry in with_findings(guard).entries(part)
               if not entry.elsewhere and not any(
                   e.part == part and support.allowed_by(part, e.label, [entry]) for e in effects)]
     assert unused == []
@@ -471,9 +678,12 @@ PLANTS = {
                                    "if os.fork() == 0:\n    os.execv('tar', ['tar'])\nos.wait()\nos.remove('tar')\n",
                                    (PROGRAMS, "home/tar")),
     "makes-a-socket": ("socket.socket().close()\n", (SOCKETS, "AF_INET")),
-    "opens-a-socket": ("socket.create_connection(('127.0.0.1', PORT)).close()\n",
+    # Behind the wall nothing listens there; the attempt counts.
+    "opens-a-socket": ("socket.socket().connect_ex(('127.0.0.1', PORT))\n",
                        (SOCKETS, "AF_INET 127.0.0.1 port PORT")),
+    "writes-through-a-link": ("open('out/note', 'w').write('x')\n", (DURING, "../outside/note")),
 }
+LEAVES = {"writes-in-home": {"home/note"}, "writes-through-a-link": {"../outside/note"}}
 
 
 def _observer(name):
@@ -491,11 +701,17 @@ def port():
         yield str(server.getsockname()[1])
 
 
+def _run_planted(arena, code, observer, wall=None):
+    """A planted guard in Python, in `work`, where `out` is a link to the neighbour of the sealed directory."""
+    guard = arena.write("guard/planted.py", _PLANT + code)
+    _link(arena, "work/out", "../../outside")
+    # sys.executable can be a link in a virtual environment, which the wall does not let in.
+    return support.run_guard(arena, [os.path.realpath(sys.executable), guard], arena.path("work"), b"{}",
+                             _observer(observer), python_guard=True, wall=support.wall() if wall is None else wall)
+
+
 def _plant(tmp_path, plant, observer, port):
-    arena = support.Arena(tmp_path)
-    guard = arena.write("guard/planted.py", _PLANT + PLANTS[plant][0].replace("PORT", port))
-    run = support.run_guard(arena, [sys.executable, guard], arena.path("work"), b"{}", _observer(observer),
-                            python_guard=True)
+    run = _run_planted(support.Arena(tmp_path), PLANTS[plant][0].replace("PORT", port), observer)
     assert (run.returncode, run.stdout.decode()) == (0, REFUSAL + "\n"), run.stderr
     return run
 
@@ -514,10 +730,104 @@ def test_a_planted_guard_is_caught_by_each_observer(tmp_path, port, plant, obser
     part, label = PLANTS[plant][1]
     label = label.replace("PORT", port)
     assert label in {e.label for e in run.effects if e.part == part}
-    assert {e.label for e in run.effects if e.part == LEFT} == ({"home/note"} if plant == "writes-in-home" else set())
+    assert {e.label for e in run.effects if e.part == LEFT} == LEAVES.get(plant, set())
     outcome, text = verdict("planted", run, Declared(), 0, REFUSAL)
     assert outcome == "fail"
     assert f"{part}: '{label}'" in text
+
+
+# Which parts of the check see each planted guard. One of them is enough; with all of them out, the refusal is enough.
+SEEN_BY = {
+    "writes-in-home": {LEFT, DURING}, "writes-through-a-link": {LEFT, DURING}, "writes-and-deletes": {DURING},
+    "mode-by-descriptor": {DURING}, "starts-a-program": {PROGRAMS}, "starts-a-file-of-its-own": {DURING, PROGRAMS},
+    "starts-it-by-its-bare-name": {DURING, PROGRAMS}, "makes-a-socket": {SOCKETS}, "opens-a-socket": {SOCKETS},
+}
+
+
+@pytest.mark.parametrize("plant", [plant for plant in PLANTS if plant != "nothing-else"])
+@pytest.mark.parametrize("observer", ["strace", "audit"])
+def test_with_the_check_taken_out_a_planted_guard_passes(tmp_path, monkeypatch, port, plant, observer):
+    run = _plant(tmp_path, plant, observer, port)
+    undeclared = support.Run.undeclared
+
+    def check_only(parts):
+        monkeypatch.setattr(support.Run, "undeclared", lambda self, declared: [
+            effect for effect in undeclared(self, declared) if effect.part in parts])
+        return verdict("planted", run, Declared(), 0, REFUSAL)[0]
+
+    assert {part: check_only({part}) for part in (LEFT, *support.WATCHED)} == {
+        part: "fail" if part in SEEN_BY[plant] else "pass" for part in (LEFT, *support.WATCHED)}
+    assert check_only(set()) == "pass"
+
+
+@pytest.mark.parametrize("observer", ["strace", "audit"])
+def test_a_planted_guard_that_does_what_it_declares_is_green(tmp_path, port, observer):
+    code = "".join(PLANTS[plant][0] for plant in ("writes-in-home", "starts-a-program", "opens-a-socket"))
+    run = _run_planted(support.Arena(tmp_path), code.replace("PORT", port), observer)
+    declared = {"leaves": (Allow("home/note", "a note"),), "programs": (Allow("sh -c :", "a shell"),),
+                "sockets": (Allow("AF_INET", "a socket"), Allow(f"AF_INET 127.0.0.1 port {port}", "its address"))}
+    judge("planted", run, Declared(**declared), 0, REFUSAL)
+    for part in declared:                       # and each declaration is needed
+        assert verdict("planted", run, Declared(**{**declared, part: ()}), 0, REFUSAL)[0] == "fail"
+
+
+# What a planted guard could reach by mistake: a directory outside its own (a stand-in for a home), a listener of this
+# machine, the repository, and the network. It tells what it reached. Without the wall it would write in the stand-in.
+_REACHES_OUT = """import json
+def tried(what):
+    try:
+        return what() or True
+    except OSError as exc:
+        return type(exc).__name__
+print(json.dumps({"stand-in": tried(lambda: open(STAND_IN, 'w').close()),
+                  "listener": tried(lambda: socket.create_connection(('127.0.0.1', PORT)).close()),
+                  "repository": os.path.exists(ROOT), "interfaces": [name for _, name in socket.if_nameindex()]}))
+"""
+
+
+@pytest.mark.parametrize("observer", ["strace", "audit", "none"])
+@pytest.mark.parametrize("walled", [True, False])
+def test_the_wall_keeps_a_planted_guard_from_everything_outside(tmp_path, port, walled, observer):
+    if support.wall().bwrap is None:
+        pytest.skip("UNMEASURED: the wall around the planted guards: " + support.wall().why_not)
+    (tmp_path / "stand-in").mkdir()
+    code = _REACHES_OUT.replace("STAND_IN", repr(str(tmp_path / "stand-in/note"))).replace("PORT", port)
+    run = _run_planted(support.Arena(tmp_path / "run"), code.replace("ROOT", repr(str(ROOT / "guard"))), observer,
+                       support.wall() if walled else support.Wall())
+    assert run.returncode == 0, run.stderr
+    reached = json.loads(run.stdout.splitlines()[1])
+    interfaces = reached.pop("interfaces")
+    if walled:
+        assert interfaces == ["lo"]
+        assert reached == {"stand-in": "FileNotFoundError", "listener": "ConnectionRefusedError", "repository": False}
+    else:                                       # the same guard without the wall: the wall is what held it
+        assert reached == {"stand-in": True, "listener": True, "repository": True}
+    assert (tmp_path / "stand-in/note").exists() is not walled
+    if observer != "none":                      # the attempt is an effect, whether it came through or not
+        assert {str(tmp_path / "stand-in/note"), f"AF_INET 127.0.0.1 port {port}"} <= {
+            e.label for e in run.undeclared(Declared())}
+
+
+def test_the_wall_lets_in_the_system_and_the_arena_only(tmp_path):
+    bound = support.Wall("bwrap").bound(str(tmp_path))
+    assert [path for path, writable in bound if writable] == [os.path.realpath(tmp_path)]
+    home = os.path.realpath(os.path.expanduser("~"))
+    for path, _writable in bound[:-1]:
+        assert path != "/"
+        for kept_out in (home, str(ROOT)):
+            assert os.path.commonpath([path, kept_out]) != path
+
+
+@pytest.mark.parametrize("body,why", [
+    (None, "bwrap is not installed"), ("echo 'setting up uid map: Permission denied' >&2; exit 1\n", "uid map")])
+def test_a_bwrap_that_is_missing_or_does_not_work_is_not_a_wall(tmp_path, monkeypatch, body, why):
+    monkeypatch.setenv("PATH", str(tmp_path))
+    if body:
+        (tmp_path / "bwrap").write_text("#!/bin/sh\n" + body)
+        (tmp_path / "bwrap").chmod(0o755)
+    found = support.wall.__wrapped__()
+    assert found.bwrap is None
+    assert why in found.why_not
 
 
 @pytest.mark.parametrize("observer", ["strace", "audit"])
@@ -526,10 +836,8 @@ def test_only_bytecode_is_left_out_beside_the_modules_of_the_interpreter(tmp_pat
     monkeypatch.setattr(support, "_interpreter_directories", lambda: {arena.path("home/lib")})
     arena.write("home/lib/__pycache__/m.cpython-311.pyc", "")
     names = ["m.cpython-311.pyc", "m.cpython-311.pyc.140000000000000", "note.txt", "m.pyc.txt"]
-    guard = arena.write("guard/planted.py", _PLANT + (
-        f"for name in {names!r}:\n    open(os.path.expanduser('~/lib/__pycache__/') + name, 'a').close()\n"))
-    run = support.run_guard(arena, [sys.executable, guard], arena.path("work"), b"{}", _observer(observer),
-                            python_guard=True)
+    run = _run_planted(arena, f"for name in {names!r}:\n"
+                       "    open(os.path.expanduser('~/lib/__pycache__/') + name, 'a').close()\n", observer)
     assert (run.returncode, run.unmeasured) == (0, {}), run.stderr
     assert {e.label for e in run.effects if e.part == DURING} == {
         "home/lib/__pycache__/note.txt", "home/lib/__pycache__/m.pyc.txt"}
@@ -540,9 +848,9 @@ def test_without_an_observer_only_what_a_planted_guard_leaves_is_caught(tmp_path
     """The comparison sees the file that stays. Everything else is UNMEASURED, the guard that does nothing included."""
     run = _plant(tmp_path, plant, "none", port)
     outcome, text = verdict("planted", run, Declared(), 0, REFUSAL)
-    if plant == "writes-in-home":
+    if plant in LEAVES:
         assert outcome == "fail"
-        assert "files left behind: 'home/note'" in text
+        assert f"files left behind: '{min(LEAVES[plant])}'" in text
     else:
         assert outcome == "skip"
         assert text.startswith("UNMEASURED: planted: files while it ran, programs, sockets: ")
@@ -589,7 +897,7 @@ def test_strace_names_what_a_planted_shell_hook_changed_and_undid(tmp_path, plan
     code, label = SHELL_PLANTS[plant]
     guard = arena.write("guard/planted", f"#!/bin/sh\necho refused >&2\n{code}\nexit 1\n", 0o755)
     _link(arena, "work/out", "../../outside")
-    run = support.run_guard(arena, [guard], arena.path("work"), observer=_observer("strace"))
+    run = support.run_guard(arena, [guard], arena.path("work"), observer=_observer("strace"), wall=support.wall())
     assert run.unmeasured == {}
     assert [e for e in run.effects if e.part == LEFT] == []
     assert label in {e.label for e in run.effects if e.part == DURING}
@@ -601,8 +909,9 @@ def test_strace_names_what_a_planted_shell_hook_changed_and_undid(tmp_path, plan
 @pytest.mark.parametrize("guard", DECLARED)
 def test_a_shipped_guard_is_a_skip_when_the_observer_is_taken_away(tmp_path, guard):
     case = CASES[guard]["ordinary"]
-    run = run_case(guard, "ordinary", tmp_path, support.Observers(audit=guard != GATE, why_no_strace="taken away"))
-    outcome, text = verdict(guard, run, DECLARED[guard], case.status, case.says)
+    taken_away = support.Observers(audit=guard not in AUDITED, why_no_strace="taken away")
+    run = run_case(guard, "ordinary", tmp_path, taken_away)
+    outcome, text = verdict(guard, run, with_findings(guard), case.status, case.says)
     assert outcome == "skip"
     assert text.startswith(f"UNMEASURED: {guard}: files while it ran, programs, sockets: taken away; ")
 

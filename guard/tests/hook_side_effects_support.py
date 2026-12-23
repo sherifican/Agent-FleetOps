@@ -180,25 +180,27 @@ class Run:
         return [e for e in self.effects if not allowed_by(e.part, e.label, declared.entries(e.part))]
 
 
-def run_guard(arena, argv, cwd, stdin=b"", observer=None, python_guard=False):
-    """Run argv in the arena. `observer` is an Observers value; without one, the machine is asked."""
+def run_guard(arena, argv, cwd, stdin=b"", observer=None, python_guard=False, wall=None):
+    """Run argv in the arena. `observer` is an Observers value; without one, the machine is asked. `python_guard`: the
+    audit hook may stand in for strace. `wall` is a Wall: the run then sees nothing but the arena and the system."""
     observer = observers() if observer is None else observer
     before = snapshot(arena.base)
     with tempfile.TemporaryDirectory(prefix="hook-observer-") as notes:       # not in the arena
         log = os.path.join(notes, "log")
+        front = wall.command(arena.base, notes, cwd) if wall and wall.bwrap else []
         if observer.strace:
-            run = _spawn("strace", [observer.strace, "-f", "-y", "-s", "4096", "-o", log, "-e", "trace=" + _NAMES,
-                                    "--", *argv], arena, cwd, stdin)
+            run = _spawn("strace", [*front, observer.strace, "-f", "-y", "-s", "4096", "-o", log,
+                                    "-e", "trace=" + _NAMES, "--", *argv], arena, cwd, stdin)
             reader = StraceReader(arena, cwd)
         elif python_guard and observer.audit:
             with open(log, "wb") as fh:
-                run = _spawn("audit hook", [argv[0], "-c", _AUDIT_BOOT, str(fh.fileno()), *argv[1:]], arena, cwd,
-                             stdin, pass_fds=(fh.fileno(),))
+                run = _spawn("audit hook", [*front, argv[0], "-c", _AUDIT_BOOT, str(fh.fileno()), *argv[1:]], arena,
+                             cwd, stdin, pass_fds=(fh.fileno(),))
             reader = AuditReader(arena)
         else:
-            run = _spawn("none", argv, arena, cwd, stdin)
+            run = _spawn("none", [*front, *argv], arena, cwd, stdin)
             why = observer.why_no_strace
-            why += ("; no audit hook either" if python_guard else "; an audit hook cannot stand in for a shell hook")
+            why += ("; no audit hook either" if python_guard else "; an audit hook cannot stand in for it here")
             run.unmeasured = {part: why for part in WATCHED}
             reader = None
         if reader is not None:
@@ -259,6 +261,46 @@ def try_strace(program):
     return Observers(strace=program, why_no_strace="")
 
 
+# ---- the wall around a planted guard -------------------------------------------------------------
+@dataclass(frozen=True)
+class Wall:
+    """bubblewrap, without root: the run has its own mounts and its own network. Of the disk it sees /usr, /etc and the
+    interpreter, read-only, and the arena; so there is no home, no repository and no other temporary directory to
+    reach. Its network is a loopback interface of its own."""
+    bwrap: str = None
+    why_not: str = ""
+
+    def bound(self, *writable):
+        """The directories of this machine that a run sees: (path, writable)."""
+        return [("/usr", False), ("/etc", False), (os.path.realpath(sys.base_prefix), False),
+                *((os.path.realpath(path), True) for path in writable)]
+
+    def command(self, base, notes, cwd):
+        out = [self.bwrap, "--unshare-net", "--unshare-pid", "--unshare-ipc", "--die-with-parent"]
+        for path, writable in self.bound(base, notes):
+            out += ["--bind" if writable else "--ro-bind", path, path]
+        for name in ("/bin", "/sbin", "/lib", "/lib64", "/lib32"):
+            if os.path.islink(name):
+                out += ["--symlink", os.readlink(name), name]
+            elif os.path.isdir(name):
+                out += ["--ro-bind", name, name]
+        return out + ["--proc", "/proc", "--dev", "/dev", "--chdir", os.path.realpath(cwd), "--"]
+
+
+@functools.lru_cache(maxsize=None)
+def wall():
+    """The wall of this machine; bubblewrap counts only after it has run a program here."""
+    program = shutil.which("bwrap")
+    if program is None:
+        return Wall(why_not="bwrap is not installed")
+    with tempfile.TemporaryDirectory(prefix="hook-observer-") as base:
+        done = subprocess.run([*Wall(program).command(base, base, base), "/bin/sh", "-c", "echo in"],
+                              capture_output=True, stdin=subprocess.DEVNULL, timeout=TIMEOUT)
+    if (done.returncode, done.stdout) != (0, b"in\n"):
+        return Wall(why_not="bwrap does not work here: " + done.stderr.decode("utf-8", "replace")[-300:].strip())
+    return Wall(program)
+
+
 # ---- strace --------------------------------------------------------------------------------------
 class Unread(Exception):
     """A line of the trace that this reader cannot interpret. The trace is then UNMEASURED, not clean."""
@@ -267,7 +309,8 @@ class Unread(Exception):
 # Reads, or calls whose effect needs an open descriptor that was reported when it was opened.
 _READS = {"access", "faccessat", "faccessat2", "stat", "stat64", "lstat", "lstat64", "newfstatat", "fstatat64", "statx",
           "readlink", "readlinkat", "getcwd", "statfs", "statfs64", "getxattr", "lgetxattr", "listxattr", "llistxattr",
-          "getxattrat", "listxattrat", "inotify_add_watch", "name_to_handle_at", "fanotify_mark"}
+          "getxattrat", "listxattrat", "inotify_add_watch", "name_to_handle_at", "fanotify_mark", "sendfile",
+          "sendfile64"}
 _FORKS = {"clone", "clone2", "clone3", "fork", "vfork"}
 _PROCESS = {"exit", "exit_group", "wait4", "waitid", "waitpid", "wait3", "arch_prctl", "pidfd_open"}
 _NETWORK_NO_ADDRESS = {"listen", "accept", "accept4", "getsockname", "getpeername", "shutdown", "setsockopt",
