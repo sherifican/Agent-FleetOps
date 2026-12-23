@@ -116,7 +116,9 @@ a stated hole, not a silent one.
 
 USAGE
     python3 guard/fd_ownership_check.py [path ...]        # default: _tools/scan_gate.py
-Exit status 0 when every acquisition site is in the accepted language, 1 otherwise.
+Exit status 0 when every acquisition site is in the accepted language, 1 when one is not, 2 =
+UNMEASURED when a file could not be read or parsed. Such a file is named with the reason, the other
+files are still checked, and 2 comes before 1.
 """
 from __future__ import annotations
 
@@ -842,16 +844,31 @@ def report(sites: list[Site]) -> str:
     return "\n".join(out)
 
 
+def _why_unread(err: Exception) -> str:
+    """Why a file could not be checked. The text of an error is used only where it cannot quote the file."""
+    if isinstance(err, UnicodeDecodeError):
+        return "it is not valid UTF-8 (byte offset %d)" % err.start
+    if isinstance(err, OSError):
+        return err.strerror or type(err).__name__
+    line = getattr(err, "lineno", None)         # a NUL byte, or too deep a nesting, has no line
+    return "it does not parse as Python (%s)" % ("line %d" % line if line else err)
+
+
 def main(argv: list[str]) -> int:
     paths = [Path(a) for a in argv[1:]]
     if not paths:
         paths = [Path(__file__).resolve().parents[1] / "_tools" / "scan_gate.py"]
-    bad = 0
+    bad = unread = 0
     for path in paths:
-        sites = analyse(path)
+        try:
+            sites = analyse(path)
+        except (OSError, SyntaxError, ValueError, RecursionError, MemoryError) as err:
+            print("%-14s %s  %s" % ("UNMEASURED", display_value(str(path)), _why_unread(err)))
+            unread += 1
+            continue
         print(report(sites))
         bad += sum(1 for s in sites if not s.ok)
-    return 1 if bad else 0
+    return 2 if unread else 1 if bad else 0
 
 
 if __name__ == "__main__":
