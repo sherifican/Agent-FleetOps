@@ -1026,9 +1026,6 @@ def _qwen4_rows(name):
             if reader.fieldnames != QWEN4_COLUMNS[name].split():
                 _qwen4_error(name, 'the columns are not the documented ones')
             rows = list(reader)
-    except FileNotFoundError:
-        sys.stderr.write(f'make_charts: {name} missing; images not refreshed\n')
-        sys.exit(2)
     except (UnicodeDecodeError, csv.Error):
         _qwen4_error(name, 'it cannot be read as a UTF-8 CSV')
     for number, r in enumerate(rows, 1):

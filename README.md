@@ -674,7 +674,8 @@ each box, so neither column isolates the model, and the records of Box A name th
 
 On short prompts Qwen4 has no speed advantage over the dense qwen3.8:27b. It has one on long work with many
 turns: seven tool-call chains took 125.9 s with UD-Q6_K and 300.9 s with qwen3.8:27b, on the same card and the
-same llama.cpp build, though with a different quant (q4_K_M; sums of mean times, 3 repeats, 2026-12-07). UD-IQ4_XS on Box A took 287.0 s.
+same llama.cpp build, though with a different quant (q4_K_M; sums of mean times, 3 repeats, 2026-12-07). The UD-Q6_K sum takes
+the chain that did not finish from its rerun with parallel calls off. UD-IQ4_XS on Box A took 287.0 s.
 
 **What I use it for.** Thinking off, MTP off, no tools:
 
