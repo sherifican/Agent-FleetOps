@@ -1432,9 +1432,21 @@ def _stage_head(stage):
     return head, args, targets, heres
 
 
-def _sink_paths(head, args, targets, stages, k):
+def _downstream(stages):
+    """behind(k): where the `| tee f` / `| sudo tee f` stages behind stage k write. Each stage is read once, however
+    many ask: a command can have thousands of `echo x |`."""
+    paths, first = [], []
+    for stage in stages:
+        head, args, targets, _ = _stage_head(stage)
+        if head == "tee":
+            paths += [a for a in args if not a.startswith("-")] + targets
+        first.append(len(paths))
+    return lambda k: paths[first[k]:]
+
+
+def _sink_paths(head, args, targets, behind):
     """Where a body handed to this stage lands: its own `>` targets, the sink's file argument
-    (`tee f`, `dd of=f`, `sponge f`), and a downstream `| tee f` / `| sudo tee f` stage."""
+    (`tee f`, `dd of=f`, `sponge f`), and what the stages behind it write (`behind`, from _downstream)."""
     paths = list(targets)
     if head == "tee":
         paths += [a for a in args if not a.startswith("-")]
@@ -1442,11 +1454,7 @@ def _sink_paths(head, args, targets, stages, k):
         paths += [a[3:] for a in args if a.startswith("of=")]
     elif head == "sponge":
         paths += [a for a in args if not a.startswith("-")]
-    for st in stages[k + 1:]:
-        h2, a2, t2, _ = _stage_head(st)
-        if h2 == "tee":
-            paths += [a for a in a2 if not a.startswith("-")] + t2
-    return paths
+    return paths + behind
 
 
 def _heredoc_bodies(command, sinks):
@@ -1475,7 +1483,7 @@ def _heredoc_bodies(command, sinks):
             continue
         text = "\n".join(body)
         continued = _continued(lines[start:start + len(body)], *_heredoc_openers(opener)[ordinal])
-        for path in _sink_paths(head, args, targets, stages, k):
+        for path in _sink_paths(head, args, targets, _downstream(stages)(k)):
             out.append((path, text, continued))
     return out
 
@@ -1501,10 +1509,11 @@ def _arg_bodies(command, sinks, arg_sinks):
     out = []
     for stmt in split_shell(without_heredoc_bodies(command), statements=True):
         stages = split_shell(stmt, statements=False)
+        behind = _downstream(stages)
         for k, st in enumerate(stages):
             head, args, targets, heres = _stage_head(st)
             if head in arg_sinks:
-                paths = _sink_paths(head, [], targets, stages, k)
+                paths = _sink_paths(head, [], targets, behind(k))
                 if not paths:
                     continue
                 words = args
@@ -1514,7 +1523,7 @@ def _arg_bodies(command, sinks, arg_sinks):
                 text = " ".join(words)
                 out += [(p, text, head) for p in paths]
             elif head in sinks and heres:
-                paths = _sink_paths(head, args, targets, stages, k)
+                paths = _sink_paths(head, args, targets, behind(k))
                 out += [(p, "\n".join(heres), "here-string") for p in paths]
     return out
 

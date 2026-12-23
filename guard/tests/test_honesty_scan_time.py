@@ -2,7 +2,8 @@
 
 Five patterns read a run of characters again from every place in it: a word of many parts, a line of opening quotes
 that nothing closes, a run of blank lines (in the claim scan and in the background scan) and a run of blanks before
-the end of a background clause. A Stop hook that is too slow is stopped by its host, and then it says nothing.
+the end of a background clause. A sixth case is a loop: each `echo` of a pipeline read all stages behind it. A Stop
+hook that is too slow is stopped by its host, and then it says nothing.
 """
 import random
 import re
@@ -43,6 +44,40 @@ def test_the_time_of_a_scan_grows_with_the_text(unit):
         return min(times)
     grown = best(24000) / best(3000)
     assert grown < 25
+
+
+@pytest.mark.parametrize("unit, end", [("echo x | ", "cat"), ("echo x |& ", "cat"), ("echo x ; ", "cat")],
+                         ids=["pipe", "pipe of both", "control list"])
+def test_the_work_on_a_command_grows_with_its_stages(unit, end):
+    """Calls of functions, not time. For eight times the stages there were nearly 60 times as many: every `echo` asked every
+    stage behind it for a file."""
+    def calls(stages):
+        count = 0
+
+        def count_call(_frame, event, _arg):
+            nonlocal count
+            count += event == "call"
+        use = {"type": "assistant", "message": {"content": [
+            {"type": "tool_use", "id": "t", "name": "Bash", "input": {"command": unit * stages + end}}]}}
+        compiled = gate.compile_config(gate.DEFAULT_CONFIG)
+        before = sys.getprofile()
+        sys.setprofile(count_call)
+        try:
+            assert gate.scan_turn([use], *compiled, gate.DEFAULT_CONFIG) == []
+        finally:
+            sys.setprofile(before)
+        return count
+    assert calls(400) < 12 * calls(50)
+
+
+def test_control_the_files_behind_an_echo_are_the_same():
+    """Green before and after: the own target first, then every tee behind it and none before it."""
+    command = "echo a | tee f1 | echo b > f2 | sudo tee -a f3 f4 > f5 | cat <<< c | tee f6 | echo d ; echo e | tee f7"
+    assert [row[:2] for row in gate.file_bodies("Bash", {"command": command}, gate.DEFAULT_CONFIG)] == [
+        *((f"f{i}", "a") for i in (1, 3, 4, 5, 6)), *((f"f{i}", "b") for i in (2, 3, 4, 5, 6)), ("f6", "c"), ("f7", "e")]
+    command = "cat <<EOF | tee f1 | tee f2 > f3\na\nEOF\n"
+    assert [row[:2] for row in gate.file_bodies("Bash", {"command": command}, gate.DEFAULT_CONFIG)] == [
+        ("f1", "a"), ("f2", "a"), ("f3", "a")]
 
 
 def _old_strip(text, blank):
