@@ -25,4 +25,5 @@
 #    The part before the @ of a personal address. The domain half is already covered by a shipped
 #    shape; the local part is the identifying half and is not.
 #
-# One term per line below this comment block. Comments and blank lines are ignored.
+# One term per line below this comment block. Comments and blank lines are ignored. Save the file as
+# UTF-8; one byte order mark at its very start is ignored too.
