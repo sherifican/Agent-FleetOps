@@ -321,3 +321,78 @@ def test_na1_early_option_paths_do_not_observe_status(tiny_main, monkeypatch, ca
     else:
         assert "unknown mutation IDs" in out
     assert tiny_main.statuses == tiny_main.mkdtemp_calls == tiny_main.cleanups == []
+
+
+# --- a guard whose output is not UTF-8 ----------------------------------------------------------------------
+
+# The harness itself over a small tree of one guard: the program, its runs of the guard and its report are the real ones.
+SMALL = """import sys
+sys.path.insert(0, %r)
+import mutation_harness as m
+m.REPO, m.FILES, m.GUARDS = sys.argv[1], ["tiny.py"], {"tiny": ("tiny.py", "TINY OK")}
+m.MUTATIONS = [m.M("T%%d" %% n, "tiny", "tiny.py", "value %%s" %% new, "the value", "value = 1\\n", "value = %%s\\n" %% new)
+               for n, new in enumerate(sys.argv[2:], 1)]
+sys.argv = ["mutation_harness.py"]
+sys.exit(m.main())
+""" % str(Path(m.__file__).parent)
+TINY = """import os
+value = 1
+if value == 1:
+    os.write(1, b"TINY OK\\n")
+elif value == 2:
+    os.write(1, b"  FAIL  test_x: 2\\n")
+    raise SystemExit(1)
+elif value != 5:
+    os.write(1, b"TINY OK\\n" if value < 6 else b"  FAIL  test_x: 7\\n")
+    os.write(2 - value % 2, b"caf\\xe9 quagga\\n")
+    raise SystemExit(value > 6)
+"""
+
+
+def _small(tmp_path, *values, guard=TINY):
+    import os
+    import subprocess
+    tree = tmp_path / "tree"
+    tree.mkdir()
+    (tree / "tiny.py").write_text(guard, encoding="utf-8")
+    subprocess.run(["git", "init", "-q", str(tree)], check=True)
+    p = subprocess.run([sys.executable, "-B", "-c", SMALL, str(tree), *map(str, values)], capture_output=True, timeout=120,
+                       env={**os.environ, "PYTHONIOENCODING": "utf-8", "TMPDIR": str(tmp_path)})
+    return p.returncode, p.stdout.decode("utf-8"), p.stderr.decode("utf-8")
+
+
+@pytest.mark.parametrize("value, stream", [(3, "stdout"), (4, "stderr"), (7, "stdout"), (8, "stderr")])
+def test_a_mutant_whose_guard_prints_no_utf8_is_an_error_and_the_run_goes_on(tmp_path, value, stream):
+    """3 and 4 end with 0 and the guard's own pass line, 7 and 8 with 1 and a failed check. The run ended in a
+    traceback there, and what was judged before was lost."""
+    rc, out, err = _small(tmp_path, 2, value, 2)
+    assert (rc, err) == (1, ""), out + err
+    assert "SCOREBOARD  3 mutations \u00b7 2 KILLED \u00b7 0 SURVIVED \u00b7 1 abstained/anomaly/error" in out, out
+    place = 3 if stream == "stderr" else 11 if value == 3 else 21
+    assert ("ERROR  T2  [tiny]  value %d  \u2014 guard printed bytes that are not UTF-8: %s, byte offset %d\n"
+            % (value, stream, place)) in out, out
+    assert "INTEGRITY ERRORS" not in out and "quagga" not in out, out
+
+
+def test_control_a_run_whose_guard_prints_utf8(tmp_path):
+    rc, out, err = _small(tmp_path, 2, 5, 2)
+    assert (rc, err) == (1, "") and "SCOREBOARD  3 mutations \u00b7 2 KILLED \u00b7 0 SURVIVED \u00b7 1 abst" in out, out + err
+    assert "ANOMALY  T2 " in out, out
+
+
+def test_a_control_run_whose_guard_prints_no_utf8_is_not_green(tmp_path):
+    guard = TINY.replace('b"TINY OK\\n")\nelif value == 2', 'b"TINY OK \\xff\\n")\nelif value == 2')
+    assert guard != TINY
+    rc, out, err = _small(tmp_path, 2, guard=guard)
+    assert (rc, err) == (2, "") and "  FAIL  tiny (rc=0)\n" in out and "BASELINE FAILED" in out, out + err
+    assert "<guard printed bytes that are not UTF-8: stdout, byte offset 8>" in out, out
+
+
+# --- what a mutation says it shows ----------------------------------------------------------------------------
+
+@pytest.mark.parametrize("mid", ["PF1", "PF3", "PF4", "PF5", "PF6", "PF7"])
+def test_the_claim_of_a_prefilter_mutation_quotes_the_check_that_must_catch_it(mid):
+    """PF3 said that no fixture sits at the boundary, long after one was made. PF2 quotes a docstring."""
+    mutation = next(x for x in m.MUTATIONS if x["id"] == mid)
+    quoted = re.match("'([^']+)'", mutation["claims"])
+    assert quoted and mutation["expect"].startswith(quoted[1]), mutation["claims"]

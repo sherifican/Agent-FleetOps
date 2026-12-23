@@ -558,7 +558,8 @@ MUTATIONS = [
       "            dropped += 1; last_h = h\n            continue",
       expect="a slow drift eventually REGISTERS (anchor is the last KEPT frame, not the previous)"),
     M("PF3", "prefilter", VI, "drop threshold boundary <= becomes <: distance exactly PHASH_DIST now survives",
-      "the threshold BOUNDARY — no fixture sits at exactly PHASH_DIST",
+      "'distance EXACTLY at the threshold is DROPPED' — two frames of the drift fixture, with their measured "
+      "distance as the threshold, whatever the default is",
       "        if last_h is not None and _hamming(h, last_h) <= dist:",
       "        if last_h is not None and _hamming(h, last_h) < dist:",
       expect="distance EXACTLY at the threshold is DROPPED (<= is inclusive)"),
