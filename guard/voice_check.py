@@ -36,10 +36,10 @@ git: any directory can hold a README. And it holds there for a link to a directo
 may not be looked up. No such link is followed, because it can lead out of the tree or back into it. An
 index holds the link and nothing below it, so with one such a link is named only when it has the name of a
 prose file, as a prose file that is no regular file. A prose file or the exemption list that is a link
-to a file outside the tree is not read either, with an index or without one: that file is not published,
-so its text must not decide. (`guard/scrub_arm.py` reads such a link as the path it stores. That path is
+to a file outside the tree, or to one in a `.git` folder, is not read either, with an index or without one:
+that file is not published, so its text must not decide. (`guard/scrub_arm.py` reads such a link as the path it stores. That path is
 no prose, and to judge it in place of the file would turn a violation into a clean result, so here the
-link is named and not measured.) A link to a file of the tree is read. An empty index counts as no list from git: the
+link is named and not measured.) A link to any other file of the tree is read. An empty index counts as no list from git: the
 directories are read, and these rules hold. A violation found elsewhere keeps status 1; without one the
 status is 2.
 
@@ -176,11 +176,15 @@ def _open_regular(path):
 
 
 LEADS_OUT = "it leads to a file outside the tree"
+LEADS_INTO_GIT = "it leads to a file in .git, which is not published"
 
 
-def _leads_out(root, rel):
-    """Whether REL, a file below ROOT, is reached through a link to a place outside ROOT."""
-    return not os.path.realpath(os.path.join(root, rel)).startswith(os.path.join(os.path.realpath(root), ""))
+def _not_published(root, rel):
+    """Why the file that REL, a name below ROOT, leads to is none of the tree, or None."""
+    top, real = os.path.join(os.path.realpath(root), ""), os.path.realpath(os.path.join(root, rel))
+    if not real.startswith(top):
+        return LEADS_OUT
+    return LEADS_INTO_GIT if ".git" in real[len(top):].split(os.sep) else None
 
 
 def _close_quietly(fd):
@@ -200,8 +204,9 @@ def _allowed(root):
     if fh is None:
         return out, unfinished
     with fh:
-        if _leads_out(root, ALLOW):
-            raise OSError(errno.ELOOP, LEADS_OUT)
+        why = _not_published(root, ALLOW)
+        if why:
+            raise OSError(errno.ELOOP, why)
         for number, raw in enumerate(fh, 1):
             line = raw.strip()
             if not line or line.startswith("#"):
@@ -257,8 +262,9 @@ def scan(root=ROOT, unread=None):
                 unread[rel] = "there is no regular file of that name"
                 continue
             with fh:
-                if _leads_out(root, rel):
-                    unread[rel] = LEADS_OUT
+                why = _not_published(root, rel)
+                if why:
+                    unread[rel] = why
                     continue
                 raw = fh.buffer.read()       # the bytes: what is not UTF-8 is replaced below
         except OSError as err:
