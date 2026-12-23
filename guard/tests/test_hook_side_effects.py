@@ -436,7 +436,7 @@ SCAN_CASES = {
     "nul-and-control": Case(_scan({"a.md": "a\0b" + CONTROLS, "n" + CONTROLS.replace("\n", ""): "x\n"}), 0,
                             "scan_gate: CLEAN"),
     "invalid-utf8": Case(_scan({"\udcff\udcfe.md": b"\xff\xfe\xc3(\n"}), 2, ""),
-    "dotdot-path": Case(_scan({"a.md": "x\n"}, argument="work/scanner/../../home/../work/tree"), 0,
+    "dotdot-path": Case(_scan({"a.md": "x\n"}, argument="work/scanner/../../tmp/../work/tree"), 0,
                         "scan_gate: CLEAN"),
     # The place of the report directory is taken by a link that leads out.
     "symlink-out": Case(_scan({"a.md": "x\n"}, before=lambda arena: _link(
