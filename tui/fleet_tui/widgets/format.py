@@ -795,9 +795,11 @@ def format_focus(state: FocusState) -> str:
         return "focus: off"
 
 
-def _human_checked(ts: str) -> str:
+def _human_checked(ts: str | None) -> str:
     """Display-only: 'never checked' or a relative 'checked Nm/h/d ago'. Never mutates the stored value;
-    any parse issue degrades to a muted 'checked recently' rather than raising."""
+    None, or a text that is no time, gives 'last check not known' rather than raising."""
+    if ts is None:
+        return "last check not known"
     if not ts:
         return "never checked"
     try:
@@ -815,7 +817,7 @@ def _human_checked(ts: str) -> str:
             return f"checked {int(secs // 3600)}h ago"
         return f"checked {int(secs // 86400)}d ago"
     except (ValueError, TypeError):
-        return "checked recently"
+        return "last check not known"
 
 
 def format_research_playlists(playlists, frame=None) -> str:

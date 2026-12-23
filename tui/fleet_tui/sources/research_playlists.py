@@ -46,6 +46,16 @@ def _read_state() -> dict | None:
         return None
 
 
+def _last_checked(state: dict, name: str) -> str | None:
+    """The recorded time of the last check of a playlist: "" if none is recorded, None if its entry is no object or the time in
+    it is no text, so that it is not known."""
+    entry = state.get(name, {})
+    if not isinstance(entry, dict):
+        return None
+    checked = entry.get("last_checked")
+    return "" if checked is None else checked if isinstance(checked, str) else None
+
+
 def read_playlists() -> list:
     """Read the configured playlists -> list[Playlist], merging last_checked/last_result from the state
     sidecar. A missing config gives []; one that is there and could not be read, or whose playlists are no list, an empty
@@ -73,7 +83,7 @@ def read_playlists() -> list:
                 name=name,
                 url=str(p.get("url", "")),
                 kind=str(p.get("kind", "youtube")),
-                last_checked=str(st.get("last_checked", "")),
+                last_checked=_last_checked(state, name),
                 last_result=str(st.get("last_result", "")),
             ))
         return out

@@ -622,6 +622,31 @@ async def test_control_a_request_is_recorded_in_a_state_that_can_be_read_or_is_n
     assert lines[0] == "▶ check  talks   checked just now" and STATE_NOTE not in lines
 
 
+NOT_KNOWN, NEVER = "last check not known", "never checked"
+RECORDED = {"null": ('{"last_checked": null}', NEVER), "text": ('"x"', NOT_KNOWN), "nothing": ("null", NOT_KNOWN), "list": ('[{"last_checked": ""}]', NOT_KNOWN),
+            "a-number": ('{"last_checked": 1767312000}', NOT_KNOWN), "false": ('{"last_checked": false}', NOT_KNOWN), "no-time": ('{"last_checked": "[/b] soon"}', NOT_KNOWN),
+            "control-none": ('{"last_result": "3 new"}', NEVER), "control-blank": ('{"last_checked": ""}', NEVER), "control-object": ("{}", NEVER)}
+
+
+@pytest.mark.parametrize("width", [80, 120, 200])
+@pytest.mark.parametrize("entry,said", RECORDED.values(), ids=RECORDED)
+async def test_a_last_check_that_is_not_known_is_neither_recent_nor_none(files, entry, said, width):
+    """A null, like any value that is no time, was shown as "checked recently", and an entry that is no object as "never checked"."""
+    path = _state(files, "whole")
+    path.write_text('{"ai": %s, "talks": {"last_checked": "2026-01-02T00:00:00+00:00"}}' % entry)
+    lines, title = (await _painted(files["gather"](), width))["research_playlists"]
+    assert [re.sub(r"\d+d", "days", line) for line in lines] == ["▶ check  talks   checked days ago", f"▶ check  ai   {said}", HINT]
+    assert title == "▼ RESEARCH PLAYLISTS (2)"
+
+
+def test_a_request_gives_a_playlist_whose_last_check_is_not_known_a_new_one(files, tmp_path, monkeypatch):
+    from fleet_tui.sources import research_playlists
+    monkeypatch.setenv("FLEET_RESEARCH_REQUEST_DIR", str(tmp_path / "requests"))
+    _state(files, "whole").write_text('{"ai": "x", "talks": 5}')
+    assert research_playlists.request_check("ai")
+    assert _drawn(files["gather"]())["research_playlists"][:2] == ["▶ check  talks   last check not known", "▶ check  ai   checked just now"]
+
+
 def test_without_a_playlist_the_state_is_not_named(files):
     _state(files, "cut-off")
     files["playlists.json"].write_text('{"playlists": []}')

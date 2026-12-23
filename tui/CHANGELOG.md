@@ -25,6 +25,9 @@
   PLAYLISTS panel, whose rows then say `last check not known`. Before, they said `never checked`, and the next request replaced
   the file with one that held only its own playlist. The file now stays as it is; a request is still written, but its time
   is not recorded until the file is repaired or removed. A pipe in its place no longer holds the monitor on such a request.
+- A `last_checked` of `null` in that file is shown as `never checked`. One that is no text or no time, and the entry of a playlist
+  that is no object, are shown as `last check not known`. Before, the first three said `checked recently` and the last one `never
+  checked`.
 - A click on a playlist says `Check not requested` if the request could not be written, and sends no message. Before, it said
   `Requested check` and sent the message all the same. A request no longer cuts off a
   `research_playlists_state.json` that is nested very deeply.
