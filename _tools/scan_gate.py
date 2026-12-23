@@ -6,7 +6,8 @@ Two classes:
   PERSONAL — owner identity, emails, real-looking IPs (doc-range IPs are allowed)
 
 Writes _reports/scan_report.txt. Exit 0 only on zero hits of both classes.
-A row of scan_allow.tsv that exempted nothing is printed, and changes neither the status nor the report.
+Every row of scan_allow.tsv is printed: one that hid something with the number of lines it hid, one that
+  exempted nothing with the reason. This changes neither the status nor the report.
 Matched CONTENT values are never printed — only file, line number, class, and pattern name — but a
   PATH is printed in full and can itself BE the matched value, because the name arm matches secrets
   and identities in filenames. The flat version of this sentence made the CONTENT promise
@@ -246,6 +247,8 @@ def _banned_straddle(prev, cur, windows):
 DOC_IP = re.compile(r"\b(192\.0\.2|198\.51\.100|203\.0\.113)\.\d{1,3}\b")
 
 _ALLOW_REL = "_tools/scan_allow.tsv"
+# The start of a line about a row that hid something. guard/hooks/pre-push looks for it, and for nothing else.
+_USED_ROW = "scan_gate: exempted by %s line " % _ALLOW_REL
 
 
 def _index_selected(staging):
@@ -528,7 +531,12 @@ def _allowed(allow, rel, name, surface):
 
 
 def _allow_row_notes(allow, matched, entries, unread, skipped, from_index, personal, banned):
-    """One printable line for each allow row that exempted nothing in a scan that finished.
+    """One printable line for each allow row in a scan that finished: what it hid, or why it hid nothing.
+
+    The line of a row that hid something begins with _USED_ROW. MATCHED holds the numbers of the lines
+    with a match, and those are counted, each once however many matches stand in it: these are the
+    findings that the scan would have without the row. A name is one path. Two rows for one match both
+    count it. The pre-push hook takes these lines out of the output of a scan, and no others.
 
     STALE means looked for and not there. A row is live when its pattern matched at its path and
     surface, and MATCHED is collected BEFORE the exemption is applied, so two rows for one match are
@@ -549,7 +557,14 @@ def _allow_row_notes(allow, matched, entries, unread, skipped, from_index, perso
     files = {rel for rel, _ in entries}
     out = []
     for path, name, surface, number in allow:
-        if (path, name, surface) in matched:
+        shown = "%a" % path
+        if _banned_hit(path, banned) or any(pat.search(path) for _, pat in SECRET_PATTERNS + personal):
+            shown = "(path withheld)"
+        hidden = len(matched.get((path, name, surface), ()))
+        if hidden:
+            out.append("%s%d: %s %a %s: hid %d matching %s%s" % (
+                _USED_ROW, number, shown, name, surface, hidden,
+                "path" if surface == "name" else "line", "s" if hidden > 1 else ""))
             continue
         if name not in {n for n, _ in personal}:
             verdict = "STALE: no pattern of that exact name can be exempted"
@@ -566,9 +581,6 @@ def _allow_row_notes(allow, matched, entries, unread, skipped, from_index, perso
             verdict = "STALE: the index has no such path"
         else:
             verdict = "not known: the scanned directory has no such path"
-        shown = "%a" % path
-        if _banned_hit(path, banned) or any(pat.search(path) for _, pat in SECRET_PATTERNS + personal):
-            shown = "(path withheld)"
         out.append("scan_gate: %s line %d: %s %s %s: %s" % (
             _ALLOW_REL, number, shown, "%a" % name if name.strip() in known_names else
             "(not the name of a pattern)", surface, verdict))
@@ -599,7 +611,7 @@ def scan(staging: str, row_notes=None):
     not established that its findings are complete, and this module does not put an incomplete
     report at a name that claims to be one.
 
-    A list passed as ROW_NOTES receives a line for each allow row that exempted nothing. A scan that
+    A list passed as ROW_NOTES receives a line for each allow row, used or not. A scan that
     did not finish adds none: it cannot say what the rest of the tree would have matched.
     """
     hits = []
@@ -623,7 +635,7 @@ def _scan_into(staging: str, hits, row_notes=None):
     # ONE SELECTION, USED BY BOTH. The payload and the policy must come from the same snapshot, and
     # that is only true if the choice of snapshot is made once (team review, 169e8de).
     _from_index = _index_selected(staging)
-    skipped, unread, matched = [], set(), set()       # for the allow rows only, never for a verdict
+    skipped, unread, matched = [], set(), {}          # for the allow rows only, never for a verdict
     entries = _publishable_files(staging, skip_dirs, _from_index, skipped)
     allow = _allowlist(staging, entries, _from_index)
     personal = personal_patterns()
@@ -645,7 +657,7 @@ def _scan_into(staging: str, hits, row_notes=None):
                 hits.append((rel, 0, "BANNED", "owner-phrase", "name"))
             for name, pat in personal:
                 if pat.search(name_probe):
-                    matched.add((rel, name, "name"))
+                    matched[rel, name, "name"] = {0}
                     if _allowed(allow, rel, name, "name"):
                         continue
                     hits.append((rel, 0, "PERSONAL", name, "name"))
@@ -722,7 +734,7 @@ def _scan_into(staging: str, hits, row_notes=None):
                 prev_ln = probe
                 for name, pat in personal:
                     if pat.search(probe):
-                        matched.add((rel, name, "content"))
+                        matched.setdefault((rel, name, "content"), set()).add(i)
                         if _allowed(allow, rel, name, "content"):
                             continue
                         hits.append((rel, i, "PERSONAL", name, "content"))
@@ -3919,10 +3931,11 @@ def main():
             raise
         _write_refusal_report(staging, ScanRefused("report-write-error"))
         raise ScanRefused("report-write-error '_reports/scan_report.txt'") from None
-    # A STALE ROW IS PRINTED AND CHANGES NEITHER THE EXIT STATUS NOR THE REPORT. The status answers
-    # one question, whether this tree is safe to publish, and a row that exempts nothing hides
-    # nothing today. The pre-push hook reads the status alone, for every commit of a push, and a row
-    # in an older commit cannot be edited away: a status of 1 would block that history for good.
+    # A ROW IS PRINTED AND CHANGES NEITHER THE EXIT STATUS NOR THE REPORT. The status answers
+    # one question, whether this tree is safe to publish. A row that exempts nothing hides nothing
+    # today, and one that hides something is a decision on record. The pre-push hook takes the status
+    # for every commit of a push, and a row in an older commit cannot be edited away: a status of 1
+    # would block that history for good.
     for note in row_notes:
         print(note.replace("##[", "##\\x5b"))
     if hits:
