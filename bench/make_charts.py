@@ -319,7 +319,7 @@ p2_plot = {
     ],
 }
 panel2 = {
-    "title": {"text": f"Before / after — {len(p2)} A/B pairs, same task on both sides",
+    "title": {"text": f"Speed before and after — {len(p2)} A/B pairs, same task on both sides",
               "subtitle": [*sub2.split("\n"),
                            f"Grey dot = before. Coloured dot = after. {len(neg)} of {len(p2)} are negatives.",
                            "Rows marked PREFILL are prompt processing, not decode: they share the axis, but the two kinds of speed are not comparable."],
@@ -1422,7 +1422,7 @@ def _mtp_facet(prompt):
 
 
 panel8 = {
-    'title': {'text': 'Qwen4 35B-A3B — multi-token prediction off and on',
+    'title': {'text': 'Qwen4 35B-A3B — decode speed with multi-token prediction off and on',
               'subtitle': ['One code prompt and one prose prompt, temperature 0, at most 256 tokens out, llama.cpp b12997. Box B (R9700, iGPU):',
                            'median of 3 runs. Box A (RTX 5060 Ti): mean of runs 2 and 3, a desktop session on the card; there MTP fits only with more',
                            'layers on the CPU. MTP also changes the text of the answer, and I have not measured what that does to quality.'],
