@@ -621,9 +621,10 @@ def _place(path, how):
         path.symlink_to(other)
 
 
-async def _with_theme_file(tmp_path, monkeypatch, how, when):
+async def _with_theme_file(tmp_path, monkeypatch, how, when, placed=lambda path: None):
     """The theme after the start and the one in the header after a refresh, with `how` in the place of the theme file; and
-    whether the monitor waited for it. A thread then opens the pipe from its other side, so that the test itself ends."""
+    whether the monitor waited for it. A thread then opens the pipe from its other side, so that the test itself ends.
+    `placed` is called with the path as soon as `how` stands there."""
     import threading
     import fleet_tui.app as app_module
     path, done, held = tmp_path / "theme", threading.Event(), []
@@ -637,6 +638,7 @@ async def _with_theme_file(tmp_path, monkeypatch, how, when):
     data = app_module.gather_data()
     if when == "start":
         _place(path, how)
+        placed(path)
     app = app_module.FleetTUI()
     app.refresh_panels = lambda: None
     waiter = threading.Thread(target=free, daemon=True)
@@ -647,6 +649,7 @@ async def _with_theme_file(tmp_path, monkeypatch, how, when):
             first = app.theme
             if when == "running":
                 _place(path, how)
+                placed(path)
             app._apply(data)
             app.theme = "gruvbox"
             await pilot.pause()
@@ -664,6 +667,32 @@ async def test_a_theme_file_that_is_no_file_holds_neither_the_start_nor_a_refres
     assert (first == "nord") is (when == "running") and header == "gruvbox" and not held
     kind = os.lstat(tmp_path / "theme").st_mode
     assert {"pipe": stat.S_ISFIFO, "folder": stat.S_ISDIR}.get(how, stat.S_ISLNK)(kind)   # it is left as it is
+
+
+@pytest.mark.parametrize("when", ["start", "running"])
+@pytest.mark.parametrize("how", ["pipe", "link-to-a-pipe"])
+async def test_the_theme_is_not_written_into_a_pipe_that_another_program_reads(tmp_path, monkeypatch, how, when):
+    """Without a reader a pipe refuses an open for writing that does not wait. With one it takes it, and what is written arrives."""
+    path, readers, before = tmp_path / "theme", [], []
+
+    def which():
+        return [(found.st_dev, found.st_ino, found.st_mode) for found in (os.lstat(path), os.stat(path))]   # the link, and the pipe
+
+    def listen(placed):
+        readers.append(os.open(placed, os.O_RDONLY | os.O_NONBLOCK))
+        before.append(which())
+    try:
+        first, header, held = await _with_theme_file(tmp_path, monkeypatch, how, when, listen)
+        reader, = readers
+        assert os.read(reader, 100) == b""
+        assert [which()] == before and (first == "nord") is (when == "running") and header == "gruvbox" and not held
+        writer = os.open(path, os.O_WRONLY | os.O_NONBLOCK)   # control: this reader does get what is written
+        os.write(writer, b"x")
+        os.close(writer)
+        assert os.read(reader, 100) == b"x"
+    finally:
+        for reader in readers:
+            os.close(reader)
 
 
 @pytest.mark.parametrize("how", ["file", "link"])
