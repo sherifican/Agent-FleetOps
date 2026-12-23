@@ -850,7 +850,9 @@ def _why_unread(err: Exception) -> str:
         return "it is not valid UTF-8 (byte offset %d)" % err.start
     if isinstance(err, OSError):
         return err.strerror or type(err).__name__
-    line = getattr(err, "lineno", None)         # a NUL byte, or too deep a nesting, has no line
+    if isinstance(err, (RecursionError, MemoryError)):
+        return "it is nested too deeply for this check (%s)" % type(err).__name__
+    line = getattr(err, "lineno", None)         # a NUL byte has no line, and its text quotes nothing
     return "it does not parse as Python (%s)" % ("line %d" % line if line else err)
 
 
