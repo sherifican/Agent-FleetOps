@@ -186,8 +186,11 @@ def _svg_viewbox(svg):
 def svg_viewbox(path):
     try:
         return tuple(_svg_viewbox(_svg_tree(path))[2:])
-    except (ET.ParseError, expat.ExpatError, LookupError, ValueError) as exc:  # LookupError: an unknown encoding
+    except (ET.ParseError, expat.ExpatError, KeyError, ValueError) as exc:
         raise Unreadable(f'cannot derive painted ground or SVG viewport: {exc}') from exc
+    except LookupError as exc:                  # its text quotes the encoding the file declares
+        raise Unreadable('cannot derive painted ground or SVG viewport: '
+                         f'{SVG} declares an encoding that is not known') from exc
 
 
 def svg_ground(path):

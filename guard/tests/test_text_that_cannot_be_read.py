@@ -312,14 +312,24 @@ def test_a_stamp_that_may_not_be_read_is_named(tmp_path):
     assert "UNMEASURED: docs/banner.stamp could not be read: Permission denied" in result[1]
 
 
-def test_a_banner_in_an_encoding_nobody_knows_is_unmeasured(tmp_path):
+@pytest.mark.parametrize("label", ["no-such-encoding", "rot13"])         # the second is a codec, but not of text
+def test_a_banner_in_an_encoding_nobody_knows_is_named_and_the_encoding_is_not(tmp_path, label):
     rc, out, err = run("guard/banner_render.py", tree=banner_tree(
-        tmp_path, declaration='<?xml version="1.0" encoding="no-such-encoding"?>'))
-    assert (rc, err) == (2, "") and "UNMEASURED: cannot derive painted ground or SVG viewport: " in out
+        tmp_path, declaration='<?xml version="1.0" encoding="%s"?>' % label))
+    assert label not in out + err
+    assert (rc, err) == (2, "") and out.endswith("UNMEASURED: cannot derive painted ground or SVG viewport: "
+                                                 "docs/banner.svg declares an encoding that is not known\n")
 
 
-@pytest.mark.parametrize("fault", ["mode 000", "directory"])
-def test_a_canary_state_that_cannot_be_read_is_unmeasured_and_left_alone(tmp_path, fault):
+def test_control_a_banner_without_a_size_keeps_its_reason(tmp_path):
+    tree = banner_tree(tmp_path)
+    put(tree / "docs/banner.svg", '<svg xmlns="http://www.w3.org/2000/svg"/>')
+    rc, out, err = run("guard/banner_render.py", tree=tree)
+    assert (rc, err) == (2, "") and out.endswith("UNMEASURED: cannot derive painted ground or SVG viewport: 'width'\n")
+
+
+@pytest.mark.parametrize("fault, why", [("mode 000", "Permission denied"), ("directory", "Is a directory")])
+def test_a_canary_state_that_cannot_be_read_is_unmeasured_and_left_alone(tmp_path, fault, why):
     put(tmp_path / "home/.local/bin/kimi-cli", "#!/bin/sh\necho CANARY-42\n").chmod(0o755)
     state = put(tmp_path / "state.json", '{"kimi": {"last_alive_seq": 1}}')
 
