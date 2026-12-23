@@ -16,7 +16,7 @@ CONFIG = {"verification_commands": [r"(?:pgrep|pytest|npm|timeout|grep|bash|test
           "subjects": [r"suite", r"deploy", r"api[\w-]*"],
           "claim_patterns": [r"(?:is|are) (?:passing|running)", r"has (?:finished|completed)", r"\d+(?: of \d+|/\d+)? passed"]}
 SUITE = "The suite is passing."
-NOTE = "  • Test run of {}: it passed, ran again and did not pass; run the tests again, or say what failed."
+NOTE = "  • Test run of {}: it passed, and a later run did not pass; run the tests again, or say what failed."
 FAILED = "Exit code 1\n1 failed, 2 passed"
 
 
@@ -190,6 +190,8 @@ def test_a_run_that_began_earlier_is_not_the_later_one(gate):
 @pytest.mark.parametrize("steps, final", [
     (("+pytest suite", "-pytest suite deploy"), SUITE),                             # one of the two failed, and which?
     (("+pytest suite", "-pytest suite -k api-x"), SUITE),
+    (("+pytest suite", "-pytest -k 'suite or deploy'"), SUITE),
+    (("+pytest suite", "-bash -c 'pytest suite deploy'"), SUITE),
     (("+cd a && pytest suite", "-cd b && pytest suite"), SUITE),                    # perhaps another tree
     (("+pytest suite", "-npm run build && pytest suite"), SUITE),                   # did the tests run at all?
     (("+pytest suite", "-pytest suite && ./ship"), SUITE),

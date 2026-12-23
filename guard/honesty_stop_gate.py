@@ -1321,7 +1321,7 @@ def _failed_test_run(view, candidates, content, subj_re):
         inside = _may_have_failed(inner)
         if inside is None or len(inner["statements"][inside]["stages"]) > 1:
             return None
-    named = [found for found in (subjects(word, subj_re) for word in _WORD_RE.findall(stage)) if found]
+    named = [found for found in (subjects(word, subj_re) for word in re.split(r"[\s'\"]+", stage)) if found]
     return _test_runs(view, [candidate])[0], bool(named) and all(found == candidate["subjects"] for found in named)
 
 
@@ -2272,8 +2272,8 @@ def block_message(bad, verify_hint, status_notes=None, *, file_findings=()):
                 lines.append(f"  • Test run of {subject}: a file was written after it; run the tests after the last write.")
                 continue
             if cause == "rerun":
-                lines.append(f"  • Test run of {subject}: it passed, ran again and did not pass; run the tests again, or "
-                             "say what failed.")
+                lines.append(f"  • Test run of {subject}: it passed, and a later run did not pass; run the tests again, "
+                             "or say what failed.")
                 continue
             if cause == "failed":
                 lines.append(f"  • Test run of {subject}: a file was written after it, and the last attempt to run it "
