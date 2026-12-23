@@ -254,6 +254,39 @@ def test_a_leak_beside_a_brief_that_is_not_text_is_still_listed(tmp_path, order)
     assert "leak.md:1: [dispatcher-belief] " in result[1] and "LEAK FLAGGED — 1 line(s)" in result[1]
 
 
+def cannot_open(path, fault):
+    """A path that cannot be opened, in the way that `fault` names."""
+    if fault == "mode 000":
+        no_access(put(path, NEARBY))
+    elif fault == "directory":
+        path.mkdir()
+    return path
+
+
+CANNOT_OPEN = pytest.mark.parametrize("fault, why", [
+    ("missing", "No such file or directory"), ("mode 000", "Permission denied"), ("directory", "Is a directory")])
+
+
+@CANNOT_OPEN
+def test_a_leak_on_each_side_of_a_brief_that_cannot_be_opened_is_listed(tmp_path, fault, why):
+    before, after = (put(tmp_path / name, "We believe the cache is at fault.\n") for name in ("before.md", "after.md"))
+    found = "".join("%s:1: [dispatcher-belief] We believe the cache is at fault.\n" % path for path in (before, after)) + (
+        "LEAK FLAGGED — 2 line(s) hand the leg a conclusion. Rewrite the brief to ask for refutation, not confirmation.\n")
+    assert run("guard/brief_scan.py", before, after) == (1, found, "")
+    bad = cannot_open(tmp_path / "bad.md", fault)
+    result = run("guard/brief_scan.py", before, bad, after)
+    assert_named(result, "bad.md")
+    said, _, rest = result[1].partition("\n")
+    assert said.startswith("CANNOT CHECK — unreadable brief: ") and why in said and rest == found
+
+
+def test_each_brief_that_cannot_be_opened_is_named_and_none_is_called_clean(tmp_path):
+    clean = put(tmp_path / "clean.md", "Report it.\n")
+    rc, out, err = run("guard/brief_scan.py", tmp_path / "one.md", clean, tmp_path / "two.md")
+    assert (rc, err) == (2, "") and "clean" not in out
+    assert ["one.md" in line or "two.md" in line for line in out.splitlines()] == [True, True], out
+
+
 def test_a_disagreement_beside_a_surface_that_is_not_text_stays_a_violation(tmp_path):
     tree = contract_tree(tmp_path)
     addendum = tree / "ACTIONABLE_ADDENDUM.md"
@@ -369,6 +402,32 @@ def test_a_canary_state_that_cannot_be_read_is_unmeasured_and_left_alone(tmp_pat
         assert state.read_bytes() == before
 
 
+def fetch(box, *args):
+    """guard/fetch_gate.py with a detector in its working directory that blocks one word."""
+    put(box / "detect_poison.py", "def scan(text, title=''):\n"
+        "    return {'verdict': 'CERTAIN_POISON' if 'EVIL' in text else 'CLEAN'}\n")
+    done = subprocess.run([sys.executable, "-B", str(REPO / "guard/fetch_gate.py"), *map(str, args)], cwd=box,
+                          stdin=subprocess.DEVNULL, capture_output=True, env={**os.environ, "PYTHONIOENCODING": "utf-8"})
+    return done.returncode, done.stdout.decode("utf-8"), done.stderr.decode("utf-8")
+
+
+@pytest.mark.parametrize("options", [[], ["--no-wrap"]], ids=["wrapped", "--no-wrap"])
+@CANNOT_OPEN
+def test_a_page_that_cannot_be_opened_is_named_and_nothing_is_delivered(tmp_path, fault, why, options):
+    cannot_open(tmp_path / "page.html", fault)
+    assert fetch(tmp_path, *options, "--file", "page.html") == (
+        2, "", "fetch-gate: CANNOT CHECK — unreadable page 'page.html': %s\n" % why)
+
+
+@pytest.mark.parametrize("text, status, verdict", [
+    (b"caf\xe9", 0, "CLEAN blocked=False"), (b"EVIL \xe9", 3, "CERTAIN_POISON blocked=True")], ids=["clean", "blocked"])
+def test_control_a_page_that_can_be_opened_keeps_its_answer(tmp_path, text, status, verdict):
+    put(tmp_path / "page.html", text)
+    rc, out, err = fetch(tmp_path, "--file", "page.html")
+    assert (rc, err) == (status, "fetch-gate: verdict=%s source=page.html\n" % verdict)
+    assert ("caf\ufffd\n" in out) is (status == 0) and "EVIL" not in out
+
+
 # --- the name ------------------------------------------------------------------------------------------
 
 @pytest.mark.parametrize("program, suffix", [("guard/brief_scan.py", ".md"), ("guard/fd_ownership_check.py", ".py")])
@@ -378,3 +437,8 @@ def test_a_name_with_a_line_break_does_not_start_a_line(tmp_path, program, suffi
     rc, out, err = run(program, bad)
     assert (rc, err) == (2, "") and "a\\n::error::b" in out and "##[" not in out
     assert not [line for line in out.splitlines() if line.lstrip().startswith("::")]
+
+
+def test_the_name_of_a_page_does_not_start_a_line_or_a_command(tmp_path):
+    assert fetch(tmp_path, "--file", "a\n::error::b ##[error]c") == (
+        2, "", "fetch-gate: CANNOT CHECK — unreadable page 'a%0A::error::b%20##%5Berror]c': No such file or directory\n")
