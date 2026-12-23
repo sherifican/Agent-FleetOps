@@ -41,6 +41,7 @@ GUARD-CLASS: guard — a documented count that no longer matches its instrument 
 import csv
 import errno
 import html
+import io
 import json
 import os
 import re
@@ -241,24 +242,33 @@ def measure_tui_suite(root):
     return _collect(root, os.path.join("tui", "tests"))
 
 
+def _not_text(root, path, exc):
+    """The file and the place, not the text of the error: that quotes a byte of the file."""
+    return f"{os.path.relpath(path, root)} is not valid UTF-8 (byte offset {exc.start})"
+
+
 def _bench_rows(root):
+    """(rows, None), or (None, why there are none)."""
     path = os.path.join(root, "bench", "local_model_throughput.csv")
     try:
         with open(path, newline="", encoding="utf-8") as fh:
-            return list(csv.DictReader(fh))
+            # Read whole: line by line, a decoding error would give its place within a piece of the file.
+            return list(csv.DictReader(io.StringIO(fh.read(), newline=""))), None
+    except UnicodeDecodeError as exc:
+        return None, _not_text(root, path, exc)
     except (OSError, csv.Error):
-        return None
+        return None, "the operating log could not be read"
 
 
 def measure_bench_rows(root):
-    rows = _bench_rows(root)
-    return (None, "the operating log could not be read") if rows is None else (len(rows), None)
+    rows, why = _bench_rows(root)
+    return (None, why) if rows is None else (len(rows), None)
 
 
 def measure_bench_tags(root):
-    rows = _bench_rows(root)
+    rows, why = _bench_rows(root)
     if rows is None:
-        return None, "the operating log could not be read"
+        return None, why
     return len({r["model"] for r in rows if r.get("model")}), None
 
 
@@ -421,6 +431,8 @@ def measure_guards(root):
             invoked = set(re.findall(r"python3 guard/([a-z_]+)\.py", fh.read()))
         with open(mh, encoding="utf-8") as fh:
             scripts = set(re.findall(r'\("guard/(test_[a-z_]+)\.py"', fh.read()))
+    except UnicodeDecodeError as exc:
+        return None, _not_text(root, fh.name, exc)      # the one of the two that was open last
     except OSError:
         return None, "the runner or the mutation harness could not be read"
     if not invoked:
