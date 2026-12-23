@@ -322,12 +322,12 @@ def test_a_byte_order_mark_makes_no_second_row(clone: Pushed, lists, line: int, 
 
 
 def test_the_mark_is_said_of_its_own_row(clone: Pushed) -> None:
-    """REPAIRED for the first line. The other row and a mark that is not at the start of its row stay as they were."""
+    """REPAIRED for the first line. The other row differs in a mark that is not at its start: another path, another row."""
     clone.write("docs/a.md", MAIL + "\n")
-    clone.write("docs/\ufeffb.md", MAIL + "\n")
-    clone.rows("\ufeffdocs/a.md\temail", "docs/\ufeffb.md\temail")
+    clone.write("docs/\ufeffa.md", MAIL + "\n")
+    clone.rows("\ufeffdocs/a.md\temail", "docs/\ufeffa.md\temail")
     head = clone.commit()
-    other = "'docs/\\ufeffb.md' 'email' content: hid 1 matching line"
+    other = "'docs/\\ufeffa.md' 'email' content: hid 1 matching line"
     assert clone.hook() == [used(1, head, ONE, 1) + marked(1), used(2, head, other, 1), verdict(1)]
 
 
