@@ -93,36 +93,61 @@ another machine). The commit history tells that story.
 
 ### fleet-tui, running
 
-![fleet-tui monitoring a two-box fleet](docs/fleet_tui_screenshot.png)
+![fleet-tui v5.58 on December 9, 2026: a local Qwen4 in flight on the main box beside six cloud runs of grok, codex, agy and Claude, in a dark theme with orange frames](docs/screenshots/fleet_tui_v5.58_2026-12-09.png)
 
 >*Captured live from my personal box, shows active models, session state, and more. critical for monitoring your fleet and verifying that what your model asserts about the current state is true.*
 
-A live two-box fleet in one screen, in resizable collapsible cards. The left column is this box:
-service and stability health beside CPU, disk and per-GPU readings; a model kanban splitting in-flight
-from loaded and idle; the lane governance table carrying live, admitted, shadow, refused and stale
-counts per provider; and the artifact receipts that every dispatch writes. The right column is the
-second box over the LAN — its own CPU, memory and disk, both of its GPUs read separately, its thermals,
-its ollama version and the model it is currently serving.
+**December 9, 2026, 4:10 pm, version 5.58: a local Qwen4 beside six cloud runs.** The MODELS panel counts seven in
+flight. The local one is `qwen4-iq4xs` on the main box, served on port 8344 and holding 14.1 GB of video memory; `gpu0`
+has 15.0 of its 15.9 GB in use. The second box, on the right, has no model loaded. Each cloud row names the provider,
+the task and the running time, and the model where it is known: a grok session (1 minute), codex on GPT-6.2 Sol
+(25 seconds), agy on Gemini 4 Carbon (3 minutes), a Claude agent that builds tasks and scorers (57 minutes), and two
+grok dispatches (1 minute and 25 seconds).
 
-Two panels deliberately interleave the boxes instead of separating them. Receipts give each box its own
-column, and the scheduled-jobs panel lists both crontabs side by side, so a job that exists on one box
-and not the other is visible without diffing anything. The header stamps the running version, which is
-how a relaunch proves it picked up fresh code rather than a cached build.
+A local server counts as in flight while a client has a connection open to it. That does not say that the GPU is
+computing, and the GPU line shows the difference: `gpu0` is at 1%, 56°C and 77.0 W, so the picture caught a moment with
+hardly any computing. The receipts below tell what came just before: six files from `qwen4-iq4xs`, written between 4:07
+and 4:09 pm. The `openai/` before its name there is a display fault that was fixed a day later; none of those files came
+from OpenAI.
 
-Worth noticing, because it is what the tool is *for*: the second box's discrete GPU is at **97% / 66°C /
-299 W** serving a 17 GB model at **77.1 tok/s** — a live rate read off the running model, not a CSV cell;
-the logged figures for that tag top out at 74.6 — while the integrated GPU on the same silicon sits at
-**0% / 46°C**. Two devices, one box, wildly different states, both visible at a glance. Seven models are
-in flight: one resident local model beside six cloud legs across four providers, each row naming the
-work it was given. The lane table separates this box's 908 claude admits from the 1 attributed to the
-second box, because a single pooled number hides which machine paid.
+![fleet-tui v5.71 on December 23, 2026, monitoring two boxes: six cloud runs in flight, gemma4:12b loaded on the second box, and panels for health, jobs, backups, inbox and downloads](docs/fleet_tui_screenshot.png)
 
-Nothing here is green-washed. The posture panel is carrying a `PARTIAL` backup, a stale repo, an aborted
-mirror with the reason it aborted, and three dependencies behind upstream; the inbox holds three unread
-items; and a research-advice row at the bottom left records a past consult with its outcome still marked
-unknown. A monitor that only ever showed green would be the one worth distrusting.
+**December 23, 2026, version 5.71: the newest picture, panel by panel.** Earlier pictures, with their dates and what
+changed between them, are in [docs/screenshots](docs/screenshots/README.md).
 
-*The LAN address shown is a documentation placeholder; every reading is real and unretouched. The header stamps a newer in-house build than the `tui/` sources exported here.*
+Two boxes on one screen, in resizable collapsible cards. The left column is this box: services and stability beside
+CPU, memory, disk and per-GPU readings; the models, split into in-flight, loaded and idle; and the governance panel.
+That panel has the live, admitted, shadow, refused and stale counts of each provider lane, and beside them a LOCAL block
+with the runs, the failures and the last run of each local model on each box. Under both stand the receipts that
+dispatches write, and at the bottom past requests for advice. The right column starts with the second box over the LAN:
+its own CPU, memory and disk, both of its GPUs read separately, its temperatures, its ollama version and the model it
+has loaded.
+
+Some panels mix the boxes on purpose. Receipts give each box its own column, and the jobs panel lists the scheduled
+jobs of both side by side, so a job that exists on only one of them is visible without comparing anything. The header
+shows the running version, which is how a relaunch proves it picked up fresh code rather than a cached build.
+
+What the monitor is *for* is in the cloud rows. **Six runs are in flight**: one codex run on GPT-6.1 Terra, 28 seconds
+old, and five Claude agents on Opus 5.6, the oldest at 136 minutes. Each row names the work it was given, so an agent
+that says it is still working can be checked against the row. One of the five is the agent that took this picture. The
+lane table keeps the boxes apart, too: codex has 829 admits from this box and 5 from the second, because a single
+pooled number hides which machine did the work.
+
+The second box has `gemma4:12b` loaded on its discrete GPU, 8.1 GB, last measured at **55.6 tok/s**. The row tells that
+the model is loaded; the GPU line tells whether it works at that moment. Here it does not: that GPU is at
+**0% / 33°C / 2.0 W**.
+
+Nothing here is painted green. The CPU is at 88°C and the main disk is 87% full. The posture panel reports a `PARTIAL`
+backup and seven dependencies behind upstream, three of them ones I marked as critical. The inbox holds three items,
+the first of them four failed automations. The number in `JOBS (47)` counts the scheduled jobs of this box only, and
+`↓ 35 more` on the lower border says that 35 lines of the panel, both columns together, do not fit. Two DOWNLOADS rows
+carry pieces of a shell command: `$q`, and a file name with the semicolon that followed it. That fault was still open on
+that day. Six past requests for advice are listed with `correct=?`, because nobody has recorded yet whether the advice
+was right. A monitor that only ever showed green would be the one worth distrusting.
+
+*The LAN address is a documentation placeholder, and some private names, titles, paths and questions are replaced by
+neutral text. The [page of screenshots](docs/screenshots/README.md) lists what was replaced. Every reading is real and
+unchanged. As of December 23, 2026, both headers show a newer in-house build than the `tui/` sources exported here.*
 
 ### The same fleet from a phone
 
@@ -178,7 +203,7 @@ this repository's own publish scanner treats as sanctioned. What is substituted 
 Field and key NAMES stay intact, because a key name is the interface a delegate codes against:
 aliasing the name instead of the value produces code that compiles against a schema that does
 not exist, which is a second failure bought for nothing. Every reading is real. As with the
-terminal screenshot above, this is a newer in-house build than the `tui/` sources exported here — the
+terminal screenshots above, this is a newer in-house build than the `tui/` sources exported here — the
 exported `tui/fleet_tui/serve.py` wraps `textual-serve` and gives an adopter the same
 serve-to-the-LAN capability, not this exact layout.*
 

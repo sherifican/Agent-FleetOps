@@ -72,7 +72,7 @@ def test_the_previously_covered_surfaces_are_still_covered(tmp_path):
 
 
 
-def test_the_shipping_entry_point_reads_the_newly_scoped_files():
+def test_the_shipping_entry_point_reads_the_newly_scoped_files(monkeypatch):
     """in_scope() agreeing is not proof the RUN opens them — assert on the shipped output.
 
     The count line is the aggregate a reader actually sees, so it is the thing asserted.
@@ -89,10 +89,22 @@ def test_the_shipping_entry_point_reads_the_newly_scoped_files():
     # 48 -> 49 with guard/specs/SPEC_leg_refusal.md.
     # 49 -> 50 with guard/specs/SPEC_pseudo_test_check.md.
     # 50 -> 51 with guard/specs/SPEC_guard_side_effects.md.
-    assert "scanned 51 text file(s)" in run.stdout, (
+    # 51 -> 52 with docs/screenshots/README.md.
+    assert "scanned 52 text file(s)" in run.stdout, (
         "the front-facing files did not join the scanned set: " + run.stdout)
     assert "1 declared exemption(s)" in run.stdout, (
         "the addendum's exemption is not being counted: " + run.stdout)
+    # The number alone is right too when one file is left out and another joins. So the page is asked for
+    # by name: check(), which the entry point prints, has to open it.
+    opened, really_open = [], voice_check._open_regular
+
+    def recording_open(path):
+        opened.append(os.path.relpath(path, REPO).replace(os.sep, "/"))
+        return really_open(path)
+
+    monkeypatch.setattr(voice_check, "_open_regular", recording_open)
+    assert voice_check.check(REPO)[0] == 0
+    assert "docs/screenshots/README.md" in opened, "the page of screenshots was not read"
 
 
 def test_the_self_test_still_passes():
