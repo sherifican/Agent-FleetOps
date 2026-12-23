@@ -433,6 +433,9 @@ def _own_lines(handle, what, rel):
     NOTHING OF THE LIST IS IN THE REFUSAL. One of these files holds private terms, and the text of a
     UnicodeDecodeError quotes a byte. Read whole, because Python counts the offset from the start of the
     piece it decodes when it reads line by line.
+
+    ONE BYTE ORDER MARK AT THE VERY START IS NOT PART OF THE FIRST ROW. Some editors write it. Left on, it
+    made the first term match nothing, and a tree that held the term was CLEAN.
     """
     try:
         text = handle.buffer.read().decode("utf8")
@@ -440,7 +443,7 @@ def _own_lines(handle, what, rel):
         raise ScanRefused(f"{what}-not-utf8 {rel!r} (byte offset {error.start})") from None
     except OSError as error:
         raise ScanRefused(f"unreadable-{what} {rel!r} ({error.strerror})") from None
-    return io.StringIO(text, newline=None)
+    return io.StringIO(text.removeprefix("\ufeff"), newline=None)
 
 
 def _git(staging, args, reason, rel="."):

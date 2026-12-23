@@ -12,10 +12,12 @@ from pathlib import Path
 
 import pytest
 
-from test_scan_allow_stale_rows import CLEAN, MAIL, TERM, Tree
+from test_scan_allow_stale_rows import CLEAN, MAIL, PHRASE, TERM, Tree
 
 TERMS, HASHES = "identity_terms.txt", "owner_banned.hashes"
 LISTS = pytest.mark.parametrize("name, what", [(TERMS, "identity-terms"), (HASHES, "owner-banned-hashes")])
+NAMED = "PERSONAL\towner-identity\tname\tdocs/%s.md:0\n" % TERM
+MARK = "\ufeff".encode()       # a byte order mark: EF BB BF
 FOUND = "PERSONAL\towner-identity\tcontent\tdocs/a.md:1\n"
 NO_READ = "/proc/self/mem"      # a regular file that opens, and whose first byte cannot be read
 
@@ -98,3 +100,60 @@ def test_control_the_rows_of_a_good_list_are_read_as_before(tree: Tree, end: str
     tree.write("_tools/scan_allow.tsv", "docs/b.md\temail" + end)
     rc, out, err = run(tree)
     assert (rc, err, tree.report()) == (1, "", FOUND) and FOUND in out
+
+
+@pytest.mark.parametrize("before, after", [
+    ("", "\n"), ("", "\nanother-made-up-term\n"), ("", "\r\nanother-made-up-term\r\n"), ("# a comment\n", "\n")],
+    ids=["only term", "first term", "first term, CRLF", "comment first"])
+def test_a_mark_before_the_terms_hides_no_term(tree: Tree, before: str, after: str) -> None:
+    """With the mark on it, the first term matched nothing: CLEAN, status 0. A comment first was harmless before."""
+    text = (before + TERM + after).encode()
+    tree.write("docs/%s.md" % TERM, "nothing here\n")
+    answers = []
+    for terms in (text, MARK + text):
+        (tree.tool / TERMS).write_bytes(terms)
+        answers.append((*run(tree), sorted(tree.report().splitlines(True))))
+    assert answers[1] == answers[0]
+    assert (answers[1][0], answers[1][3]) == (1, sorted([FOUND, NAMED]))
+
+
+@pytest.mark.parametrize("before", ["", "# a comment\n"], ids=["row first", "comment first"])
+def test_a_mark_before_the_phrase_hashes_is_no_malformed_row(tree: Tree, before: str) -> None:
+    path = tree.tool / HASHES
+    path.write_bytes(MARK + before.encode() + path.read_bytes())
+    tree.write("docs/a.md", "a %s b\n" % PHRASE)
+    assert (run(tree)[0], tree.report()) == (1, "BANNED\towner-phrase\tcontent\tdocs/a.md:1\n")
+
+
+@LISTS
+def test_the_place_of_a_bad_byte_counts_the_mark(tree: Tree, name: str, what: str) -> None:
+    (tree.tool / name).write_bytes(MARK + b"# quagga \xe9\n")
+    assert run(tree) == refused("%s-not-utf8 '_tools/%s' (byte offset 12)" % (what, name))
+
+
+@pytest.mark.parametrize("before", [MARK, b"another-made-up-term\n"], ids=["second mark", "second row"])
+def test_a_mark_anywhere_else_stays_in_its_term(tree: Tree, before: bytes) -> None:
+    """The term is then the mark and the word, and it finds only that. The word alone is not found."""
+    (tree.tool / TERMS).write_bytes(before + MARK + TERM.encode() + b"\n")
+    assert (run(tree)[0], tree.report()) == (0, CLEAN)
+    tree.write("docs/a.md", "ask \ufeff" + TERM + "\n")
+    assert (run(tree)[0], tree.report()) == (1, FOUND)
+
+
+def test_control_a_mark_before_a_later_phrase_row_is_malformed(tree: Tree) -> None:
+    path = tree.tool / HASHES
+    path.write_bytes(b"# a comment\n" + MARK + path.read_bytes())
+    assert run(tree) == refused("malformed-owner-banned-hashes")
+
+
+@pytest.mark.parametrize("mode", ["index", "export"])
+def test_control_an_allow_list_with_a_mark_exempts_nothing_in_its_first_row(tmp_path: Path, mode: str) -> None:
+    """It fails closed, and the line about the row shows the mark. A comment behind the mark is a malformed row."""
+    tree = Tree(tmp_path, mode)
+    tree.write("docs/a.md", "ask " + TERM + "\n")
+    row = b"docs/a.md\towner-identity\n"
+    assert len(tree.scan_raw(row, code=0)) == 0 and tree.report() == CLEAN
+    (line,) = tree.scan_raw(MARK + row, code=1)
+    assert line.startswith(r"line 1: '\ufeffdocs/a.md' 'owner-identity' content: ") and tree.report() == FOUND
+    tree.scan_raw(MARK + b"# a comment\n" + row, code=2)
+    assert tree.stderr == "scan_gate: REFUSED allowlist-malformed-row '_tools/scan_allow.tsv'\n"
