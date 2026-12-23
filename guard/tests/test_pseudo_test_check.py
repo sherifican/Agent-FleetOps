@@ -29,6 +29,7 @@ LISTED = {
     "read_bytes": "def test_x():\n    assert b'retry' in (HERE / 'prog.py').read_bytes()\n",
     "open": "def test_x():\n    with open(os.path.join(HERE, 'prog.py'), encoding='utf-8') as fh:\n        text = fh.read()\n"
             "    assert 'retry' in text\n",
+    "io-open": "import io\ndef test_x():\n    assert 'retry' in io.open(HERE / 'prog.py').read()\n",
     "path-open": "def test_x():\n    with (HERE / 'prog.py').open() as fh:\n        assert any('retry' in line for line in fh)\n",
     "through-names": "def test_x():\n    text = (HERE / 'prog.py').read_text()\n    body = text.split('def ')\n"
                      "    found = []\n    for part in body:\n        found.append(part[:5])\n    assert 'retry' in found\n",
@@ -45,6 +46,8 @@ LISTED = {
     "raise": "def test_x():\n    if 'retry' not in (HERE / 'prog.py').read_text():\n        raise AssertionError('no')\n",
     "unittest": "import unittest\nclass T(unittest.TestCase):\n    def test_x(self):\n"
                 "        self.assertIn('retry', (HERE / 'prog.py').read_text())\n",
+    "in-an-else": "if os.name == 'nt':\n    pass\nelse:\n    def test_x():\n        assert 'retry' in (HERE / 'prog.py').read_text()\n",
+    "in-an-except": "try:\n    pass\nexcept OSError:\n    def test_x():\n        assert 'retry' in (HERE / 'prog.py').read_text()\n",
     "async": "async def test_x():\n    assert 'retry' in (HERE / 'prog.py').read_text()\n",
 }
 NOT_LISTED = {
@@ -57,9 +60,17 @@ NOT_LISTED = {
     "fixture-that-runs": "import pytest\n@pytest.fixture\ndef box():\n    return prog.Box()\n"
                          "def test_x(box):\n    assert (HERE / 'log').read_text() == ''\n",
     "function-handed-over": "def call(f):\n    return f(1)\ndef test_x():\n    call(prog.main)\n    assert (HERE / 'log').read_text() == ''\n",
+    "own-function-handed-over": "def go():\n    prog.main()\ndef test_x():\n    list(map(str, filter(go, [1])))\n    assert (HERE / 'log').read_text() == ''\n",
+    "module-loaded-into-a-constant": "import importlib\nMOD = importlib.import_module('prog')\ndef test_x():\n    MOD.main()\n"
+                                     "    assert (HERE / 'log').read_text() == ''\n",
+    "module-of-the-same-package": "from . import near\ndef test_x():\n    near.main()\n    assert (HERE / 'log').read_text() == ''\n",
+    "os-system": "def test_x():\n    os.system('python3 prog.py')\n    assert (HERE / 'log').read_text() == ''\n",
+    "exec": "def test_x():\n    exec((HERE / 'prog.py').read_text())\n    assert (HERE / 'log').read_text() == ''\n",
     "parametrized-module": "import pytest\n@pytest.mark.parametrize('m', [prog])\ndef test_x(m):\n    m.main()\n"
                            "    assert (HERE / 'log').read_text() == ''\n",
     "file-of-the-test": "def test_x(tmp_path):\n    (tmp_path / 'a').write_text('x')\n    assert (tmp_path / 'a').read_text() == 'x'\n",
+    "file-of-the-test-by-io-open": "import io\ndef test_x(tmp_path):\n    (tmp_path / 'a').write_text('x')\n"
+                                   "    assert io.open(tmp_path / 'a').read() == 'x'\n",
     "file-of-the-test-by-a-helper": "def text(path):\n    return path.read_text()\ndef test_x(tmp_path):\n"
                                     "    (tmp_path / 'a').write_text('x')\n    assert text(tmp_path / 'a') == 'x'\n",
     "file-of-the-system": "def test_x():\n    assert open('/proc/%d/stat' % os.getpid()).read()\n",
@@ -178,6 +189,11 @@ def test_a_place_that_was_not_read_is_named():
         os.mkfifo(fifo)
         assert run(d)[0] == 2 and "NOT MEASURED  %s — OSError: not a regular file" % fifo in run(d)[1]
         os.unlink(fifo)
+        closed = os.path.join(d, "closed")
+        os.mkdir(closed, 0)
+        if os.geteuid() != 0:                                              # root can list it all the same
+            assert run(d)[0] == 2 and "NOT MEASURED  %s — Permission denied" % closed in run(d)[1]
+        os.rmdir(closed)
         link = os.path.join(d, "link")
         os.symlink(d, link)
         assert run(d)[0] == 2 and "NOT MEASURED  %s — a link to a directory is not followed" % link in run(d)[1]
