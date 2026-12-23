@@ -51,7 +51,9 @@ Rules enforced:
      name a ref, is treated the same way. The full name of a tag that rule 1 lets pass, lightweight or
      annotated, goes through these patterns too, because a push publishes it: a match is a violation, and
      the report shows the fixed text and the short id. If the scanner does not work the gate refuses with
-     2. A publishing ref from the configuration whose name holds a secret is refused with 1. The PERSONAL
+     2. A publishing ref from the configuration whose name holds a secret is refused with 1. In a
+     repository without tags the default branch therefore needs no scanner, but a configured publishing
+     ref with another name does: without a working one the gate refuses with 2. The PERSONAL
      class of scan_gate.py is not applied: its list of terms is private and a CI checkout does
      not have it. Nor is the owner-phrase list. Commit messages are not scanned here; the
      pre-push hook does that. Where it is unclear at which line the header of a tag ends, both

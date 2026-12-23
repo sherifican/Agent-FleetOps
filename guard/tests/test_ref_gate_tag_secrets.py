@@ -530,6 +530,35 @@ def test_the_command_line_refuses_a_repository_with_a_secret_in_a_tag(repo):
     assert f"{tag}:1  SECRET  anthropic-key" in result.stdout
 
 
+@pytest.mark.parametrize("broken", ["missing", "not-python"])
+def test_without_a_tag_only_a_configured_publishing_ref_needs_the_scanner(repo, tmp_path, broken):
+    tools = tmp_path / "tools"
+    tools.mkdir()
+    shutil.copy(ROOT / "_tools" / "ref_gate.py", tools)
+    if SCANNERS[broken] is not None:
+        (tools / "scan_gate.py").write_text(SCANNERS[broken], encoding="utf-8")
+
+    def run():
+        return subprocess.run([sys.executable, str(tools / "ref_gate.py"), str(repo)],
+                              capture_output=True, text=True, encoding="utf-8")
+
+    for args in ((), ("config", "fleetops.publishRef", "refs/heads/main")):
+        if args:
+            _git(repo, *args)
+        result = run()
+        assert (result.returncode, result.stderr) == (0, "") and "  => CLEAN" in result.stdout, result.stderr
+    _git(repo, "branch", "-m", "main", "release")
+    _git(repo, "config", "fleetops.publishRef", "refs/heads/release")
+    result = run()
+    assert result.returncode == 2 and "CLEAN" not in result.stdout + result.stderr, result.stdout + result.stderr
+    assert "so the name of the publishing ref was not scanned" in result.stderr
+
+
+def test_who_needs_the_scanner_is_written_where_the_check_is_described():
+    for text in (_load("ref_gate").__doc__, (ROOT / "guard" / "README.md").read_text(encoding="utf-8")):
+        assert "the default branch" in text and "needs no scanner" in " ".join(text.split())
+
+
 def test_both_limits_are_written_where_the_check_is_described():
     for text in (_load("ref_gate").__doc__, (ROOT / "guard" / "README.md").read_text(encoding="utf-8")):
         text = " ".join(text.split())
