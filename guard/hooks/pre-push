@@ -142,11 +142,16 @@ prepare_archive() {
 # commit that its row number and its count belong to: the first one scanned that used the row. A row is the same row in
 # another commit when its path, pattern and surface are, wherever it stands there. They are read from the list, because
 # the scanner withholds a path that is private, and none of them is printed from here.
+# These lines are a report and never the verdict. A commit whose lines cannot be kept or read is counted in `unnoted`,
+# and the hook says how many there were.
+unnoted=0
 exemption_start='scan_gate: exempted by _tools/scan_allow.tsv line '
-note_exemptions() {  # $1 commit, $2 its unpacked tree
-  grep -q "^$exemption_start" "$scratch/scan-output" || return 0
+note_exemptions() {  # $1 commit, $2 its unpacked tree; fails when the lines cannot be read
+  grep -q "^$exemption_start" "$scratch/scan-output" 2>/dev/null
+  case $? in 0) ;; 1) return 0 ;; *) return 1 ;; esac
+  # Without its messages: a traceback can quote the list.
   python3 -I - "$1" "$exemption_start" "$scratch/scan-output" "$2/_tools/scan_allow.tsv" "$scratch/exemptions" \
-    <<'PY_EXEMPTIONS' || block "cannot read which exemptions commit $1 used."
+    2>/dev/null <<'PY_EXEMPTIONS'
 import os
 import sys
 commit, start, output, allow, table = sys.argv[1:]
@@ -169,19 +174,23 @@ with open(output, encoding="ascii", errors="replace", newline="\n") as handle:
         if row not in here:                   # the same row twice in one list is one use
             here.add(row)
             used.setdefault(row, [0, f"{number} of commit {commit}:{text}"])[0] += 1
-with open(table, "w", encoding="ascii") as handle:
+with open(table + ".new", "w", encoding="ascii") as handle:
     for row, (count, text) in used.items():
         handle.write(f"{row}\t{count}\t{text}\n")
+os.replace(table + ".new", table)             # whole or not at all: the earlier commits stay
 PY_EXEMPTIONS
 }
 # After the last commit, also when a commit was rejected: the row did its work there too. Not when the hook stops before
 # that, because the count of commits would be short; the scanner prints no such line for a scan it did not finish.
 print_exemptions() {
   local row count text
-  [ -e "$scratch/exemptions" ] || return 0
-  while IFS=$'\t' read -r row count text; do
-    printf '%s\n' "pre-push gate: ${exemption_start#scan_gate: }$text; row used in $count scanned commit(s)"
-  done < "$scratch/exemptions"
+  if [ -e "$scratch/exemptions" ]; then
+    while IFS=$'\t' read -r row count text; do
+      printf '%s\n' "pre-push gate: ${exemption_start#scan_gate: }$text; row used in $count scanned commit(s)"
+    done < "$scratch/exemptions"
+  fi
+  [ "$unnoted" -eq 0 ] ||
+    echo "pre-push gate: which exemptions $unnoted scanned commit(s) used could not be read; they are not shown or counted here. This does not change the verdict."
 }
 
 records=0 deletions=0 noops=0 scanned=0 bad=0 changes=0
@@ -256,13 +265,18 @@ while IFS=$' \t' read -r localref localsha remoteref remotesha extra ||
         GIT_OBJECT_DIRECTORY="$object_dir" GIT_ATTR_NOSYSTEM=1 \
       git --git-dir="$scratch/archive.git" -c core.attributesFile=/dev/null \
         archive --format=tar "$sha" 2>/dev/null | tar -xf - -C "$tree" 2>/dev/null; then
-      if python3 _tools/scan_gate.py "$tree" >"$scratch/scan-output" 2>/dev/null </dev/null; then
+      # The scanner writes into a pipe that is read to its end also when the file cannot be written: a full disk or a
+      # limit on file sizes must not look like a refusal of the scanner. Its own status is the verdict.
+      python3 _tools/scan_gate.py "$tree" 2>/dev/null </dev/null |
+        (cat >"$scratch/scan-output" || { cat >/dev/null; false; }) 2>/dev/null
+      status=("${PIPESTATUS[@]}")
+      if [ "${status[0]}" -eq 0 ]; then
         scanned=$((scanned + 1))
       else
         echo "PRE-PUSH BLOCKED: scanner rejected commit $sha's archived tree (content violation or scanner error)."
         bad=1
       fi
-      note_exemptions "$sha" "$tree"
+      { [ "${status[1]}" -eq 0 ] && note_exemptions "$sha" "$tree"; } || unnoted=$((unnoted + 1))
     else
       echo "PRE-PUSH BLOCKED: could not materialise commit $sha's tree; it was not scanned."
       bad=1

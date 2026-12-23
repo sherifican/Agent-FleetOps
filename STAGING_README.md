@@ -81,6 +81,12 @@ commit, since that is when somebody looks and the exemption was used all the sam
 when the hook stops before the last commit (`shallow history`, a submodule, an unreadable object): the
 number of commits would be short.
 
+These lines are a report and never decide about a push. When the hook cannot keep or read them for a
+commit, on a full disk for example, the verdict is still the scanner's, and one line says for how many
+commits they are missing:
+
+    pre-push gate: which exemptions 1 scanned commit(s) used could not be read; they are not shown or counted here. This does not change the verdict.
+
 A list that is not valid UTF-8 refuses the scan with status 2, in a checkout and in a plain directory:
 `REFUSED allowlist-not-utf8`.
 

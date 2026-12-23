@@ -114,6 +114,7 @@ DECLARED = {
             Allow(_WORK + "/tree-entries", "`git ls-tree -r`"),
             Allow(_WORK + "/scan-output", "what the scanner printed on the tree of a commit"),
             Allow(_WORK + "/exemptions", "PY_EXEMPTIONS: the rows of scan_allow.tsv that hid a match"),
+            Allow(_WORK + "/exemptions.new", "PY_EXEMPTIONS: the same, before it takes the place of the old one"),
             Allow(_WORK + "/tree.????????", "`tree=$(mktemp -d ...)`, removed after each commit"),
             Allow(_WORK + "/tree.????????/**", "`tar -x -C \"$tree\"`, and the scanner's `_reports` in it"),
             Allow(_WORK + "/message.????????", "`message_dir=$(mktemp -d ...)`, removed after each commit"),
@@ -126,7 +127,7 @@ DECLARED = {
         programs=(
             Allow("bash", "line 1, `#!/usr/bin/env bash`"),
             Allow("mktemp", "`push_input`, `scratch`, `tree`, `message_dir`"),
-            Allow("cat", '`cat > "$push_input"`'),
+            Allow("cat", '`cat > "$push_input"`, and what the scanner prints on a tree'),
             Allow("rm", "the EXIT trap, and `rm -rf` after each commit"),
             Allow("sed", "the comments in the list of approved identities"),
             Allow("env", "`env -u GIT_DIR ...` before `git init`, `git archive` and `git interpret-trailers`"),
