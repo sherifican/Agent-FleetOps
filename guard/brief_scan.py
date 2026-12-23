@@ -52,8 +52,8 @@ IT WAS WRONG IN BOTH DIRECTIONS, AND BOTH WERE MEASURED
     by stopping at the first occurrence.
 
 Exit codes: 0 clean (within the pattern list's width) · 1 leak flagged (file:line and
-pattern named) · 2 CANNOT CHECK (unreadable input). A brief that is not valid UTF-8 is named, the
-other briefs of the run are still scanned, and 2 comes before 1.
+pattern named) · 2 CANNOT CHECK (unreadable input). A brief that cannot be opened or is not valid
+UTF-8 is named, the other briefs of the run are still scanned, and 2 comes before 1.
 Gate: guard/tests/test_brief_scan.py. Red demos: BS1 neuters a pattern; BS2 disables the
 negation suppression so the mandated wording is flagged again; BS3 narrows the
 expected-answer pattern back so its plant stops firing.
@@ -346,7 +346,7 @@ def main():
                 hits.extend(scan_text(fh.read(), path))
         except OSError as exc:
             print("CANNOT CHECK — unreadable brief: %s" % display_value(str(exc)))
-            return 2
+            unread += 1
         except UnicodeDecodeError as exc:       # its own text would quote a byte of the brief
             print("CANNOT CHECK — unreadable brief: %s is not valid UTF-8 (byte offset %d)"
                   % (display_value(path), exc.start))
