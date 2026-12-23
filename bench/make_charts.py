@@ -2,10 +2,12 @@
 """Fleet throughput composite via Vega-Lite + vl-convert. MEASURED DATA ONLY."""
 import json, math, vl_convert as vlc
 import csv, os, re, sys, time
+from decimal import Decimal, ROUND_HALF_UP
 
 # Check every required source before the module-level silicon lookup or rendering.
 SOURCE_DIR = os.path.dirname(os.path.abspath(__file__))
-for source_name in ('local_model_throughput.csv', 'power_undervolt.csv'):
+for source_name in ('local_model_throughput.csv', 'power_undervolt.csv', 'qwen4_variants.csv',
+                    'qwen4_mtp.csv', 'qwen4_tasks.csv', 'qwen4_timings.csv'):
     if not os.path.isfile(os.path.join(SOURCE_DIR, source_name)):
         sys.stderr.write(f'make_charts: {source_name} missing; images not refreshed\n')
         sys.exit(2)
@@ -13,32 +15,33 @@ for source_name in ('local_model_throughput.csv', 'power_undervolt.csv'):
 
 BG, FG, MUTED, GRID = "#12141a", "#e8eaf0", "#98a0b3", "#2a2f3a"
 FAM = {"qwen": "#4cc9f0", "gemma": "#b5179e", "ornith": "#f7b801", "lfm": "#43e97b",
-       "deepseek": "#f56565", "glm": "#9d8df1", "qwythos": "#8d99ae", "other": "#7f8794"}
+       "deepseek": "#f56565", "glm": "#9d8df1", "other": "#7f8794"}
 
 peak = [
-    ("LFM2.5-8B-A1B",         230.0, "lfm",      "5.2 GB · Q4_K_M · MoE A1B · decode · HIGH END of a measured 130-230 range"),
+    ("LFM2.5-8B-A1B",         230.0, "lfm",      "5.2 GB · Q4_K_M · MoE A1B · top of a 130-230 range"),
     # Ornith-1.0-35B-A3B 199.9 REMOVED 2026-08-23: that figure is llama.cpp `pp2048` = PROMPT
     # PROCESSING, not decode. It sat on this generation axis at ~2x the same model's real
     # decode row (115.0, below). The CSV rows are now metric=prefill; this chart is decode-only.
-    ("Ornith-1.0-35B",        115.0, "ornith",   "21 GB · Q4_K_M · MoE A3B · single run"),
-    ("qwen3.6:35b-a3b",       114.43, "qwen",    "box-a · both-dgpu · Q4_K_M · n=1"),
-    ("qwen3-coder:30b",       135.5, "qwen",     "box-b · dgpu-b · quant unknown · n=2"),
-    ("gemma4:26b-a4b-it-qat", 109.05, "gemma",   "box-b · dgpu-b · q4_0-qat · n=2"),
-    ("GLM-4.7-Flash",         105.0, "glm",      "18 GB · quant unrecorded · vLLM/endpoint probe · n=1"),
-    ("GLM-4.7-Flash-GGUF",    105.0, "glm",      "box-a · both-dgpu · quant unknown · n=1"),
-    ("Ornith-1.0-9B",          67.0, "ornith",   "5.6 GB · Q4_K_M · 9B dense · single run"),
-    ("qwen3.8:27b-devicepinned", 56.4, "qwen",   "box-b · dgpu-b · device-pinned build · n=1"),
+    ("Ornith-1.0-35B",        115.0, "ornith",   "21 GB · Q4_K_M · MoE A3B"),
+    ("qwen3.6:35b-a3b",       114.43, "qwen",    "box-a · both-dgpu · Q4_K_M"),
+    ("qwen3-coder:30b",       135.5, "qwen",     "box-b · dgpu-b · quant unknown"),
+    ("gemma4:26b-a4b-it-qat", 109.05, "gemma",   "box-b · dgpu-b · q4_0-qat"),
+    ("Qwen4-35B-A3B",          89.52, "qwen",    "box-b · dgpu-b · 32 GB · UD-IQ4_XS · MoE A3B · MTP off"),
+    ("GLM-4.7-Flash",         105.0, "glm",      "18 GB · quant unrecorded · vLLM/endpoint probe"),
+    ("GLM-4.7-Flash-GGUF",    105.0, "glm",      "box-a · both-dgpu · quant unknown"),
+    ("Ornith-1.0-9B",          67.0, "ornith",   "5.6 GB · Q4_K_M · 9B dense"),
+    ("qwen3.8:27b-devicepinned", 56.4, "qwen",   "box-b · dgpu-b · device-pinned build"),
     ("gemma4:12b",             54.0, "gemma",    "7.6 GB · Q4_K_M · 11.9B dense · max of 3 conditions"),
-    ("qwen3.8:27b",            74.6, "qwen",     "box-b · dgpu-b · same-prompt device matrix · n=1"),
-    ("qwen3.8-flash-next-stock", 22.96, "qwen",  "box-b · igpu · official 512-expert release · decode · n=2"),
-    ("qwen3:14b",             42.49, "qwen",     "Q4_K_M · 14B · ollama · single run"),
-    ("deepseek-r1:14b",       42.37, "deepseek", "9.0 GB · Q4_K_M · 14.8B · single run"),
-    ("muse-glimmer",           33.8, "other",    "box-b · igpu · llama-server spec-decode · n=3"),
-    ("gemma4:31b-it-qat",     28.35, "gemma",    "box-b · dgpu-b · q4_0-qat · n=2"),
-    ("Qwythos-9B",             28.0, "qwythos",  "9B · decode · max of 2 context depths (short)"),
-    ("gemma4:26b-a4b-it-bf16", 13.0, "gemma",    "box-b · igpu · bf16 · n=1 · dumped"),
-    ("gemma4:31b-it-q8_0",      6.6, "gemma",    "box-b · igpu · q8_0 · n=1 · dumped"),
-    ("gemma4:31b-it-bf16",      3.6, "gemma",    "box-b · igpu · bf16 · n=1 · dumped"),
+    ("qwen3.8:27b",            74.6, "qwen",     "box-b · dgpu-b · same-prompt device matrix"),
+    ("qwen3.8-flash-next-stock", 22.96, "qwen",  "box-b · igpu · official 512-expert release"),
+    ("qwen3:14b",             42.49, "qwen",     "Q4_K_M · 14B · ollama"),
+    ("deepseek-r1:14b",       42.37, "deepseek", "9.0 GB · Q4_K_M · 14.8B"),
+    ("muse-glimmer",           33.8, "other",    "box-b · igpu · llama-server spec-decode"),
+    ("gemma4:31b-it-qat",     28.35, "gemma",    "box-b · dgpu-b · q4_0-qat"),
+    ("Qwythos-9B",             28.0, "other",    "9B · max of 2 context depths (short)"),
+    ("gemma4:26b-a4b-it-bf16", 13.0, "gemma",    "box-b · igpu · bf16 · dumped"),
+    ("gemma4:31b-it-q8_0",      6.6, "gemma",    "box-b · igpu · q8_0 · dumped"),
+    ("gemma4:31b-it-bf16",      3.6, "gemma",    "box-b · igpu · bf16 · dumped"),
 ]
 # Sorted here rather than by hand: when a re-measurement changes a value, a hand-kept order
 # silently stops matching the bars. (It did: qwen3-coder went 111.7 -> 135.5 and stayed 5th.)
@@ -63,7 +66,7 @@ GPU = {
 
 
 def _silicon():
-    """model -> GPU string, taken from the CSV row that supplies its peak figure."""
+    """model -> (GPU string, sample size), taken from the CSV row that supplies its peak figure."""
     import csv, os
     path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "local_model_throughput.csv")
     best = {}
@@ -73,22 +76,22 @@ def _silicon():
         v = float(r["tok_per_sec"])
         if r["model"] not in best or v > best[r["model"]][0]:
             best[r["model"]] = (v, r)
-    return {m: GPU.get((r["box"], r["device"]), "") for m, (v, r) in best.items()}
+    return {m: (GPU.get((r["box"], r["device"]), ""), r["n_runs_for_model"]) for m, (v, r) in best.items()}
 
 
 _SIL = _silicon()
 
 
 def _detail(model, d):
-    """Lead with the silicon; drop the old box·device prefix so it is not stated twice."""
+    """Lead with the silicon, end with the sample size; drop the box·device prefix so it is not stated twice."""
     parts = [x.strip() for x in d.split("·")]
     parts = [x for x in parts if not x.startswith("box-") and x not in
              ("dgpu-a", "dgpu-b", "both-dgpu", "igpu")]
-    gpu = _SIL.get(ALIAS.get(model, model), "")
+    gpu, runs = _SIL.get(ALIAS.get(model, model), ("", ""))
     if not gpu:
         # Never silently print a model with no device: say it is unrecorded.
         gpu = "device unrecorded"
-    return " · ".join([gpu] + parts)
+    return " · ".join([gpu] + parts + [f"n={runs}" if runs else "n not recorded"])
 
 
 p1 = [{"model": m, "tps": v, "family": f, "detail": _detail(m, d)} for m, v, f, d in peak]
@@ -123,7 +126,7 @@ tune = [r["delta"] for r in p2 if r["group"] == "tune"]
 place = [r["delta"] for r in p2 if r["group"] == "place"]
 sub2 = (f"mean of the {len(pos)} that improved: +{sum(pos)/len(pos):.1f}%   ·   "
         f"mean of the {len(neg)} that did not: {sum(neg)/len(neg):.1f}%   ·   "
-        f"model-swap group: +{sum(swap)/len(swap):.1f}%   ·   "
+        f"model-swap group: +{sum(swap)/len(swap):.1f}%\n"
         f"placement (same prompt, different device): +{sum(place)/len(place):.1f}%   ·   "
         # `pos[-1]` reported the single winning tune row as if it were the class average.
         # The tune group carries its losers too (-1.4%, -5.6%), so the mean is computed over
@@ -160,34 +163,35 @@ ROWH1 = 34
 PEAK_SCALE, PEAK_TICKS = tps_axis([r["tps"] for r in p1])
 AB_SCALE, AB_TICKS = tps_axis([r["hi"] for r in p2] + [r["lo"] for r in p2])
 
+P1_TEXT = 500      # the picture is about 900 wide, so that a font size here is a size in pixels at that width
 p1_text = {
-    "width": 400, "height": len(peak) * ROWH1,
+    "width": P1_TEXT, "height": len(peak) * ROWH1,
     "data": {"values": p1},
     "encoding": {"y": {"field": "model", "type": "nominal", "sort": order, "title": None,
                        "axis": None, "scale": {"paddingInner": 0.22}}},
     "layer": [
-        {"mark": {"type": "text", "align": "right", "x": 400, "dy": -6,
-                  "fontSize": 12.5, "fontWeight": "bold", "color": FG, "limit": 398},
+        {"mark": {"type": "text", "align": "right", "x": P1_TEXT, "dy": -7,
+                  "fontSize": 13, "fontWeight": "bold", "color": FG, "limit": P1_TEXT},
          "encoding": {"text": {"field": "model"}}},
-        {"mark": {"type": "text", "align": "right", "x": 400, "dy": 8,
-                  "fontSize": 8.6, "color": MUTED, "limit": 398},
+        {"mark": {"type": "text", "align": "right", "x": P1_TEXT, "dy": 8,
+                  "fontSize": 11, "color": MUTED, "limit": P1_TEXT},
          "encoding": {"text": {"field": "detail"}}},
     ],
 }
 p1_bars = {
-    "width": 620, "height": len(peak) * ROWH1,
+    "width": 340, "height": len(peak) * ROWH1,
     "data": {"values": p1},
     "encoding": {"y": {"field": "model", "type": "nominal", "sort": order, "title": None,
                        "axis": None, "scale": {"paddingInner": 0.22}}},
     "layer": [
         {"mark": {"type": "bar", "height": 17, "cornerRadiusEnd": 3},
          "encoding": {"x": {"field": "tps", "type": "quantitative",
-                            "title": "peak generation / decode  (tokens per second)",
+                            "title": "peak generation / decode (tokens per second)",
                             "scale": PEAK_SCALE, "axis": PEAK_TICKS},
                       "color": {"field": "family", "type": "nominal",
                                 "scale": {"domain": list(FAM), "range": [FAM[k] for k in FAM]},
-                                "legend": {"title": "family", "labelColor": FG, "titleColor": FG,
-                                           "orient": "bottom", "direction": "horizontal", "columns": 7,
+                                "legend": {"title": "family", "labelFontSize": 11, "labelColor": FG, "titleColor": FG,
+                                           "orient": "bottom", "direction": "horizontal", "columns": 8,
                                            "offset": 16, "symbolSize": 110}}}},
         {"mark": {"type": "text", "align": "left", "dx": 6, "fontSize": 12.5,
                   "fontWeight": "bold", "color": FG},
@@ -201,11 +205,12 @@ _inventory_count = len({r['model'] for r in _inventory})
 _eligible_count = len({r['model'] for r in _inventory if r['metric'] in ('generation', 'decode')})
 _peak_census = (f"Best recorded generation/decode rows: {len(peak)} plotted of {_inventory_count} tags "
                 f"({_eligible_count} eligible; {_inventory_count - _eligible_count} prefill-only). "
-                "Mixed serving stacks and boxes are directional operating data, not a controlled cross-vendor benchmark.")
+                "Mixed stacks and boxes.")
 
 panel1 = {
     "title": {"text": "Local model throughput — two-box operating log",
               "subtitle": [_peak_census,
+                           "Directional operating data, not a controlled cross-vendor benchmark.",
                            "Each row names the GPU that measurement ran on. Placement is a property of the run, not the model:",
                            "ollama packs by free VRAM at load time, so a model that fits one card may still span two."],
               "anchor": "start", "color": FG, "fontSize": 19, "subtitleColor": MUTED,
@@ -214,23 +219,24 @@ panel1 = {
 }
 
 ROWH2 = 46
+P2_TEXT = 385
 p2_text = {
-    "width": 300, "height": len(p2) * ROWH2,
+    "width": P2_TEXT, "height": len(p2) * ROWH2,
     "data": {"values": p2},
     "encoding": {"y": {"field": "change", "type": "nominal", "sort": [r["change"] for r in p2],
                        "title": None, "axis": None, "scale": {"paddingInner": 0.25}}},
     "layer": [
-        {"mark": {"type": "text", "align": "right", "x": 300, "dy": -6,
-                  "fontSize": 11, "color": FG, "limit": 298},
+        {"mark": {"type": "text", "align": "right", "x": P2_TEXT, "dy": -6,
+                  "fontSize": 11.5, "color": FG, "limit": P2_TEXT},
          "encoding": {"text": {"field": "change"}}},
-        {"mark": {"type": "text", "align": "right", "x": 300, "dy": 8,
-                  "fontSize": 8.6, "color": MUTED, "limit": 298},
+        {"mark": {"type": "text", "align": "right", "x": P2_TEXT, "dy": 8,
+                  "fontSize": 11, "color": MUTED, "limit": P2_TEXT},
          "encoding": {"text": {"field": "note"}}},
     ],
 }
 DIRSCALE = {"domain": ["gain", "loss"], "range": ["#43e97b", "#f56565"]}
 p2_plot = {
-    "width": 620, "height": len(p2) * ROWH2,
+    "width": 440, "height": len(p2) * ROWH2,
     "data": {"values": p2},
     "encoding": {"y": {"field": "change", "type": "nominal", "sort": [r["change"] for r in p2],
                        "title": None, "axis": None, "scale": {"paddingInner": 0.25}}},
@@ -250,10 +256,10 @@ p2_plot = {
     ],
 }
 panel2 = {
-    "title": {"text": "Before / after — every A/B measured here, same task on both sides",
-              "subtitle": [sub2,
-                           f"Grey dot = before. Coloured dot = after. {len(neg)} of {len(p2)} are negatives. "
-        f"Rows marked PREFILL are prompt-processing, not decode — the two axes are not comparable."],
+    "title": {"text": f"Before / after — {len(p2)} A/B pairs, same task on both sides",
+              "subtitle": [*sub2.split("\n"),
+                           f"Grey dot = before. Coloured dot = after. {len(neg)} of {len(p2)} are negatives.",
+                           "Rows marked PREFILL are prompt-processing, not decode — the two axes are not comparable."],
               "anchor": "start", "color": FG, "fontSize": 17, "subtitleColor": MUTED,
               "subtitleFontSize": 11.5},
     "hconcat": [p2_text, p2_plot], "spacing": 14,
@@ -261,10 +267,11 @@ panel2 = {
 
 panel3 = {
     "title": {"text": "Weights on disk vs VRAM actually occupied (box-a, both dGPUs summed)",
-              "subtitle": ["Runtime overhead is KV cache + engine and does NOT scale with weight size — deepseek-r1:14b nearly doubles its 9 GB footprint.",
-                           "VRAM measured only for the models in the ollama bake-off; the rest are unmeasured rather than zero."],
+              "subtitle": ["Runtime overhead is KV cache + engine and does NOT scale with weight size:",
+                           "deepseek-r1:14b nearly doubles its 9 GB footprint.",
+                           "Only the models of the ollama bake-off; a model that is not here is not zero."],
               "anchor": "start", "color": FG, "fontSize": 16, "subtitleColor": MUTED, "subtitleFontSize": 11},
-    "width": 900, "height": 175,
+    "width": 730, "height": 175,
     "data": {"values": p3},
     "encoding": {"y": {"field": "model", "type": "nominal", "title": None, "sort": vram_order,
                        "axis": {"labelFontSize": 12, "labelColor": FG}},
@@ -276,9 +283,9 @@ panel3 = {
                       "color": {"field": "kind", "type": "nominal",
                                 "scale": {"domain": ["weights on disk", "VRAM occupied"],
                                           "range": ["#4cc9f0", "#f7b801"]},
-                                "legend": {"title": None, "labelColor": FG, "orient": "bottom-right",
+                                "legend": {"title": None, "labelFontSize": 11, "labelColor": FG, "orient": "bottom-right",
                                            "direction": "horizontal"}}}},
-        {"mark": {"type": "text", "align": "left", "dx": 6, "fontSize": 10.5, "color": FG},
+        {"mark": {"type": "text", "align": "left", "dx": 6, "fontSize": 11.5, "color": FG},
          "encoding": {"x": {"field": "gb", "type": "quantitative"}, "text": {"field": "lbl"}}},
     ],
 }
@@ -990,6 +997,330 @@ _verify_power_csv()
 _verify_power_against_raw()
 
 
+# ---------------------------------------------------------------- Qwen4: CSVs, checks and panels
+QWEN4 = 'Qwen4-35B-A3B'
+QWEN4_COLUMNS = {
+    'qwen4_variants.csv': 'quant file_gb gpu_part_gib ram_table_gib box device moe_layers_on_cpu test context '
+                          'prompt_tokens status decode_tok_per_sec prefill_tok_per_sec n_runs peak_gpu_memory',
+    'qwen4_mtp.csv': 'quant box device moe_layers_on_cpu prompt mtp status tok_per_sec statistic n_runs '
+                     'drafts_accepted drafts_offered',
+    'qwen4_tasks.csv': 'suite task model quant ran_on attempt passed total sessions_valid sessions_total '
+                       'qwen4_against_it note',
+    'qwen4_timings.csv': 'measurement model quant box device serving_stack value unit n_runs condition'}
+QWEN4_PLACES = {('box-a', 'dgpu-a'): 'Box A · one RTX 5060 Ti', ('box-b', 'dgpu-b'): 'Box B · R9700',
+                ('box-b', 'igpu'): 'Box B · 8060S iGPU'}
+# Tasks for which the plan, written before the runs, allows a word beside the counts.
+QWEN4_WORD_TASKS = ('code from a spec', 'fix a reported fault', 'check claims', 'action items to JSON')
+QWEN4_WORD_FLOOR = 24
+
+
+def _qwen4_error(name, message):
+    sys.stderr.write(f'make_charts: {name} invalid: {message}; images not refreshed\n')
+    sys.exit(1)
+
+
+def _qwen4_rows(name):
+    try:
+        with open(os.path.join(SOURCE_DIR, name), newline='', encoding='utf-8') as fh:
+            reader = csv.DictReader(fh)
+            if reader.fieldnames != QWEN4_COLUMNS[name].split():
+                _qwen4_error(name, 'the columns are not the documented ones')
+            rows = list(reader)
+    except FileNotFoundError:
+        sys.stderr.write(f'make_charts: {name} missing; images not refreshed\n')
+        sys.exit(2)
+    except (UnicodeDecodeError, csv.Error):
+        _qwen4_error(name, 'it cannot be read as a UTF-8 CSV')
+    for number, r in enumerate(rows, 1):
+        if None in r or None in r.values():
+            _qwen4_error(name, f'row {number} is ragged')
+    if not rows:
+        _qwen4_error(name, 'it has no rows')
+    return rows
+
+
+def _qwen4_number(name, number, r, field, whole=False):
+    """The cell as a positive number in plain digits; a whole one may be zero."""
+    if not re.fullmatch(r'[0-9]+' if whole else r'[0-9]+(\.[0-9]+)?', r[field]) or not (whole or float(r[field])):
+        _qwen4_error(name, f'row {number}: {field}={r[field]!r} is no usable number')
+    return int(r[field]) if whole else float(r[field])
+
+
+def _qwen4_rounded(cell, places):
+    """The cell to PLACES digits after the point, a half rounded up; float formatting writes 54.25 as 54.2."""
+    return f'{Decimal(cell).quantize(Decimal(1).scaleb(-places), ROUND_HALF_UP):,}'
+
+
+def _qwen4_unique(name, rows, key):
+    seen = set()
+    for number, r in enumerate(rows, 1):
+        cell = tuple(r[k] for k in key)
+        if cell in seen:
+            _qwen4_error(name, f'row {number} repeats {cell}')
+        seen.add(cell)
+
+
+def _qwen4_place(name, number, r):
+    if (r['box'], r['device']) not in QWEN4_PLACES:
+        _qwen4_error(name, f"row {number}: {r['box']}/{r['device']} is no published device")
+    _qwen4_number(name, number, r, 'moe_layers_on_cpu', whole=True)
+
+
+def _qwen4_variants():
+    """The speeds here and the Qwen4 rows of the operating log are the same measurements, one for one."""
+    name = 'qwen4_variants.csv'
+    rows = _qwen4_rows(name)
+    _qwen4_unique(name, rows, ('quant', 'box', 'device', 'moe_layers_on_cpu', 'test', 'context', 'prompt_tokens'))
+    here = []
+    for number, r in enumerate(rows, 1):
+        _qwen4_place(name, number, r)
+        for field in ('file_gb', 'gpu_part_gib', 'ram_table_gib'):
+            _qwen4_number(name, number, r, field)
+        if r['test'] not in ('llama-bench', 'one request'):
+            _qwen4_error(name, f"row {number}: unknown test {r['test']!r}")
+        if r['status'] != 'ok':
+            if any(r[k] for k in ('decode_tok_per_sec', 'prefill_tok_per_sec', 'n_runs')):
+                _qwen4_error(name, f'row {number}: a run that failed has no speed')
+            continue
+        _qwen4_number(name, number, r, 'decode_tok_per_sec')
+        for metric in ('decode', 'prefill'):
+            if r[f'{metric}_tok_per_sec']:
+                _qwen4_number(name, number, r, f'{metric}_tok_per_sec')
+                here.append((r['quant'], r['box'], r['device'], metric, r[f'{metric}_tok_per_sec'], r['n_runs']))
+    log = [(r['quant'], r['box'], r['device'], r['metric'], r['tok_per_sec'], r['n_runs_for_model'])
+           for r in _inventory if r['model'] == QWEN4]
+    for only, where in ((set(here) - set(log), 'not in the operating log'), (set(log) - set(here), 'only in the operating log')):
+        for row in sorted(only):
+            _qwen4_error(name, f"{' '.join(row)} is {where}")
+    if len(here) != len(log):
+        _qwen4_error(name, f'{len(here)} speeds here, {len(log)} in the operating log')
+    if len({(r['quant'], r['file_gb'], r['gpu_part_gib'], r['ram_table_gib']) for r in rows}) != len({r['quant'] for r in rows}):
+        _qwen4_error(name, 'one quant has two sizes')
+    return rows
+
+
+def _qwen4_mtp():
+    name = 'qwen4_mtp.csv'
+    rows = _qwen4_rows(name)
+    key = ('quant', 'box', 'device', 'moe_layers_on_cpu', 'prompt')
+    _qwen4_unique(name, rows, key + ('mtp',))
+    for number, r in enumerate(rows, 1):
+        _qwen4_place(name, number, r)
+        if r['prompt'] not in ('code', 'prose') or r['mtp'] not in ('off', 'on'):
+            _qwen4_error(name, f'row {number}: unknown prompt or MTP setting')
+        if r['status'] != 'ok':
+            if any(r[k] for k in ('tok_per_sec', 'statistic', 'n_runs', 'drafts_accepted', 'drafts_offered')):
+                _qwen4_error(name, f'row {number}: a run that failed has no speed')
+            continue
+        _qwen4_number(name, number, r, 'tok_per_sec')
+        if (r['statistic'], r['n_runs']) != (('mean', '2') if r['box'] == 'box-a' else ('median', '3')):
+            _qwen4_error(name, f'row {number}: the statistic or n is not that of the recorded protocol')
+        accepted, offered = r['drafts_accepted'], r['drafts_offered']
+        if bool(accepted and offered) != (r['mtp'] == 'on') or bool(accepted) != bool(offered):
+            _qwen4_error(name, f'row {number}: draft counts belong to the runs with MTP, and to all of them')
+        if accepted:
+            counts = [re.fullmatch(r'([0-9]+)(?:-([0-9]+))?', cell) for cell in (accepted, offered)]
+            if not all(counts) or int(counts[0][2] or counts[0][1]) > int(counts[1][1]):
+                _qwen4_error(name, f'row {number}: {accepted} accepted of {offered} offered')
+    settings = {tuple(r[k] for k in key[:4]) for r in rows}
+    if len(rows) != 4 * len(settings):
+        _qwen4_error(name, 'a setting lacks a prompt or one side of the pair')
+    return rows
+
+
+def _qwen4_word(ours, theirs, total, whole):
+    """The word that the rules, fixed before the runs, give a pair of counts. The first rule that fits decides."""
+    if not whole or total < QWEN4_WORD_FLOOR:
+        return 'counts only'
+    d = ours - theirs
+    if abs(d) <= 2:
+        return 'equivalent (within two items)' if total >= 40 else 'inconclusive'
+    if 10 * abs(d) >= total:
+        return 'better' if d > 0 else 'worse'
+    if 20 * abs(d) > total:
+        return 'close to equivalent (ahead)' if d > 0 else 'close to equivalent (behind)'
+    return 'equivalent'
+
+
+def _qwen4_tasks():
+    """A word may stand beside a count only where the rules give it, and it is the word they give."""
+    name = 'qwen4_tasks.csv'
+    rows = _qwen4_rows(name)
+    _qwen4_unique(name, rows, ('suite', 'task', 'model', 'quant', 'attempt'))
+    ours, totals = {}, {}
+    for number, r in enumerate(rows, 1):
+        valid, planned = (_qwen4_number(name, number, r, k, whole=True) for k in ('sessions_valid', 'sessions_total'))
+        if valid > planned or r['ran_on'] not in ('box-a', 'box-b', 'cloud'):
+            _qwen4_error(name, f'row {number}: impossible session counts or an unknown place')
+        if r['qwen4_against_it'] == 'withheld':
+            if r['passed'] or r['total'] or not r['note']:
+                _qwen4_error(name, f'row {number}: a withheld result has no count and says why')
+            continue
+        passed, total = (_qwen4_number(name, number, r, k, whole=True) for k in ('passed', 'total'))
+        if passed > total or totals.setdefault((r['suite'], r['task']), total) != total:
+            _qwen4_error(name, f'row {number}: {passed} of {total} does not fit the other rows of the task')
+        if r['model'] == QWEN4 and r['suite'] == 'single pass':
+            ours.setdefault(r['task'], set()).add((passed, valid == planned))
+    for number, r in enumerate(rows, 1):
+        said = r['qwen4_against_it']
+        if said == 'withheld':
+            continue
+        if r['suite'] != 'single pass' or r['model'] == QWEN4:
+            if said:
+                _qwen4_error(name, f'row {number}: no rule gives a word here')
+            continue
+        whole = r['task'] in QWEN4_WORD_TASKS and r['sessions_valid'] == r['sessions_total']
+        words = {_qwen4_word(passed, int(r['passed']), int(r['total']), whole and complete)
+                 for passed, complete in ours.get(r['task'], ())}
+        if words != {said}:
+            _qwen4_error(name, f"row {number}: {r['model']}, {r['task']}: the word is {said!r}, the rules give "
+                               f"{' and '.join(sorted(words)) or 'none'}")
+    return rows
+
+
+def _qwen4_timings():
+    name = 'qwen4_timings.csv'
+    rows = _qwen4_rows(name)
+    _qwen4_unique(name, rows, ('measurement', 'model', 'quant'))
+    for number, r in enumerate(rows, 1):
+        _qwen4_number(name, number, r, 'value')
+        if not _qwen4_number(name, number, r, 'n_runs', whole=True) or r['unit'] not in ('s', 'tok/s'):
+            _qwen4_error(name, f'row {number}: no sample size or an unknown unit')
+        if r['box'] not in ('box-a', 'box-b') or not r['condition']:
+            _qwen4_error(name, f'row {number}: no box or no condition')
+        if r['device'] and (r['box'], r['device']) not in QWEN4_PLACES:
+            _qwen4_error(name, f"row {number}: {r['box']}/{r['device']} is no published device")
+    return rows
+
+
+qwen4_variants, qwen4_mtp = _qwen4_variants(), _qwen4_mtp()
+qwen4_tasks, qwen4_timings = _qwen4_tasks(), _qwen4_timings()
+print(f'qwen4 gate: OK — {len(qwen4_variants)} variant rows match the operating log; {len(qwen4_mtp)} MTP, '
+      f'{len(qwen4_tasks)} task and {len(qwen4_timings)} timing rows are consistent')
+
+# The first three hues of a palette checked for colour vision deficiency on this background, one for each device.
+PLACE_SCALE = {'domain': [QWEN4_PLACES[k] for k in (('box-b', 'dgpu-b'), ('box-b', 'igpu'), ('box-a', 'dgpu-a'))],
+               'range': ['#3987e5', '#d95926', '#199e70']}
+# For each quant and device the row with the fewest layers on the CPU that ran.
+_fit = {}
+for _r in qwen4_variants:
+    if _r['test'] == 'llama-bench' and _r['status'] == 'ok':
+        _k = (_r['quant'], _r['box'], _r['device'])
+        if _k not in _fit or int(_r['moe_layers_on_cpu']) < int(_fit[_k]['moe_layers_on_cpu']):
+            _fit[_k] = _r
+p7 = []
+for _r in _fit.values():
+    for _m in ('decode', 'prefill'):
+        p7.append({'quant': _r['quant'], 'gb': float(_r['file_gb']), 'metric': _m, 'tps': float(_r[f'{_m}_tok_per_sec']), 'n': int(_r['n_runs']),
+                   'place': QWEN4_PLACES[_r['box'], _r['device']], 'offload': int(_r['moe_layers_on_cpu']),
+                   'label': _qwen4_rounded(_r[f'{_m}_tok_per_sec'], 1 if _m == 'decode' else 0)})
+for _r in p7:       # the lowest of several points at one size has its label below, the others above
+    _column = [r['tps'] for r in p7 if (r['gb'], r['metric']) == (_r['gb'], _r['metric'])]
+    _r['below'] = len(_column) > 1 and _r['tps'] == min(_column)
+_sizes = sorted({(r['gb'], r['quant'].replace('UD-', '')) for r in p7})
+_size_labels = ' : '.join(f"datum.value == {gb} ? ['{q}', '{gb:.1f} GB']" for gb, q in _sizes) + " : ''"
+
+
+def _qwen4_facet(metric, title, step, last):
+    rows = [r for r in p7 if r['metric'] == metric]
+    scale, ticks = tps_axis([r['tps'] * 1.08 for r in rows], step=step)
+    x = {'field': 'gb', 'type': 'quantitative', 'scale': {'domain': [20, 63]},
+         'title': 'size of the file on disk, decimal GB' if last else None,
+         'axis': {'values': [gb for gb, _ in _sizes], 'labelExpr': _size_labels, 'labelOverlap': False}}
+    y = {'field': 'tps', 'type': 'quantitative', 'title': 'tokens per second', 'scale': scale,
+         'axis': {**ticks, 'minExtent': 40}}
+    colour = {'field': 'place', 'type': 'nominal', 'scale': PLACE_SCALE,
+              'legend': {'title': None, 'orient': 'bottom', 'labelLimit': 300, 'labelFontSize': 11,
+                         'symbolSize': 110, 'symbolOpacity': 1}}
+    shape = {'field': 'place', 'type': 'nominal', 'legend': colour['legend'],
+             'scale': {'domain': PLACE_SCALE['domain'], 'range': ['circle', 'square', 'triangle-up']}}
+    marks = [{'transform': [{'filter': "datum.offload == 0 && datum.place != '" + PLACE_SCALE['domain'][2] + "'"}],
+              'mark': {'type': 'line', 'strokeWidth': 2, 'opacity': 0.45},
+              'encoding': {'x': x, 'y': y, 'color': colour}},
+             {'transform': [{'filter': 'datum.offload == 0'}],
+              'mark': {'type': 'point', 'filled': True, 'size': 120, 'opacity': 1},
+              'encoding': {'x': x, 'y': y, 'color': colour, 'shape': shape}},
+             {'transform': [{'filter': 'datum.offload > 0'}],
+              'mark': {'type': 'point', 'filled': False, 'size': 110, 'strokeWidth': 2.5, 'opacity': 1, 'fill': BG},
+              'encoding': {'x': x, 'y': y, 'color': colour, 'shape': shape}}]
+    for below in (False, True):
+        marks.append({'transform': [{'filter': f'{"" if below else "!"}datum.below'}],
+                      'mark': {'type': 'text', 'dy': 18 if below else -15, 'fontSize': 12, 'color': FG},
+                      'encoding': {'x': x, 'y': y, 'text': {'field': 'label'}}})
+    return {'title': {'text': title, 'color': FG, 'fontSize': 14, 'anchor': 'start'},
+            'width': 780, 'height': 270, 'data': {'values': rows}, 'layer': marks}
+
+
+_n7 = {place: sorted({r['n'] for r in p7 if r['place'] == place}) for place in PLACE_SCALE['domain']}
+_box_n = {b: '/'.join(map(str, sorted({n for p, ns in _n7.items() if p.startswith(b) for n in ns}))) for b in ('Box A', 'Box B')}
+_offloaded = ' and '.join(f"{r['quant'].replace('UD-', '')} on the {r['place'].split(' · ')[1].replace('one ', '')} ({r['offload']} layers)"
+                          for r in p7 if r['offload'] and r['metric'] == 'decode')
+panel7 = {
+    'title': {'text': 'Qwen4 35B-A3B — speed against file size, by device',
+              'subtitle': [f"llama-bench, llama.cpp b12997, MTP off. Each point is the mean of n repetitions of one run: n={_box_n['Box B']} on Box B, n={_box_n['Box A']} on Box A.",
+                           f'Hollow points keep the experts of some layers on the CPU: {_offloaded}.',
+                           'Different vendors, backends and memory: an operating comparison, not a controlled benchmark.'],
+              'anchor': 'start', 'color': FG, 'fontSize': 18, 'subtitleColor': MUTED, 'subtitleFontSize': 11.5},
+    'vconcat': [_qwen4_facet('decode', 'Decode, 128 tokens out', 25, False),
+                _qwen4_facet('prefill', 'Prompt processing, 4,096 tokens in', 1000, True)],
+    'spacing': 26,
+}
+
+# The settings that ran without MTP. Where neither side fits there is no pair to draw; the CSV keeps the row.
+_ran = [k for k in dict.fromkeys((r['quant'], r['box'], r['device'], r['moe_layers_on_cpu']) for r in qwen4_mtp)
+        if any(r['status'] == 'ok' for r in qwen4_mtp if (r['quant'], r['box'], r['device'], r['moe_layers_on_cpu']) == k)]
+p8 = []
+for _r in qwen4_mtp:
+    _k = (_r['quant'], _r['box'], _r['device'], _r['moe_layers_on_cpu'])
+    if _k not in _ran:
+        continue
+    _n = next(r['n_runs'] for r in qwen4_mtp if r['status'] == 'ok' and r['box'] == _r['box'])
+    p8.append({'setting': ' '.join(_k), 'prompt': _r['prompt'], 'mtp': f"MTP {_r['mtp']}",
+               'tps': float(_r['tok_per_sec'] or 0), 'ran': _r['status'] == 'ok',
+               'label': _qwen4_rounded(_r['tok_per_sec'], 1) if _r['status'] == 'ok' else _r['status'].replace(' at a memory allocation', ', no memory'),
+               'name': f"{_r['quant'].replace('UD-', '')} · {QWEN4_PLACES[_k[1], _k[2]].split(' · ')[1].replace('one ', '')}",
+               'detail': (f"{_k[3]} layers' experts on the CPU · " if _k[3] != '0' else '') + f'n={_n}'})
+_settings = [' '.join(k) for k in _ran]
+MTP_SCALE = {'domain': ['MTP off', 'MTP on'], 'range': ['#9085e9', '#c98500']}
+ROWH8 = 44
+_y8 = {'field': 'setting', 'type': 'nominal', 'sort': _settings, 'title': None, 'axis': None,
+       'scale': {'paddingInner': 0.3, 'paddingOuter': 0.15}}
+
+
+def _mtp_facet(prompt):
+    rows = [r for r in p8 if r['prompt'] == prompt]
+    scale, ticks = tps_axis([r['tps'] * 1.15 for r in p8], step=50)
+    x = {'field': 'tps', 'type': 'quantitative', 'title': 'tokens per second', 'scale': scale, 'axis': ticks}
+    both = {'y': _y8, 'yOffset': {'field': 'mtp', 'sort': MTP_SCALE['domain']}, 'x': x}
+    return {'title': {'text': f'{prompt.capitalize()} prompt', 'color': FG, 'fontSize': 14, 'anchor': 'start'},
+            'width': 300, 'height': len(_settings) * ROWH8, 'data': {'values': rows},
+            'layer': [{'transform': [{'filter': 'datum.ran'}],
+                       'mark': {'type': 'bar', 'height': 13, 'cornerRadiusEnd': 3},
+                       'encoding': {**both, 'color': {'field': 'mtp', 'type': 'nominal', 'scale': MTP_SCALE,
+                                                      'legend': {'title': None, 'orient': 'bottom', 'labelFontSize': 11,
+                                                                 'symbolSize': 110}}}},
+                      {'mark': {'type': 'text', 'align': 'left', 'dx': 6, 'fontSize': 11.5, 'color': FG},
+                       'encoding': {**both, 'text': {'field': 'label'}}}]}
+
+
+panel8 = {
+    'title': {'text': 'Qwen4 35B-A3B — multi-token prediction off and on',
+              'subtitle': ['One code prompt and one prose prompt, temperature 0, at most 256 tokens out, llama.cpp b12997. Box B (R9700, iGPU):',
+                           'median of 3 runs. Box A (RTX 5060 Ti): mean of runs 2 and 3, a desktop session on the card; there MTP fits only with more',
+                           'layers on the CPU. MTP also changes the text of the answer, and I have not measured what that does to quality.'],
+              'anchor': 'start', 'color': FG, 'fontSize': 18, 'subtitleColor': MUTED, 'subtitleFontSize': 11.5},
+    'hconcat': [
+        {'title': {'text': ' ', 'fontSize': 14}, 'width': 215, 'height': len(_settings) * ROWH8,
+         'data': {'values': [r for r in p8 if r['prompt'] == 'code' and r['mtp'] == 'MTP off']},
+         'encoding': {'y': _y8},
+         'layer': [{'mark': {'type': 'text', 'align': 'right', 'x': 215, 'dy': dy, 'fontSize': size, 'fontWeight': weight,
+                             'color': ink}, 'encoding': {'text': {'field': field}}}
+                   for dy, size, weight, ink, field in ((-7, 13, 'bold', FG, 'name'), (9, 11, 'normal', MUTED, 'detail'))]},
+        _mtp_facet('code'), _mtp_facet('prose')],
+    'spacing': 14,
+}
+
+
 def _png_description(png, description):
     """Retain the human-readable subtitle as standard PNG Description metadata."""
     import struct, zlib
@@ -1014,7 +1345,9 @@ for name, panel in [("01_peak_throughput", panel1),
                     ("03_weights_vs_vram", panel3),
                     ("04_cross_box", panel4),
                     ("05_device_split", panel5),
-                    ("06_undervolt_vs_stock", panel6)]:
+                    ("06_undervolt_vs_stock", panel6),
+                    ("07_qwen4_variants", panel7),
+                    ("08_qwen4_mtp", panel8)]:
     spec = dict(COMMON); spec.update(panel)
     png = vlc.vegalite_to_png(json.dumps(spec), scale=2)
     if name == "06_undervolt_vs_stock":

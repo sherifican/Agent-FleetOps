@@ -1,0 +1,565 @@
+"""The Qwen4 records in bench/: what make_charts.py refuses, what the two charts plot, and what the README says.
+
+Each run test starts the real script on a copy of the shipped data. A stand-in replaces the renderer, which is no
+dependency of this suite, and keeps the chart specifications it is given.
+"""
+import ast
+import csv
+from decimal import Decimal, ROUND_HALF_UP
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+
+import pytest
+
+REPO = Path(__file__).resolve().parents[2]
+BENCH = REPO / "bench"
+LOG = "local_model_throughput.csv"
+VARIANTS, MTP, TASKS, TIMINGS = FILES = tuple(f"qwen4_{name}.csv" for name in ("variants", "mtp", "tasks", "timings"))
+STAND_IN = """import os
+def vegalite_to_png(spec, scale=1):
+    here = os.path.dirname(os.path.abspath(__file__))
+    number = len([name for name in os.listdir(here) if name.startswith("spec")]) + 1
+    with open(os.path.join(here, f"spec{number}.json"), "w", encoding="utf-8") as fh:
+        fh.write(spec)
+    return bytes(8) + (13).to_bytes(4, 'big') + bytes(40)
+"""
+
+
+def rows_of(path):
+    with open(path, newline="", encoding="utf-8") as fh:
+        return list(csv.DictReader(fh))
+
+
+ROWS = {name: rows_of(BENCH / name) for name in FILES}
+
+
+@pytest.fixture
+def bench(tmp_path):
+    copy = tmp_path / "bench"
+    copy.mkdir()
+    for path in BENCH.iterdir():
+        if path.suffix in (".csv", ".jsonl", ".py"):
+            shutil.copy(path, copy / path.name)
+    (copy / "vl_convert.py").write_text(STAND_IN, encoding="utf-8")
+    return copy
+
+
+def run(bench):
+    return subprocess.run([sys.executable, str(bench / "make_charts.py")], capture_output=True, text=True,
+                          encoding="utf-8", timeout=120, env=dict(os.environ))
+
+
+def edit(bench, name, change):
+    """change(rows) alters the list in place."""
+    rows = rows_of(bench / name)
+    change(rows)
+    with open(bench / name, "w", newline="", encoding="utf-8") as fh:
+        writer = csv.DictWriter(fh, list(rows[0]))
+        writer.writeheader()
+        writer.writerows(rows)
+
+
+def refused(bench, name, *parts):
+    result = run(bench)
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert result.stderr.startswith(f"make_charts: {name} invalid: "), result.stderr
+    assert "Traceback" not in result.stderr
+    for part in parts:
+        assert part in result.stderr
+    assert not list(bench.glob("*.png"))
+
+
+def only(rows, **cells):
+    found = [r for r in rows if all(r[k] == v for k, v in cells.items())]
+    assert len(found) == 1, (cells, len(found))
+    return found[0]
+
+
+# ---------------------------------------------------------------- what the script refuses
+
+def test_control_the_shipped_records_pass_and_eight_images_are_written(bench):
+    result = run(bench)
+    assert result.returncode == 0, result.stderr
+    assert "qwen4 gate: OK" in result.stdout
+    assert sorted(p.name for p in bench.glob("*.png")) == sorted(p.name for p in BENCH.glob("*.png"))
+
+
+@pytest.mark.parametrize("name", FILES)
+def test_a_missing_file_is_unverifiable_and_not_clean(bench, name):
+    (bench / name).unlink()
+    result = run(bench)
+    assert (result.returncode, result.stderr) == (2, f"make_charts: {name} missing; images not refreshed\n")
+    assert not list(bench.glob("*.png"))
+
+
+@pytest.mark.parametrize("name", FILES)
+@pytest.mark.parametrize("fault,text", [
+    (lambda data: data.replace(b"n_runs", b"runs", 1).replace(b"note", b"notes", 1), "the columns are not the documented ones"),
+    (lambda data: data.split(b"\n", 1)[0] + b"\n", "it has no rows"),
+    (lambda data: data + b"one cell\n", "is ragged"),
+    (lambda data: data.rstrip(b"\n") + b",one more\n", "is ragged"),
+    (lambda data: data + b"\xff\n", "it cannot be read as a UTF-8 CSV"),
+], ids=["column", "empty", "short row", "long row", "bytes"])
+def test_a_file_of_another_shape_is_refused(bench, name, fault, text):
+    before = (bench / name).read_bytes()
+    after = fault(before)
+    assert after != before
+    (bench / name).write_bytes(after)
+    refused(bench, name, text)
+
+
+@pytest.mark.parametrize("name", FILES)
+def test_a_repeated_row_is_refused(bench, name):
+    edit(bench, name, lambda rows: rows.append(dict(rows[0])))
+    refused(bench, name, f"row {len(ROWS[name]) + 1} repeats")
+
+
+R9700_IQ4 = dict(quant="UD-IQ4_XS", device="dgpu-b", test="llama-bench")
+
+
+@pytest.mark.parametrize("spelling", ["nan", "inf", "8.95e1", "-89.52", "0", "", " 89.52"])
+def test_a_speed_that_is_no_plain_positive_number_is_refused(bench, spelling):
+    edit(bench, VARIANTS, lambda rows: only(rows, **R9700_IQ4).update(decode_tok_per_sec=spelling))
+    refused(bench, VARIANTS, "row 1: decode_tok_per_sec=", "is no usable number")
+
+
+def test_a_speed_that_the_log_does_not_have_is_refused(bench):
+    edit(bench, VARIANTS, lambda rows: only(rows, **R9700_IQ4).update(decode_tok_per_sec="89.53"))
+    refused(bench, VARIANTS, "UD-IQ4_XS box-b dgpu-b decode 89.53 3 is not in the operating log")
+
+
+def test_a_sample_size_that_the_log_does_not_have_is_refused(bench):
+    edit(bench, VARIANTS, lambda rows: only(rows, **R9700_IQ4).update(n_runs="5"))
+    refused(bench, VARIANTS, "decode 89.52 5 is not in the operating log")
+
+
+def test_a_log_row_that_the_variants_do_not_have_is_refused(bench):
+    def add(rows):
+        rows.append(dict(rows[-1], tok_per_sec="12.3", metric="decode"))
+    edit(bench, LOG, add)
+    refused(bench, VARIANTS, "decode 12.3 1 is only in the operating log")
+
+
+def test_a_log_row_that_is_there_twice_is_refused(bench):
+    edit(bench, LOG, lambda rows: rows.append(dict(rows[-1])))
+    refused(bench, VARIANTS, "49 speeds here, 50 in the operating log")
+
+
+def test_control_a_log_row_of_another_model_is_not_asked_for_here(bench):
+    edit(bench, LOG, lambda rows: rows.append(dict(rows[0], model="another", tok_per_sec="12.3")))
+    result = run(bench)
+    assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.parametrize("name,where,change,text", [
+    (VARIANTS, dict(R9700_IQ4), dict(device="both-dgpu"), "is no published device"),
+    (VARIANTS, dict(R9700_IQ4), dict(test="guess"), "unknown test 'guess'"),
+    (VARIANTS, dict(R9700_IQ4), dict(file_gb="33"), "one quant has two sizes"),
+    (VARIANTS, dict(moe_layers_on_cpu="8", box="box-a"), dict(n_runs="2"), "a run that failed has no speed"),
+    (MTP, dict(quant="Q8_0", prompt="code", mtp="on"), dict(mtp="maybe"), "unknown prompt or MTP setting"),
+    (MTP, dict(quant="Q8_0", prompt="code", mtp="on"), dict(tok_per_sec="nan"), "tok_per_sec='nan' is no usable number"),
+    (MTP, dict(quant="Q8_0", prompt="code", mtp="on"), dict(statistic="mean"), "not that of the recorded protocol"),
+    (MTP, dict(quant="Q8_0", prompt="code", mtp="on"), dict(n_runs="2"), "not that of the recorded protocol"),
+    (MTP, dict(quant="Q8_0", prompt="code", mtp="on"), dict(drafts_accepted=""), "draft counts belong to"),
+    (MTP, dict(quant="Q8_0", prompt="code", mtp="off"), dict(drafts_accepted="1", drafts_offered="2"), "draft counts belong to"),
+    (MTP, dict(quant="UD-Q6_K", prompt="code", mtp="on"), dict(drafts_accepted="209"), "209 accepted of 208 offered"),
+    (MTP, dict(moe_layers_on_cpu="11", prompt="code", mtp="on"), dict(tok_per_sec="50"), "a run that failed has no speed"),
+    (TIMINGS, dict(measurement="load, files cached", quant="UD-Q6_K"), dict(value="0"), "value='0' is no usable number"),
+    (TIMINGS, dict(measurement="load, files cached", quant="UD-Q6_K"), dict(n_runs="0"), "no sample size"),
+    (TIMINGS, dict(measurement="load, files cached", quant="UD-Q6_K"), dict(unit="ms"), "an unknown unit"),
+    (TIMINGS, dict(measurement="load, files cached", quant="UD-Q6_K"), dict(condition=""), "no condition"),
+    (TIMINGS, dict(measurement="load, files cached", quant="UD-Q6_K"), dict(device="dgpu-a"), "is no published device"),
+])
+def test_a_cell_that_cannot_be_right_is_refused(bench, name, where, change, text):
+    edit(bench, name, lambda rows: only(rows, **where).update(change))
+    refused(bench, name, text)
+
+
+def test_half_a_pair_is_refused(bench):
+    edit(bench, MTP, lambda rows: rows.remove(only(rows, quant="UD-Q6_K", prompt="prose", mtp="off")))
+    refused(bench, MTP, "a setting lacks a prompt or one side of the pair")
+
+
+JSON_TASK = "action items to JSON"
+
+
+@pytest.mark.parametrize("where,change,text", [
+    (dict(model="gemma4:26b-a4b-it-qat", task=JSON_TASK), dict(qwen4_against_it="equivalent"),
+     "the word is 'equivalent', the rules give better"),
+    (dict(model="qwen3.8:27b", task=JSON_TASK), dict(qwen4_against_it=""), "the rules give close to equivalent (ahead)"),
+    (dict(model="qwen3.8:27b", task=JSON_TASK), dict(passed="64"), "the rules give better"),
+    (dict(model="GPT-6.2 Sol", task=JSON_TASK), dict(qwen4_against_it="better"), "the rules give counts only"),
+    (dict(model="qwen3.6:35b-a3b", task="find seeded bugs"), dict(qwen4_against_it="better"), "the rules give counts only"),
+    (dict(model="gemma4:26b-a4b-it-qat", task="check claims"), dict(qwen4_against_it="inconclusive"), "the rules give counts only"),
+    (dict(quant="UD-IQ4_XS", task=JSON_TASK), dict(passed="60"), "the rules give close to equivalent (ahead) and close to equivalent (behind)"),
+    (dict(quant="UD-Q6_K", task=JSON_TASK), dict(qwen4_against_it="better"), "no rule gives a word here"),
+    (dict(model="qwen3.8:27b", suite="repository edits", task="hidden test cases"), dict(qwen4_against_it="worse"), "no rule gives a word here"),
+    (dict(model="Gemini 4 Carbon (high)"), dict(passed="70", total="72"), "a withheld result has no count"),
+    (dict(model="Gemini 4 Carbon (high)"), dict(note=""), "a withheld result has no count and says why"),
+    (dict(model="Gemini 4 Carbon (high)"), dict(sessions_valid="14"), "impossible session counts"),
+    (dict(model="Grok 4.7", task=JSON_TASK), dict(passed="73"), "73 of 72 does not fit"),
+    (dict(model="Grok 4.7", task=JSON_TASK), dict(total="73"), "72 of 73 does not fit"),
+    (dict(model="Grok 4.7", task=JSON_TASK), dict(ran_on="moon"), "an unknown place"),
+])
+def test_a_count_or_a_word_that_the_rules_do_not_give_is_refused(bench, where, change, text):
+    edit(bench, TASKS, lambda rows: only(rows, **where).update(change))
+    refused(bench, TASKS, text)
+
+
+@pytest.mark.parametrize("ours,theirs,total,whole,word", [
+    (33, 31, 60, True, "equivalent (within two items)"), (31, 33, 60, True, "equivalent (within two items)"),
+    (33, 31, 40, True, "equivalent (within two items)"), (33, 31, 39, True, "inconclusive"),
+    (24, 22, 24, True, "inconclusive"), (23, 20, 23, True, "counts only"), (24, 21, 24, True, "better"),
+    (40, 34, 60, True, "better"), (34, 40, 60, True, "worse"),
+    (38, 34, 60, True, "close to equivalent (ahead)"), (34, 38, 60, True, "close to equivalent (behind)"),
+    (37, 34, 60, True, "equivalent"), (40, 34, 60, False, "counts only"),
+])
+def test_the_rules_give_these_words_at_their_edges(ours, theirs, total, whole, word):
+    tree = ast.parse((BENCH / "make_charts.py").read_text(encoding="utf-8"))
+    wanted = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "_qwen4_word"
+              or isinstance(n, ast.Assign) and getattr(n.targets[0], "id", "") == "QWEN4_WORD_FLOOR"]
+    names = {}
+    exec(compile(ast.Module(wanted, []), "make_charts.py", "exec"), names)
+    assert names["_qwen4_word"](ours, theirs, total, whole) == word
+
+
+# ---------------------------------------------------------------- what the charts plot
+
+@pytest.fixture(scope="module")
+def specs(tmp_path_factory):
+    copy = tmp_path_factory.mktemp("charts") / "bench"
+    copy.mkdir()
+    for path in BENCH.iterdir():
+        if path.suffix in (".csv", ".jsonl", ".py"):
+            shutil.copy(path, copy / path.name)
+    (copy / "vl_convert.py").write_text(STAND_IN, encoding="utf-8")
+    result = run(copy)
+    assert result.returncode == 0, result.stderr
+    return {n: json.loads((copy / f"spec{n}.json").read_text(encoding="utf-8")) for n in range(1, 9)}
+
+
+def rounded(cell, places=0):
+    return f"{Decimal(cell).quantize(Decimal(1).scaleb(-places), ROUND_HALF_UP):,}"
+
+
+def test_chart_07_plots_each_quant_once_on_each_device_that_ran_it(specs):
+    points = [p for facet in specs[7]["vconcat"] for p in facet["data"]["values"]]
+    want = set()
+    ran = [r for r in ROWS[VARIANTS] if r["test"] == "llama-bench" and r["status"] == "ok"]
+    for r in ran:
+        fewest = min(int(o["moe_layers_on_cpu"]) for o in ran if (o["quant"], o["device"]) == (r["quant"], r["device"]))
+        if int(r["moe_layers_on_cpu"]) == fewest:
+            for metric, places in (("decode", 1), ("prefill", 0)):
+                cell = r[f"{metric}_tok_per_sec"]
+                want.add((r["quant"], float(r["file_gb"]), metric, float(cell), int(r["n_runs"]), fewest, rounded(cell, places)))
+    assert {(p["quant"], p["gb"], p["metric"], p["tps"], p["n"], p["offload"], p["label"]) for p in points} == want
+    assert len(points) == len(want) == 24
+    assert {p["place"] for p in points} == {"Box B · R9700", "Box B · 8060S iGPU", "Box A · one RTX 5060 Ti"}
+    said = " ".join(specs[7]["title"]["subtitle"])
+    assert "n=3 on Box B, n=2 on Box A" in said
+    assert "Q8_0 on the R9700 (8 layers) and IQ4_XS on the RTX 5060 Ti (12 layers)" in said
+
+
+def test_chart_08_plots_every_setting_that_ran_and_names_what_did_not(specs):
+    bars = [b for facet in specs[8]["hconcat"][1:] for b in facet["data"]["values"]]
+    ran = {(r["quant"], r["moe_layers_on_cpu"]) for r in ROWS[MTP] if r["status"] == "ok"}
+    want = [r for r in ROWS[MTP] if (r["quant"], r["moe_layers_on_cpu"]) in ran]
+    assert len(bars) == len(want) == 32
+    for r in want:
+        bar = only(bars, prompt=r["prompt"], mtp=f"MTP {r['mtp']}",
+                   setting=" ".join((r["quant"], r["box"], r["device"], r["moe_layers_on_cpu"])))
+        assert bar["ran"] == (r["status"] == "ok")
+        assert bar["label"] == (rounded(r["tok_per_sec"], 1) if bar["ran"] else
+                                {"out of memory": "out of memory",
+                                 "aborted at a memory allocation": "aborted, no memory"}[r["status"]])
+        assert bar["tps"] == float(r["tok_per_sec"] or 0)
+        assert bar["detail"].endswith("n=2" if r["box"] == "box-a" else "n=3")
+
+
+def test_chart_01_shows_qwen4_and_a_sample_size_on_every_bar(specs):
+    bars = specs[1]["hconcat"][1]["data"]["values"]
+    assert only(bars, model="Qwen4-35B-A3B")["detail"] == \
+        "Radeon AI PRO R9700 31GB · 32 GB · UD-IQ4_XS · MoE A3B · MTP off · n=3"
+    assert all(re.search(r" · n=\d+\Z", bar["detail"]) for bar in bars)
+
+
+def _sizes(node):
+    if isinstance(node, dict):
+        for key, value in node.items():
+            if key.lower().endswith("fontsize") and isinstance(value, (int, float)):
+                yield value
+            yield from _sizes(value)
+    elif isinstance(node, list):
+        for value in node:
+            yield from _sizes(value)
+
+
+@pytest.mark.parametrize("number", [1, 2, 3, 7, 8])
+def test_no_text_of_these_charts_is_set_smaller_than_11(specs, number):
+    # They are drawn about 900 wide, the width of a README, so that a size here is a size in pixels there.
+    assert min(_sizes(specs[number])) >= 11
+
+
+# ---------------------------------------------------------------- what the README says
+
+README = (REPO / "README.md").read_text(encoding="utf-8")
+SECTION = README.split("\n### Qwen4 on the two boxes\n")[1].split("\n### The boxes\n")[0]
+NAMES = {"Qwen4-35B-A3B": "Qwen4-35B-A3B {quant}"}
+BOX = {"box-a": "Box A", "box-b": "Box B", "cloud": "cloud"}
+
+
+def model_name(row):
+    return NAMES.get(row["model"], row["model"]).format(quant=row["quant"])
+
+
+def tables():
+    """The tables of the section, each a list of rows of cells without the header and the rule under it."""
+    found = re.findall(r"(?:^\|.*\n)+", SECTION + "\n", re.M)
+    return [[[c.strip() for c in line.strip().strip("|").split("|")] for line in t.splitlines()[2:]] for t in found]
+
+
+def task(name, **where):
+    return only(ROWS[TASKS], task=name, **where)
+
+
+def timing(measurement, model, quant=None):
+    return only(ROWS[TIMINGS], measurement=measurement, model=model, **({"quant": quant} if quant else {}))["value"]
+
+
+def test_the_context_table_is_the_csv():
+    device = {"dgpu-a": "one RTX 5060 Ti", "dgpu-b": "R9700", "igpu": "iGPU"}
+    want = []
+    for r in ROWS[VARIANTS]:
+        if r["test"] != "one request" or r["prompt_tokens"] == "6":
+            continue
+        row = [f"{BOX[r['box']]}, {device[r['device']]}, {r['quant']}", r["moe_layers_on_cpu"], f"{int(r['context']):,}"]
+        if r["status"] == "ok":
+            row += [f"{int(r['prompt_tokens']):,}", rounded(r["prefill_tok_per_sec"], 1), rounded(r["decode_tok_per_sec"], 1),
+                    r["peak_gpu_memory"] or "not recorded"]
+        else:
+            row += [r["status"], "", "", ""]
+        want.append(row)
+    got = tables()[0]
+    assert sorted(got) == sorted(want)
+
+
+def test_the_table_of_the_eight_tasks_is_the_csv():
+    single = [r for r in ROWS[TASKS] if r["suite"] == "single pass" and r["qwen4_against_it"] != "withheld"]
+    names = list(dict.fromkeys(r["task"] for r in single))
+    header = next(line for line in SECTION.splitlines() if line.startswith("| Model | Code from a spec"))
+    assert [c.strip().lower() for c in header.strip("|").split("|")][1:] == [n.lower() for n in names]
+    want = {}
+    for r in single:
+        cell = f"{r['passed']}/{r['total']}"
+        if r["sessions_valid"] != r["sessions_total"]:
+            cell += f", {r['sessions_valid']} of {r['sessions_total']} sessions valid"
+        want.setdefault(f"{model_name(r)}, {BOX[r['ran_on']]}", []).append(cell)
+    assert tables()[1] == [[name, *cells] for name, cells in want.items()]
+
+
+def test_the_table_of_the_tool_loop_is_the_csv():
+    name = "version ranges, 48 cases"
+    want = {}
+    for r in ROWS[TASKS]:
+        if r["task"] == name and r["ran_on"] != "cloud":
+            want.setdefault(f"{model_name(r)}, {BOX[r['ran_on']]}", {})[r["attempt"]] = r["passed"]
+    attempts = ("one shot without a tool", *(f"test tool, seed {n}" for n in (1, 2, 3)))
+    assert tables()[2] == [[who, *(cells.get(a, "not recorded") for a in attempts)] for who, cells in want.items()]
+
+
+def test_the_table_of_the_task_speeds_is_the_csv():
+    decode = [r for r in ROWS[TIMINGS] if r["measurement"] == "single-pass tasks, decode"]
+    want = []
+    for r in decode:
+        name = model_name(r) + (", 13 layers on the CPU" if "experts of 13 layers on the CPU" in r["condition"] else "")
+        want.append(["Box B, R9700" if r["device"] == "dgpu-b" else "Box A", name, r["serving_stack"], r["value"],
+                     timing("single-pass tasks, whole request", r["model"], r["quant"])])
+    assert tables()[3] == want
+    assert len(tables()) == 4
+
+
+def claims():
+    """Every sentence part of the section that holds a measured number, written from the CSV cells."""
+    def bench_row(quant, device, layers=None):
+        rows = [r for r in ROWS[VARIANTS] if r["test"] == "llama-bench" and (r["quant"], r["device"]) == (quant, device)
+                and r["status"] == "ok" and layers in (None, r["moe_layers_on_cpu"])]
+        assert len(rows) == 1
+        return rows[0]
+
+    def speed(quant, device, metric="decode", layers=None):
+        return float(bench_row(quant, device, layers)[f"{metric}_tok_per_sec"])
+
+    def mtp(quant, prompt, on, layers="0"):
+        return only(ROWS[MTP], quant=quant, prompt=prompt, mtp=on, moe_layers_on_cpu=layers)
+
+    def gain(quant, prompt):
+        return float(mtp(quant, prompt, "on")["tok_per_sec"]) / float(mtp(quant, prompt, "off")["tok_per_sec"])
+
+    def kept(prompt):
+        shares = []
+        for quant in card:
+            r = mtp(quant, prompt, "on")
+            shares.append(100 * int(r["drafts_accepted"]) / int(r["drafts_offered"]))
+        return f"{min(shares):.0f}% to {max(shares):.0f}%"
+
+    def best(prompt, on):
+        return max(float(r["tok_per_sec"]) for r in ROWS[MTP]
+                   if r["box"] == "box-a" and (r["prompt"], r["mtp"], r["status"]) == (prompt, on, "ok"))
+
+    def count(name, who, **where):
+        r = task(name, **{"quant" if who.startswith("UD-") else "model": who}, **where)
+        return int(r["passed"])
+
+    def request(context, prompt):
+        return only(ROWS[VARIANTS], device="dgpu-b", context=context, prompt_tokens=prompt)["decode_tok_per_sec"]
+
+    card = ("UD-Q6_K", "UD-Q5_K_M", "UD-Q4_K_M")
+    whole = [speed(q, "dgpu-b", "prefill") for q in ("UD-IQ4_XS", *card)]
+    small, large = bench_row("UD-IQ4_XS", "dgpu-b"), bench_row("UD-Q6_K", "dgpu-b")
+    loss = {d: 100 * (1 - speed("UD-Q6_K", d) / speed("UD-IQ4_XS", d)) for d in ("dgpu-b", "igpu")}
+    gains = {p: sorted(gain(q, p) for q in card) for p in ("code", "prose")}
+    failed = [r["moe_layers_on_cpu"] for r in ROWS[VARIANTS] if r["test"] == "llama-bench" and r["status"] != "ok"]
+    edits, cases, chains = "edits that pass every test", "hidden test cases", "tool-call chains"
+    allowed, off = {"attempt": "parallel tool calls allowed"}, {"attempt": "parallel tool calls off"}
+    chain = "tool-call chains, one pass over 7 tasks"
+    job, load = "one short code job, load included, files not cached", "load, files not cached"
+    dense, qwen4, moe = "qwen3.8:27b", "Qwen4-35B-A3B", "qwen3.6:35b-a3b"
+    hard, split = "version ranges, 48 cases", "text splitter, 50 cases"
+    once, ran_code = {"attempt": "one shot without a tool"}, {"attempt": "one session that could run its code"}
+    withheld = task("all eight", model="Gemini 4 Carbon (high)")
+    assert count(edits, "UD-Q6_K") == count(edits, "UD-IQ4_XS")
+    assert count(hard, "GPT-6.2 Sol", **ran_code) == count(hard, "Grok (version not recorded)", **ran_code) == 48
+    assert {r["passed"] for r in ROWS[TASKS] if r["task"] == split and "seed" in r["attempt"]} == {"50"}
+    assert {count(split, who, **once) for who in ("UD-Q6_K", "UD-IQ4_XS", dense)} == {50}
+    assert {count("format rules", q) for q in ("UD-Q6_K", "UD-IQ4_XS")} == {8 - 2}
+    assert count(hard, dense, attempt="test tool, seed 3") == 0
+    return [
+        f"from {rounded(small['file_gb'], 1)} GB to {rounded(large['file_gb'], 1)} GB between UD-IQ4_XS and UD-Q6_K",
+        f"falls by {loss['dgpu-b']:.0f}% on the R9700 and by {loss['igpu']:.0f}% on the iGPU",
+        f"the experts of {bench_row('Q8_0', 'dgpu-b')['moe_layers_on_cpu']} layers on the CPU reads a prompt at "
+        f"{speed('Q8_0', 'dgpu-b', 'prefill'):.0f} tok/s on the R9700, where the quants that fit read at "
+        f"{min(whole):,.0f} to {max(whole):,.0f}. The iGPU holds Q8_0 whole and reads it at "
+        f"{speed('Q8_0', 'igpu', 'prefill'):,.0f}.",
+        f"the experts of 12 layers on the CPU ({speed('UD-IQ4_XS', 'dgpu-a', layers='12')} tok/s decode, "
+        f"{speed('UD-IQ4_XS', 'dgpu-a', 'prefill', '12'):.0f} tok/s prompt); with {' or '.join(failed)} it runs out of memory",
+        f"makes the code prompt {gains['code'][0]:.2f}× to {gains['code'][-1]:.2f}× as fast and the prose prompt "
+        f"{gains['prose'][0]:.2f}× to {gains['prose'][-1]:.2f}×; on the iGPU the factors are {gain('Q8_0', 'code'):.2f}× and "
+        f"{gain('Q8_0', 'prose'):.2f}×",
+        f"kept {kept('code')} of them on code and {kept('prose')} on prose",
+        f"the gain there is {100 * (best('code', 'on') / best('code', 'off') - 1):.0f}% on code and "
+        f"{100 * (best('prose', 'on') / best('prose', 'off') - 1):.0f}% on prose",
+        "so 12 layers on the CPU, which fit on a quiet card, did not fit",
+        f"{request('65536', '6')} tok/s at 65,536 and {request('131072', '6')} at 131,072",
+        "recalled 3 of 3 planted facts",
+        f"{int(withheld['sessions_total']) - int(withheld['sessions_valid'])} of its {withheld['sessions_total']} sessions left no trace",
+        f"so its {count(JSON_TASK, 'GPT-6.2 Sol')} come from the other session alone",
+        f"both Qwen4 quants got {count(edits, 'UD-Q6_K')} of 6 edits through, {dense} got {count(edits, dense)} of 6",
+        f"Of the 95 hidden cases UD-Q6_K passed {count(cases, 'UD-Q6_K')}, UD-IQ4_XS {count(cases, 'UD-IQ4_XS')} and {dense} "
+        f"{count(cases, dense)}",
+        f"UD-Q6_K finished {count(chains, 'UD-Q6_K', **allowed)} of 7 tool-call chains",
+        f"it finished {count(chains, 'UD-Q6_K', **off)} of 7. {dense} finished {count(chains, dense, **allowed)} of 7 without",
+        "a matcher for version ranges with 48 hidden cases", "The 0 is a run that printed a tool call",
+        "got 48 of 48 in one session each",
+        f"with 50 cases, separated nobody with the tool: every local run got 50. Without it {moe} got "
+        f"{count(split, moe, **once)} and the others 50",
+        f"pooled over the {timing_n('single-pass tasks, decode')} sessions of each model",
+        f"took {timing(chain, qwen4, 'UD-Q6_K')} s with UD-Q6_K and {timing(chain, dense)} s with {dense}",
+        f"{timing_n(chain)} repeats, 2026-12-07",
+        f"UD-IQ4_XS on Box A took {timing(chain, qwen4, 'UD-IQ4_XS')} s",
+        f"it took {timing(job, dense)} s with {dense} and {timing(job, qwen4)} s with Qwen4",
+        f"{timing(load, dense)} s and {timing(load, qwen4)} s",
+    ]
+
+
+def timing_n(measurement):
+    runs = {r["n_runs"] for r in ROWS[TIMINGS] if r["measurement"] == measurement}
+    assert len(runs) == 1
+    return runs.pop()
+
+
+# Numbers of the section that are no measurement of the CSV files, and what they are.
+OTHER = {
+    "about 3B active parameters": "the model", "On one 16 GB card": "the card", "on one 16 GB card**": "the card",
+    "held about 1.1 GB of it": "stated in bench/README.md with the protocol",
+    "at temperature 0 too": "a setting", "at temperature 0,": "a setting", "at temperature 0 and the seeds at 0.7": "a setting",
+    "whose 23 items are one below the floor of 24": "the rules",
+    "the experts of 14 layers on the CPU, because 12 leaves no room": "the setting of the server",
+    "In December 2026": "a date",
+}
+
+
+def test_every_number_in_the_prose_is_a_cell_or_a_listed_setting():
+    text = re.sub(r"(?:^\|.*\n)+|^!\[.*\n", "\n", SECTION, flags=re.M)          # tables and pictures have their own tests
+    text = " ".join(text.split())
+    for part in claims():
+        assert part in text, part
+    for part in (*claims(), *OTHER):
+        assert part in text, part
+        text = text.replace(part, " ")
+    text = re.sub(r"\]\([^)]*\)|`[^`]*`|\d{4}-\d\d-\d\d", " ", text)
+    for name in ("UD-IQ4_XS", "UD-IQ2_XXS", "UD-Q6_K", "UD-Q4_K_M", "q4_K_M", "Q8_0", "R9700", "qwen3.8:27b", "qwen3.6:35b-a3b",
+                 "gemma4:26b-a4b-it-qat", "GPT-6.2", "Grok 4.7", "Fable 5.2", "Gemini 4", "Qwen4"):
+        text = text.replace(name, " ")
+    assert re.findall(r"\S*\d\S*", text) == []
+
+
+def test_the_words_of_the_readme_are_those_of_the_csv():
+    text = " ".join(SECTION.split())
+    said = {r["model"]: r["qwen4_against_it"] for r in ROWS[TASKS] if r["task"] == JSON_TASK and r["qwen4_against_it"]}
+    assert said == {"qwen3.6:35b-a3b": "better", "gemma4:26b-a4b-it-qat": "better", "qwen3.8:27b": "close to equivalent (ahead)",
+                    "Grok 4.7": "equivalent (within two items)", "Claude Fable 5.2 (low effort)": "equivalent (within two items)",
+                    "GPT-6.2 Sol": "counts only"}
+    assert ('Qwen4 is "better" than qwen3.6:35b-a3b and gemma4:26b-a4b-it-qat, "close to equivalent (ahead)" to qwen3.8:27b, and '
+            '"equivalent (within two items)" to Grok 4.7 and Claude Fable 5.2.') in text
+    for name, word in (("code from a spec", "equivalent (within two items)"), ("fix a reported fault", "inconclusive")):
+        assert {r["qwen4_against_it"] for r in ROWS[TASKS] if r["task"] == name} == {"", word}
+    assert not any("carbon" in " ".join(row).lower() for table in tables() for row in table)
+
+
+def test_every_image_of_bench_is_shown_with_a_description():
+    shown = dict((path, alt) for alt, path in re.findall(r"!\[([^\]]*)\]\((bench/[^)]+\.png)\)", README))
+    assert sorted(shown) == sorted(f"bench/{p.name}" for p in BENCH.glob("*.png"))
+    assert all(len(alt) > 60 for alt in shown.values()), shown
+
+
+def test_the_descriptions_of_the_two_pictures_name_plotted_numbers(specs):
+    shown = dict((path, alt) for alt, path in re.findall(r"!\[([^\]]*)\]\((bench/[^)]+\.png)\)", README))
+    plotted = {7: {p["label"] for f in specs[7]["vconcat"] for p in f["data"]["values"]},
+               8: {b["label"] for f in specs[8]["hconcat"][1:] for b in f["data"]["values"]}}
+    for number, path in ((7, "bench/07_qwen4_variants.png"), (8, "bench/08_qwen4_mtp.png")):
+        exact = re.findall(r"\b\d+\.\d\b", shown[path])
+        assert len(exact) >= 6 and set(exact) <= plotted[number]
+
+
+def test_the_split_of_the_sparse_quants_is_computed_from_the_rows():
+    ratio = []
+    for r in ROWS[VARIANTS]:
+        if r["test"] == "llama-bench" and r["device"] == "dgpu-b" and r["moe_layers_on_cpu"] == "0":
+            other = only(ROWS[VARIANTS], test="llama-bench", device="igpu", quant=r["quant"])
+            ratio.append(float(r["decode_tok_per_sec"]) / float(other["decode_tok_per_sec"]))
+    assert len(ratio) == 4
+    assert (f"the four quants of Qwen4 that fit both GPUs whole decode {min(ratio):.2f}× to {max(ratio):.2f}× as fast on the "
+            "discrete GPU") in " ".join(README.split())
+
+
+def test_the_counts_of_the_bench_readme_are_those_of_the_log():
+    log = rows_of(BENCH / LOG)
+    ours = [r for r in log if r["model"] == "Qwen4-35B-A3B"]
+    old = [r for r in log if r["model"] != "Qwen4-35B-A3B"]
+    stacks = [r["serving_stack"] for r in old]
+    text = " ".join((BENCH / "README.md").read_text(encoding="utf-8").split())
+    speeds = [float(r["prefill_tok_per_sec"]) / float(r["decode_tok_per_sec"]) for r in ROWS[VARIANTS] if r["prefill_tok_per_sec"]]
+    assert {r["serving_stack"] for r in ours} == {"llama.cpp b12997", "llama-server b12997"}
+    for part in (f"The {len(ours)} rows of `Qwen4-35B-A3B` name", f"The {len(old)} older rows of",
+                 f"{sum(s.startswith('ollama') for s in stacks)} are ollama-family",
+                 f"{sum(s.startswith('llama') for s in stacks)} are `llama.cpp` or `llama-server`, and {stacks.count('')} carry no stack",
+                 f"contains {len(log)} data rows and {len({r['model'] for r in log})} distinct tags: "
+                 f"{len({r['model'] for r in log if r['metric'] != 'prefill'})} have",
+                 f"the record with {len(log)} data rows",
+                 f"For Qwen4 the ratio runs from {min(speeds):.0f} to {max(speeds):.0f}."):
+        assert part in text, part

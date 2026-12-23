@@ -1,0 +1,41 @@
+quant,box,device,moe_layers_on_cpu,prompt,mtp,status,tok_per_sec,statistic,n_runs,drafts_accepted,drafts_offered
+UD-Q6_K,box-b,dgpu-b,0,code,off,ok,85.1,median,3,,
+UD-Q6_K,box-b,dgpu-b,0,code,on,ok,120.9,median,3,150,208
+UD-Q6_K,box-b,dgpu-b,0,prose,off,ok,84.9,median,3,,
+UD-Q6_K,box-b,dgpu-b,0,prose,on,ok,104.4,median,3,126,230
+UD-Q5_K_M,box-b,dgpu-b,0,code,off,ok,85.4,median,3,,
+UD-Q5_K_M,box-b,dgpu-b,0,code,on,ok,121.3,median,3,149,211
+UD-Q5_K_M,box-b,dgpu-b,0,prose,off,ok,86.8,median,3,,
+UD-Q5_K_M,box-b,dgpu-b,0,prose,on,ok,108.1,median,3,136,237
+UD-Q4_K_M,box-b,dgpu-b,0,code,off,ok,86.5,median,3,,
+UD-Q4_K_M,box-b,dgpu-b,0,code,on,ok,120,median,3,149,211
+UD-Q4_K_M,box-b,dgpu-b,0,prose,off,ok,86.3,median,3,,
+UD-Q4_K_M,box-b,dgpu-b,0,prose,on,ok,98.8,median,3,118,256
+Q8_0,box-b,igpu,0,code,off,ok,46,median,3,,
+Q8_0,box-b,igpu,0,code,on,ok,65.4,median,3,150,208-210
+Q8_0,box-b,igpu,0,prose,off,ok,46.1,median,3,,
+Q8_0,box-b,igpu,0,prose,on,ok,54.4,median,3,127-140,230-253
+UD-IQ4_XS,box-a,dgpu-a,11,code,off,out of memory,,,,,
+UD-IQ4_XS,box-a,dgpu-a,11,code,on,out of memory,,,,,
+UD-IQ4_XS,box-a,dgpu-a,11,prose,off,out of memory,,,,,
+UD-IQ4_XS,box-a,dgpu-a,11,prose,on,out of memory,,,,,
+UD-IQ4_XS,box-a,dgpu-a,12,code,off,out of memory,,,,,
+UD-IQ4_XS,box-a,dgpu-a,12,code,on,out of memory,,,,,
+UD-IQ4_XS,box-a,dgpu-a,12,prose,off,out of memory,,,,,
+UD-IQ4_XS,box-a,dgpu-a,12,prose,on,out of memory,,,,,
+UD-IQ4_XS,box-a,dgpu-a,13,code,off,ok,56.7,mean,2,,
+UD-IQ4_XS,box-a,dgpu-a,13,code,on,out of memory,,,,,
+UD-IQ4_XS,box-a,dgpu-a,13,prose,off,ok,56.6,mean,2,,
+UD-IQ4_XS,box-a,dgpu-a,13,prose,on,out of memory,,,,,
+UD-IQ4_XS,box-a,dgpu-a,14,code,off,ok,54.8,mean,2,,
+UD-IQ4_XS,box-a,dgpu-a,14,code,on,aborted at a memory allocation,,,,,
+UD-IQ4_XS,box-a,dgpu-a,14,prose,off,ok,56.4,mean,2,,
+UD-IQ4_XS,box-a,dgpu-a,14,prose,on,aborted at a memory allocation,,,,,
+UD-IQ4_XS,box-a,dgpu-a,15,code,off,ok,51.5,mean,2,,
+UD-IQ4_XS,box-a,dgpu-a,15,code,on,ok,71.2,mean,2,149,211
+UD-IQ4_XS,box-a,dgpu-a,15,prose,off,ok,54.5,mean,2,,
+UD-IQ4_XS,box-a,dgpu-a,15,prose,on,ok,58.4,mean,2,128,252
+UD-IQ4_XS,box-a,dgpu-a,16,code,off,ok,49.7,mean,2,,
+UD-IQ4_XS,box-a,dgpu-a,16,code,on,ok,62.9,mean,2,149,210
+UD-IQ4_XS,box-a,dgpu-a,16,prose,off,ok,51.3,mean,2,,
+UD-IQ4_XS,box-a,dgpu-a,16,prose,on,ok,60.1,mean,2,136,238

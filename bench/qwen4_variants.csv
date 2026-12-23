@@ -1,0 +1,31 @@
+quant,file_gb,gpu_part_gib,ram_table_gib,box,device,moe_layers_on_cpu,test,context,prompt_tokens,status,decode_tok_per_sec,prefill_tok_per_sec,n_runs,peak_gpu_memory
+UD-IQ4_XS,32.04,19.11,10.73,box-b,dgpu-b,0,llama-bench,,4096,ok,89.52,3689.8,3,18.97 GiB
+UD-Q4_K_M,35.18,22.04,10.73,box-b,dgpu-b,0,llama-bench,,4096,ok,87.7,3648.5,3,
+UD-Q5_K_M,42.38,25.16,14.31,box-b,dgpu-b,0,llama-bench,,4096,ok,84.01,3385.33,3,24.92 GiB
+UD-Q6_K,50.95,27.18,20.27,box-b,dgpu-b,0,llama-bench,,4096,ok,81.48,3398.1,3,26.69 GiB
+Q8_0,59.99,35.61,20.27,box-b,dgpu-b,8,llama-bench,,4096,ok,50.4,449.45,3,28.61 GiB
+UD-IQ4_XS,32.04,19.11,10.73,box-b,igpu,0,llama-bench,,4096,ok,54.25,1294.14,3,18.35 GiB
+UD-Q4_K_M,35.18,22.04,10.73,box-b,igpu,0,llama-bench,,4096,ok,49,1253.9,3,
+UD-Q5_K_M,42.38,25.16,14.31,box-b,igpu,0,llama-bench,,4096,ok,50.04,1201.97,3,24.03 GiB
+UD-Q6_K,50.95,27.18,20.27,box-b,igpu,0,llama-bench,,4096,ok,48.27,1208.79,3,25.8 GiB
+Q8_0,59.99,35.61,20.27,box-b,igpu,0,llama-bench,,4096,ok,46.72,1271.98,3,34.11 GiB
+UD-IQ2_XXS,23.4,11.06,10.73,box-a,dgpu-a,0,llama-bench,,4096,ok,86.59,2597.77,2,
+UD-IQ4_XS,32.04,19.11,10.73,box-a,dgpu-a,12,llama-bench,,4096,ok,57.8,382.41,2,
+UD-IQ4_XS,32.04,19.11,10.73,box-a,dgpu-a,14,llama-bench,,4096,ok,54.47,361.58,2,
+UD-IQ4_XS,32.04,19.11,10.73,box-a,dgpu-a,16,llama-bench,,4096,ok,54.54,313.48,2,
+UD-IQ4_XS,32.04,19.11,10.73,box-a,dgpu-a,20,llama-bench,,4096,ok,50.09,278.58,2,
+UD-IQ4_XS,32.04,19.11,10.73,box-a,dgpu-a,8,llama-bench,,,out of memory,,,,
+UD-IQ4_XS,32.04,19.11,10.73,box-a,dgpu-a,10,llama-bench,,,out of memory,,,,
+UD-IQ4_XS,32.04,19.11,10.73,box-a,dgpu-a,12,one request,16384,14011,ok,56.2,1013.6,1,15.17 GiB
+UD-IQ4_XS,32.04,19.11,10.73,box-a,dgpu-a,12,one request,32768,,out of memory,,,,
+UD-IQ4_XS,32.04,19.11,10.73,box-a,dgpu-a,14,one request,32768,30011,ok,52.4,923.2,1,14.76 GiB
+UD-IQ4_XS,32.04,19.11,10.73,box-a,dgpu-a,12,one request,65536,,out of memory,,,,
+UD-Q6_K,50.95,27.18,20.27,box-b,dgpu-b,0,one request,16384,14011,ok,77.2,3538.3,1,
+UD-Q6_K,50.95,27.18,20.27,box-b,dgpu-b,0,one request,32768,30011,ok,75.6,3407.2,1,29.29 GB
+UD-Q6_K,50.95,27.18,20.27,box-b,dgpu-b,0,one request,65536,6,ok,64.9,,1,
+UD-Q6_K,50.95,27.18,20.27,box-b,dgpu-b,0,one request,65536,60011,ok,62.6,3076.4,1,30.33 GB
+UD-Q6_K,50.95,27.18,20.27,box-b,dgpu-b,0,one request,131072,6,ok,66.5,,1,32.33 GB
+UD-Q6_K,50.95,27.18,20.27,box-b,dgpu-b,0,one request,131072,125756,ok,61.1,1965.7,1,32.33 GB when loaded
+Q8_0,59.99,35.61,20.27,box-b,igpu,0,one request,32768,30011,ok,42,1117.2,1,
+Q8_0,59.99,35.61,20.27,box-b,igpu,0,one request,65536,6,ok,46.2,,1,
+Q8_0,59.99,35.61,20.27,box-b,igpu,0,one request,65536,60011,ok,38.9,948.5,1,
