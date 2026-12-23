@@ -75,7 +75,9 @@ prints one line for each different row:
 Each commit is judged by the list in that commit, not by the one in the work tree, and the row can
 stand on another line in each. So the line number and the count belong to the commit that is named, the
 first one scanned that used the row, which is as a rule the newest. Rows with the same path, pattern
-and surface are one row here, also when one list holds the row twice. The commits counted are those
+and surface are one row here, also when one list holds the row twice. A byte order mark at the start of a
+row is no part of it. If the row was used with one, the line ends with the number of such commits:
+`; in 1 of them with a byte order mark at the start of the row`. The commits counted are those
 whose scan finished, the rejected ones too. The lines appear when the push is blocked because of a
 commit, since that is when somebody looks and the exemption was used all the same. They do not appear
 when the hook stops before the last commit (`shallow history`, a submodule, an unreadable object): the

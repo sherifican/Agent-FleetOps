@@ -294,6 +294,43 @@ def test_different_rows_are_different_lines(clone: Pushed) -> None:
         used(1, head, ONE, 2), used(2, head, "'docs/b.md' 'rfc1918-ip' content: hid 1 matching line", 1), verdict(2)]
 
 
+def marked(commits: int) -> str:
+    return "; in %d of them with a byte order mark at the start of the row" % commits
+
+
+@pytest.mark.parametrize("lists, line, commits, note", [
+    pytest.param([["docs/a.md\temail"], ["\ufeffdocs/a.md\temail"]], 1, 2, marked(1), id="REPAIRED the newer commit"),
+    pytest.param([["\ufeffdocs/a.md\temail"], ["docs/a.md\temail"]], 1, 2, marked(1), id="REPAIRED the older commit"),
+    pytest.param([["docs/a.md\temail"], ["# one", "\ufeff\ufeffdocs/a.md\temail\tcontent"]], 2, 2, marked(1),
+                 id="REPAIRED two marks, another line, with the surface"),
+    pytest.param([["docs/a.md\temail", "\ufeffdocs/a.md\temail"]], 1, 1, marked(1), id="REPAIRED both in one list"),
+    pytest.param([["\ufeffdocs/a.md\temail", "docs/a.md\temail"]], 1, 1, marked(1), id="REPAIRED both, the marked one first"),
+    pytest.param([["\ufeffdocs/a.md\temail"], ["\ufeffdocs/a.md\temail"]], 1, 2, marked(2),
+                 id="REPAIRED marked in each, for the note"),
+    pytest.param([["docs/a.md\temail"], ["docs/a.md\temail"]], 1, 2, "", id="CONTROL no mark"),
+    pytest.param([["docs/a.md\temail"], ["\ufeff# a comment", "docs/a.md\temail", "\ufeffdocs/b.md\temail"]], 2, 2, "",
+                 id="CONTROL a mark before a comment and before a row that hid nothing"),
+])
+def test_a_byte_order_mark_makes_no_second_row(clone: Pushed, lists, line: int, commits: int, note: str) -> None:
+    """The scanner takes the marks off a row. The hook read the list itself and kept them, so one row was two."""
+    clone.write("docs/a.md", MAIL + "\n")
+    clone.write("docs/b.md", "ask nobody\n")
+    for rows in lists:
+        clone.rows(*rows)
+        head = clone.commit()
+    assert clone.hook() == [used(line, head, ONE, commits) + note, verdict(commits)]
+
+
+def test_the_mark_is_said_of_its_own_row(clone: Pushed) -> None:
+    """REPAIRED for the first line. The other row and a mark that is not at the start of its row stay as they were."""
+    clone.write("docs/a.md", MAIL + "\n")
+    clone.write("docs/\ufeffb.md", MAIL + "\n")
+    clone.rows("\ufeffdocs/a.md\temail", "docs/\ufeffb.md\temail")
+    head = clone.commit()
+    other = "'docs/\\ufeffb.md' 'email' content: hid 1 matching line"
+    assert clone.hook() == [used(1, head, ONE, 1) + marked(1), used(2, head, other, 1), verdict(1)]
+
+
 def test_two_patterns_for_one_path_and_surface_are_two_lines(clone: Pushed) -> None:
     """REPAIRED: the pattern is a part of what makes a row."""
     clone.write("docs/a.md", "%s\n%s\n%s\n" % (MAIL, ADDRESS, ADDRESS))

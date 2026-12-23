@@ -141,7 +141,8 @@ prepare_archive() {
 # break in it is printed as its repr. The list is the pushed commit's own, not the work tree's, so the line names the
 # commit that its row number and its count belong to: the first one scanned that used the row. A row is the same row in
 # another commit when its path, pattern and surface are, wherever it stands there. They are read from the list, because
-# the scanner withholds a path that is private, and none of them is printed from here.
+# the scanner withholds a path that is private, and none of them is printed from here. Byte order marks at the start of a
+# row are no part of it, as in the scanner; the line says in how many commits the row was used with one.
 # These lines are a report and never the verdict. A commit whose lines cannot be kept or read is counted in `unnoted`,
 # and the hook says how many there were.
 unnoted=0
@@ -159,34 +160,39 @@ used = {}
 if os.path.exists(table):
     with open(table, encoding="ascii") as handle:
         for line in handle:
-            row, count, text = line.rstrip("\n").split("\t")
-            used[row] = [int(count), text]
+            row, count, marked, text = line.rstrip("\n").split("\t")
+            used[row] = [int(count), int(marked), text]
 with open(allow, encoding="utf8") as handle:  # LF, CRLF and CR end a line, as in the scanner
     rows = handle.read().split("\n")
-here = set()
+here = {}                                     # each row used in this commit, and whether with a mark
 with open(output, encoding="ascii", errors="replace", newline="\n") as handle:
     for line in handle:
         if not line.startswith(start):
             continue
         number, _, text = line[len(start):].rstrip("\n").partition(":")
-        path, pattern, *surface = rows[int(number) - 1].split("\t")
+        written = rows[int(number) - 1]
+        path, pattern, *surface = written.lstrip("\ufeff").split("\t")
         row = ascii((path, pattern, "".join(surface).strip() or "content"))
-        if row not in here:                   # the same row twice in one list is one use
-            here.add(row)
-            used.setdefault(row, [0, f"{number} of commit {commit}:{text}"])[0] += 1
+        used.setdefault(row, [0, 0, f"{number} of commit {commit}:{text}"])
+        here[row] = here.get(row, False) or written.startswith("\ufeff")
+for row, marked in here.items():              # the same row twice in one list is one use
+    used[row][0] += 1
+    used[row][1] += marked
 with open(table + ".new", "w", encoding="ascii") as handle:
-    for row, (count, text) in used.items():
-        handle.write(f"{row}\t{count}\t{text}\n")
+    for row, (count, marked, text) in used.items():
+        handle.write(f"{row}\t{count}\t{marked}\t{text}\n")
 os.replace(table + ".new", table)             # whole or not at all: the earlier commits stay
 PY_EXEMPTIONS
 }
 # After the last commit, also when a commit was rejected: the row did its work there too. Not when the hook stops before
 # that, because the count of commits would be short; the scanner prints no such line for a scan it did not finish.
 print_exemptions() {
-  local row count text
+  local row count marked text note
   if [ -e "$scratch/exemptions" ]; then
-    while IFS=$'\t' read -r row count text; do
-      printf '%s\n' "pre-push gate: ${exemption_start#scan_gate: }$text; row used in $count scanned commit(s)"
+    while IFS=$'\t' read -r row count marked text; do
+      note=""
+      [ "$marked" -eq 0 ] || note="; in $marked of them with a byte order mark at the start of the row"
+      printf '%s\n' "pre-push gate: ${exemption_start#scan_gate: }$text; row used in $count scanned commit(s)$note"
     done < "$scratch/exemptions"
   fi
   [ "$unnoted" -eq 0 ] ||
