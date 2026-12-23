@@ -140,6 +140,9 @@ def test_control_a_search_that_finds_nothing_after_one_that_did(gate):
     "The suite is passing at the base. On my branch it fails.", "The suite is passing in a.\n\nOpen: `1 failed` in b.",
     "The suite is passing, but the last run did not pass.", "The suite is passing, one test is flaky.",
     "| suite a | is passing |\n| suite b | ❌ |",
+    "The suite is passing without the flag; with it, it ends with status 1.", "The suite is passing in a; one regression in b.",
+    "The suite is passing in a; in b one test timed out.", "The suite is passing in a, and b is red.",
+    "The suite is passing in a; b went red.", "The suite is passing in a; still red in b.", "The suite is passing in a.\nsuite b: red",
     "The suite has finished.", "The suite has completed."], ids=str)
 def test_control_a_message_that_says_so_is_not_blocked(gate, final):
     """And that the run has ended is true of a run that failed."""
@@ -163,6 +166,10 @@ def test_a_report_of_joined_lines_that_does_not_say_so(gate):
 @pytest.mark.parametrize("final", [
     "suite: 3 passed, 0 failed.", "suite: 3 passed, no errors or failures.", "suite: 3/3 passed.", "suite: 3 of 3 passed.", "suite: 3 passed, failures: 0.",
     "The suite is passing without any failures.", "The suite is passing, none of the tests failed.",
+    "The suite is passing, failures: none.", "suite: 3 passed, errors: no.", "The suite is passing. 2 of 3 passengers agreed.",
+    "The suite is passing with better error handling.", "The suite is passing and the error messages are shorter.",
+    "The suite is passing and the red banner is gone.", "The suite is passing, no regressions.", "The suite is passing. Nothing timed out.",
+    "The suite is passing. It ended with status 0.", "The suite is passing and it is not red.",
     "The suite is passing. It didn't fail.", "The suite is passing and no longer fails."], ids=str)
 def test_a_message_that_denies_the_failure_is_blocked(gate, final):
     refuted(stop(gate, "+pytest suite", "-pytest suite", final=final))
