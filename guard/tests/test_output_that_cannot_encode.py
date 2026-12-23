@@ -519,8 +519,8 @@ def made(name, tmp_path, trees):
 
 
 def without_what_changes(output):
-    """The names of temporary directories and the pids of children differ between two runs."""
-    return re.sub(rb"tmp[a-z0-9_]{8}|pid \d+", b"*", output)
+    """The names of temporary directories, the pids of children and the time in a receipt differ between two runs."""
+    return re.sub(rb"tmp[a-z0-9_]{8}|pid \d+|\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", b"*", output)
 
 
 @pytest.mark.parametrize("name", ROWS)
