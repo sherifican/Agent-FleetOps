@@ -77,7 +77,7 @@ this check.
 ## Measured on this repository
 
 At commit 0643ffd, with every `.py` file of `guard/tests` and `tui/tests` and every `guard/test_*.py` named one by one
-(208 files, 3396 tests), it lists 85 tests. With the directories named it reads 199 files and lists 78, because the
+(208 files, 3396 tests), it lists 85 tests. With the directories named it reads 198 files and lists 78, because the
 other 7 are in a `teeth_*.py` file.
 Each was read: 33 say something about the program and only read its text, 50 pin a document or a file format, 2 are
 false alarms. The rules were adjusted on these same files, so another repository will show more false alarms than
