@@ -212,7 +212,11 @@ ALMOST = [
     (["fetch_gate"], ["  FAIL  a", " FAIL a", "   FAIL a", "  FAILa", "  FAIL  a: b", "  FAIL  a (verdict=b)"]),
     (["honesty_stop_gate"], ["SELF-TEST  FAIL: a — predicate false", " SELF-TEST FAIL: a — predicate false",
                              "SELF-TEST FAIL:a — predicate false", "SELF-TEST FAIL: a —  predicate false",
-                             "SELF-TEST FAIL: a— predicate false", "SELF-TEST FAIL: a — expected BLOCK,got PASS"]),
+                             "SELF-TEST FAIL: a— predicate false", "SELF-TEST FAIL: a — expected BLOCK,got PASS",
+                             # Each of its three forms without one of its blanks, whichever it is.
+                             *(form[:at] + form[at + 1:] for end in (
+                                 "predicate false", "expected BLOCK, got PASS", "expected PASS, got BLOCK")
+                               for form in ["SELF-TEST FAIL: a — " + end] for at, char in enumerate(form) if char == " ")]),
     (["txn_mode", "scrub", "pid_bind", "population", "one_writer", "reader", "reconcile", "brief", "curation",
       "org_lint", "roster", "leg_failure", "leg_refusal", "pseudo"],
      ["  FAIL test_a: b", " FAIL  test_a: b", "   FAIL  test_a: b", "  FAIL   test_a: b", "  FAIL  test_a:b",
@@ -225,6 +229,16 @@ ALMOST = [
                                         for number, line in enumerate(lines, 1)])
 def test_a_line_that_is_almost_in_the_form_names_no_check(guard, line):
     assert m.failed_checks(guard, line) == []
+
+
+@pytest.mark.parametrize("guard,name", [
+    *((guard, name) for guard in ("cap", "motion", "semantic") for name in ("a — b", "a  —b")),
+    *((guard, name) for guard in ("spread", "prefilter") for name in ("a— b", "a —b")),
+    ("fetch_gate", "a:b"), ("fetch_gate", "a(verdict=b)")])
+def test_a_detail_that_is_almost_in_the_form_stays_in_the_name(guard, name):
+    """A blank is missing before or after the sign that ends the name, so the line does not name the check a."""
+    start = "  FAIL  " if guard in ("cap", "motion", "semantic") else "  FAIL "
+    assert m.failed_checks(guard, start + name) == [name]
 
 
 def test_every_guard_of_the_harness_has_a_form_and_an_example():
