@@ -1068,8 +1068,9 @@ def test_control_one_term_under_the_shipped_example_is_enough(tmp_path):
     (f"# {COMMENT}\r\n\ufeff# {COMMENT}\r\ufeff\n", False),
     (f"# {COMMENT}\n\ufeff{IDENTITY_TERM}\n", True),
     (f"#\n \ufeff# {COMMENT}\n", True),         # after the first character it stays, so the row is no comment
+    (f"# {COMMENT}\n \ufeff\n", True),
 ], ids=["column-0-comment", "indented-hash", "real-term", "mark-comment", "mark-term", "two-marks-comment",
-        "joined-comments", "joined-crlf-cr", "joined-term", "mark-inside-a-row"])
+        "joined-comments", "joined-crlf-cr", "joined-term", "mark-inside-a-row", "blank-and-mark"])
 def test_the_installer_and_the_scanner_agree_on_what_a_term_is(tmp_path, terms, a_term):
     """The installer repeats the scanner's rule. This holds its answer against the scanner's own
     loader, so that neither can change alone."""
