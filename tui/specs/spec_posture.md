@@ -60,7 +60,7 @@ FUNCTIONS:
                   "CRITICAL", in file order
       rows     -> count of item lines in that last block that the item regex below matches
       unusable -> count of item lines in that block that it does not match, if they stand above a matching one or contain
-                  ": local", "/ latest" or "BEHIND". Any other item below the rows is a note. If rows is 0, the count of all
+                  ": local", "/ latest" or "⬆ BEHIND". Any other item below the rows is a note. If rows is 0, the count of all
                   lines in the block that are not blank. If unusable is not 0, the panel does not say "all current"
 
   snapshot() -> dict {"backup": {...}, "supply": {...}, "upstream": {...}} where:

@@ -171,7 +171,7 @@ def _parse_upstream(text):
         # Extract name, local, and latest versions
         name_match = re.match(r'^- (.+?): local `([^`]*)` / latest `([^`]*)`', line)
         if not name_match:
-            looks_like_a_row = any(part in line for part in (": local", "/ latest", "BEHIND"))
+            looks_like_a_row = any(part in line for part in (": local", "/ latest", "⬆ BEHIND"))
             unusable += looks_like_a_row
             other += not looks_like_a_row
             continue

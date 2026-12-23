@@ -263,7 +263,7 @@ async def test_control_an_upstream_log_with_a_check_is_shown_as_before(tmp_path,
 
 # ---- a row of the last check that cannot be parsed is not current ----
 
-HEAD, NOTES = "## check 2026-07-06T15:47:03\n", "\n- **HOLD** the harness for now\nthe reasons:\n- it is late\n| a | table |\n"
+HEAD, NOTES = "## check 2026-07-06T15:47:03\n", "\n- **HOLD** the harness for now\nthe reasons:\n- it is late, and we are BEHIND on purpose\n| a | table |\n"
 NOT_ONE, NONE = "⚠ upstream: 1 row could not be used", "upstream: the last check could not be read"
 PASSED_OVER = {
     "cut-off": (CURRENT + "- syncthing: local `1.2", [NOT_ONE]), "cut-off-then-rows": ("- sync\n" + CURRENT * 2, [NOT_ONE]),
