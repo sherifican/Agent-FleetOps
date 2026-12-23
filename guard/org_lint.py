@@ -41,7 +41,8 @@ THE EXTENSION POINT (class 1, for a repository's own contract files)
     no environment-variable escape hatch — widening the set is an edit under review.
 
 Exit codes: 0 clean · 1 stray root file(s) or a bad anchor declaration, each named ·
-2 CANNOT CHECK (no README to establish class 2 against).
+2 CANNOT CHECK (no README to establish class 2 against, or a README or an anchor list that is not
+valid UTF-8: without either no file can be called a stray).
 Gate: guard/tests/test_org_lint.py. Red demos: mutation OL1 waives the README-mention
 requirement; OL2 puts the raw substring test back; OL3 stops reading a prohibition as a
 prohibition. Each must take the gate red.
@@ -137,15 +138,26 @@ def display_value(value):
     return (value if value.isprintable() else repr(value)).replace("##[", "##\\x5b")
 
 
+def _not_text(name, exc):
+    """The file and the place, not the text of the error: that quotes a byte of the file."""
+    return "%s is not valid UTF-8 (byte offset %d)" % (name, exc.start)
+
+
 def lint(root):
-    """Returns (rc, strays, scanned). rc 0 clean · 1 strays · 2 cannot check."""
+    """Returns (rc, strays, scanned). rc 0 clean · 1 strays · 2 cannot check, and then the second is
+    empty when there is no readable README, or says which file is not text."""
     readme = os.path.join(root, "README.md")
     try:
         with open(readme, encoding="utf-8") as fh:
             readme_text = fh.read()
     except OSError:
         return 2, [], 0
-    declared, strays = _declared_anchors(root)
+    except UnicodeDecodeError as exc:
+        return 2, [_not_text("README.md", exc)], 0
+    try:
+        declared, strays = _declared_anchors(root)
+    except UnicodeDecodeError as exc:
+        return 2, [_not_text(ANCHOR_DECL, exc)], 0
     scanned = 0
     for name in sorted(os.listdir(root)):
         path = os.path.join(root, name)
@@ -236,6 +248,10 @@ def main():
     if args.selftest:
         return selftest()
     rc, strays, scanned = lint(args.root)
+    if rc == 2 and strays:
+        print("CANNOT CHECK — at %s, %s; which root files are strays cannot be established"
+              % (display_value(args.root), strays[0]))
+        return 2
     if rc == 2:
         print("CANNOT CHECK — no readable README.md at %s; the entry-point exception "
               "cannot be established" % display_value(args.root))
