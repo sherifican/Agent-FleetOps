@@ -121,14 +121,16 @@ def _parse_supply(text):
 def _parse_upstream(text):
     """Parse upstream updates text and return dict with checked, behind, critical items, and the counts of usable and unusable
     rows. Notes may stand below the rows, also as list items, so one there counts as an unusable row only if it has a part of a
-    row in it. In a check without one usable row, every line that is not blank counts."""
+    row in it. In a check without one usable row, every line that is not blank counts. `unchecked` counts the usable rows that
+    are not behind and have an error text, or nothing, in the place of a version: the check of that item failed."""
     if not text.strip():
         return {
             'checked': None,
             'behind': 0,
             'critical': [],
             'rows': 0,
-            'unusable': 0
+            'unusable': 0,
+            'unchecked': 0
         }
     
     # Split into blocks by headers
@@ -151,7 +153,8 @@ def _parse_upstream(text):
             'behind': 0,
             'critical': [],
             'rows': 0,
-            'unusable': 0
+            'unusable': 0,
+            'unchecked': 0
         }
     
     # Extract timestamp from header
@@ -159,7 +162,7 @@ def _parse_upstream(text):
     checked_ts = check_match.group(1) if check_match else None
     
     # Parse items in the block
-    behind_count = rows = unusable = other = 0   # other: list items since the last usable row that look like no row
+    behind_count = rows = unusable = unchecked = other = 0   # other: list items since the last usable row that look like no row
     critical_items = []
     
     item_lines = last_block_content.strip().split('\n') if last_block_content.strip() else []
@@ -190,6 +193,8 @@ def _parse_upstream(text):
         
         if is_behind:
             behind_count += 1
+        elif any(not version or version.startswith("ERR") for version in (local, latest)):
+            unchecked += 1
             
         if is_behind and is_critical:
             critical_items.append({
@@ -203,7 +208,8 @@ def _parse_upstream(text):
         'behind': behind_count,
         'critical': critical_items,
         'rows': rows,
-        'unusable': unusable if rows else sum(1 for line in item_lines if line.strip())
+        'unusable': unusable if rows else sum(1 for line in item_lines if line.strip()),
+        'unchecked': unchecked
     }
 
 

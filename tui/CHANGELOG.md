@@ -9,6 +9,8 @@
 - It says `upstream: 1 row could not be used` for a row of the last check that it cannot parse, and `upstream: the last check
   could not be read` if there are lines in that check and none of them is a row it can parse. Before, such rows were passed
   over, and it said `upstream: all current` if no other row was behind. Notes below the rows are still no rows.
+- It says `upstream: 1 row could not be checked` for a row that is not behind and has nothing, or a text that starts with
+  `ERR`, in the place of a version. Before, such a row counted as current.
 - A `jobs.json`, `boxes.json` or `research_playlists.json` that is there and could not be read, or whose jobs, boxes or
   playlists are no list, is named in its panel. This includes an empty file. Before, the panel said `(no jobs)` or that no
   playlists are configured, or showed one box as if no other was configured. The titles of the JOBS and RESEARCH PLAYLISTS
@@ -35,7 +37,8 @@
 - A target in `dispatch_targets.json` with `"prefix": null` has no prefix. Before, pressing its button ended the monitor. An
   entry whose `prefix` is anything else than text is left out and named, like one without a `cmd`.
 - The theme file is written when the theme changes, and again with the next refresh if that failed. Before, it was written at
-  the start and with every refresh, once a second, so two monitors also overwrote the theme of each other. A start without a
+  the start and with every refresh, once a second, so two monitors also overwrote the theme of each other; now
+  only such a second try can still do that. A start without a
   change leaves the file as it is, or absent.
 - A pipe in the place of the theme file, or a link to one, no longer holds the start or a refresh of the monitor. It is left as
   it is, and the theme is not saved. A link to a file is still followed.

@@ -62,6 +62,9 @@ FUNCTIONS:
       unusable -> count of item lines in that block that it does not match, if they stand above a matching one or contain
                   ": local", "/ latest" or "⬆ BEHIND". Any other item below the rows is a note. If rows is 0, the count of all
                   lines in the block that are not blank. If unusable is not 0, the panel does not say "all current"
+      unchecked -> count of matching item lines in that block that are not BEHIND and whose local or latest value is empty
+                  or starts with "ERR": the check of that item failed. If it is not 0, the panel says
+                  "upstream: N rows could not be checked" and not "all current". `?` as a value is no failed check
 
   snapshot() -> dict {"backup": {...}, "supply": {...}, "upstream": {...}} where:
       backup = _parse_backup(_read(BACKUP_LOG)) PLUS "alert_pending" = _pending(BACKUP_ALERT)

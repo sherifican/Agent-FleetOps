@@ -288,3 +288,38 @@ async def test_a_row_of_the_check_that_cannot_be_parsed_is_not_all_current(tmp_p
 async def test_control_notes_and_older_checks_are_no_rows_of_the_last_one(tmp_path, monkeypatch, before, rows, width):
     _setup(tmp_path, monkeypatch, upstream=before + HEAD + rows)
     assert (await _shown(monkeypatch, width))[-1] == "upstream: all current"
+
+
+# ---- a row whose own check failed is not current ----
+
+FAILED = "- gemma: local `2.0` / latest `ERR:HTTP Error 429: Too Many Requests` — ERR\n"
+BEHIND_ONE = "- b: local `1` / latest `2` — ⬆ BEHIND · MED\n"
+CHECK_FAILED = {
+    "one": (CURRENT + FAILED + CURRENT, ["⚠ upstream: 1 row could not be checked"]), "all": (FAILED * 2, ["⚠ upstream: 2 rows could not be checked"]),
+    "local": (CURRENT + "- b: local `ERR` / latest `2` — current\n", ["⚠ upstream: 1 row could not be checked"]),
+    "empty": (CURRENT + "- b: local `` / latest `2` — current\n- c: local `1` / latest ` ` — current\n", ["⚠ upstream: 2 rows could not be checked"]),
+    "beside-one-behind": (BEHIND_ONE + FAILED, ["upstream 1 behind", "⚠ upstream: 1 row could not be checked"]),
+    "beside-one-not-parsed": ("- x\n" + FAILED, [NOT_ONE, "⚠ upstream: 1 row could not be checked"])}
+CHECKED = {"unknown-local": (CURRENT + "- b: local `?` / latest `2` — current\n", ["upstream: all current"]),
+           "held": ("- b: local `1` / latest `2` — ⏸ HELD (behind)\n", ["upstream: all current"]), "a-name": ("- ERR: local `1` / latest `1-ERR` — current\n", ["upstream: all current"]),
+           "behind-without-a-version": ("- b: local `` / latest `2` — ⬆ BEHIND · MED\n", ["upstream 1 behind"]),
+           "an-older-check": (FAILED + "\n" + HEAD + CURRENT, ["upstream: all current"])}
+
+
+@pytest.mark.parametrize("width", [80, 120, 200])
+@pytest.mark.parametrize("rows,said", CHECK_FAILED.values(), ids=CHECK_FAILED)
+async def test_a_row_whose_check_failed_is_not_all_current(tmp_path, monkeypatch, rows, said, width):
+    """It counted as current. It is no alert either: the title of the panel has no mark."""
+    from fleet_tui.app import _posture_attention
+    from fleet_tui.widgets.format import format_posture
+    _setup(tmp_path, monkeypatch, upstream=HEAD + rows)
+    assert [line for line in await _shown(monkeypatch, width) if "upstream" in line] == said
+    snap = posture.snapshot()
+    assert format_posture(snap).split("\n")[-1] == f"[yellow]{said[-1]}[/]" and _posture_attention(snap) is False
+
+
+@pytest.mark.parametrize("width", [80, 120, 200])
+@pytest.mark.parametrize("rows,said", CHECKED.values(), ids=CHECKED)
+async def test_control_a_row_that_was_checked_is_shown_as_before(tmp_path, monkeypatch, rows, said, width):
+    _setup(tmp_path, monkeypatch, upstream=HEAD + rows)
+    assert [line for line in await _shown(monkeypatch, width) if "upstream" in line] == said

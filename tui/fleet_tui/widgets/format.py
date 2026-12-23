@@ -319,8 +319,10 @@ def format_posture(p: dict) -> str:
             lines.append("[yellow]upstream: log could not be read[/]")
         elif u.get("unusable") and not u.get("rows"):
             lines.append("[yellow]upstream: the last check could not be read[/]")
-        elif u.get("unusable"):
-            lines.append(format_unusable(u["unusable"], box="upstream"))
+        elif u.get("unusable") or u.get("unchecked"):
+            lines += filter(None, [format_unusable(u.get("unusable"), box="upstream")])
+            if u.get("unchecked"):   # the row was read; its own check failed
+                lines.append(f"[yellow]⚠ upstream: {u['unchecked']} row{'s' * (u['unchecked'] > 1)} could not be checked[/]")
         elif not behind:   # no log: missing, empty, or without a check in it, as for the backup log
             lines.append("[green]upstream: all current[/]" if u.get("checked") else "[gray]upstream: no log[/]")
         return "\n".join(lines)
