@@ -30,7 +30,9 @@ Coverage disclosure — the five surfaces:
   .venv, node_modules. The scanner and other files under _tools are scanned.
 
 Mutation proof (--self-test): a planted fake API key and a planted identity string
-must each go red; a clean fixture must pass.
+must each go red; a clean fixture must pass. It works in two temporary directories of its own,
+scangate_selftest_* and scangate_m4_*, where Python's tempfile makes them ($TMPDIR first), removes both at the
+end, and starts the copy of this file that it makes in the second one, with the same Python.
 """
 import sys, os, re, stat, errno, subprocess, tempfile, shutil
 import hashlib, io, unicodedata

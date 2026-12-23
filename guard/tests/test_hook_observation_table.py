@@ -215,7 +215,7 @@ PLAN_ROWS = [
      "guard/tests/test_commit_msg_hook.py:31 directly invokes Bash; source assertions do not establish dated Git "
      "firing.", "UNMEASURED"),
     ("guard/hooks/pre-push", "pre-push", "Git", "push", "UNMEASURED",
-     "guard/hooks/pre-push:16–17 records the 2026-09-05 historical two-ref/zero-scanned defect; it is not acceptance "
+     "guard/hooks/pre-push:19–20 records the 2026-09-05 historical two-ref/zero-scanned defect; it is not acceptance "
      "of current bytes; tests/test_pre_push_hook.py:97–103 drives Bash directly.", "UNMEASURED"),
 ]
 INVENTORY = {GATE: {"Stop"}, "guard/hooks/commit-msg": {"commit-msg"}, "guard/hooks/pre-push": {"pre-push"}}

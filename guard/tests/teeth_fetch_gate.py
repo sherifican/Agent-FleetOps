@@ -218,7 +218,7 @@ def test_verdict_envelope_unknown_verdict_withholds_the_payload():
 
 
 def test_verdict_envelope_decorated_clean_verdict_fails_closed_until_approved():
-    """The adapter contract names four bare verdicts (fetch_gate.py:25). A decoration nobody
+    """The adapter contract names four bare verdicts (fetch_gate.py, SUPPORTED_VERDICTS). A decoration nobody
     approved is unknown, and unknown fails closed."""
     with _stub_detector(_returns("{'verdict': 'CLEAN:ok'}")):
         for wrap in (True, False):
@@ -4642,7 +4642,7 @@ C8L_CALL_ARGUMENTS = {('_assert_withheld', "_c8k_call(fetch_gate.gate, 'some pro
 # statements and data are reviewed, including definitions, registrations, literal
 # code templates and these checks. No local identifier is used to select coverage.
 # Only the single literal digest value is normalized to break self-reference.
-C8L_MODULE_DIGEST = '270df5cb34778cfb08846d42a6cb18fb6fe16b10794ceccbdf619e70ab46e5c7'
+C8L_MODULE_DIGEST = '6b579e48df26742cba5ffc7d637a7a57273d7f1adb7dfd958f506e48b4231141'
 
 
 def _c8l_module_digest(tree):

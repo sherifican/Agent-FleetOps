@@ -3,6 +3,9 @@
 # Requires Bash 4+, Git, Python 3 and tar. The scanner is trusted local tooling.
 # New refs use a fresh advertisement from the actual push URL ($2), not tracking refs.
 # Existing refs use the old tip supplied by Git. No fetch or shared-repo writes occur.
+# Temporary files, in $TMPDIR (/tmp when unset): one with the push input, and a directory with a bare
+# repository, each unpacked tree and each message, and the scanner's _reports in those; the scanner's
+# self-test makes two directories of its own. All are removed at the end.
 set -uo pipefail
 export GIT_NO_REPLACE_OBJECTS=1
 
