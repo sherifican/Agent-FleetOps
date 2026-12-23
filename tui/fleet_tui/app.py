@@ -8,6 +8,7 @@ from textual.screen import ModalScreen
 from textual.widgets import Static, Footer, Header, Input, Button, TabbedContent, TabPane, TextArea
 from textual.containers import Vertical, VerticalScroll, Horizontal
 from textual.command import Provider, Hit, Hits, DiscoveryHit
+from textual.content import Content
 from textual.css.query import NoMatches
 from textual import work
 from fleet_tui.sources import jobs, inbox, health, focus, modelstate, joboutput, failures, dispatch, cosmetics, targets, ratings, network, ops, cloud_legs, posture, passback, curation, actions, inflight, research_playlists, codex_link, boxes, receipts, throughput, lanes, downloads, bg_agents
@@ -734,10 +735,16 @@ class Panel(Static):
         pass   # override for a body action (a modal)
 
     def _clicked_row(self, event) -> int:
-        """0-based index of the row a body click landed on (accounts for the top border + any scroll). The rows begin under the
-        panel's `not configured` note; a click on the note itself gives less than 0."""
+        """0-based index of the row a body click landed on (accounts for the top border + any scroll). A row that is wrapped
+        takes several lines of the screen. The rows begin under the panel's `not configured` note; a click on the note itself, or
+        under the text, gives less than 0."""
         note = ((getattr(self.app, "_data", None) or {}).get("path_notices") or {}).get(self.id, "")
-        return max(0, getattr(event, "y", 1) - 1 + int(self.scroll_offset.y)) - len(note.splitlines())
+        left = max(0, getattr(event, "y", 1) - 1 + int(self.scroll_offset.y))   # lines of the screen above the click
+        for row, text in enumerate(self.visual.plain.split("\n"), -len(note.splitlines())):
+            left -= Content(text).get_height(self.styles, self.size.width)   # wrapped as Textual itself does it
+            if left < 0:
+                return row
+        return -1
 
 
 class InboxStatic(Panel):

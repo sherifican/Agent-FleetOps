@@ -777,12 +777,12 @@ async def test_a_theme_that_could_not_be_saved_is_saved_with_a_later_refresh(tmp
 ROWS = ["first", "[/b] second", "third"]
 
 
-async def _clicked(monkeypatch, app_module, pid, note, width):
-    """For the first eight lines of the panel: the text on the screen, and what a click on it opens, "" for nothing."""
+async def _clicked(monkeypatch, app_module, pid, note, width, rows=ROWS, lines=8):
+    """For the first `lines` lines of the panel: the text on the screen, and what a click on it opens, "" for nothing."""
     from textual.geometry import Region
     from fleet_tui.models import Job, Playlist
     data = {**app_module.gather_data(), "path_notices": {pid: note, "health": "[dim]not configured: disk_path[/]"},
-            "jobs": [Job(str(number), name) for number, name in enumerate(ROWS)], "research_playlists": [Playlist(name) for name in ROWS]}
+            "jobs": [Job(str(number), name) for number, name in enumerate(rows)], "research_playlists": [Playlist(name) for name in rows]}
     app, taken = app_module.FleetTUI(), []
     app.refresh_panels = lambda: None
     app.action_show_jobs = lambda: taken.append("the output of all jobs")
@@ -797,7 +797,7 @@ async def _clicked(monkeypatch, app_module, pid, note, width):
             if other != pid:
                 app._toggle_section(other)
         await pilot.pause()
-        for y in range(1, 9):
+        for y in range(1, lines + 1):
             line, = panel.render_lines(Region(0, y, panel.outer_size.width, 1))
             taken.clear()
             assert await pilot.click("#" + pid, offset=(6, y))
@@ -819,3 +819,30 @@ async def test_a_click_takes_the_row_it_is_on_under_a_note(monkeypatch, pid, not
     assert [(name in text, taken) for name, (text, taken) in zip(ROWS, found[notes:])] == [(True, name) for name in ROWS]
     beside = {"jobs": "the output of all jobs", "research_playlists": ""}[pid]   # as before for a click under the rows
     assert {taken for _, taken in found[:notes] + found[notes + len(ROWS):]} == {beside}
+
+
+# Each row in letters of its own, so that every line of the screen says whose it is.
+WRAPPED = {"one-word": ["a" * 250, "b" * 3, "c" * 250, "d" * 3], "words": ["b", "aaaa " * 60, "d", "cc " * 90], "two-cells": ["漢" * 130, "b", "é" * 250, "d"]}
+
+
+@pytest.mark.parametrize("width", [80, 120, 200])
+@pytest.mark.parametrize("notes", [0, 1])
+@pytest.mark.parametrize("rows", WRAPPED.values(), ids=WRAPPED)
+@pytest.mark.parametrize("pid", ["jobs", "research_playlists"])
+async def test_a_click_takes_the_row_it_is_on_under_a_row_that_is_wrapped(monkeypatch, pid, rows, notes, width):
+    """A click on the second line of a row took the next row, and every row below was off by as many lines."""
+    import fleet_tui.app as app_module
+    from fleet_tui import paths
+    found = await _clicked(monkeypatch, app_module, pid, paths.notice(["curation_dir"][:notes]), width, rows, 16)
+    # The mark, the schedule and the last check stand beside the name. A line with none of the name belongs to the row above it,
+    # and one with the mark alone to the row below.
+    whose = {}
+    for at, (text, _) in enumerate(found[notes:], notes):
+        text = text.replace("▶ check", "").replace("never checked", "").strip()
+        named = [row for row in rows if text and set(text) <= set(row)]
+        if named:
+            whose[at], = named
+    assert sorted(set(whose.values())) == sorted(rows) and len(whose) > len(rows)
+    assert {at: found[at][1] for at in whose} == whose
+    end = max(whose)
+    assert {taken for _, taken in found[:notes] + found[end + 2:]} == {{"jobs": "the output of all jobs", "research_playlists": ""}[pid]}
