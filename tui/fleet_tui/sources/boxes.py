@@ -48,7 +48,8 @@ def _box(raw):
 
 
 def read_boxes(path=None):
-    """Return configured boxes, or a useful zero-config single local box. Never raises.
+    """Return configured boxes, or a useful zero-config single local box. Never raises. `unusable` of the rows counts the
+    entries that are no box: no object, or one without a name or one of the two kinds.
 
     A file that is there and could not be read, or whose boxes are no list, gives that local box too, with `unread` set: the
     models of this machine are asked for here and do not come from the file. What else the file names is not known then.
@@ -60,7 +61,7 @@ def read_boxes(path=None):
         if isinstance(rows, list):
             out = [_box(row) for row in rows]
             out = [row for row in out if row is not None]
-            return out or [FleetBox()]
+            return Rows(out or [FleetBox()], unusable=len(rows) - len(out))
     except (FileNotFoundError, NotADirectoryError):
         return [FleetBox()]
     except Exception:

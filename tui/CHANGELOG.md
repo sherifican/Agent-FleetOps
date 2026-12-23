@@ -15,6 +15,9 @@
   panels, the digest, `fleet status`, `fleet context` and the window of the job outputs say it as well; the `--json` answers do
   not. The box that is shown without a readable `boxes.json` is still this machine, as its models do not come from that file.
   Nothing changes without the files.
+- An entry of `boxes.json` without a name or a `kind` of `local` or `remote`, and one of `research_playlists.json` without a
+  name, is counted in its panel, for example `boxes.json: 1 row could not be used`. Before, it was left out without a word. A
+  playlist whose name is `null` has none; it was shown as `None`.
 - A playlist file, or the file of its last checks, that is nested too deeply no longer stops the refresh.
 - A target in `dispatch_targets.json` with `"prefix": null` has no prefix. Before, pressing its button ended the monitor. An
   entry whose `prefix` is anything else than text is left out and named, like one without a `cmd`.

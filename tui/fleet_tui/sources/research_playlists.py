@@ -45,7 +45,8 @@ def _read_state() -> dict:
 def read_playlists() -> list:
     """Read the configured playlists -> list[Playlist], merging last_checked/last_result from the state
     sidecar. A missing config gives []; one that is there and could not be read, or whose playlists are no list, an empty
-    Rows with `unread` set. NEVER raises (degrade to an empty panel)."""
+    Rows with `unread` set. An entry that is no object or has no name is left out and counted in `unusable`. NEVER raises
+    (degrade to an empty panel)."""
     try:
         with open(_config_path(), opener=regular) as f:
             data = json.load(f)
@@ -53,12 +54,12 @@ def read_playlists() -> list:
         if not isinstance(found, list):
             return Rows(unread=1)
         state = _read_state()
-        out = []
+        out = Rows()
         for p in found:
-            if not isinstance(p, dict):
-                continue
-            name = str(p.get("name", "")).strip()
+            name = p.get("name") if isinstance(p, dict) else None
+            name = "" if name is None else str(name).strip()
             if not name:
+                out.unusable += 1
                 continue
             st = state.get(name, {}) if isinstance(state.get(name), dict) else {}
             out.append(Playlist(

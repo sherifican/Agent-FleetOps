@@ -383,12 +383,12 @@ def _put(path, how):
         path.write_bytes(content if isinstance(content, bytes) else content.replace("KEY", KEY[path.name if path.name in KEY else "cron/jobs.json"]).encode())
 
 
-async def _painted(data):
-    """The lines and the title of each of the three panels for this data, and the data's alerts."""
+async def _painted(data, width=120):
+    """The lines and the title of each of the three panels for this data."""
     app_module = pytest.importorskip("fleet_tui.app")
     app = app_module.FleetTUI()
     app.refresh_panels = lambda: None
-    async with app.run_test(size=(120, 80)) as pilot:
+    async with app.run_test(size=(width, 80)) as pilot:
         await pilot.pause()
         app._apply({**data, "path_notices": {}})
         panels = {pid: app.query_one("#" + pid) for pid in ("jobs", "research_playlists", "models")}
@@ -479,3 +479,49 @@ def test_an_unread_state_of_the_playlists_costs_no_playlist(files):
     _put(files["playlists_state.json"], "nested")
     data = files["gather"]()["research_playlists"]
     assert [playlist.name for playlist in data] == ["p"] and not getattr(data, "unread", 0)
+
+
+# ---- an entry of a settings file that cannot be used is counted ----
+
+BOXES_LEFT_OUT = {"no-kind": ('[{"name": "desk", "kind": "local"}, {"name": "rack"}]', "desk", 1), "other-kind": ('[{"name": "rack", "kind": "lokal"}, {"name": "desk", "kind": "local"}]', "desk", 1),
+                  "no-name": ('{"boxes": [{"name": "desk", "kind": "remote"}, {"kind": "local"}, {"name": " ", "kind": "local"}]}', "desk", 2),
+                  "no-object": ('[5, null, {"name": "desk", "kind": "local"}]', "desk", 2), "all": ('[{"name": "rack"}]', "local", 1)}
+PLAYLISTS_LEFT_OUT = {"no-name": ('[{"name": "a"}, {"url": "u"}, {"name": "[/b]"}]', ["a", "[/b]"], 1), "blank-and-null": ('[{"name": " "}, {"name": null}, {"name": "a"}]', ["a"], 2),
+                      "no-object": ('["x", {"name": "a"}]', ["a"], 1), "all": ('[{}]', [], 1)}
+HINT = "click a playlist → the orchestrator checks it for new videos + stages them for the research team"
+
+
+def _rows(count):
+    return f"{count} row{'s' * (count > 1)} could not be used"
+
+
+@pytest.mark.parametrize("width", [80, 120, 200])
+@pytest.mark.parametrize("text,name,count", BOXES_LEFT_OUT.values(), ids=BOXES_LEFT_OUT)
+async def test_a_box_that_cannot_be_used_is_counted_in_its_panel(files, text, name, count, width):
+    """It was dropped without a word."""
+    files["boxes.json"].write_text(text)
+    lines, _ = (await _painted(files["gather"](), width))["models"]
+    assert [line for line in lines if "boxes.json" in line] == [f"⚠ boxes.json: {_rows(count)}"]
+    assert [line for line in lines if line.endswith(" MODELS")] == [name + " MODELS"]
+
+
+@pytest.mark.parametrize("width", [80, 120, 200])
+@pytest.mark.parametrize("text,names,count", PLAYLISTS_LEFT_OUT.values(), ids=PLAYLISTS_LEFT_OUT)
+async def test_a_playlist_that_cannot_be_used_is_counted_under_the_others(files, text, names, count, width):
+    """One without a name was dropped without a word, and one whose name is null was called None. A click counts rows from the top."""
+    files["playlists.json"].write_text('{"playlists": %s}' % text)
+    lines, title = (await _painted(files["gather"](), width))["research_playlists"]
+    assert lines == [f"▶ check  {name}   never checked" for name in names] + [f"⚠ research_playlists.json: {_rows(count)}"] + [HINT] * bool(names)
+    assert title == f"▼ RESEARCH PLAYLISTS ({len(names)})"
+
+
+@pytest.mark.parametrize("width", [80, 120, 200])
+async def test_control_boxes_and_playlists_that_can_be_used_look_as_before(files, width):
+    files["boxes.json"].write_text('[{"name": "desk", "kind": " Local "}, {"name": 5, "kind": "remote", "other": 1}]')
+    files["playlists.json"].write_text('{"playlists": [{"name": " a "}, {"name": 0, "url": null}]}')
+    shown = await _painted(files["gather"](), width)
+    assert shown["research_playlists"][0] == ["▶ check  a   never checked", "▶ check  0   never checked", HINT]
+    lines = shown["models"][0]
+    first = next(at for at, line in enumerate(lines) if line.endswith(" MODELS"))
+    assert [line for line in lines if line.endswith(" MODELS")] == ["desk MODELS", "5 MODELS"] and "IN-FLIGHT" not in lines[first - 1]
+    assert "could not be used" not in "\n".join(lines)
