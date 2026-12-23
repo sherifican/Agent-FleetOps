@@ -600,6 +600,22 @@ FLOAT_ENDS = 2 ** 1024 - 2 ** 970       # the first whole number that float() re
 RAW_FIELDS = ('model', 't_start', 't_end', 'temp_max') + RATE_FIELDS
 
 
+def _json_rows(path, label):
+    """The rows of a retained file. One that is not UTF-8, no JSON or no object is an error that names its line."""
+    with open(path, encoding='utf-8', errors='surrogateescape') as fh:   # the row is judged, not the file
+        for number, line in enumerate(fh, 1):
+            if not line.strip():
+                continue
+            try:
+                line.encode('utf-8')            # a UnicodeError is a ValueError
+                row = json.loads(line)
+            except (ValueError, RecursionError):   # also a number with more digits than Python reads
+                _power_error(f'{label}: line {number} of {os.path.relpath(path, SOURCE_DIR)} cannot be read')
+            if not isinstance(row, dict):
+                _power_error(f'{label}: line {number} of {os.path.relpath(path, SOURCE_DIR)} is not a JSON object')
+            yield row
+
+
 def _verify_power_against_raw():
     """Re-derive every published cell from the retained per-run records and telemetry.
 
@@ -636,17 +652,7 @@ def _verify_power_against_raw():
         path = os.path.join(SOURCE_DIR, fname)
         if not os.path.isfile(path):
             _power_error(f'named raw record is missing: {fname}')
-        runs = []
-        with open(path, encoding='utf-8', errors='surrogateescape') as fh:   # the row is judged, not the file
-            for number, line in enumerate(fh, 1):
-                if line.strip():
-                    try:
-                        line.encode('utf-8')   # a UnicodeError is a ValueError
-                        rec = json.loads(line)
-                    except ValueError:         # a count with more digits than Python reads ends here too
-                        _power_error(f'{label}: line {number} of {fname} cannot be read')
-                    if rec.get('label') == label and not rec.get('warmup'):
-                        runs.append(rec)
+        runs = [rec for rec in _json_rows(path, label) if rec.get('label') == label and not rec.get('warmup')]
         if not runs:
             _power_error(f'no non-warmup runs for {label} in {fname}')
         if len(runs) != r['n']:
@@ -663,6 +669,9 @@ def _verify_power_against_raw():
                 if field in RATE_FIELDS and (type(v) not in (int, float) or not 0 < v < FLOAT_ENDS):
                     _power_error(f'{label}: run {i} of {len(runs)} in {fname} has {field}={v!r}, which '
                                  f'is not a positive number, so the row cannot be checked')
+                if field.endswith('_duration') and v / 1e9 == 0:
+                    _power_error(f'{label}: run {i} of {len(runs)} in {fname} has {field}={v!r}, which '
+                                 f'is zero in seconds, so the row cannot be checked')
 
         # Identity: the row must describe the runs it points at.
         tags = {x.get('model') for x in runs}
@@ -745,19 +754,15 @@ def _verify_power_against_raw():
         tel_path_early = os.path.join(SOURCE_DIR, fname + '.telemetry.jsonl')
         if os.path.isfile(tel_path_early):
             tsamp = []
-            with open(tel_path_early, encoding='utf-8') as th:
-                for line in th:
-                    if not line.strip():
-                        continue
-                    smp = json.loads(line)
-                    if not any(x['t_start'] <= smp['ts'] <= x['t_end'] for x in runs):
-                        continue
-                    if r['temp_kind'] == 'junction':
-                        v = (smp.get('temps') or {}).get('junction')
-                    else:
-                        v = smp.get('temp')
-                    if v is not None:
-                        tsamp.append(v)
+            for smp in _json_rows(tel_path_early, label):
+                if not any(x['t_start'] <= smp['ts'] <= x['t_end'] for x in runs):
+                    continue
+                if r['temp_kind'] == 'junction':
+                    v = (smp.get('temps') or {}).get('junction')
+                else:
+                    v = smp.get('temp')
+                if v is not None:
+                    tsamp.append(v)
             if tsamp and max(tsamp) != r['temp_max_c']:
                 _power_error(f'{label}: published {r["temp_max_c"]} C but the telemetry samples in '
                              f'these windows peak at {max(tsamp):g} C on {r["temp_kind"]}')
@@ -798,11 +803,8 @@ def _verify_power_against_raw():
             _power_error(f'{label}: telemetry {os.path.basename(tel_path)} is missing, so the '
                          f'published wattage cannot be checked')
         by_ts = {}
-        with open(tel_path, encoding='utf-8') as th:
-            for line in th:
-                if line.strip():
-                    smp = json.loads(line)
-                    by_ts.setdefault(smp['ts'], []).append(smp)
+        for smp in _json_rows(tel_path, label):
+            by_ts.setdefault(smp['ts'], []).append(smp)
         if r['power_scope'] == 'sum_two_cards' if 'power_scope' in r else (r['box'] == 'box-a'):
             idx = {q.get('index') for rows_at in by_ts.values() for q in rows_at
                    if any(x['t_start'] <= rows_at[0]['ts'] <= x['t_end'] for x in runs)}
@@ -866,13 +868,9 @@ def _verify_power_against_raw():
         # overdrive bit was exposed. That is a cross-file claim, so check it across files rather
         # than trusting the prose.
         if r['condition'] == 'overdrive_exposed':
-            stock_sha = set()
-            with open(os.path.join(SOURCE_DIR, 'boxb_v2.jsonl'), encoding='utf-8') as sh:
-                for line in sh:
-                    if line.strip():
-                        rec = json.loads(line)
-                        if rec.get('label') == 'B-W2-dense-decode' and not rec.get('warmup'):
-                            stock_sha.add(rec.get('response_sha'))
+            stock = _json_rows(os.path.join(SOURCE_DIR, 'boxb_v2.jsonl'), label)
+            stock_sha = {rec.get('response_sha') for rec in stock
+                         if rec.get('label') == 'B-W2-dense-decode' and not rec.get('warmup')}
             post = {x.get('response_sha') for x in runs}
             if not stock_sha or post != stock_sha:
                 _power_error('the parity row claims the post-overdrive output is identical to stock, '
@@ -886,12 +884,9 @@ def _verify_power_against_raw():
         note = row['notes'] or ''
         fname = note.split(';')[0].strip()
         label = note.split('label=')[1].split(';')[0].strip()
-        with open(os.path.join(SOURCE_DIR, fname), encoding='utf-8') as fh:
-            for line in fh:
-                if line.strip():
-                    rec = json.loads(line)
-                    if rec.get('label') == label and not rec.get('warmup'):
-                        spans.append((fname, label, rec['t_start'], rec['t_end']))
+        for rec in _json_rows(os.path.join(SOURCE_DIR, fname), label):
+            if rec.get('label') == label and not rec.get('warmup'):
+                spans.append((fname, label, rec['t_start'], rec['t_end']))
     for i, (f1, l1, a1, b1) in enumerate(spans):
         for f2, l2, a2, b2 in spans[i + 1:]:
             if f1 == f2 and l1 != l2 and a1 < b2 and a2 < b1:

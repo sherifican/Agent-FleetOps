@@ -317,6 +317,66 @@ def test_a_row_that_is_not_utf_8_or_cut_off_is_named(bench, case, place):
            "images not refreshed\n")
 
 
+NO_OBJECT = {"array": b"[1]", "empty-array": b"[]", "text": b'"x"', "number": b"5", "true": b"true", "null": b"null"}
+UNREADABLE = {"not-json": b'{"ts": 1,', "not-utf-8": b'{"ts": 1, "note": "\xff"}', "too-deep": b"[" * 200000,
+              "too-many-digits": b'{"ts": ' + b"9" * 5000 + b"}"}
+SAID = {**{case: (row, "is not a JSON object") for case, row in NO_OBJECT.items()},
+        **{case: (row, "cannot be read") for case, row in UNREADABLE.items()}}
+
+
+def _replace_line(path, number, row):
+    """Put ROW at line NUMBER, counted from the end when it is negative. The number from the start."""
+    rows = path.read_bytes().rstrip(b"\n").split(b"\n")
+    index = number - 1 if number > 0 else len(rows) + number
+    rows[index] = row
+    path.write_bytes(b"\n".join(rows) + b"\n")
+    return index + 1
+
+
+@pytest.mark.parametrize("place", [1, 40, -1], ids=["first", "inside", "last"])
+@pytest.mark.parametrize("case", sorted(SAID))
+@pytest.mark.parametrize("name", ["boxa_v2.jsonl", "boxa_v2.jsonl.telemetry.jsonl"])
+def test_a_row_that_is_no_object_or_cannot_be_read_is_named_by_file_and_line(bench, name, case, place):
+    row, said = SAID[case]
+    number = _replace_line(bench / name, place if place != 40 or "telemetry" in name else 4, row)
+    result = _run(bench)
+    assert (result.returncode, result.stderr) == (
+        1, f"make_charts: power CSV invalid: {FIRST}: line {number} of {name} {said}; images not refreshed\n")
+    assert not list(bench.glob("*.png"))
+
+
+@pytest.mark.parametrize("case", ["array", "not-json", "not-utf-8"])
+def test_the_stock_record_of_the_parity_row_is_read_with_the_same_care(bench, case):
+    """The parity row reads the file of another row. Standing first, it is the first to read it."""
+    path = bench / "power_undervolt.csv"
+    header, *lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
+    parity = [line for line in lines if "overdrive_exposed" in line]
+    assert len(parity) == 1
+    path.write_text("".join([header, *parity, *[line for line in lines if line not in parity]]), encoding="utf-8")
+    assert _run(bench).returncode == 0
+    row, said = SAID[case]
+    _replace_line(bench / "boxb_v2.jsonl", 2, row)
+    _refused(_run(bench), f"B-W2-dense-decode-postD1: line 2 of boxb_v2.jsonl {said}; ")
+
+
+def test_control_blank_lines_in_the_retained_files_are_passed_over(bench):
+    for name in ("boxa_v2.jsonl", "boxa_v2.jsonl.telemetry.jsonl"):
+        path = bench / name
+        path.write_bytes(path.read_bytes().replace(b"\n", b"\n\n \t\n", 3))
+    result = _run(bench)
+    assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.parametrize("field", ["eval_duration", "prompt_eval_duration"])
+def test_a_duration_that_is_zero_in_seconds_is_an_error(bench, field):
+    """Positive in nanoseconds, but the seconds are a number that no float holds. The control has seconds."""
+    row = _edit_row(bench, FIRST, lambda row: None)
+    _edit_runs(bench, row, lambda run: run.update({field: 5e-324}), only=2)
+    _refused(_run(bench), f"{FIRST}: run 3 of 5 in boxa_v2.jsonl has {field}=5e-324, which is zero in seconds, ")
+    _edit_runs(bench, row, lambda run: run.update({field: 5e-315}))
+    _refused(_run(bench), f"{FIRST}: published ", f"/{field} give inf")
+
+
 def test_control_a_row_with_other_characters_is_read(bench):
     row = _edit_row(bench, FIRST, lambda row: None)
     _edit_runs(bench, row, lambda run: run.update(remark="HERE"), only=2)
