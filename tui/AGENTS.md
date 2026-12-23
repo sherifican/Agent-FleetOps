@@ -15,7 +15,8 @@ assuming presence is enough.
 1. **Never crash on a missing/malformed state file.** A source returns `[]`/`unavailable`; the widget
    shows a muted "n/a" cell. Degrade panel-by-panel, never die. (This is the #1 trust requirement.)
    A reader that a refresh calls opens files with `opener=regular` (`fleet_tui/paths.py`): a pipe would hold every later
-   refresh. A log that is there and cannot be read is not shown as a missing one. `tests/test_paths.py` checks the opener.
+   refresh. A log or a settings file that is there and cannot be read is not shown as a missing one: the reader returns
+   `Rows` (`sources/receipts.py`) with `unread` set. The theme file is written through that opener too. `tests/test_paths.py` checks the opener.
 2. **Sources are PURE + headless.** `sources/*.py` read files / shell-outs and return the dataclass
    records in `models.py`. **NO `textual` import in `sources/`.** They must be unit-testable with no
    GPU, no Textual, no live fleet — only the fixture files in `tests/fixtures/`.
@@ -73,7 +74,7 @@ blocker in one line (do not thrash) — the orchestrator fixes that module only.
 
 ## v4.0 box schema
 
-`~/.fleet_tui/boxes.json` is optional. It accepts either a top-level list or `{ "boxes": [...] }`; each box requires `name` and `kind` (`local` or `remote`). Relay paths are local file paths and are read-only: `receipts_path`, `models_path`, `health_path`, `ledger_path`, `downloads_path`, and `throughput_path`. `health_path` is accepted, but nothing reads it. In each of them `~` and `~/...` are expanded; `~name` and environment variables are not. `device_labels` maps a relay device key to `{ "badge", "color", "power_cap_w" }`. `color` is a Textual colour or style, such as `cyan` or `bold red`; with any other value the badge is printed without colour. Missing or malformed configuration returns one usable `local` box. Use `docs/boxes.example.json` as a neutral two-box dGPU/iGPU/eGPU example.
+`~/.fleet_tui/boxes.json` is optional. It accepts either a top-level list or `{ "boxes": [...] }`; each box requires `name` and `kind` (`local` or `remote`). Relay paths are local file paths and are read-only: `receipts_path`, `models_path`, `health_path`, `ledger_path`, `downloads_path`, and `throughput_path`. `health_path` is accepted, but nothing reads it. In each of them `~` and `~/...` are expanded; `~name` and environment variables are not. `device_labels` maps a relay device key to `{ "badge", "color", "power_cap_w" }`. `color` is a Textual colour or style, such as `cyan` or `bold red`; with any other value the badge is printed without colour. Missing or malformed configuration returns one usable `local` box; for a file that is there and could not be read, or whose `boxes` are no list, the MODELS panel says so above that box, whose models come from this machine and not from the file. Use `docs/boxes.example.json` as a neutral two-box dGPU/iGPU/eGPU example.
 
 ## Peer passback labels
 

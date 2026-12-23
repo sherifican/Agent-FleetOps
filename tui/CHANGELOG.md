@@ -1,5 +1,20 @@
 ## Unreleased
 
+- The `codex` bridge says `port could not be checked (ss -ltn)` if there is no `ss`, or if it fails, takes too long or prints
+  nothing. Before, it said `off`, as for a tunnel that is down.
+- The POSTURE panel says `upstream: no log` for an upstream log that is missing, empty or without a check in it. Before, it
+  said `upstream: all current`, in green.
+- A `jobs.json`, `boxes.json` or `research_playlists.json` that is there and could not be read, or whose jobs, boxes or
+  playlists are no list, is named in its panel. This includes an empty file. Before, the panel said `(no jobs)` or that no
+  playlists are configured, or showed one box as if no other was configured. The titles of the JOBS and RESEARCH PLAYLISTS
+  panels, the digest, `fleet status`, `fleet context` and the window of the job outputs say it as well; the `--json` answers do
+  not. The box that is shown without a readable `boxes.json` is still this machine, as its models do not come from that file.
+  Nothing changes without the files.
+- A playlist file, or the file of its last checks, that is nested too deeply no longer stops the refresh.
+- A target in `dispatch_targets.json` with `"prefix": null` has no prefix. Before, pressing its button ended the monitor. An
+  entry whose `prefix` is anything else than text is left out and named, like one without a `cmd`.
+- A pipe in the place of the theme file, or a link to one, no longer holds the start or a refresh of the monitor. It is left as
+  it is, and the theme is not saved. A link to a file is still followed.
 - Names, titles, briefs, log lines and other text from files and services are now printed as they are in every panel, modal and
   notification. Before, a job named `[B]` was shown without its name, and one named `[/x]` stopped the panels from being updated.
 - The dispatch window opens with any preset name. Before, a name with a blank, a bracket, a dot or an accent stopped it.

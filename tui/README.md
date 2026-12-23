@@ -16,7 +16,7 @@ Also: `fleet_tui/fleet_cli/` (control-plane runners), `tests/` + `tests/fixtures
 
 ## Boxes configuration
 
-Optional `~/.fleet_tui/boxes.json` is a list (or `{ "boxes": [...] }`) of box objects. Each has `name`, `kind` (`local` or `remote`), optional relay paths (`receipts_path`, `models_path`, `ledger_path`, `downloads_path`, `throughput_path`), and `device_labels`. `health_path` is accepted too, but nothing reads it: the HEALTH panel shows only the machine the TUI runs on. A label maps a device key to `{ "badge", "color", "power_cap_w" }`. A `power_cap_w`, or a `gb`, `port`, `tok_s` or `admits` in a relay file, counts as missing if it is not a number of 0 or more with at most 19 digits before the point. With no file, the TUI uses one box named `local` and its existing local readers. See [`docs/boxes.example.json`](docs/boxes.example.json).
+Optional `~/.fleet_tui/boxes.json` is a list (or `{ "boxes": [...] }`) of box objects. Each has `name`, `kind` (`local` or `remote`), optional relay paths (`receipts_path`, `models_path`, `ledger_path`, `downloads_path`, `throughput_path`), and `device_labels`. `health_path` is accepted too, but nothing reads it: the HEALTH panel shows only the machine the TUI runs on. A label maps a device key to `{ "badge", "color", "power_cap_w" }`. A `power_cap_w`, or a `gb`, `port`, `tok_s` or `admits` in a relay file, counts as missing if it is not a number of 0 or more with at most 19 digits before the point. With no file, the TUI uses one box named `local` and its existing local readers. So it does with a file that is there and could not be read, or whose boxes are no list; the MODELS panel then says so. See [`docs/boxes.example.json`](docs/boxes.example.json).
 
 ## Receipt fields
 
@@ -165,7 +165,8 @@ set up, and with none set up there is no row.
 | `codex↔<host_label>` | a `codex_link.json` file; `"enabled": false` in it turns the bridge off |
 
 A `codex_link.json` that is there but holds no readable JSON object, or a port that is no number, is not taken for a
-setup: the row says `codex settings could not be read`, and nothing is probed.
+setup: the row says `codex settings could not be read`, and nothing is probed. Whether the tunnel is up is read from
+`ss -ltn`. If there is no `ss`, or it fails, takes too long or prints nothing, the row says `port could not be checked`.
 
 The two `PC` addresses are independent. The PC is pinged only when `FLEET_PC_IP` is set, and this
 machine's interfaces are searched only when `FLEET_LINK_IP` is set. The row says `not set` for the half
