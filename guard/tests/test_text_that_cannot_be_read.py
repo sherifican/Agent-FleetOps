@@ -349,8 +349,8 @@ def test_a_canary_state_that_cannot_be_read_is_unmeasured_and_left_alone(tmp_pat
     put(tmp_path / "home/.local/bin/kimi-cli", "#!/bin/sh\necho CANARY-42\n").chmod(0o755)
     state = put(tmp_path / "state.json", '{"kimi": {"last_alive_seq": 1}}')
 
-    def canary():                                # with this PATH no real leg can be found, whatever goes wrong
-        return run("guard/leg_canary.py", "--legs", "kimi", "--state", state, HOME=tmp_path / "home", PATH="/usr/bin:/bin")
+    def canary():                                # on this PATH there is no real leg, whatever goes wrong
+        return run("guard/leg_canary.py", "--legs", "kimi", "--state", state, HOME=tmp_path / "home", PATH=tmp_path / "none")
     assert canary()[0] == 0
     before = state.read_bytes()
     if fault == "directory":
@@ -360,7 +360,7 @@ def test_a_canary_state_that_cannot_be_read_is_unmeasured_and_left_alone(tmp_pat
         no_access(state)
     rc, out, err = canary()
     assert (rc, err) == (2, "") and "ALIVE      kimi" in out
-    assert "UNMEASURED: state file at %s could not be read (" % state in out
+    assert "UNMEASURED: state file at %s could not be read (%s) — left as it is\n" % (state, why) in out
     assert not list(tmp_path.glob("state.json.corrupt-*"))
     if fault == "directory":
         assert not any(state.iterdir())
