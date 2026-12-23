@@ -32,6 +32,13 @@ TRAILER = re.compile(r"^(Delegated-to|Authored-directly|Claude-direct):[^\S\n]*(
                      re.M | re.ASCII)
 
 
+def display_value(value):
+    """`value` as part of one report line. A name can hold a line break, and a CI log reads a line that
+    begins with `::error::` as a command, and `##[error]` wherever it stands. So a value with a character
+    that does not print is shown by repr(), and `##[` never as such."""
+    return (value if value.isprintable() else repr(value)).replace("##[", "##\\x5b")
+
+
 def main():
     since = HOOK_START
     repo = "."
@@ -98,12 +105,12 @@ def main():
         if several:
             print(f"\n  {label} {len(several)}/{tagged} ({100*len(several)//tagged}%) — counted as neither:")
             for commit, found in several:
-                print(f"    {commit}  " + " · ".join(f"{kind}: {val}" for kind, val in found))
+                print(f"    {commit}  " + " · ".join(f"{kind}: {display_value(val)}" for kind, val in found))
     for label, counter in (("Delegated-to", delegated), ("Authored-directly", direct)):
         if counter:
             print(f"\n  {label}:")
             for val, n in counter.most_common():
-                print(f"    {n:3}  {val}")
+                print(f"    {n:3}  {display_value(val)}")
     print("\n  Read this as: which carve-outs are REAL and critical, and is the 'ONLY orchestration'")
     print("  wording defensible? A carve-out used once is noise; one used constantly is the rule as lived.")
     return 0

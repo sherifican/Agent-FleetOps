@@ -209,3 +209,23 @@ def test_the_tally_and_the_hook_agree_on_what_a_trailer_is(tmp_path):
         if (hook, "tagged: %d " % tagged in r.stdout) != ({1 - tagged}, True):
             differ[message] = (hook, r.stdout + r.stderr)
     assert not differ, differ
+
+
+def test_a_value_starts_no_line_and_no_command_of_its_own(tmp_path):
+    """Whoever writes a commit chooses the value. A carriage return in it began a line of the report, which a CI log
+    or a reader takes for one of the tally's own, and a terminal obeyed its control characters."""
+    values = {"x\r::error::y": "'x\\r::error::y'", "\x1b[2Kgone": "'\\x1b[2Kgone'", "##[error]y": "##\\x5berror]y",
+              "a\u2028      9  b": "'a\\u2028      9  b'"}
+    repo = _empty(tmp_path, ["a\n\nDelegated-to: " + value for value in values])
+    mixed = _commits(repo, ["b\n\nDelegated-to: x\r::warning::y\nAuthored-directly: ##[group]z"])
+    r = subprocess.run([sys.executable, TALLY, "--repo", str(repo)], capture_output=True)
+    out = r.stdout.decode("utf-8")
+    assert r.returncode == 0 and "\r" not in out and "\x1b" not in out and "##[" not in out and "\u2028" not in out, ascii(out)
+    assert all("      1  %s\n" % shown in out for shown in values.values()), out
+    assert "    %s  Delegated-to: 'x\\r::warning::y' · Authored-directly: ##\\x5bgroup]z\n" % mixed[:12] in out, out
+
+
+def test_control_an_ordinary_value_is_printed_as_it_is(tmp_path):
+    values = ["a model via a cli", "caf\u00e9 \u00b7 'quoted' \\ 100%", "::error::x", "\u6f22"]
+    out = _lines(_empty(tmp_path, ["a\n\nDelegated-to: " + value for value in values]))
+    assert all("      1  %s\n" % value in out for value in values), out
