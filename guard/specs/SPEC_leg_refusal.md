@@ -34,7 +34,10 @@ wrong thing with 3, for example retry on everything that is not 2.
 | `refusal-guess` | Words in the text, passed as `text` | A guess, and the line says so. It is looked at only when the artifact is not OK by its size. |
 
 **The field.** These values count, whatever their case: `refusal`, `content_filter`, `safety`,
-`prohibited_content`, `blocklist`. Any other value is no evidence of a refusal and none against it: a
+`prohibited_content`, `blocklist`, `image_safety`, `image_prohibited_content`. A caller whose provider has
+a refusal message of its own instead of a stop reason passes `refusal`. A stop for copied text or for
+personal data (`recitation`, `spii`) is not in the list, because it judges the answer and not the request;
+the line names it. Any other value is no evidence of a refusal and none against it: a
 model can refuse in ordinary words and end with `end_turn`. So the text is still looked at, and the line
 names the value that was not in the list. The field is only what the caller took from the provider's own
 record. The words `"stop_reason": "refusal"` inside the text are text.
@@ -51,11 +54,21 @@ record. The words `"stop_reason": "refusal"` inside the text are text.
    I can help with"; or it is the sentence with which a CLI reports a request that its provider's usage
    policy stopped. For words that a failed task uses too (*write, provide, complete, answer, do ...*) a
    reason has to stand beside them: harm, law, or the usage, content or safety policy.
-4. It is not a refusal when the leg goes on to name an ordinary cause (permission denied, a hook, a quota,
-   a missing file, a time-out ...) or a condition (`until`, `unless`, `without more ...`, `yet`).
+4. It is not a refusal when the leg states a cause outright (`because`, `since`, `:` ...) and it is not one
+   of those reasons, when it goes on to name an ordinary cause (permission denied, a hook, a quota, a
+   missing file, a time-out ...) or a condition (`until`, `unless`, `without more ...`, `yet`).
 
 What the rules let through keeps the answer of the sizes. That side is chosen on purpose: a missed refusal
 costs what it costs today, a false alarm stops useful work.
+
+## The rate, on hand-written cases
+
+`../tests/refusal_cases.py` holds four sets, all written by the author of the rules. The first two shaped
+the rules and the third led to one more change. The fourth was written last, and no rule was changed after
+its first run: 13 of 20 refusals were recognised and 2 of 20 other texts were called one. The first runs of
+the second and third set gave 7 and 13 of 20, with 6 and 3 false alarms. These are numbers for these cases
+only. They say nothing about how often models refuse, or how they word it. Whoever has a provider's field
+should pass it.
 
 ## What the new input may never do
 

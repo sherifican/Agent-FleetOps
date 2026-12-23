@@ -24,20 +24,25 @@ unit of work is a 5–25 minute CLI run, against which a 30-second cap is inert.
     TERMINAL  = "TERMINAL"   # do not retry — fail over NOW
     RETRYABLE = "RETRYABLE"  # one more attempt is reasonable
     OK        = "OK"         # the artifact is good; nothing to do
+    STOP      = "STOP"       # the leg refused; only with a stop reason or a text, see below
 
     @dataclass(frozen=True)
     class Verdict:
-        outcome: str     # TERMINAL | RETRYABLE | OK
+        outcome: str     # TERMINAL | RETRYABLE | OK | STOP
         reason: str      # human-readable, names the evidence that decided it
         signature: str   # short machine key, e.g. "quota-cap", "timeout", "short-artifact"
 
     def classify(*, rc: int, stdout_bytes: int, stderr_bytes: int,
                  artifact_bytes: int, elapsed_s: float, timeout_s: float,
-                 min_artifact_bytes: int = 6000) -> Verdict
+                 min_artifact_bytes: int = 6000, stop_reason: Optional[str] = None,
+                 text: Optional[str] = None, text_unread: Optional[str] = None) -> Verdict
 
     def main(argv=None) -> int   # CLI for the bash caller
 
 Pure: no I/O, no clock, no network. `classify` takes measurements, returns a verdict.
+
+This file describes the answers from the sizes. The last three parameters add STOP for a leg that refused;
+[SPEC_leg_refusal.md](SPEC_leg_refusal.md) describes them. Without them nothing here changes.
 
 ## The rules, in evaluation order
 
@@ -66,17 +71,18 @@ Pure: no I/O, no clock, no network. `classify` takes measurements, returns a ver
    cheaper error is the retry, so unknown states retry once. Say `unclassified` in the reason so the
    gap is visible rather than silently absorbed.
 
-**Where the third lane lives, and why it is two lanes.** The third lane does not belong in `classify`:
-that function reads byte counts and timings and never sees the provider's error string, so a refusal
-routed through it would fall out as `unclassified` and be retried. It belongs in the caller, the only
-layer that holds the stderr text and can read what the provider actually said. And in the caller it is
-two lanes, not one, because two different things arrive looking identical and demand opposite handling:
+**Where the third lane lives, and why it is two lanes.** The sizes cannot show the third lane: byte
+counts and timings hold no word of the provider, so a refusal falls out of these rules as
+`empty-with-output` or `short-artifact` and would be retried. Only the caller holds the stop reason and the
+text. It can pass both, and a refusal is then STOP; an account restriction that is not the silent
+quota-cap signature is still the caller's to read. It is two lanes, not one, because two different things
+arrive looking identical and demand opposite handling:
 
 - **Account or capability restriction** — quota cap, plan limit, model not enabled for this account.
   This is TERMINAL for the lane that hit it, and the request MAY be rerouted to another lane at once.
   Retrying in place burns the very window a reroute would have used.
-- **SAFETY or CONTENT refusal** — the provider declined the request itself. This is TERMINAL and is
-  never rerouted. Re-sending the same request to a different provider to get a different answer is
+- **SAFETY or CONTENT refusal** — the provider declined the request itself. This is STOP, not TERMINAL:
+  it is never retried and never rerouted. Re-sending the same request to a different provider to get a different answer is
   circumvention, not failover. Stop, surface the refusal, and escalate to a human, who may decide the
   request itself was wrong.
 
@@ -92,10 +98,12 @@ multi-hop chain for exactly this reason: the failover target can be capped too.
 ## CLI (for the bash dispatch loop)
 
     leg_failure_class.py --rc N --stdout-bytes N --stderr-bytes N --artifact-bytes N \
-                         --elapsed 12.5 --timeout 1500 [--min-artifact-bytes 6000]
+                         --elapsed 12.5 --timeout 1500 [--min-artifact-bytes 6000] \
+                         [--stop-reason VALUE] [--leg-text-file PATH]
 
 Prints one line: `<OUTCOME> <signature> <reason>`.
-Exit codes so bash can branch with `if`: **0 = OK · 1 = RETRYABLE · 2 = TERMINAL**.
+Exit codes so bash can branch with `if`: **0 = OK · 1 = RETRYABLE · 2 = TERMINAL**, and
+**3 = STOP**, which only a caller that passes one of the last two options can get.
 
 An exception inside the classifier prints one line, `CRASHED <exception type> <message> - no verdict
 was reached; exit 1 keeps the retry`, and exits 1. `CRASHED` is not an outcome: `classify` never
