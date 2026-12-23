@@ -46,6 +46,8 @@ Integrity rules baked in:
     "skip  corpus unavailable" — a mutant that crashes there is being SWALLOWED, so that string
     in a mutant run is flagged on the result line.
   * A mutation whose target string does not match exactly once is a hard ERROR, never a verdict.
+  * A guard that prints bytes that are not UTF-8 cannot be read: ERROR for that mutation, whatever its exit
+    status, and the run goes on. In a control run the guard does not count as green.
   * Each guard runs in a session of its own. At the time limit, and also when the guard ended in time,
     every process still in its group is stopped and waited for before the sandbox is used again. A
     clean-up that fails is an integrity error, never a verdict on the mutation: the run stops there,
@@ -1079,6 +1081,20 @@ class CleanupFailed(Exception):
     """Processes of a guard could not be stopped, so the sandbox may still change under the next one."""
 
 
+NOT_UTF8 = "<guard printed bytes that are not UTF-8: "
+
+
+def _guard_text(p):
+    """What the guard printed, each stream by itself. If one is not UTF-8: a line that says so, and nothing else."""
+    texts = []
+    for name, stream in (("stdout", p.stdout), ("stderr", p.stderr)):
+        try:
+            texts.append(re.sub("\r\n?", "\n", stream.decode("utf-8")))
+        except UnicodeDecodeError as err:
+            return "%s%s, byte offset %d>" % (NOT_UTF8, name, err.start)
+    return "".join(texts)
+
+
 def run_guard(sandbox, guard_key, timeout=180):
     """Run one guard from the sandbox. Returns (rc, combined_output), or raises CleanupFailed."""
     rel, _marker = GUARDS[guard_key]
@@ -1086,8 +1102,7 @@ def run_guard(sandbox, guard_key, timeout=180):
     # can encode.
     env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1", PYTHONIOENCODING="utf-8")
     p, trouble = run_group([sys.executable, os.path.join(sandbox, rel)], timeout, cwd=sandbox, env=env)
-    rc, out = (-1, "<TIMEOUT>") if p.returncode is None else (p.returncode, "".join(    # each stream by itself
-        re.sub("\r\n?", "\n", stream.decode("utf-8")) for stream in (p.stdout, p.stderr)))
+    rc, out = (-1, "<TIMEOUT>") if p.returncode is None else (p.returncode, _guard_text(p))
     if trouble:
         raise CleanupFailed(f"clean-up after guard {guard_key} (rc={rc}) failed: {trouble}")
     return rc, out
@@ -1105,6 +1120,8 @@ def classify(guard_key, rc, out):
         return "ERROR", "guard printed a traceback"
     if rc == -1:
         return "ERROR", "guard timed out"
+    if out.startswith(NOT_UTF8):
+        return "ERROR", out[1:-1]
     if guard_key == "prefilter" and rc == 2:
         return "ABSTAINED", "guard returned UNMEASURED (exit 2) — it asserted nothing"
     if rc == 1 and GUARDS[guard_key][1] not in out:
