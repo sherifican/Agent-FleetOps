@@ -218,10 +218,10 @@ class Pushed(Tree):
         self.git("commit", "-q", "--allow-empty", "--no-verify", "-m", message)
         return self.git("rev-parse", "HEAD")
 
-    def hook(self, code: int = 0, **env: str) -> list:
-        """All that the hook prints for a push of everything after the base."""
+    def hook(self, code: int = 0, limit: str = "unlimited", **env: str) -> list:
+        """All that the hook prints for a push of everything after the base. LIMIT: the size of a file it may write."""
         proc = subprocess.run(
-            ["bash", str(REPO / "guard/hooks/pre-push"), "origin", str(self.remote)], cwd=self.root,
+            ["bash", "-c", 'ulimit -f "$0" && exec bash "$@"', limit, str(REPO / "guard/hooks/pre-push"), "origin", str(self.remote)], cwd=self.root,
             input="refs/heads/main %s refs/heads/main %s\n" % (self.git("rev-parse", "HEAD"), self.base),
             env=dict(self.env, **env), capture_output=True, encoding="utf8", timeout=120)
         assert proc.returncode == code, "CONTROL: the exit status (%s)" % (proc.stdout + proc.stderr)
@@ -292,6 +292,15 @@ def test_different_rows_are_different_lines(clone: Pushed) -> None:
     head = clone.commit()
     assert clone.hook() == [
         used(1, head, ONE, 2), used(2, head, "'docs/b.md' 'rfc1918-ip' content: hid 1 matching line", 1), verdict(2)]
+
+
+def test_two_patterns_for_one_path_and_surface_are_two_lines(clone: Pushed) -> None:
+    """REPAIRED: the pattern is a part of what makes a row."""
+    clone.write("docs/a.md", "%s\n%s\n%s\n" % (MAIL, ADDRESS, ADDRESS))
+    clone.rows("docs/a.md\temail", "docs/a.md\trfc1918-ip")
+    head = clone.commit()
+    assert clone.hook() == [
+        used(1, head, ONE, 1), used(2, head, "'docs/a.md' 'rfc1918-ip' content: hid 2 matching lines", 1), verdict(1)]
 
 
 def test_two_rows_with_private_paths_stay_two_rows(clone: Pushed) -> None:
@@ -399,3 +408,69 @@ def test_a_real_push_through_git(clone: Pushed) -> None:
                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, encoding="utf8", timeout=120)
     assert (proc.returncode, proc.stdout.splitlines()) == (0, [used(1, head, ONE, 2), verdict(3)])
     assert clone.git("ls-remote", str(clone.remote), "refs/heads/main").split()[0] == head
+
+
+# ---- the lines cannot be kept or read: the verdict is still the scanner's ------------------------
+def unnoted(commits: int) -> str:
+    return ("pre-push gate: which exemptions %d scanned commit(s) used could not be read; they are not shown or counted "
+            "here. This does not change the verdict." % commits)
+
+
+def many_rows(clone: Pushed) -> None:
+    """A used row, and so many stale ones that the scanner prints more than the 512 KiB that LIMIT lets a file have.
+    A limit cannot be much lower: the self-test copies the scanner, which has half that size."""
+    clone.write("docs/a.md", MAIL + "\n")
+    clone.rows("docs/a.md\temail", *("docs/absent-%04d.md\temail" % n for n in range(5000)))
+
+
+LIMIT = "512"
+
+
+def test_a_clean_push_is_accepted_when_the_lines_cannot_be_written(clone: Pushed) -> None:
+    """REPAIRED: the scanner wrote into the file itself, failed, and the push was blocked. The older commit has a
+    short list, and its line is there. CONTROL: without the limit both commits are counted."""
+    clone.write("docs/a.md", MAIL + "\n")
+    clone.rows("docs/a.md\temail")
+    older = clone.commit()
+    many_rows(clone)
+    head = clone.commit()
+    assert clone.hook() == [used(1, head, ONE, 2), verdict(2)]
+    assert clone.hook(limit=LIMIT) == [used(1, older, ONE, 1), unnoted(1), verdict(2)]
+
+
+@pytest.mark.parametrize("body", [AWS + "\n", b"\xff\xfe\x00"], ids=["finding", "refusal"])
+def test_a_rejected_push_stays_blocked_when_the_lines_cannot_be_written(clone: Pushed, body) -> None:
+    """CONTROL for the status and the first line; REPAIRED for the last one. A finding is printed after the lines
+    about the rows, so it is behind the place where the file ends. A refused scan prints nothing: nothing is missing."""
+    many_rows(clone)
+    clone.write("docs/b.md", body)
+    head = clone.commit()
+    assert clone.hook(code=1, limit=LIMIT) == [BLOCKED % head, *([] if body[:1] == b"\xff" else [unnoted(1)])]
+
+
+GARBLES = """import pathlib, subprocess, sys
+code = subprocess.run([sys.executable, __file__ + ".real", *sys.argv[1:]]).returncode
+rows = pathlib.Path(sys.argv[1], "_tools", "scan_allow.tsv")
+if rows.exists() and rows.read_bytes().startswith(b"# garble"):
+    rows.write_bytes(b"\\xff")
+sys.exit(code)
+"""
+
+
+@pytest.mark.parametrize("code", [0, 1])
+def test_a_list_that_the_hook_cannot_read_does_not_change_the_verdict(clone: Pushed, code: int) -> None:
+    """REPAIRED: the hook stopped with a block of its own. The scanner of the work tree is wrapped here: it does its
+    scan, and leaves the list of the older commit unreadable. Nothing of the list or of an error is printed."""
+    scanner = clone.tool / "scan_gate.py"
+    scanner.rename(clone.tool / "scan_gate.py.real")
+    scanner.write_text(GARBLES, encoding="utf8")
+    clone.write("docs/a.md", MAIL + "\n")
+    if code:
+        clone.write("docs/b.md", AWS + "\n")
+    clone.rows("# garble", "docs/a.md\temail")
+    older = clone.commit()
+    (clone.root / "docs/b.md").unlink(missing_ok=True)
+    clone.rows("docs/a.md\temail")
+    head = clone.commit()
+    assert clone.hook(code=code) == [
+        *([BLOCKED % older] if code else []), used(1, head, ONE, 1), unnoted(1), *([] if code else [verdict(2)])]
