@@ -99,6 +99,7 @@ GUARDS = {
     "leg_failure": ("guard/tests/test_leg_failure_class_bounds.py",
                     "LEG FAILURE CLASS HAS TEETH - ALL CHECKS PASSED"),
     "leg_refusal": ("guard/tests/test_leg_refusal.py", "LEG REFUSAL HAS TEETH - ALL CHECKS PASSED"),
+    "pseudo":    ("guard/tests/test_pseudo_test_check.py", "PSEUDO TEST CHECK HAS TEETH - ALL CHECKS PASSED"),
     # Two guards whose red/green case lives HERE rather than in a pytest module of their own. The
     # harness runs a guard as `python3 <path>` with no arguments, so each is reached through a thin
     # runnable proof beside it; the checks themselves stay in the module.
@@ -125,6 +126,7 @@ FILES = [
     "guard/leg_failure_class.py",
     "guard/tests/refusal_cases.py",
     "guard/specs/SPEC_leg_refusal.md",           # test_leg_refusal.py compares the rate with it
+    "guard/pseudo_test_check.py",
     "guard/fetch_gate.py",
     "guard/honesty_stop_gate.py",
     "guard/honesty_gate.config.example.json",
@@ -164,7 +166,7 @@ FAILED_CHECK = {
     "honesty_stop_gate": r"^SELF-TEST FAIL: ((?s:(?:(?!^SELF-TEST FAIL: ).)+?)) — "
                          r"(?:predicate false|expected BLOCK, got PASS|expected PASS, got BLOCK)$",
     **dict.fromkeys(("txn_mode", "scrub", "pid_bind", "population", "one_writer", "reader", "reconcile",
-                     "brief", "curation", "org_lint", "roster", "leg_failure", "leg_refusal"),
+                     "brief", "curation", "org_lint", "roster", "leg_failure", "leg_refusal", "pseudo"),
                     _TEST),
 }
 # Where a guard's check names are written, when that is not its own script.
@@ -936,6 +938,42 @@ MUTATIONS = [
       '_MARK.sub("", line, count=1)))',
       'line if kind == "quoted" else _MARK.sub("", line, count=1)))',
       expect="test_a_list_mark_in_a_code_block_is_taken_away"),
+    M("PT1", "pseudo", "guard/pseudo_test_check.py",
+      "a test that runs the program is listed too - every test that reads a log becomes a false alarm",
+      "'a test that runs something is not listed'",
+      "        if self.runs(function, scope):\n            return False",
+      "        if False:\n            return False",
+      expect="test_a_test_that_runs_something_is_not_listed"),
+    M("PT2", "pseudo", "guard/pseudo_test_check.py",
+      "a marker without a reason counts as a pin - the exemption costs nothing",
+      "'a marker needs a reason'",
+      "            if reason:",
+      "            if reason is not None:",
+      expect="test_a_marker_without_a_reason_does_not_count"),
+    M("PT3", "pseudo", "guard/pseudo_test_check.py",
+      "a file that does not parse is passed over without a word",
+      "'a file that cannot be parsed is not measured (2), never clean'",
+      '            unread.append((path, "%s: %s" % (type(exc).__name__, exc)))\n            continue',
+      "            continue",
+      expect="test_a_file_that_cannot_be_parsed_is_not_measured"),
+    M("PT4", "pseudo", "guard/pseudo_test_check.py",
+      "--strict no longer refuses - a listed test leaves the status at 0",
+      "'--strict gives 1 for a listed test without a marker'",
+      "    return 1 if args.strict and unmarked else 0",
+      "    return 0",
+      expect="test_a_test_that_only_reads_text_is_listed"),
+    M("PT5", "pseudo", "guard/pseudo_test_check.py",
+      "a finding hides that another file was not read",
+      "'2 comes before 1'",
+      "    if unread or not files:",
+      "    if (unread or not files) and not unmarked:",
+      expect="test_not_measured_comes_before_a_listed_test"),
+    M("PT6", "pseudo", "guard/pseudo_test_check.py",
+      "text that a helper of the same file returns is no longer followed",
+      "'a helper, a fixture and a constant of the same file are followed'",
+      "                found |= given\n        return found",
+      "        return found",
+      expect="test_a_test_that_only_reads_text_is_listed"),
 ]
 
 

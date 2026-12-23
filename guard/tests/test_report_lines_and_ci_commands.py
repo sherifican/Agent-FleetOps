@@ -489,7 +489,8 @@ def test_a_row_of_the_scanners_exemptions_that_exempts_nothing(tmp_path, scanner
 COPIES = ["_tools/ref_gate.py", "_tools/scan_gate.py", "_tools/wall_check.py", "check_leg_contract.py"] + [
     "guard/%s.py" % name for name in (
         "brief_scan", "comms_filing", "contract_agreement", "curation_gate", "doc_count_drift", "fd_ownership_check",
-        "leg_canary", "org_lint", "reconcile_gate", "scrub_arm", "teeth_prover", "verify_running_build_pid", "voice_check")]
+        "leg_canary", "org_lint", "pseudo_test_check", "reconcile_gate", "scrub_arm", "teeth_prover",
+        "verify_running_build_pid", "voice_check")]
 
 
 def test_every_copy_of_the_display_rule_is_the_same():

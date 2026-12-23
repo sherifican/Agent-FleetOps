@@ -188,7 +188,7 @@ EXAMPLES = [
         ("SELF-TEST FAIL: incomplete — BLOCK\nmore\nSELF-TEST FAIL: b: # <<EOF\nc — BLOCK — expected BLOCK, got PASS\n"
          "SELF-TEST FAIL: cut off", ["b: # <<EOF\nc — BLOCK"])]),
     (["txn_mode", "scrub", "pid_bind", "population", "one_writer", "reader", "reconcile", "brief", "curation",
-      "org_lint", "roster", "leg_failure", "leg_refusal"], [
+      "org_lint", "roster", "leg_failure", "leg_refusal", "pseudo"], [
         ("  FAIL  test_a: selftest red:\n  FAIL  a stray must be named (rc=0)\n  ok    test_b\nRESULT: 1 check(s) RED", ["test_a"]),
         ("  FAIL  test_a:   FAIL  [x/y] did not flag its plant\n  FAIL  [x/z] test_b: c\n  FAIL  test_a_longer: ",
          ["test_a", "test_a_longer"]),
@@ -214,7 +214,7 @@ ALMOST = [
                              "SELF-TEST FAIL:a — predicate false", "SELF-TEST FAIL: a —  predicate false",
                              "SELF-TEST FAIL: a— predicate false", "SELF-TEST FAIL: a — expected BLOCK,got PASS"]),
     (["txn_mode", "scrub", "pid_bind", "population", "one_writer", "reader", "reconcile", "brief", "curation",
-      "org_lint", "roster", "leg_failure", "leg_refusal"],
+      "org_lint", "roster", "leg_failure", "leg_refusal", "pseudo"],
      ["  FAIL test_a: b", " FAIL  test_a: b", "   FAIL  test_a: b", "  FAIL   test_a: b", "  FAIL  test_a:b",
       "  FAIL  test_a : b"]),
 ]
