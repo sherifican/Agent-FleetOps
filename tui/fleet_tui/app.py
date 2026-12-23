@@ -547,7 +547,7 @@ class DispatchModal(FleetModal):
             if not vt:
                 self.app.notify("no visual/vega team target configured", severity="error", timeout=5)
                 return
-            base = dispatch.submit(vt["cmd"], vt.get("prefix", "") + _scorecard_brief(summ), label="scorecard→visual/vega")
+            base = dispatch.submit(vt["cmd"], (vt.get("prefix") or "") + _scorecard_brief(summ), label="scorecard→visual/vega")
             if base:
                 self.app.notify("📊 scorecard dispatched to visual/vega → will overwrite fleet_pairings_scorecard.html (press d to watch)", timeout=12)
                 self.dismiss()
@@ -593,7 +593,7 @@ class DispatchModal(FleetModal):
                 t = self._targets[int(bid[4:])]
             except (ValueError, IndexError):
                 return
-            full_brief = t.get("prefix", "") + brief         # team targets prepend a framing prefix
+            full_brief = (t.get("prefix") or "") + brief         # team targets prepend a framing prefix
             base = dispatch.submit(t["cmd"], full_brief, label=t.get("id"))
             if base:
                 self.app.notify(f"📤 dispatched to {_line(t.get('id'))} → {_line(os.path.basename(base) + '.out')} (press d to watch)", timeout=10)

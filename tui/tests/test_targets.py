@@ -157,6 +157,8 @@ ENTRIES_LEFT_OUT = {
     "empty-id": ({"id": "", "cmd": "cc"}, 'its id is missing or empty: ""'), "number-id": ({"id": 1, "cmd": "cc"}, "its id is no text: 1"),
     "no-cmd": ({"id": "c"}, "its cmd is missing or empty: null"), "null-cmd": ({"id": "c", "cmd": None}, "its cmd is missing or empty: null"),
     "empty-cmd": ({"id": "c", "cmd": ""}, 'its cmd is missing or empty: ""'), "blank-cmd": ({"id": "c", "cmd": " "}, 'its cmd is missing or empty: " "'),
+    "number-prefix": ({"id": "c", "cmd": "cc", "prefix": 5}, "its prefix is no text: 5"), "false-prefix": ({"id": "c", "cmd": "cc", "prefix": False}, "its prefix is no text: false"),
+    "list-prefix": ({"id": "c", "cmd": "cc", "prefix": []}, "its prefix is no text: a list"),
     "number-cmd": ({"id": "c", "cmd": 2}, "its cmd is no text: 2"), "neither": ({}, "its id is missing or empty: null")}
 
 
@@ -267,3 +269,43 @@ async def test_an_entry_without_a_cmd_has_no_button(tmp_path, monkeypatch, entry
         modal.query_one("#tgt-0").press()
         await pilot.pause()
     assert sent == ["ca"]
+
+
+@pytest.mark.parametrize("prefix,sent_brief", [({"prefix": None}, "do it"), ({}, "do it"), ({"prefix": ""}, "do it"), ({"prefix": "P: "}, "P: do it")],
+                         ids=["null", "missing", "empty", "text"])
+async def test_a_target_whose_prefix_is_null_has_none(tmp_path, monkeypatch, prefix, sent_brief):
+    """Pressing its button ended the monitor. The others are controls."""
+    app_module = pytest.importorskip("fleet_tui.app")
+    _use(monkeypatch, _file(tmp_path, {"name": "A", "targets": [{"id": "a", "cmd": "ca", **prefix}]}))
+    monkeypatch.setattr(app_module.dispatch, "recent", lambda: [])
+    sent = []
+    monkeypatch.setattr(app_module.dispatch, "submit", lambda cmd, brief, **kw: sent.append((cmd, brief, kw["label"])) or "/x/out")
+    app = app_module.FleetTUI()
+    async with app.run_test(size=(160, 60)) as pilot:
+        modal = app_module.DispatchModal()
+        await app.push_screen(modal)
+        await pilot.pause()
+        modal.query_one("#dispatch_input").text = "do it"
+        modal.query_one("#tgt-0").press()
+        await pilot.pause()
+    assert sent == [("ca", sent_brief, "a")]
+
+
+@pytest.mark.parametrize("prefix,start", [({"prefix": None}, "BRIEF"), ({"prefix": "P: "}, "P: BRIEF")], ids=["null", "text"])
+async def test_the_scorecard_button_takes_a_team_target_without_a_prefix(tmp_path, monkeypatch, prefix, start):
+    app_module = pytest.importorskip("fleet_tui.app")
+    _use(monkeypatch, _file(tmp_path, {"name": "Teams", "targets": [{"id": "visual/vega", "cmd": "cv", **prefix}]}))
+    monkeypatch.setattr(app_module.dispatch, "recent", lambda: [{"base": "b", "leg": "a", "when": "10:00", "brief": "x", "running": False, "outcome": "ok", "rc": 0}])
+    monkeypatch.setattr(app_module.ratings, "summary", lambda: {"a": {"n": 1, "win_rate": 100}})
+    monkeypatch.setattr(app_module, "SCORECARD_FILE", "/x/card.html")
+    monkeypatch.setattr(app_module, "_scorecard_brief", lambda summary: "BRIEF")
+    sent = []
+    monkeypatch.setattr(app_module.dispatch, "submit", lambda cmd, brief, **kw: sent.append((cmd, brief)) or "/x/out")
+    app = app_module.FleetTUI()
+    async with app.run_test(size=(160, 60)) as pilot:
+        modal = app_module.DispatchModal()
+        await app.push_screen(modal)
+        await pilot.pause()
+        modal.query_one("#card-0").press()
+        await pilot.pause()
+    assert sent == [("cv", start)]

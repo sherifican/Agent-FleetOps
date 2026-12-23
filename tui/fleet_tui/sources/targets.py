@@ -61,13 +61,16 @@ def _left_out(what, why, value):
 
 
 def _unusable(entry):
-    """Why nobody can use `entry`, and the value that says so: a button needs an id and a cmd. None if it has both."""
+    """Why nobody can use `entry`, and the value that says so: a button needs an id and a cmd, and a prefix that is there
+    must be text. None if it can be used. A prefix of null is none."""
     for key in ("id", "cmd"):
         value = entry.get(key)
         if value is None or isinstance(value, str) and not value.strip():
             return f"its {key} is missing or empty", value
         if not isinstance(value, str):
             return f"its {key} is no text", value
+    if not isinstance(entry.get("prefix"), (str, type(None))):
+        return "its prefix is no text", entry["prefix"]
     return None
 
 
