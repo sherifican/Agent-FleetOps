@@ -179,7 +179,8 @@ Update state only for legs that probed ALIVE. Never write a "last alive" for a D
 probe — that would launder a failure into the health record, which is the same laundering problem a
 stored baseline has. A corrupt state file is rebuilt only from a successful acquisition, and only
 with the unparseable bytes kept beside it; an UNMEASURED or DEAD tick freezes the state file
-exactly as it freezes a value.
+exactly as it freezes a value. A state file that is there and cannot be read (its mode, or a directory
+of that name) leaves no bytes to keep, so the run says so, writes nothing in its place and ends with 2.
 
 ## Hard rules
 

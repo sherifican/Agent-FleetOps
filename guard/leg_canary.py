@@ -259,7 +259,7 @@ def main(argv=None) -> int:
     state, state_status = read_state(args.state)
     record_path = run_record_path(args.state)
     state_name, record_name = display_value(args.state), display_value(record_path)
-    record_problem = False
+    record_problem = state_unread = False
     if state_status == "bootstrap":
         record, record_status = read_state(record_path)
         if record_status == "bootstrap":
@@ -274,11 +274,16 @@ def main(argv=None) -> int:
     elif state_status == "corrupt" and args.dry_run:
         print(f"UNMEASURED: state file at {state_name} did not parse — dry run, no copy written")
     elif state_status == "corrupt":
-        raw = Path(args.state).read_bytes()
-        ts = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
-        sibling = f"{args.state}.corrupt-{ts}"
-        Path(sibling).write_bytes(raw)
-        print(f"UNMEASURED: state file at {state_name} did not parse — bytes preserved at {display_value(sibling)}")
+        try:
+            raw = Path(args.state).read_bytes()
+        except OSError as exc:          # no copy can be kept, so nothing may be written over it below
+            state_unread = True
+            print(f"UNMEASURED: state file at {state_name} could not be read ({exc.strerror}) — left as it is")
+        else:
+            ts = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
+            sibling = f"{args.state}.corrupt-{ts}"
+            Path(sibling).write_bytes(raw)
+            print(f"UNMEASURED: state file at {state_name} did not parse — bytes preserved at {display_value(sibling)}")
         state = {}
     runner = _dry_runner if args.dry_run else None
     if args.dry_run:
@@ -309,7 +314,7 @@ def main(argv=None) -> int:
         except OSError as exc:
             record_problem = True
             print(f"UNMEASURED: this run could not be recorded at {record_name} ({exc.strerror})")
-        if any(r.outcome == "ALIVE" for r in results):
+        if any(r.outcome == "ALIVE" for r in results) and not state_unread:
             save_state(args.state, state)
 
     if args.dry_run:
