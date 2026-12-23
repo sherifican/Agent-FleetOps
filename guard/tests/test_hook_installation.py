@@ -1061,7 +1061,10 @@ def test_control_one_term_under_the_shipped_example_is_enough(tmp_path):
     (f"# {COMMENT}\n", False),
     (f"  # {COMMENT}\n", True),      # the scanner reads an indented `#` line as a term
     (IDENTITY_TERM + "\n", True),
-], ids=["column-0-comment", "indented-hash", "real-term"])
+    (f"\ufeff# {COMMENT}\n", False),  # a leading byte order mark is no part of the first row
+    ("\ufeff" + IDENTITY_TERM + "\n", True),
+    (f"\ufeff\ufeff# {COMMENT}\n", True),       # only one
+], ids=["column-0-comment", "indented-hash", "real-term", "mark-comment", "mark-term", "two-marks-comment"])
 def test_the_installer_and_the_scanner_agree_on_what_a_term_is(tmp_path, terms, a_term):
     """The installer repeats the scanner's rule. This holds its answer against the scanner's own
     loader, so that neither can change alone."""

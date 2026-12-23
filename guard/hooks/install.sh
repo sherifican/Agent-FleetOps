@@ -175,7 +175,7 @@ preflight() {
   # here; a file this cannot read falls through to the self-test. No line of the file is printed.
   if [ "$(python3 - "$terms" 2>/dev/null <<'PY'
 import sys
-with open(sys.argv[1], encoding="utf8") as handle:
+with open(sys.argv[1], encoding="utf-8-sig") as handle:  # one leading byte order mark is no part of a row
     print("some" if any(t.strip() and not t.startswith("#") for t in handle) else "none")
 PY
   )" = none ]; then
