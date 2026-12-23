@@ -92,10 +92,11 @@ this check.
 ## Measured on this repository
 
 At commit 0643ffd, with every `.py` file of `guard/tests` and `tui/tests` and every `guard/test_*.py` named one by one
-(208 files, 3396 tests), it lists 93 tests. With `guard/tests tui/tests` as the arguments it reads 192 files and lists
-82, because the other 11 are in a `teeth_*.py` file. Each of the 93 was read: 37 say something about the program and
-only read its text, 54 pin a document or a file format, 2 are false alarms. The rules were adjusted on these same files,
-so another repository will show more false alarms than this. It does not list 5 tests that were found by hand: 4 read a
-temporary copy of the source, and 1 takes the source from `inspect.getsource`.
+(208 files, 3396 tests), it lists 93 tests.
+With `guard/tests tui/tests` as the arguments it reads 192 files and lists 82, because the other 11 are in a
+`teeth_*.py` file. Each of the 93 was read: 37 say something about the program and only read its text, 54 pin a document
+or a file format, 2 are false alarms. The rules were adjusted on these same files, so another repository will show more
+false alarms than this. It does not list 5 tests that were found by hand: 4 read a temporary copy of the source, and 1
+takes the source from `inspect.getsource`.
 A simpler rule, "`read_text()` and an assert, and no call in the same function", gives 166, about two thirds of them
 false alarms: most of those are files that the test had just made.
