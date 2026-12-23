@@ -734,8 +734,10 @@ class Panel(Static):
         pass   # override for a body action (a modal)
 
     def _clicked_row(self, event) -> int:
-        """0-based CONTENT-line index a body click landed on (accounts for the top border + any scroll)."""
-        return max(0, getattr(event, "y", 1) - 1 + int(self.scroll_offset.y))
+        """0-based index of the row a body click landed on (accounts for the top border + any scroll). The rows begin under the
+        panel's `not configured` note; a click on the note itself gives less than 0."""
+        note = ((getattr(self.app, "_data", None) or {}).get("path_notices") or {}).get(self.id, "")
+        return max(0, getattr(event, "y", 1) - 1 + int(self.scroll_offset.y)) - len(note.splitlines())
 
 
 class InboxStatic(Panel):

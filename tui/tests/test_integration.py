@@ -770,3 +770,52 @@ async def test_a_theme_that_could_not_be_saved_is_saved_with_a_later_refresh(tmp
     _, found = await _theme_file_after(monkeypatch, app_module, path, 120, folder, "gruvbox", "refresh", back, path.rmdir, "refresh", "refresh")
     assert [content for _, content in found] == ["nord", None, None, None, None, None, back, back]
     assert [bool(count) for count, _ in found] == [False, False, True, True, back == "nord", False, True, False]
+
+
+# ---- a note above rows that can be clicked ----
+
+ROWS = ["first", "[/b] second", "third"]
+
+
+async def _clicked(monkeypatch, app_module, pid, note, width):
+    """For the first eight lines of the panel: the text on the screen, and what a click on it opens, "" for nothing."""
+    from textual.geometry import Region
+    from fleet_tui.models import Job, Playlist
+    data = {**app_module.gather_data(), "path_notices": {pid: note, "health": "[dim]not configured: disk_path[/]"},
+            "jobs": [Job(str(number), name) for number, name in enumerate(ROWS)], "research_playlists": [Playlist(name) for name in ROWS]}
+    app, taken = app_module.FleetTUI(), []
+    app.refresh_panels = lambda: None
+    app.action_show_jobs = lambda: taken.append("the output of all jobs")
+    app.request_playlist_check = lambda playlist: taken.append(playlist.name)
+    monkeypatch.setattr(app, "push_screen", lambda screen: taken.append(screen._job.name) if isinstance(screen, app_module.JobDetailModal) else None)
+    found = []
+    async with app.run_test(size=(width, 40)) as pilot:
+        await pilot.pause()
+        app._apply(data)
+        panel = app.query_one("#" + pid)
+        for other in app_module.FleetTUI.PANEL_TITLES:
+            if other != pid:
+                app._toggle_section(other)
+        await pilot.pause()
+        for y in range(1, 9):
+            line, = panel.render_lines(Region(0, y, panel.outer_size.width, 1))
+            taken.clear()
+            assert await pilot.click("#" + pid, offset=(6, y))
+            await pilot.pause()
+            found.append(("".join(part.text for part in line).strip(" │"), *(taken or [""])))
+    return found
+
+
+@pytest.mark.parametrize("width", [80, 120, 200])
+@pytest.mark.parametrize("notes", [0, 1, 2])
+@pytest.mark.parametrize("pid", ["jobs", "research_playlists"])
+async def test_a_click_takes_the_row_it_is_on_under_a_note(monkeypatch, pid, notes, width):
+    """A click on the first row took the second, and one on the note the first. Without a note it is a control."""
+    import fleet_tui.app as app_module
+    from fleet_tui import paths
+    keys = ["hermes_cron_dir", "curation_dir"][:notes]
+    found = await _clicked(monkeypatch, app_module, pid, paths.notice(keys), width)
+    assert [text for text, _ in found[:notes]] == [f"not configured: {key}" for key in keys]
+    assert [(name in text, taken) for name, (text, taken) in zip(ROWS, found[notes:])] == [(True, name) for name in ROWS]
+    beside = {"jobs": "the output of all jobs", "research_playlists": ""}[pid]   # as before for a click under the rows
+    assert {taken for _, taken in found[:notes] + found[notes + len(ROWS):]} == {beside}

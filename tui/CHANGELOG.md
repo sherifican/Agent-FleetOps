@@ -26,6 +26,8 @@
   the file and does not say `all clear`. The answers of `fleet status --json` and `fleet context --json`, and the `counts` of
   `fleet digest --json`, have a new key `jobs_file_unread`, `true` in this case and otherwise `false`. The keys that count jobs
   are as before.
+- In JOBS and RESEARCH PLAYLISTS a click opens the row it is on, also under a `not configured` note. Before, a click on the first
+  row took the second, and one on the note the first. A click on the note now does what one below the rows does.
 - A playlist file, or the file of its last checks, that is nested too deeply no longer stops the refresh.
 - A target in `dispatch_targets.json` with `"prefix": null` has no prefix. Before, pressing its button ended the monitor. An
   entry whose `prefix` is anything else than text is left out and named, like one without a `cmd`.
