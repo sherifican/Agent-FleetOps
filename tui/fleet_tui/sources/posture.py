@@ -10,6 +10,11 @@ UPSTREAM     = resolve("curation_dir", "UPSTREAM_UPDATES.md")
 BACKUP_ALERT = resolve("curation_dir", ".backup_alert")
 SUPPLY_ALERT = resolve("curation_dir", ".supply_chain_alert")
 
+# An error in the place of a version: it starts with "err", or has the word "error" in it, also at the end of a name such as
+# HTTPError. "1-ERR" and "thiserror-2.0" are versions.
+ERROR_TEXT = re.compile(r"^err|(^|[a-z ])error(?![\w-])", re.IGNORECASE)
+ERROR_STATUS = re.compile(r"\W*err(or)?\b", re.IGNORECASE)   # the status behind the versions: "— ERR"
+
 
 def _read(path):
     """The text of the file at `path`; "" if there is none, and None if it is there and could not be read."""
@@ -122,7 +127,8 @@ def _parse_upstream(text):
     """Parse upstream updates text and return dict with checked, behind, critical items, and the counts of usable and unusable
     rows. Notes may stand below the rows, also as list items, so one there counts as an unusable row only if it has a part of a
     row in it. In a check without one usable row, every line that is not blank counts. `unchecked` counts the usable rows that
-    are not behind and have an error text, or nothing, in the place of a version: the check of that item failed."""
+    are not behind and have an error text, or nothing, in the place of a version, or ERR as their status: the check of that item
+    failed."""
     if not text.strip():
         return {
             'checked': None,
@@ -193,7 +199,7 @@ def _parse_upstream(text):
         
         if is_behind:
             behind_count += 1
-        elif any(not version or version.startswith("ERR") for version in (local, latest)):
+        elif ERROR_STATUS.match(line, name_match.end()) or any(not version or ERROR_TEXT.search(version) for version in (local, latest)):
             unchecked += 1
             
         if is_behind and is_critical:
