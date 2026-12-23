@@ -25,6 +25,9 @@ original text, with the same verdict and the same blocking. Do not feed wrap=Fal
 
 FAIL CLOSED: a scan error withholds the payload. A broken detector must never pass content through.
 
+EXIT CODES of the command: 0 delivered · 2 CANNOT CHECK (the page given with --file could not be read: it is named on
+stderr and nothing is delivered) · 3 withheld.
+
 WHERE THE DETECTOR IS: it is `./detect_poison.py` in the working directory of the caller, and its code runs in
 this process.
 
@@ -451,7 +454,12 @@ if __name__ == "__main__":
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     if "--file" in sys.argv:
         path = sys.argv[sys.argv.index("--file") + 1]
-        data = open(path, encoding="utf-8", errors="replace").read()
+        try:
+            data = open(path, encoding="utf-8", errors="replace").read()
+        except OSError as exc:
+            shown = _source_label(path).replace("##[", "##%5B")     # a CI log reads `##[error]` as a command
+            sys.stderr.write(f"fetch-gate: CANNOT CHECK — unreadable page '{shown}': {exc.strerror}\n")
+            sys.exit(2)
         src = path
     else:
         data = sys.stdin.read()
