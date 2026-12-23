@@ -22,8 +22,8 @@ from dataclasses import dataclass
 # a local copy is the exact drift bug this subsystem exists to prevent.
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from check_leg_contract import BUCKETS, ACTIONS, BANNED, PRIOS, PROJECTS, RATINGS  # noqa: E402
-from check_leg_contract import LINE_END, banned_verbs, declares_none, find_tables, is_blank  # noqa: E402
-from check_leg_contract import relevance_lines, section5_lines  # noqa: E402
+from check_leg_contract import banned_verbs, declares_none, find_tables, is_blank  # noqa: E402
+from check_leg_contract import relevance_lines, report_lines, section5_lines  # noqa: E402
 
 _ID = r"A-Za-z0-9_-"  # a YouTube id is 11 chars from this class (yes, '_' and '-' included)
 
@@ -62,7 +62,7 @@ def _relevance_pairs(text):
 
 def _section5(text):
     """The lines of §5; [] when no heading marks it."""
-    return section5_lines(LINE_END.split(text))
+    return section5_lines(report_lines(text))
 
 
 def _table_rows(text):

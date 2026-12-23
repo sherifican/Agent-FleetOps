@@ -122,7 +122,7 @@ def _drop_one_relevance_line(text):
     anchor = "RELEVANCE: Memory"
     if anchor not in text:
         return None
-    kept = [ln for ln in text.splitlines(keepends=True) if not ln.lstrip().startswith(anchor)]
+    kept = [ln for ln in text.splitlines(keepends=True) if not ln.lstrip("\ufeff").lstrip().startswith(anchor)]
     return "".join(kept)
 
 

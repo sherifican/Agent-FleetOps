@@ -24,7 +24,7 @@ Usage: python3 actionable_rollup.py [--out <path>]
 """
 import re, os, glob, argparse, collections
 
-from check_leg_contract import BANNED, LINE_END, display_value, find_tables, is_blank
+from check_leg_contract import BANNED, display_value, find_tables, is_blank, report_lines
 
 BASE = os.path.expanduser(os.environ.get("VIDEO_ROOT", "./video-research"))  # EDIT ME or set VIDEO_ROOT
 OUT_DEFAULT = f"{BASE}/ACTIONABLE_ROLLUP.md"
@@ -104,7 +104,7 @@ def parse_tables(text, source_label, video_label, track_headings=False, left_out
     SECTION_RE = re.compile(r"actionable|standout|part\s+[a-e]\b|§|open question|refuted|conflict|honesty|"
                             r"verdict|relevance|landscape|appendix|summary|method|source", re.I)
     parts = [(video_label, [])]              # (video, its lines)
-    for ln in LINE_END.split(text):
+    for ln in report_lines(text):
         h = re.match(r"^#{1,3}\s+(.*)$", ln) if track_headings else None
         if h and not SECTION_RE.search(h.group(1)) and norm(h.group(1)):
             parts.append((norm(h.group(1)), []))

@@ -53,8 +53,8 @@ there is exactly one definition:
     import sys, os
     sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     from check_leg_contract import BUCKETS, ACTIONS, BANNED, PRIOS, PROJECTS, RATINGS
-    from check_leg_contract import LINE_END, banned_verbs, declares_none, find_tables, is_blank
-    from check_leg_contract import relevance_lines, section5_lines
+    from check_leg_contract import banned_verbs, declares_none, find_tables, is_blank
+    from check_leg_contract import relevance_lines, report_lines, section5_lines
 
 The last two lines import the rules for finding §5, its tables and its NONE line, for the same reason: the
 contract checker and this module must judge the same tables. `actionable_rollup.py` uses `find_tables` too, on
@@ -134,8 +134,8 @@ the section they describe is absent (then `ok=False`).
 
 - Table parsing must tolerate `**bold**`, backticks and stray spaces in cells: strip `*`, backtick and
   whitespace from every cell before comparing.
-- Split the text with `LINE_END` (LF, CRLF, CR), never `str.splitlines()`, which also breaks on characters
-  that can sit inside a cell. Properties 4 to 9 read only the lines `section5_lines` returns; the others read
+- Split the text with `report_lines` (LF, CRLF, CR), never `str.splitlines()`, which also breaks on characters
+  that can sit inside a cell. It takes byte order marks off the start of each line. Properties 4 to 9 read only the lines `section5_lines` returns; the others read
   the whole text.
 - Locate the tables with `find_tables`, never with a second copy of its test. It takes a header row (a line
   starting with `|`) in which one cell STARTS with "item" and a different one with "action" or

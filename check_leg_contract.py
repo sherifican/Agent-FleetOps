@@ -44,6 +44,12 @@ NEGATION = re.compile(r"(?<![^\W_])(?:(?:no(?!\.\s*\d)|not|non)(?:actionable|(?!
 NONE_LINE = re.compile(r"[ \t]*(?:(?:>|(?:[-*+]|\d{1,9}[.)])(?=[ \t]))[ \t]*)*[*_`]*NONE [—-].*[^\W_]")
 
 
+def report_lines(text):
+    """The lines of a report. Byte order marks at the start of a line, one or several, are no part of it: left on, the
+    line was no entry, no heading and no table row, and nothing said so. A mark after its first character stays."""
+    return [line.lstrip("\ufeff") for line in LINE_END.split(text)]
+
+
 def relevance_lines(text):
     """The RELEVANCE lines as (entries, unread): [(project, rating), ...], and the lines that are no entry.
 
@@ -52,7 +58,7 @@ def relevance_lines(text):
     Plain splits, because a pattern with several `\\s*` takes quadratic time on blanks.
     """
     entries, unread = [], []
-    for line in LINE_END.split(text):
+    for line in report_lines(text):
         key, found, entry = line.strip().partition("RELEVANCE:")
         project, _, rating = entry.partition("=")
         if found and not key:
@@ -266,7 +272,7 @@ def check(path):
                  f"(most videos are NONE/LOW for most projects)")
 
     # --- §5 tables -----------------------------------------------------------------------------------
-    lines = section5_lines(LINE_END.split(t))
+    lines = section5_lines(report_lines(t))
     tables = find_tables(lines)
     rows = [(columns, cells) for columns, table_rows in tables if columns for cells in table_rows]
     for number, (columns, cells) in enumerate(rows, 1):
