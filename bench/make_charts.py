@@ -607,7 +607,7 @@ def _usable(value):
 
 def _sample_fault(smp, runs, temp_kind):
     """What is wrong with a telemetry sample, or ''. Only the fields that the check below uses are judged: of a sample
-    outside every window that is the time. A field other than the time may be missing."""
+    outside every window that is the time. A field other than the time may be missing or null."""
     if smp.get('ts') is None:
         return 'has no ts'
     if not _usable(smp['ts']):
@@ -617,9 +617,10 @@ def _sample_fault(smp, runs, temp_kind):
     load = 'util' if smp.get('util') is not None else 'gpu_busy'
     used = {'power': smp.get('power'), load: smp.get(load)}
     if temp_kind == 'junction':
-        if not isinstance(smp.get('temps') or {}, dict):
+        temps = {} if smp.get('temps') is None else smp['temps']
+        if not isinstance(temps, dict):
             return 'has no JSON object as its temps'
-        used['junction temperature'] = (smp.get('temps') or {}).get('junction')
+        used['junction temperature'] = temps.get('junction')
     else:
         used['temp'] = smp.get('temp')
         if not isinstance(smp.get('index'), str):       # a card may have a name

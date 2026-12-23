@@ -503,10 +503,19 @@ def test_a_reading_of_the_other_box_that_is_no_number_is_an_error(bench, field, 
     _said(bench, f"{DISCRETE}: line {line} of boxb_d1parity.jsonl.telemetry.jsonl has no usable number as its {field}")
 
 
-@pytest.mark.parametrize("value", ["5", [5], 5, True, float("nan")], ids=["text", "list", "number", "true", "nan"])
+@pytest.mark.parametrize("value", ["5", [5], 5, True, float("nan"), "", [], 0, False],
+                         ids=["text", "list", "number", "true", "nan", "empty-text", "empty-list", "zero", "false"])
 def test_sensors_that_are_no_object_are_an_error(bench, value):
     line = _edit_sample(bench, "boxb_d1parity.jsonl", DISCRETE, lambda sample: sample.update(temps=value))
     _said(bench, f"{DISCRETE}: line {line} of boxb_d1parity.jsonl.telemetry.jsonl has no JSON object as its temps")
+
+
+@pytest.mark.parametrize("change", [lambda sample: sample.pop("temps"), lambda sample: sample.update(temps=None),
+                                    lambda sample: sample.update(temps={})], ids=["missing", "null", "empty-object"])
+def test_control_sensors_that_are_missing_are_passed_over(bench, change):
+    _edit_sample(bench, "boxb_d1parity.jsonl", DISCRETE, change)
+    result = _run(bench)
+    assert result.returncode == 0, result.stderr
 
 
 def test_two_cards_whose_sum_no_float_holds_are_an_error(bench):
