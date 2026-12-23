@@ -2,6 +2,7 @@
 """Fleet throughput composite via Vega-Lite + vl-convert. MEASURED DATA ONLY."""
 import json, math, vl_convert as vlc
 import csv, os, re, sys, time
+from collections import Counter
 from decimal import Decimal, ROUND_HALF_UP
 
 # Check every required source before the module-level silicon lookup or rendering.
@@ -11,6 +12,40 @@ for source_name in ('local_model_throughput.csv', 'power_undervolt.csv', 'qwen4_
     if not os.path.isfile(os.path.join(SOURCE_DIR, source_name)):
         sys.stderr.write(f'make_charts: {source_name} missing; images not refreshed\n')
         sys.exit(2)
+
+LOG = 'local_model_throughput.csv'
+# A number in plain digits. Nine digits before the point are more than any cell needs, and keep it finite as a float.
+PLAIN_NUMBER = r'[0-9]{1,9}(?:\.[0-9]{1,6})?'
+
+
+def _invalid(name, message):
+    sys.stderr.write(f'make_charts: {name} invalid: {message}; images not refreshed\n')
+    sys.exit(1)
+
+
+def _csv_rows(name, wrong_columns):
+    """The rows of a CSV, each as wide as its header. WRONG_COLUMNS judges the list of names in the header."""
+    try:
+        with open(os.path.join(SOURCE_DIR, name), newline='', encoding='utf-8') as fh:
+            reader = csv.DictReader(fh)
+            if wrong_columns(reader.fieldnames or []):
+                _invalid(name, 'the columns are not the documented ones')
+            rows = list(reader)
+    except (UnicodeDecodeError, csv.Error):
+        _invalid(name, 'it cannot be read as a UTF-8 CSV')
+    for number, r in enumerate(rows, 1):
+        if None in r or None in r.values():
+            _invalid(name, f'row {number} is ragged')
+    if not rows:
+        _invalid(name, 'it has no rows')
+    return rows
+
+
+_inventory = _csv_rows(LOG, lambda names: not set(
+    'model tok_per_sec metric n_runs_for_model condition source box device quant serving_stack'.split()) <= set(names))
+for _number, _r in enumerate(_inventory, 1):
+    if not re.fullmatch(PLAIN_NUMBER, _r['tok_per_sec']) or not float(_r['tok_per_sec']):
+        _invalid(LOG, f"row {_number}: tok_per_sec={_r['tok_per_sec'][:40]!r} is no usable number")
 
 
 BG, FG, MUTED, GRID = "#12141a", "#e8eaf0", "#98a0b3", "#2a2f3a"
@@ -67,10 +102,8 @@ GPU = {
 
 def _silicon():
     """model -> (GPU string, sample size), taken from the CSV row that supplies its peak figure."""
-    import csv, os
-    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "local_model_throughput.csv")
     best = {}
-    for r in csv.DictReader(open(path)):
+    for r in _inventory:
         if r["metric"] not in ("generation", "decode"):
             continue
         v = float(r["tok_per_sec"])
@@ -199,8 +232,6 @@ p1_bars = {
                       "text": {"field": "tps", "type": "quantitative", "format": ".1f"}}},
     ],
 }
-with open(os.path.join(SOURCE_DIR, 'local_model_throughput.csv')) as _source:
-    _inventory = list(csv.DictReader(_source))
 _inventory_count = len({r['model'] for r in _inventory})
 _eligible_count = len({r['model'] for r in _inventory if r['metric'] in ('generation', 'decode')})
 _peak_census = (f"Best recorded generation/decode rows: {len(peak)} plotted of {_inventory_count} tags "
@@ -355,14 +386,10 @@ def _verify_against_csv():
     """The CSV is the record; this script is a view of it. Two copies of a number that can drift
     silently is exactly the defect this repo argues against — so fail loudly instead of rendering
     a stale chart."""
-    import csv, os, sys, collections
-    csv_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "local_model_throughput.csv")
-    if not os.path.isfile(csv_path):
-        sys.stderr.write(f"make_charts: {csv_path} missing — refusing to render an unverifiable chart\n")
-        sys.exit(2)
+    import collections
     best = collections.defaultdict(float)
     values = set()
-    for r in csv.DictReader(open(csv_path)):
+    for r in _inventory:
         if r["metric"] in ("generation", "decode"):
             best[r["model"]] = max(best[r["model"]], float(r["tok_per_sec"]))
             values.add((r["model"], float(r["tok_per_sec"])))
@@ -378,7 +405,7 @@ def _verify_against_csv():
     # "tokens per second" that legitimately carries decode rows AND prefill A/B rows, so each
     # value must exist in the CSV and a prefill-sourced bar must say so in its own label.
     allvals = {}
-    for r in csv.DictReader(open(csv_path)):
+    for r in _inventory:
         allvals.setdefault(float(r["tok_per_sec"]), set()).add(r["metric"])
     for lab, b, a, _grp, _note in ab:
         for v in (b, a):
@@ -398,7 +425,7 @@ def _verify_against_csv():
     # as generation/decode.
     import re as _re
     _PP = _re.compile(r"\bpp\d+\b|prompt[- ]processing|\bprefill\b", _re.I)
-    for r in csv.DictReader(open(csv_path)):
+    for r in _inventory:
         if r["metric"] in ("generation", "decode") and _PP.search(r["condition"] + " " + r["source"]):
             bad.append(f"{r['model']}: metric={r['metric']} but condition names a prompt-processing "
                        f"measurement ({r['condition'][:60]}...) — prefill is not decode")
@@ -1003,125 +1030,177 @@ QWEN4_COLUMNS = {
     'qwen4_variants.csv': 'quant file_gb gpu_part_gib ram_table_gib box device moe_layers_on_cpu test context '
                           'prompt_tokens status decode_tok_per_sec prefill_tok_per_sec n_runs peak_gpu_memory',
     'qwen4_mtp.csv': 'quant box device moe_layers_on_cpu prompt mtp status tok_per_sec statistic n_runs '
-                     'drafts_accepted drafts_offered',
+                     'drafts_accepted drafts_offered condition',
     'qwen4_tasks.csv': 'suite task model quant ran_on attempt passed total sessions_valid sessions_total '
                        'qwen4_against_it note',
     'qwen4_timings.csv': 'measurement model quant box device serving_stack value unit n_runs condition'}
+QWEN4_WHOLE = 'moe_layers_on_cpu context prompt_tokens n_runs passed total sessions_valid sessions_total'.split()
+QWEN4_MEASURED = 'file_gb gpu_part_gib ram_table_gib decode_tok_per_sec prefill_tok_per_sec tok_per_sec value'.split()
+QWEN4_QUANTS = ('UD-IQ2_XXS', 'UD-IQ4_XS', 'UD-Q4_K_M', 'UD-Q5_K_M', 'UD-Q6_K', 'Q8_0')
 QWEN4_PLACES = {('box-a', 'dgpu-a'): 'Box A · one RTX 5060 Ti', ('box-b', 'dgpu-b'): 'Box B · R9700',
                 ('box-b', 'igpu'): 'Box B · 8060S iGPU'}
+QWEN4_CONTEXTS = (16384, 32768, 65536, 131072)
+QWEN4_BENCH_PROMPT = 4096
+QWEN4_SHORT_PROMPT = 6          # too short for a prompt speed, so its cell stays blank
+QWEN4_FAILED = {'qwen4_variants.csv': ('out of memory',),
+                'qwen4_mtp.csv': ('out of memory', 'aborted at a memory allocation')}
 # Tasks for which the plan, written before the runs, allows a word beside the counts.
 QWEN4_WORD_TASKS = ('code from a spec', 'fix a reported fault', 'check claims', 'action items to JSON')
 QWEN4_WORD_FLOOR = 24
+QWEN4_TASK_QUANTS = {'UD-Q6_K', 'UD-IQ4_XS'}        # a word is the same for both, so it needs both
+QWEN4_UNITS = {'single-pass tasks, decode': 'tok/s', 'single-pass tasks, whole request': 'tok/s',
+               'tool-call chains, one pass over 7 tasks': 's', 'load, files not cached': 's', 'load, files cached': 's',
+               'one short code job, load included, files not cached': 's',
+               'one short code job, load included, files cached': 's'}
+# What the condition of a Qwen4 row in the operating log says about its placement and its test.
+QWEN4_CONDITION = re.compile(
+    r'[0-9]{4}-[0-9]{2}-[0-9]{2} (?:llama-bench, (?P<n>[0-9]) repetitions|one request), (?:CUDA|Vulkan); '
+    r'(?:all layers on the GPU|experts of (?P<layers>[1-9][0-9]?) layers on the CPU); n-gram table in host RAM; MTP off; '
+    r'(?:context (?P<context>[0-9]{1,9}); prompt of (?P<prompt>[0-9]{1,9}) tokens; .+'
+    r'|.+; (?P<bench>128 tokens out|4096-token prompt)(?:; one card, 64 GB of host RAM)?)')
 
 
-def _qwen4_error(name, message):
-    sys.stderr.write(f'make_charts: {name} invalid: {message}; images not refreshed\n')
-    sys.exit(1)
-
-
-def _qwen4_rows(name):
-    try:
-        with open(os.path.join(SOURCE_DIR, name), newline='', encoding='utf-8') as fh:
-            reader = csv.DictReader(fh)
-            if reader.fieldnames != QWEN4_COLUMNS[name].split():
-                _qwen4_error(name, 'the columns are not the documented ones')
-            rows = list(reader)
-    except (UnicodeDecodeError, csv.Error):
-        _qwen4_error(name, 'it cannot be read as a UTF-8 CSV')
+def _qwen4_rows(name, key):
+    """The rows of a Qwen4 file with their number cells parsed, a blank one as None. KEY names the columns that may not
+    repeat; parsed cells are compared, so 8 and 08 are the same."""
+    rows = _csv_rows(name, lambda names: names != QWEN4_COLUMNS[name].split())
+    seen = set()
     for number, r in enumerate(rows, 1):
-        if None in r or None in r.values():
-            _qwen4_error(name, f'row {number} is ragged')
-    if not rows:
-        _qwen4_error(name, 'it has no rows')
+        for field in r:
+            if field in QWEN4_WHOLE + QWEN4_MEASURED and r[field]:
+                whole = field in QWEN4_WHOLE
+                if not re.fullmatch('[0-9]{1,9}' if whole else PLAIN_NUMBER, r[field]) or not (whole or float(r[field])):
+                    _invalid(name, f'row {number}: {field}={r[field][:40]!r} is no usable number')
+                r[field] = int(r[field]) if whole else Decimal(r[field])
+            elif field in QWEN4_WHOLE + QWEN4_MEASURED:
+                r[field] = None
+        if r.get('model', QWEN4) == QWEN4 and r['quant'] not in QWEN4_QUANTS:
+            _invalid(name, f"row {number}: unknown quant {r['quant']!r}")
+        cell = tuple(r[k] for k in key)
+        if cell in seen:
+            _invalid(name, f'row {number} repeats {cell}')
+        seen.add(cell)
     return rows
 
 
-def _qwen4_number(name, number, r, field, whole=False):
-    """The cell as a positive number in plain digits; a whole one may be zero."""
-    if not re.fullmatch(r'[0-9]+' if whole else r'[0-9]+(\.[0-9]+)?', r[field]) or not (whole or float(r[field])):
-        _qwen4_error(name, f'row {number}: {field}={r[field]!r} is no usable number')
-    return int(r[field]) if whole else float(r[field])
+def _qwen4_need(name, number, r, *fields):
+    for field in fields:
+        if r[field] is None:
+            _invalid(name, f"row {number}: {field}='' is no usable number")
 
 
 def _qwen4_rounded(cell, places):
     """The cell to PLACES digits after the point, a half rounded up; float formatting writes 54.25 as 54.2."""
-    return f'{Decimal(cell).quantize(Decimal(1).scaleb(-places), ROUND_HALF_UP):,}'
+    return f'{cell.quantize(Decimal(1).scaleb(-places), ROUND_HALF_UP):,}'
 
 
-def _qwen4_unique(name, rows, key):
-    seen = set()
-    for number, r in enumerate(rows, 1):
-        cell = tuple(r[k] for k in key)
-        if cell in seen:
-            _qwen4_error(name, f'row {number} repeats {cell}')
-        seen.add(cell)
-
-
-def _qwen4_place(name, number, r):
+def _qwen4_ran(name, number, r, measured):
+    """Whether the setting ran. One that failed has nothing in the columns MEASURED."""
     if (r['box'], r['device']) not in QWEN4_PLACES:
-        _qwen4_error(name, f"row {number}: {r['box']}/{r['device']} is no published device")
-    _qwen4_number(name, number, r, 'moe_layers_on_cpu', whole=True)
+        _invalid(name, f"row {number}: {r['box']}/{r['device']} is no published device")
+    _qwen4_need(name, number, r, 'moe_layers_on_cpu')
+    if r['status'] != 'ok':
+        if r['status'] not in QWEN4_FAILED[name]:
+            _invalid(name, f"row {number}: unknown status {r['status']!r}")
+        if any(r[k] not in (None, '') for k in measured):
+            _invalid(name, f'row {number}: a run that failed has no speed, count or memory reading')
+    return r['status'] == 'ok'
+
+
+def _qwen4_log():
+    """The Qwen4 rows of the operating log, in the form in which _qwen4_variants lists its own speeds."""
+    found = []
+    for number, r in enumerate(_inventory, 1):
+        if r['model'] != QWEN4:
+            continue
+        said = QWEN4_CONDITION.fullmatch(r['condition'])
+        if not said:
+            _invalid(LOG, f"row {number}: the condition does not say placement and test: {r['condition']!r}")
+        bench = said['bench'] is not None
+        if (r['serving_stack'].split()[:1] != ['llama.cpp' if bench else 'llama-server']
+                or bench != (said['n'] is not None) or r['n_runs_for_model'] != (said['n'] or '1')
+                or bench and said['bench'] != {'decode': '128 tokens out', 'prefill': '4096-token prompt'}.get(r['metric'])):
+            _invalid(LOG, f'row {number}: metric, n or serving stack is not that of the condition')
+        found.append((r['quant'], r['box'], r['device'], int(said['layers'] or 0), 'llama-bench' if bench else 'one request',
+                      None if bench else int(said['context']), QWEN4_BENCH_PROMPT if bench else int(said['prompt']),
+                      r['metric'], Decimal(r['tok_per_sec']), int(r['n_runs_for_model'])))
+    return found
 
 
 def _qwen4_variants():
     """The speeds here and the Qwen4 rows of the operating log are the same measurements, one for one."""
     name = 'qwen4_variants.csv'
-    rows = _qwen4_rows(name)
-    _qwen4_unique(name, rows, ('quant', 'box', 'device', 'moe_layers_on_cpu', 'test', 'context', 'prompt_tokens'))
+    setting = ('quant', 'box', 'device', 'moe_layers_on_cpu', 'test', 'context', 'prompt_tokens')
+    rows = _qwen4_rows(name, setting)
     here = []
     for number, r in enumerate(rows, 1):
-        _qwen4_place(name, number, r)
-        for field in ('file_gb', 'gpu_part_gib', 'ram_table_gib'):
-            _qwen4_number(name, number, r, field)
+        ran = _qwen4_ran(name, number, r, ('decode_tok_per_sec', 'prefill_tok_per_sec', 'n_runs', 'prompt_tokens',
+                                           'peak_gpu_memory'))
+        _qwen4_need(name, number, r, 'file_gb', 'gpu_part_gib', 'ram_table_gib')
         if r['test'] not in ('llama-bench', 'one request'):
-            _qwen4_error(name, f"row {number}: unknown test {r['test']!r}")
-        if r['status'] != 'ok':
-            if any(r[k] for k in ('decode_tok_per_sec', 'prefill_tok_per_sec', 'n_runs')):
-                _qwen4_error(name, f'row {number}: a run that failed has no speed')
+            _invalid(name, f"row {number}: unknown test {r['test']!r}")
+        bench = r['test'] == 'llama-bench'
+        if r['context'] not in ((None,) if bench else QWEN4_CONTEXTS):
+            _invalid(name, f"row {number}: context {r['context']} is not one of this test")
+        if not ran:
             continue
-        _qwen4_number(name, number, r, 'decode_tok_per_sec')
-        for metric in ('decode', 'prefill'):
-            if r[f'{metric}_tok_per_sec']:
-                _qwen4_number(name, number, r, f'{metric}_tok_per_sec')
-                here.append((r['quant'], r['box'], r['device'], metric, r[f'{metric}_tok_per_sec'], r['n_runs']))
-    log = [(r['quant'], r['box'], r['device'], r['metric'], r['tok_per_sec'], r['n_runs_for_model'])
-           for r in _inventory if r['model'] == QWEN4]
-    for only, where in ((set(here) - set(log), 'not in the operating log'), (set(log) - set(here), 'only in the operating log')):
-        for row in sorted(only):
-            _qwen4_error(name, f"{' '.join(row)} is {where}")
-    if len(here) != len(log):
-        _qwen4_error(name, f'{len(here)} speeds here, {len(log)} in the operating log')
+        _qwen4_need(name, number, r, 'decode_tok_per_sec', 'n_runs', 'prompt_tokens')
+        if r['prompt_tokens'] != QWEN4_BENCH_PROMPT if bench else not 0 < r['prompt_tokens'] <= r['context']:
+            _invalid(name, f"row {number}: a prompt of {r['prompt_tokens']} tokens does not fit the test or its context")
+        if (r['prefill_tok_per_sec'] is None) != (not bench and r['prompt_tokens'] == QWEN4_SHORT_PROMPT):
+            _invalid(name, f'row {number}: a prompt speed is missing, or stands beside a prompt of {QWEN4_SHORT_PROMPT} tokens')
+        if r['peak_gpu_memory'] and not re.fullmatch(PLAIN_NUMBER + ' (GiB|GB)( when loaded)?', r['peak_gpu_memory']):
+            _invalid(name, f"row {number}: peak_gpu_memory={r['peak_gpu_memory']!r} is no size in GiB or GB")
+        here += [(*(r[k] for k in setting), metric, r[f'{metric}_tok_per_sec'], r['n_runs'])
+                 for metric in ('decode', 'prefill') if r[f'{metric}_tok_per_sec'] is not None]
+    log = _qwen4_log()
+    for only, where in ((Counter(here) - Counter(log), 'not in the operating log'),
+                        (Counter(log) - Counter(here), 'only in the operating log')):
+        for quant, box, device, layers, test, context, prompt, metric, speed, n in only:
+            _invalid(name, f"{test}, {layers} layers on the CPU, {f'context {context}, ' if context else ''}prompt of {prompt} "
+                           f"tokens: {quant} {box} {device} {metric} {speed} {n} is {where} "
+                           f"({len(here)} speeds here, {len(log)} in the operating log)")
     if len({(r['quant'], r['file_gb'], r['gpu_part_gib'], r['ram_table_gib']) for r in rows}) != len({r['quant'] for r in rows}):
-        _qwen4_error(name, 'one quant has two sizes')
+        _invalid(name, 'one quant has two sizes')
+    if {(r['box'], r['device']) for r in rows if r['test'] == 'llama-bench' and r['status'] == 'ok'} != set(QWEN4_PLACES):
+        _invalid(name, 'a device has no llama-bench run to draw')
     return rows
+
+
+def _qwen4_drafts(cell):
+    """A count of drafts, or the lowest and the highest of several runs, as (low, high). None if it is neither."""
+    count = re.fullmatch('([0-9]{1,9})(?:-([0-9]{1,9}))?', cell)
+    ends = count and (int(count[1]), int(count[2] or count[1]))
+    return ends if ends and ends[0] <= ends[1] else None
 
 
 def _qwen4_mtp():
     name = 'qwen4_mtp.csv'
-    rows = _qwen4_rows(name)
-    key = ('quant', 'box', 'device', 'moe_layers_on_cpu', 'prompt')
-    _qwen4_unique(name, rows, key + ('mtp',))
+    setting = ('quant', 'box', 'device', 'moe_layers_on_cpu')
+    rows = _qwen4_rows(name, setting + ('prompt', 'mtp'))
     for number, r in enumerate(rows, 1):
-        _qwen4_place(name, number, r)
+        ran = _qwen4_ran(name, number, r, ('tok_per_sec', 'statistic', 'n_runs', 'drafts_accepted', 'drafts_offered'))
         if r['prompt'] not in ('code', 'prose') or r['mtp'] not in ('off', 'on'):
-            _qwen4_error(name, f'row {number}: unknown prompt or MTP setting')
-        if r['status'] != 'ok':
-            if any(r[k] for k in ('tok_per_sec', 'statistic', 'n_runs', 'drafts_accepted', 'drafts_offered')):
-                _qwen4_error(name, f'row {number}: a run that failed has no speed')
+            _invalid(name, f'row {number}: unknown prompt or MTP setting')
+        if not r['condition']:
+            _invalid(name, f'row {number}: no condition')
+        if not ran:
             continue
-        _qwen4_number(name, number, r, 'tok_per_sec')
-        if (r['statistic'], r['n_runs']) != (('mean', '2') if r['box'] == 'box-a' else ('median', '3')):
-            _qwen4_error(name, f'row {number}: the statistic or n is not that of the recorded protocol')
-        accepted, offered = r['drafts_accepted'], r['drafts_offered']
-        if bool(accepted and offered) != (r['mtp'] == 'on') or bool(accepted) != bool(offered):
-            _qwen4_error(name, f'row {number}: draft counts belong to the runs with MTP, and to all of them')
-        if accepted:
-            counts = [re.fullmatch(r'([0-9]+)(?:-([0-9]+))?', cell) for cell in (accepted, offered)]
-            if not all(counts) or int(counts[0][2] or counts[0][1]) > int(counts[1][1]):
-                _qwen4_error(name, f'row {number}: {accepted} accepted of {offered} offered')
-    settings = {tuple(r[k] for k in key[:4]) for r in rows}
-    if len(rows) != 4 * len(settings):
-        _qwen4_error(name, 'a setting lacks a prompt or one side of the pair')
+        _qwen4_need(name, number, r, 'tok_per_sec', 'n_runs')
+        if (r['statistic'], r['n_runs']) != (('mean', 2) if r['box'] == 'box-a' else ('median', 3)):
+            _invalid(name, f'row {number}: the statistic or n is not that of the recorded protocol')
+        cells = r['drafts_accepted'], r['drafts_offered']
+        if [bool(cell) for cell in cells] != [r['mtp'] == 'on'] * 2:
+            _invalid(name, f'row {number}: draft counts belong to the runs with MTP, and to all of them')
+        if r['mtp'] == 'on':
+            accepted, offered = map(_qwen4_drafts, cells)
+            # The runs of a range are not paired, so only low with low and high with high can be compared.
+            if not accepted or not offered or accepted[0] > offered[0] or accepted[1] > offered[1]:
+                _invalid(name, f'row {number}: {cells[0]} accepted of {cells[1]} offered')
+    if len(rows) != 4 * len({tuple(r[k] for k in setting) for r in rows}):
+        _invalid(name, 'a setting lacks a prompt or one side of the pair')
+    if all(r['status'] != 'ok' for r in rows):
+        _invalid(name, 'no setting ran, so there is nothing to draw')
     return rows
 
 
@@ -1142,51 +1221,60 @@ def _qwen4_word(ours, theirs, total, whole):
 def _qwen4_tasks():
     """A word may stand beside a count only where the rules give it, and it is the word they give."""
     name = 'qwen4_tasks.csv'
-    rows = _qwen4_rows(name)
-    _qwen4_unique(name, rows, ('suite', 'task', 'model', 'quant', 'attempt'))
+    rows = _qwen4_rows(name, ('suite', 'task', 'model', 'quant', 'attempt'))
     ours, totals = {}, {}
     for number, r in enumerate(rows, 1):
-        valid, planned = (_qwen4_number(name, number, r, k, whole=True) for k in ('sessions_valid', 'sessions_total'))
-        if valid > planned or r['ran_on'] not in ('box-a', 'box-b', 'cloud'):
-            _qwen4_error(name, f'row {number}: impossible session counts or an unknown place')
+        _qwen4_need(name, number, r, 'sessions_valid', 'sessions_total')
+        if not r['sessions_total'] or r['sessions_valid'] > r['sessions_total'] or r['ran_on'] not in ('box-a', 'box-b', 'cloud'):
+            _invalid(name, f'row {number}: impossible session counts or an unknown place')
+        if r['suite'] not in ('single pass', 'repository edits', 'tool loop', 'tool chains'):
+            _invalid(name, f"row {number}: unknown suite {r['suite']!r}")
         if r['qwen4_against_it'] == 'withheld':
-            if r['passed'] or r['total'] or not r['note']:
-                _qwen4_error(name, f'row {number}: a withheld result has no count and says why')
+            if r['passed'] is not None or r['total'] is not None or not r['note']:
+                _invalid(name, f'row {number}: a withheld result has no count and says why')
             continue
-        passed, total = (_qwen4_number(name, number, r, k, whole=True) for k in ('passed', 'total'))
-        if passed > total or totals.setdefault((r['suite'], r['task']), total) != total:
-            _qwen4_error(name, f'row {number}: {passed} of {total} does not fit the other rows of the task')
+        if not r['model'] or not r['task'] or not r['note']:
+            _invalid(name, f'row {number}: no model, no task or no note')
+        _qwen4_need(name, number, r, 'passed', 'total')
+        if not r['sessions_valid']:
+            _invalid(name, f'row {number}: a score without a valid session')
+        if not r['total'] or r['passed'] > r['total'] or totals.setdefault((r['suite'], r['task']), r['total']) != r['total']:
+            _invalid(name, f"row {number}: {r['passed']} of {r['total']} does not fit the other rows of the task")
         if r['model'] == QWEN4 and r['suite'] == 'single pass':
-            ours.setdefault(r['task'], set()).add((passed, valid == planned))
+            ours.setdefault(r['task'], []).append((r['quant'], r['passed'], r['sessions_valid'] == r['sessions_total']))
     for number, r in enumerate(rows, 1):
         said = r['qwen4_against_it']
         if said == 'withheld':
             continue
         if r['suite'] != 'single pass' or r['model'] == QWEN4:
             if said:
-                _qwen4_error(name, f'row {number}: no rule gives a word here')
+                _invalid(name, f'row {number}: no rule gives a word here')
             continue
+        baselines = ours.get(r['task'], [])
+        if {quant for quant, _, _ in baselines} != QWEN4_TASK_QUANTS:
+            _invalid(name, f"row {number}: {r['task']}: a word needs the rows of both Qwen4 quants")
         whole = r['task'] in QWEN4_WORD_TASKS and r['sessions_valid'] == r['sessions_total']
-        words = {_qwen4_word(passed, int(r['passed']), int(r['total']), whole and complete)
-                 for passed, complete in ours.get(r['task'], ())}
+        words = {_qwen4_word(passed, r['passed'], r['total'], whole and complete) for _, passed, complete in baselines}
         if words != {said}:
-            _qwen4_error(name, f"row {number}: {r['model']}, {r['task']}: the word is {said!r}, the rules give "
-                               f"{' and '.join(sorted(words)) or 'none'}")
+            _invalid(name, f"row {number}: {r['model']}, {r['task']}: the word is {said!r}, the rules give "
+                           f"{' and '.join(sorted(words))}")
     return rows
 
 
 def _qwen4_timings():
     name = 'qwen4_timings.csv'
-    rows = _qwen4_rows(name)
-    _qwen4_unique(name, rows, ('measurement', 'model', 'quant'))
+    rows = _qwen4_rows(name, ('measurement', 'model', 'quant'))
     for number, r in enumerate(rows, 1):
-        _qwen4_number(name, number, r, 'value')
-        if not _qwen4_number(name, number, r, 'n_runs', whole=True) or r['unit'] not in ('s', 'tok/s'):
-            _qwen4_error(name, f'row {number}: no sample size or an unknown unit')
+        _qwen4_need(name, number, r, 'value')
+        if r['measurement'] not in QWEN4_UNITS:
+            _invalid(name, f"row {number}: unknown measurement {r['measurement']!r}")
+        if not r['n_runs'] or r['unit'] != QWEN4_UNITS[r['measurement']]:
+            _invalid(name, f"row {number}: no sample size or an unknown unit; {r['measurement']} is in "
+                           f"{QWEN4_UNITS[r['measurement']]}")
         if r['box'] not in ('box-a', 'box-b') or not r['condition']:
-            _qwen4_error(name, f'row {number}: no box or no condition')
+            _invalid(name, f'row {number}: no box or no condition')
         if r['device'] and (r['box'], r['device']) not in QWEN4_PLACES:
-            _qwen4_error(name, f"row {number}: {r['box']}/{r['device']} is no published device")
+            _invalid(name, f"row {number}: {r['box']}/{r['device']} is no published device")
     return rows
 
 
@@ -1203,13 +1291,13 @@ _fit = {}
 for _r in qwen4_variants:
     if _r['test'] == 'llama-bench' and _r['status'] == 'ok':
         _k = (_r['quant'], _r['box'], _r['device'])
-        if _k not in _fit or int(_r['moe_layers_on_cpu']) < int(_fit[_k]['moe_layers_on_cpu']):
+        if _k not in _fit or _r['moe_layers_on_cpu'] < _fit[_k]['moe_layers_on_cpu']:
             _fit[_k] = _r
 p7 = []
 for _r in _fit.values():
     for _m in ('decode', 'prefill'):
-        p7.append({'quant': _r['quant'], 'gb': float(_r['file_gb']), 'metric': _m, 'tps': float(_r[f'{_m}_tok_per_sec']), 'n': int(_r['n_runs']),
-                   'place': QWEN4_PLACES[_r['box'], _r['device']], 'offload': int(_r['moe_layers_on_cpu']),
+        p7.append({'quant': _r['quant'], 'gb': float(_r['file_gb']), 'metric': _m, 'tps': float(_r[f'{_m}_tok_per_sec']), 'n': _r['n_runs'],
+                   'place': QWEN4_PLACES[_r['box'], _r['device']], 'offload': _r['moe_layers_on_cpu'],
                    'label': _qwen4_rounded(_r[f'{_m}_tok_per_sec'], 1 if _m == 'decode' else 0)})
 for _r in p7:       # the lowest of several points at one size has its label below, the others above
     _column = [r['tps'] for r in p7 if (r['gb'], r['metric']) == (_r['gb'], _r['metric'])]
@@ -1272,12 +1360,12 @@ for _r in qwen4_mtp:
     if _k not in _ran:
         continue
     _n = next(r['n_runs'] for r in qwen4_mtp if r['status'] == 'ok' and r['box'] == _r['box'])
-    p8.append({'setting': ' '.join(_k), 'prompt': _r['prompt'], 'mtp': f"MTP {_r['mtp']}",
+    p8.append({'setting': ' '.join(map(str, _k)), 'prompt': _r['prompt'], 'mtp': f"MTP {_r['mtp']}",
                'tps': float(_r['tok_per_sec'] or 0), 'ran': _r['status'] == 'ok',
                'label': _qwen4_rounded(_r['tok_per_sec'], 1) if _r['status'] == 'ok' else _r['status'].replace(' at a memory allocation', ', no memory'),
                'name': f"{_r['quant'].replace('UD-', '')} · {QWEN4_PLACES[_k[1], _k[2]].split(' · ')[1].replace('one ', '')}",
-               'detail': (f"{_k[3]} layers' experts on the CPU · " if _k[3] != '0' else '') + f'n={_n}'})
-_settings = [' '.join(k) for k in _ran]
+               'detail': (f"{_k[3]} layers' experts on the CPU · " if _k[3] else '') + f'n={_n}'})
+_settings = [' '.join(map(str, k)) for k in _ran]
 MTP_SCALE = {'domain': ['MTP off', 'MTP on'], 'range': ['#9085e9', '#c98500']}
 ROWH8 = 44
 _y8 = {'field': 'setting', 'type': 'nominal', 'sort': _settings, 'title': None, 'axis': None,

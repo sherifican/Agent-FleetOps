@@ -6,6 +6,7 @@ dependency of this suite, and keeps the chart specifications it is given.
 import ast
 import csv
 from decimal import Decimal, ROUND_HALF_UP
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -186,6 +187,160 @@ def test_half_a_pair_is_refused(bench):
 
 
 JSON_TASK = "action items to JSON"
+FULL_64K = dict(quant="UD-Q6_K", prompt_tokens="60011")
+R9700_CODE = dict(quant="UD-Q6_K", device="dgpu-b", prompt="code")
+CACHED_LOAD = dict(measurement="load, files cached", quant="UD-Q6_K")
+
+
+@pytest.mark.parametrize("name,where,change,text", [
+    (VARIANTS, FULL_64K, dict(context="garbage"), "row 25: context='garbage' is no usable number"),
+    (VARIANTS, FULL_64K, dict(context=""), "row 25: context None is not one of this test"),
+    (VARIANTS, FULL_64K, dict(context="65537"), "row 25: context 65537 is not one of this test"),
+    (VARIANTS, R9700_IQ4, dict(context="4096"), "row 1: context 4096 is not one of this test"),
+    (VARIANTS, FULL_64K, dict(prompt_tokens="70000"), "row 25: a prompt of 70000 tokens does not fit the test or its context"),
+    (VARIANTS, FULL_64K, dict(prompt_tokens="14k"), "row 25: prompt_tokens='14k' is no usable number"),
+    (VARIANTS, FULL_64K, dict(prompt_tokens=""), "row 25: prompt_tokens='' is no usable number"),
+    (VARIANTS, R9700_IQ4, dict(prompt_tokens="512"), "row 1: a prompt of 512 tokens does not fit the test"),
+    (VARIANTS, FULL_64K, dict(peak_gpu_memory="banana"), "row 25: peak_gpu_memory='banana' is no size in GiB or GB"),
+    (VARIANTS, FULL_64K, dict(prefill_tok_per_sec=""), "row 25: a prompt speed is missing"),
+    (VARIANTS, dict(FULL_64K, prompt_tokens="6", context="65536"), dict(prefill_tok_per_sec="55.6"),
+     "row 24: a prompt speed is missing, or stands beside a prompt of 6 tokens"),
+    (VARIANTS, dict(moe_layers_on_cpu="8", box="box-a"), dict(status="typo"), "row 16: unknown status 'typo'"),
+    (VARIANTS, dict(moe_layers_on_cpu="8", box="box-a"), dict(status="aborted at a memory allocation"), "row 16: unknown status"),
+    (VARIANTS, dict(moe_layers_on_cpu="8", box="box-a"), dict(peak_gpu_memory="14.12 GiB"), "row 16: a run that failed has no speed"),
+    (VARIANTS, R9700_IQ4, dict(quant="UD-IQ4_S"), "row 1: unknown quant 'UD-IQ4_S'"),
+    (MTP, dict(R9700_CODE, mtp="on"), dict(drafts_accepted="150-149", drafts_offered="208-207"), "150-149 accepted of 208-207 offered"),
+    (MTP, dict(quant="Q8_0", prompt="code", mtp="on"), dict(drafts_accepted="300-1"), "300-1 accepted of 208-210 offered"),
+    (MTP, dict(R9700_CODE, mtp="on"), dict(drafts_accepted="150-209"), "150-209 accepted of 208 offered"),
+    (MTP, dict(R9700_CODE, mtp="on"), dict(drafts_accepted="200-205", drafts_offered="150-210"), "200-205 accepted of 150-210 offered"),
+    (MTP, dict(R9700_CODE, mtp="on"), dict(drafts_accepted="many"), "many accepted of 208 offered"),
+    (MTP, dict(R9700_CODE, mtp="off"), dict(drafts_offered="1"), "row 1: draft counts belong to"),
+    (MTP, dict(R9700_CODE, mtp="off"), dict(drafts_accepted="1"), "row 1: draft counts belong to"),
+    (MTP, dict(moe_layers_on_cpu="13", prompt="code", mtp="on"), dict(status="typo"), "unknown status 'typo'"),
+    (TASKS, dict(model="Grok 4.7", task=JSON_TASK), dict(sessions_valid="0", sessions_total="0"), "impossible session counts"),
+    (TASKS, dict(model="GPT-6.2 Sol", task=JSON_TASK), dict(sessions_valid="0"), "row 44: a score without a valid session"),
+    (TASKS, dict(model="Grok 4.7", task=JSON_TASK), dict(suite="single pas"), "unknown suite 'single pas'"),
+    (TASKS, dict(model="Grok 4.7", task=JSON_TASK), dict(model=""), "no model, no task or no note"),
+    (TASKS, dict(model="Grok 4.7", task=JSON_TASK), dict(task=""), "no model, no task or no note"),
+    (TASKS, dict(model="Grok 4.7", task=JSON_TASK), dict(note=""), "no model, no task or no note"),
+    (TIMINGS, CACHED_LOAD, dict(value="9" * 400), "value='9999"),
+    (TIMINGS, CACHED_LOAD, dict(value="1" + "0" * 400), "is no usable number"),
+    (TIMINGS, CACHED_LOAD, dict(n_runs="9" * 5000), "is no usable number"),
+    (TIMINGS, CACHED_LOAD, dict(unit="tok/s"), "load, files cached is in s"),
+    (TIMINGS, dict(measurement="single-pass tasks, decode", quant="UD-Q6_K"), dict(unit="s"), "single-pass tasks, decode is in tok/s"),
+    (TIMINGS, CACHED_LOAD, dict(measurement="load"), "unknown measurement 'load'"),
+])
+def test_a_value_outside_what_was_recorded_is_refused(bench, name, where, change, text):
+    edit(bench, name, lambda rows: only(rows, **where).update(change))
+    refused(bench, name, text)
+
+
+def test_a_setting_that_repeats_in_another_spelling_is_refused(bench):
+    edit(bench, VARIANTS, lambda rows: rows.append(dict(only(rows, moe_layers_on_cpu="8", box="box-a"), moe_layers_on_cpu="08")))
+    refused(bench, VARIANTS, "row 31 repeats ('UD-IQ4_XS', 'box-a', 'dgpu-a', 8,")
+
+
+def qwen4_log_row(rows, **cells):
+    return only(rows, model="Qwen4-35B-A3B", **cells)
+
+
+def test_a_prompt_speed_that_is_gone_from_both_files_is_refused(bench):
+    speed = only(ROWS[VARIANTS], **R9700_IQ4)["prefill_tok_per_sec"]
+    edit(bench, VARIANTS, lambda rows: only(rows, **R9700_IQ4).update(prefill_tok_per_sec=""))
+    edit(bench, LOG, lambda rows: rows.remove(qwen4_log_row(rows, tok_per_sec=speed)))
+    refused(bench, VARIANTS, "row 1: a prompt speed is missing")
+
+
+BOX_A_IQ4 = dict(quant="UD-IQ4_XS", device="dgpu-a", test="llama-bench")
+
+
+def test_speeds_that_stand_at_each_others_placement_are_refused(bench):
+    def swap(rows):
+        a, b = (only(rows, **BOX_A_IQ4, moe_layers_on_cpu=n) for n in ("12", "14"))
+        for cell in ("decode_tok_per_sec", "prefill_tok_per_sec"):
+            a[cell], b[cell] = b[cell], a[cell]
+    edit(bench, VARIANTS, swap)
+    refused(bench, VARIANTS, "llama-bench, 12 layers on the CPU, prompt of 4096 tokens: UD-IQ4_XS box-a dgpu-a decode 54.47 2 is not in")
+
+
+def test_layers_that_the_log_gives_to_another_speed_are_refused(bench):
+    def swap(rows):
+        for speed, old, new in (("57.8", "12", "14"), ("54.47", "14", "12")):
+            row = qwen4_log_row(rows, tok_per_sec=speed)
+            assert f"experts of {old} layers" in row["condition"]
+            row["condition"] = row["condition"].replace(f"experts of {old} layers", f"experts of {new} layers")
+    edit(bench, LOG, swap)
+    refused(bench, VARIANTS, "12 layers on the CPU, prompt of 4096 tokens: UD-IQ4_XS box-a dgpu-a decode 57.8 2 is not in")
+
+
+def test_a_context_that_the_log_gives_to_another_speed_is_refused(bench):
+    def change(rows):
+        row = qwen4_log_row(rows, tok_per_sec="62.6")
+        row["condition"] = row["condition"].replace("context 65536", "context 131072")
+    edit(bench, LOG, change)
+    refused(bench, VARIANTS, "one request, 0 layers on the CPU, context 65536, prompt of 60011 tokens: UD-Q6_K box-b dgpu-b decode 62.6 1 is not in")
+
+
+def test_one_speed_for_two_settings_is_matched_at_each_of_them(bench):
+    """Two settings have the same speed here, and the log has it twice for one of them: the same speeds, as many rows."""
+    def copy(rows, layers, speed):
+        only(rows, **BOX_A_IQ4, moe_layers_on_cpu=layers).update(decode_tok_per_sec=speed)
+    edit(bench, VARIANTS, lambda rows: copy(rows, "16", "54.47"))
+
+    def log(rows):
+        at = rows.index(qwen4_log_row(rows, tok_per_sec="54.54"))
+        rows[at] = dict(qwen4_log_row(rows, tok_per_sec="54.47"))
+    edit(bench, LOG, log)
+    refused(bench, VARIANTS, "16 layers on the CPU", "decode 54.47 2 is not in the operating log")
+
+
+@pytest.mark.parametrize("cell,old,new,text", [
+    ("serving_stack", "llama.cpp", "llama-server", "metric, n or serving stack is not that of the condition"),
+    ("n_runs_for_model", "2", "", "metric, n or serving stack is not that of the condition"),
+    ("condition", "experts of 12 layers on the CPU; ", "", "the condition does not say placement and test"),
+    ("condition", "experts of 12 layers", "experts of twelve layers", "the condition does not say placement and test"),
+    ("condition", "128 tokens out", "some tokens out", "the condition does not say placement and test"),
+    ("condition", "llama-bench, 2 repetitions", "llama-bench, 3 repetitions", "metric, n or serving stack is not that of the condition"),
+    ("condition", "128 tokens out", "4096-token prompt", "metric, n or serving stack is not that of the condition"),
+])
+def test_a_log_row_that_does_not_state_its_setting_is_refused(bench, cell, old, new, text):
+    def change(rows):
+        row = qwen4_log_row(rows, tok_per_sec="57.8")
+        assert old in row[cell]
+        row[cell] = row[cell].replace(old, new)
+    edit(bench, LOG, change)
+    refused(bench, LOG, text)
+
+
+@pytest.mark.parametrize("model", ["Qwen4-35B-A3B", "qwen3:14b"])
+@pytest.mark.parametrize("speed", ["", "fast", "nan", "9" * 400], ids=["blank", "word", "nan", "huge"])
+def test_a_speed_of_the_log_that_is_no_number_is_refused(bench, model, speed):
+    edit(bench, LOG, lambda rows: next(r for r in rows if r["model"] == model).update(tok_per_sec=speed))
+    refused(bench, LOG, "tok_per_sec=", "is no usable number")
+
+
+def test_drafts_of_two_runs_that_are_possible_are_accepted(bench):
+    """100 of 120 in one run and 140 of 150 in another: the highest accepted is above the lowest offered."""
+    edit(bench, MTP, lambda rows: only(rows, **R9700_CODE, mtp="on").update(drafts_accepted="100-140", drafts_offered="120-150"))
+    result = run(bench)
+    assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.parametrize("quant", ["UD-Q6_K", "UD-IQ4_XS"])
+@pytest.mark.parametrize("name", [JSON_TASK, "code from a spec", "format rules"])
+def test_a_word_without_one_of_the_two_quants_is_refused(bench, quant, name):
+    edit(bench, TASKS, lambda rows: rows.remove(only(rows, suite="single pass", quant=quant, task=name)))
+    refused(bench, TASKS, f"{name}: a word needs the rows of both Qwen4 quants")
+
+
+def test_files_with_nothing_to_draw_are_refused(bench):
+    blank = dict.fromkeys(("tok_per_sec", "statistic", "n_runs", "drafts_accepted", "drafts_offered"), "")
+    edit(bench, MTP, lambda rows: [r.update(blank, status="out of memory") for r in rows])
+    refused(bench, MTP, "no setting ran")
+    edit(bench, VARIANTS, lambda rows: rows.__setitem__(slice(None), [r for r in rows if (r["device"], r["test"]) != ("dgpu-a", "llama-bench")]))
+    edit(bench, LOG, lambda rows: rows.__setitem__(slice(None), [
+        r for r in rows if r["model"] != "Qwen4-35B-A3B" or (r["device"], r["serving_stack"]) != ("dgpu-a", "llama.cpp b12997")]))
+    refused(bench, VARIANTS, "a device has no llama-bench run to draw")
 
 
 @pytest.mark.parametrize("where,change,text", [
@@ -279,6 +434,59 @@ def test_chart_08_plots_every_setting_that_ran_and_names_what_did_not(specs):
                                  "aborted at a memory allocation": "aborted, no memory"}[r["status"]])
         assert bar["tps"] == float(r["tok_per_sec"] or 0)
         assert bar["detail"].endswith("n=2" if r["box"] == "box-a" else "n=3")
+
+
+# sha256 of the specifications of charts 04 to 06 before the Qwen4 rows came in. Their data did not change, so they may not.
+UNCHANGED = {4: "2eac2a63fa22a4fd3f8e01e6fe028902ba08f717b013b8b931a2978d9447104d",
+             5: "3e19582362604b9305b47c50d41c78f3907be61b13206e7b33d07ba8a3593adf",
+             6: "e65fc35ba82f9f8a2c552f892a2826b8cf64bac7825f0b9060e66ffd4185bdf3"}
+
+
+@pytest.mark.parametrize("number", UNCHANGED)
+def test_the_older_charts_are_drawn_as_before(specs, number):
+    canonical = json.dumps(specs[number], sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    assert hashlib.sha256(canonical.encode()).hexdigest() == UNCHANGED[number]
+
+
+def test_chart_07_draws_a_point_with_experts_on_the_cpu_hollow_and_on_no_line(specs):
+    for facet in specs[7]["vconcat"]:
+        marks = {}
+        for layer in facet["layer"]:
+            kind = layer["mark"]["type"] + {True: " filled", False: " hollow", None: ""}[layer["mark"].get("filled")]
+            marks.setdefault(kind, []).append([t["filter"] for t in layer.get("transform", [])])
+        assert marks["point filled"] == [["datum.offload == 0"]]
+        assert marks["point hollow"] == [["datum.offload > 0"]]
+        assert marks["line"] == [["datum.offload == 0 && datum.place != 'Box A · one RTX 5060 Ti'"]]
+        assert set(marks) == {"point filled", "point hollow", "line", "text"}
+        assert {p["offload"] for p in facet["data"]["values"]} == {0, 8, 12}
+
+
+def test_the_qwen4_bar_of_chart_01_is_the_fastest_run_of_the_log(specs, bench):
+    fastest = max((r for r in rows_of(BENCH / LOG) if (r["model"], r["metric"]) == ("Qwen4-35B-A3B", "decode")),
+                  key=lambda r: float(r["tok_per_sec"]))
+    bar = only(specs[1]["hconcat"][1]["data"]["values"], model="Qwen4-35B-A3B")
+    assert bar["tps"] == float(fastest["tok_per_sec"])
+    said = rounded(fastest["tok_per_sec"], 1)
+    text = " ".join(README.split())
+    assert f"fastest run without multi-token prediction: {said} tok/s with the {fastest['quant']} quant on the R9700 " \
+           f"(n={fastest['n_runs_for_model']})" in text
+    assert f"Qwen4-35B-A3B stands at {said}," in text
+    for name, cell in ((LOG, "tok_per_sec"), (VARIANTS, "decode_tok_per_sec")):
+        edit(bench, name, lambda rows: only(rows, **{cell: "89.52"}).update({cell: "90.52"}))
+    result = run(bench)
+    assert result.returncode == 1 and "Qwen4-35B-A3B: chart 89.52 vs CSV 90.52" in result.stderr
+
+
+def test_the_protocol_that_chart_08_names_is_in_its_file(specs):
+    said = " ".join(specs[8]["title"]["subtitle"])
+    for part in ("temperature 0, at most 256 tokens out, llama.cpp b12997", "median of 3 runs",
+                 "mean of runs 2 and 3, a desktop session on the card"):
+        assert part in said
+    for r in ROWS[MTP]:
+        assert r["condition"].startswith("2026-12-09 llama-server b12997; context 16384; thinking off; temperature 0; "
+                                         "at most 256 tokens out; ")
+        assert r["condition"].endswith("mean of runs 2 and 3, run 1 was the warm-up; a desktop session held about 1.1 GB of the card"
+                                       if r["box"] == "box-a" else "median of runs 1 to 3; state of the box not recorded")
 
 
 def test_chart_01_shows_qwen4_and_a_sample_size_on_every_bar(specs):
@@ -433,7 +641,7 @@ def claims():
     once, ran_code = {"attempt": "one shot without a tool"}, {"attempt": "one session that could run its code"}
     withheld = task("all eight", model="Gemini 4 Carbon (high)")
     assert count(edits, "UD-Q6_K") == count(edits, "UD-IQ4_XS")
-    assert count(hard, "GPT-6.2 Sol", **ran_code) == count(hard, "Grok (version not recorded)", **ran_code) == 48
+    assert count(hard, "GPT-6.2 Sol", **ran_code) == count(hard, "Grok 4.7", **ran_code) == 48
     assert {r["passed"] for r in ROWS[TASKS] if r["task"] == split and "seed" in r["attempt"]} == {"50"}
     assert {count(split, who, **once) for who in ("UD-Q6_K", "UD-IQ4_XS", dense)} == {50}
     assert {count("format rules", q) for q in ("UD-Q6_K", "UD-IQ4_XS")} == {8 - 2}

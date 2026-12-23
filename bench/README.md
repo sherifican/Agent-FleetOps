@@ -60,9 +60,9 @@ Three further constraints worth naming:
 - **Runtime footprint does not scale with weight size.** `deepseek-r1:14b` occupies **1.89×** its
   9 GB of weights once loaded, while `qwen3.6:35b-a3b` occupies **1.09×** its 23 GB. Sizing VRAM
   from model size alone will be badly wrong on the small model.
-- **File size says little about the speed of a sparse model while its experts stay on the GPU.** Qwen4 loses 9%
-  of its decode speed on the R9700 when the file grows from 32.04 to 50.95 GB. What costs speed is moving experts to
-  the CPU, and it costs the prompt far more than the decode (chart 07).
+- **In the Qwen4 runs file size said little about speed while the experts stayed on the GPU.** Decode was 9%
+  lower on the R9700 with a file of 50.95 GB than with one of 32.04 GB. The settings with experts on the CPU were
+  slower, the prompt far more than the decode (chart 07). This is one sparse model.
 - **A published negative.** The MoE-offload accelerator build was **slower** than stock at both
   offload levels tested (−5.6% at `-ngl 24`, −1.4% at `-ngl 8`). A claimed 64% speed-up did not
   reproduce. It is on the chart in red because a result that only records wins is not a record.
@@ -90,8 +90,11 @@ Chart 06 renders a stock-only preview labeled “undervolt: not yet measured,”
 
 ## Qwen4
 
-I ran `Qwen4-35B-A3B` between 2026-12-06 and 2026-12-10 on both boxes. The [root README](../README.md#qwen4-on-the-two-boxes) has
-the results and what I use the model for; this section says what the files hold.
+I ran `Qwen4-35B-A3B` between 2026-12-06 and 2026-12-09 on both boxes; the tool loop of qwen3.6:35b-a3b that stands
+beside it is from 2026-12-10. The [root README](../README.md#qwen4-on-the-two-boxes) has the results and what I use the
+model for; this section says what the files hold. A `condition` or `note` cell starts with the local date and the
+serving program of its run and gives the settings that the run records hold; "not recorded" means that I looked and
+found none.
 
 **`qwen4_variants.csv`** has one row for each quant, device and placement: file size, the part for the GPU, the
 n-gram table that stays in host RAM, and the speeds. `test` tells two protocols apart. `llama-bench` is one run
@@ -104,13 +107,15 @@ only the reading taken when the model was loaded. **Every speed here is also a r
 and `make_charts.py` refuses to draw when one side has a speed that the other lacks.
 
 **`qwen4_mtp.csv`** has the runs with multi-token prediction off and on. Box B cells are medians of 3 runs. Box A cells
-are means of runs 2 and 3, because run 1 was the warm-up, and a desktop session held about 1.1 GB of the card. `drafts_accepted` and
+are means of runs 2 and 3, because run 1 was the warm-up, and a desktop session held about 1.1 GB of the card; `condition`
+says both, with the temperature and the limit of 256 tokens. `drafts_accepted` and
 `drafts_offered` are counts of one run; the iGPU gives other texts and other counts from run to run at temperature
-0, so its cells can hold a range. These speeds are not in the operating log, whose Qwen4 rows are all without MTP.
+0, so its cells can hold a range, the lowest and the highest run. These speeds are not in the operating log, whose Qwen4 rows are all without MTP.
 
 **`qwen4_tasks.csv`** has the counts. `single pass` is the comparison with other local models and with cloud models:
 eight tasks in 13 sessions, one pass. `qwen4_against_it` is the word that rules fixed before the runs give to Qwen4
-against that model, and it is the same for both Qwen4 quants:
+against that model, and it is the same for both Qwen4 quants. It is a label for one task as I ran it, and no verdict
+on a model:
 
 1. No word for the last four tasks, for a task with an invalid session, or for fewer than 24 items: `counts only`.
 2. A difference of at most two items: `equivalent (within two items)` with 40 items or more, else `inconclusive`.
@@ -120,7 +125,8 @@ against that model, and it is the same for both Qwen4 quants:
 `make_charts.py` works the word out again from the counts and stops when the cell says something else. The floor of 24 is my
 reading of the plan, which did not write the number down; without it "check claims", with 23 items, would read
 `inconclusive`. A `withheld` row has no counts on purpose. The other suites, `repository edits`, `tool loop` and
-`tool chains`, never get a word.
+`tool chains`, never get a word. `sessions_valid` below `sessions_total` means that `passed` was counted in the valid
+sessions only, while `total` is what was planned.
 
 **`qwen4_timings.csv`** has the speeds on those tasks, the time for seven tool-call chains, and the load times. `n_runs` counts
 sessions for the pooled speeds, repeats for the chains, and is 1 for the loads. `device` is blank where the
@@ -164,7 +170,7 @@ older row are not a controlled pair either.
 script is a view of it. Two copies of a number that can drift silently is the defect this repo
 exists to argue against, so the check fails loudly rather than rendering a stale chart.
 
-The same invocation validates `power_undervolt.csv` for the sixth image and the four `qwen4_*.csv` files for the last two and for the tables in the root README. A missing source CSV exits 2 before any image is written. In the Qwen4 files a column that is not documented, a number that is not plain digits, a repeated row, a speed that the operating log does not have, half of an off/on pair or a word that the rules do not give exits 1. Invalid power data or chart/source disagreement exits 1, and so does a row of a retained record or of its telemetry that is not a JSON object, which is named by file and line. A value of the wrong kind in a field that the check uses, or one that is no usable number (text for a time, NaN for a wattage), exits 1 as well; a field that it does not use is not judged. Existing images are not refreshed on those failures. The previous script read the throughput CSV at module import and raised a traceback with exit 1 before reaching its documented missing-source exit 2; the existence checks now run before that read. Chart/data agreement cannot by itself establish that a workload was measured correctly.
+The same invocation validates `power_undervolt.csv` for the sixth image and the four `qwen4_*.csv` files for the last two and for the tables in the root README. A missing source CSV exits 2 before any image is written. In the Qwen4 files these exit 1: a column that is not documented; a number that is not plain digits; a row that repeats another, also in another spelling; a status, context, unit or quant that is not one of the recorded ones; a prompt longer than its context; more drafts accepted than offered; a score without a valid session; half of an off/on pair; and a word that the rules do not give or that lacks one of the two Qwen4 quants. A speed in `qwen4_variants.csv` must stand in the operating log with the same quant, device, layers on the CPU, test, context, prompt and n; for the log these are read from `condition`, and a Qwen4 row that does not state them exits 1 too. Invalid power data or chart/source disagreement exits 1, and so does a row of a retained record or of its telemetry that is not a JSON object, which is named by file and line. A value of the wrong kind in a field that the check uses, or one that is no usable number (text for a time, NaN for a wattage), exits 1 as well; a field that it does not use is not judged. Existing images are not refreshed on those failures. The previous script read the throughput CSV at module import and raised a traceback with exit 1 before reaching its documented missing-source exit 2; the existence checks now run before that read. Chart/data agreement cannot by itself establish that a workload was measured correctly.
 
 ## Planned
 
