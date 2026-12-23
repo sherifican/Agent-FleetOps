@@ -16,7 +16,7 @@ def read_hermes_jobs(path=HERMES_JOBS_PATH) -> list:
     """Read Hermes jobs from JSON file. Never raises: a missing file gives [], and one that is there and could not be read,
     or holds no list of jobs, an empty Rows with `unread` set.
 
-    A number too long for Python costs only itself, and an entry that is no object only that entry.
+    A number too long for Python costs only itself, and an entry that is no object only that entry: `unusable` counts them.
     """
     if path is None:
         return []
@@ -25,7 +25,8 @@ def read_hermes_jobs(path=HERMES_JOBS_PATH) -> list:
             data = load_json(f.read())
         found = data.get("jobs", [])
         if isinstance(found, list):
-            return [job for job in found if isinstance(job, dict)]
+            usable = [job for job in found if isinstance(job, dict)]
+            return Rows(usable, unusable=len(found) - len(usable))
     except (FileNotFoundError, NotADirectoryError):
         return []
     except Exception:
@@ -194,6 +195,7 @@ def build_jobs(hermes_jobs: list, cron_text: str) -> list[Job]:
 
 
 def list_jobs() -> list[Job]:
-    """Convenience function to get all jobs. `unread` is set if those of jobs.json are missing because it could not be read."""
+    """Convenience function to get all jobs. `unread` is set if those of jobs.json are missing because it could not be read;
+    `unusable` counts its entries that are no job."""
     hermes_jobs = read_hermes_jobs()
-    return Rows(build_jobs(hermes_jobs, read_crontab()), unread=getattr(hermes_jobs, "unread", 0))
+    return Rows(build_jobs(hermes_jobs, read_crontab()), getattr(hermes_jobs, "unusable", 0), unread=getattr(hermes_jobs, "unread", 0))

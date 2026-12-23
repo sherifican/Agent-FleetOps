@@ -12,7 +12,7 @@ class Rows(list):
 
     `unusable` counts rows that are not blank and could not be used; `by_box` splits that count by box.
     `unread` counts files that are there and could not be read; the readers of background agents, jobs, boxes and playlists
-    set it. The last two also count their entries in `unusable`.
+    set it. The last three also count their entries in `unusable`.
     """
 
     def __init__(self, rows=(), unusable=0, by_box=None, unread=0):

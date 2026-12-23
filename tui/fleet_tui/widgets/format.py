@@ -215,10 +215,11 @@ def format_jobs(jobs: list, frame=None) -> str:
     ! overdue / ?? if its state could not be read / blank if none was recorded), schedules colored by kind.
     What job_state() notes, such as overdue or paused, stands behind any of them. `frame` (int) animates actively-firing jobs
     (pulsing spinner + 'running…' + glowing name); frame=None renders static (no animation).
-    A jobs.json that could not be read is named after the rows, as a click counts them from the top."""
-    unread = f"[yellow]⚠ {JOBS_UNREAD}[/]" if getattr(jobs, "unread", 0) else ""
+    A jobs.json that could not be read, or the number of its entries that are no job, stands after the rows, as a click counts
+    them from the top."""
+    left_out = f"[yellow]⚠ {JOBS_UNREAD}[/]" if getattr(jobs, "unread", 0) else format_unusable(getattr(jobs, "unusable", 0), box="jobs.json")
     if not jobs:
-        return unread or "(no jobs)"
+        return left_out or "(no jobs)"
 
     lines, now = [], time.time()
     for job in jobs:
@@ -239,7 +240,7 @@ def format_jobs(jobs: list, frame=None) -> str:
                 note = f"  [yellow]status: {_line(screen_text(job.last_status)[:40])}[/]" + note
         lines.append(f"{mark} {_line(job.name)}  {_sched(job)}{note}")
 
-    return "\n".join(lines + [unread] * bool(unread))
+    return "\n".join(lines + [left_out] * bool(left_out))
 
 
 def format_inbox(items: list) -> str:

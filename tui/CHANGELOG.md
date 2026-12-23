@@ -19,6 +19,8 @@
 - An entry of `boxes.json` without a name or a `kind` of `local` or `remote`, and one of `research_playlists.json` without a
   name, is counted in its panel, for example `boxes.json: 1 row could not be used`. Before, it was left out without a word. A
   playlist whose name is `null` has none; it was shown as `None`.
+- An entry of `jobs.json` that is no object is counted under the rows of the JOBS panel, for example `jobs.json: 1 row could not
+  be used`. Before, it was left out without a word, and the panel said `(no jobs)` if nothing else was there.
 - A `research_playlists_state.json` that is there and could not be read, or that holds no object, is named in the RESEARCH
   PLAYLISTS panel, whose rows then say `last check not known`. Before, they said `never checked`, and the next request replaced
   the file with one that held only its own playlist. The file now stays as it is; a request is still written, but its time

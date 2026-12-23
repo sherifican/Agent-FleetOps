@@ -517,6 +517,31 @@ async def test_a_playlist_that_cannot_be_used_is_counted_under_the_others(files,
     assert title == f"▼ RESEARCH PLAYLISTS ({len(names)})"
 
 
+JOBS_LEFT_OUT = {"one": ('[{"name": "a"}, 5, {"name": "[/b]"}]', ["a", "[/b]"], 1), "each-kind": ('[null, "x", ["y"], 1.5, true, {"name": "a"}]', ["a"], 5), "all": ('["[/x]"]', [], 1)}
+
+
+@pytest.mark.parametrize("width", [80, 120, 200])
+@pytest.mark.parametrize("cron", ["", "0 4 * * * /x/backup.sh\n"], ids=["no-crontab", "crontab"])
+@pytest.mark.parametrize("text,names,count", JOBS_LEFT_OUT.values(), ids=JOBS_LEFT_OUT)
+async def test_an_entry_of_the_jobs_that_is_no_job_is_counted_under_the_others(files, monkeypatch, text, names, count, cron, width):
+    """It was dropped without a word, and with nothing else in the file the panel said that there are no jobs."""
+    from fleet_tui.sources import jobs
+    monkeypatch.setattr(jobs, "read_crontab", lambda: cron)
+    files["cron/jobs.json"].write_text('{"jobs": %s}' % text)
+    lines, title = (await _painted(files["gather"](), width))["jobs"]
+    names = names + ["backup.sh"] * bool(cron)
+    assert [line.split()[0] for line in lines[:-1]] == names and lines[-1] == f"⚠ jobs.json: {_rows(count)}"
+    assert title == f"▼ JOBS ({len(names)}) · body / o = output"
+
+
+@pytest.mark.parametrize("width", [80, 120, 200])
+@pytest.mark.parametrize("text,shown", [('[{"name": "a"}, {}]', ["a", "?"]), ("[]", ["(no"])], ids=["jobs", "no-jobs"])
+async def test_control_jobs_that_can_be_used_look_as_before(files, text, shown, width):
+    files["cron/jobs.json"].write_text('{"jobs": %s}' % text)
+    lines, title = (await _painted(files["gather"](), width))["jobs"]
+    assert [line.split()[0] for line in lines] == shown and title.startswith(f"▼ JOBS ({len(shown) * (text != '[]')}) ")
+
+
 @pytest.mark.parametrize("width", [80, 120, 200])
 async def test_control_boxes_and_playlists_that_can_be_used_look_as_before(files, width):
     files["boxes.json"].write_text('[{"name": "desk", "kind": " Local "}, {"name": 5, "kind": "remote", "other": 1}]')
