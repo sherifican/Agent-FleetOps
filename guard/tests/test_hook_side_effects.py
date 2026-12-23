@@ -975,6 +975,7 @@ END = "7 +++ exited with 0 +++\n"
     (BEGIN + "7 clone(child_stack=NULL, flags=SIGCHLD) = 8\n" + END, "stops before process 8"),
     (BEGIN + "7 clone(child_stack=NULL, flags=SIGCHLD) = 8\n8 +++ exited with 0 +++\n" + END, None),
     (BEGIN + '7 new_call("/x") = 0\n' + END, "a call this reader does not know"),
+    (BEGIN + "7 sendfile(5</x>, 4</y>, NULL, 9) = 9\n" + END, None),       # the opening of /x was reported
     (BEGIN + "[ Process PID=7 runs in 32 bit mode. ]\n" + END, "could not be read"),
     (BEGIN + '7 unlink("/x" <unfinished ...>\n' + END, "could not be read"),
     ("7 getcwd(\"/\", 9) = 2\n" + END, "does not begin with the guard"),
