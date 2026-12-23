@@ -448,6 +448,30 @@ def test_a_rejected_push_stays_blocked_when_the_lines_cannot_be_written(clone: P
     assert clone.hook(code=1, limit=LIMIT) == [BLOCKED % head, *([] if body[:1] == b"\xff" else [unnoted(1)])]
 
 
+LISTS = """import os, runpy, sys
+if "message." in sys.argv[1]:
+    with open(os.environ["SEEN"], "a") as seen:
+        print(*sorted(os.listdir(os.path.dirname(sys.argv[1]))), file=seen)
+runpy.run_path(__file__ + ".real", run_name="__main__")
+"""
+
+
+@pytest.mark.parametrize("limit", ["unlimited", LIMIT])
+def test_what_the_scanner_printed_is_gone_before_the_next_scan(clone: Pushed, limit: str) -> None:
+    """REPAIRED: on a disk that is nearly full it took the space for the tree of the next commit, and the push was
+    blocked. The scanner is wrapped here: at the scan of a message it lists what the hook keeps beside it."""
+    scanner = clone.tool / "scan_gate.py"
+    scanner.rename(clone.tool / "scan_gate.py.real")
+    scanner.write_text(LISTS, encoding="utf8")
+    many_rows(clone)
+    clone.commit()
+    seen = clone.root.parent / "seen"
+    clone.hook(limit=limit, SEEN=str(seen))
+    names = {name.split(".")[0] if name.startswith("message.") else name for name in seen.read_text().split()}
+    assert names == {"archive.git", "commit-object", "message", "tree-entries",
+                     *(["exemptions"] if limit == "unlimited" else [])}
+
+
 GARBLES = """import pathlib, subprocess, sys
 code = subprocess.run([sys.executable, __file__ + ".real", *sys.argv[1:]]).returncode
 rows = pathlib.Path(sys.argv[1], "_tools", "scan_allow.tsv")

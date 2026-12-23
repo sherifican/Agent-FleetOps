@@ -281,7 +281,8 @@ while IFS=$' \t' read -r localref localsha remoteref remotesha extra ||
       echo "PRE-PUSH BLOCKED: could not materialise commit $sha's tree; it was not scanned."
       bad=1
     fi
-    rm -rf -- "$tree"
+    # The notes go with the tree: left there, they could take the space that the next commit needs.
+    rm -rf -- "$tree" "$scratch/scan-output" "$scratch/exemptions.new"
 
     # Keep message bytes outside the archived tree: no path collision or archive
     # attribute can hide them, and scanner refusals name the surface explicitly.
