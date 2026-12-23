@@ -101,11 +101,11 @@ def test_cached(monkeypatch):
 
 
 def test_probe_helpers_never_raise(monkeypatch):
-    # subprocess blowing up must degrade to False/0, never raise
+    # subprocess blowing up must degrade to "not known"/0, never raise
     def boom(*a, **k):
         raise OSError("no ss/curl")
     monkeypatch.setattr(cl.subprocess, "run", boom)
-    assert cl._port_listening(4500) is False
+    assert cl._port_listening(4500) is None
     assert cl._readyz(4500) == 0
 
 
@@ -201,3 +201,56 @@ def test_an_enabled_that_is_no_boolean_probes_nothing(monkeypatch, tmp_path, ena
 def test_control_a_json_true_is_enabled(monkeypatch, tmp_path):
     status, asked, _ = _status(monkeypatch, tmp_path, b'{"port": 4599, "enabled": true}')
     assert asked == [4599] and status["state"] == "off"
+
+
+# ---- an `ss` that did not say whether the port is listening ----
+
+HEADING = "State  Recv-Q Send-Q Local Address:Port  Peer Address:Port\n"
+LISTED = HEADING + "LISTEN 0      128        127.0.0.1:4500       0.0.0.0:*\n"
+NOT_SAID = {"not-installed": FileNotFoundError(2, "No such file or directory", "ss"), "not-allowed": PermissionError(13, "Permission denied"),
+            "too-slow": cl.subprocess.TimeoutExpired("ss", 4), "no-text": UnicodeDecodeError("utf-8", b"\xff", 0, 1, "x"),
+            "failed": (1, ""), "failed-after-the-heading": (1, HEADING), "nothing": (0, ""), "blank": (0, "\n")}
+
+
+async def _bridge(monkeypatch, answer):
+    """The bridge's status and its row in the HEALTH panel for what `ss` does, the programs started, and the alerts."""
+    app_module = pytest.importorskip("fleet_tui.app")
+    from fleet_tui.models import HealthSnapshot
+    started = []
+
+    def run(command, **options):
+        started.append(command[0])
+        if command[0] == "curl":
+            return type("Result", (), {"stdout": "200", "returncode": 0})
+        if isinstance(answer, Exception):
+            raise answer
+        return type("Result", (), {"stdout": answer[1], "returncode": answer[0]})
+    with monkeypatch.context() as patch:
+        patch.setattr(cl.subprocess, "run", run)
+        _reset()
+        status = cl.read_status()
+    app = app_module.FleetTUI()
+    app.refresh_panels = lambda: None
+    async with app.run_test(size=(120, 60)) as pilot:
+        await pilot.pause()
+        app._apply({**app_module.gather_data(), "health": HealthSnapshot(), "network": {"codex": status}})
+        row = [line for line in str(app.query_one("#health").render()).split("\n") if line.startswith("bridges")]
+        return status, row, started, app._alerts
+
+
+@pytest.mark.parametrize("answer", NOT_SAID.values(), ids=NOT_SAID)
+async def test_a_port_that_could_not_be_checked_is_not_called_off(monkeypatch, answer):
+    """Without a usable `ss` the row said "off", as for a tunnel that is down."""
+    status, row, started, alerts = await _bridge(monkeypatch, answer)
+    assert status == {"state": "unchecked", "port": 4500, "host_label": "test-peer", "http_code": None,
+                      "detail": "the port could not be checked (ss -ltn)"}
+    assert row == ["bridges: codex↔test-peer port could not be checked (ss -ltn)"]
+    assert started == ["ss"] and not alerts   # nothing more to wait for, and no alert
+
+
+@pytest.mark.parametrize("answer,state", [((0, HEADING), "off"), ((0, LISTED), "up"), ((1, LISTED), "up")],
+                         ids=["no-socket", "listed", "listed-and-failed"])
+async def test_control_an_ss_that_answers_is_believed(monkeypatch, answer, state):
+    status, row, started, alerts = await _bridge(monkeypatch, answer)
+    assert status["state"] == state and row == [f"bridges: codex↔test-peer {state}"] and not alerts
+    assert started == ["ss"] + ["curl"] * (state == "up")

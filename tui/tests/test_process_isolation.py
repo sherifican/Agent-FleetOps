@@ -47,7 +47,7 @@ def test_unmocked_processes_are_blocked(tmp_path, _isolate_processes):
     ('modelstate', 'read_gpu_util', (), 0, 'nvidia-smi'),
     ('jobs', 'read_crontab', (), '', 'crontab'),
     ('cloud_legs', '_claude_cmdlines', (), [], 'pgrep'),
-    ('codex_link', '_port_listening', (4500,), False, 'ss'),
+    ('codex_link', '_port_listening', (4500,), None, 'ss'),
     ('codex_link', '_readyz', (4500,), 0, 'curl'),
 ])
 def test_source_readers_use_the_blocked_boundary(
