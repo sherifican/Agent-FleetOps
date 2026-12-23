@@ -23,6 +23,9 @@
   PLAYLISTS panel, whose rows then say `last check not known`. Before, they said `never checked`, and the next request replaced
   the file with one that held only its own playlist. The file now stays as it is; a request is still written, but its time
   is not recorded until the file is repaired or removed. A pipe in its place no longer holds the monitor on such a request.
+- A click on a playlist says `Check not requested` if the request could not be written, and sends no message. Before, it said
+  `Requested check` and sent the message all the same. A request no longer cuts off a
+  `research_playlists_state.json` that is nested very deeply.
 - With a `jobs.json` that is there and could not be read, no failed job raises an alert, so the header says `jobs.json not
   read` in the place of `✓clear`, the dot of HEALTH is yellow unless an alert makes it red, and the window of the alerts names
   the file and does not say `all clear`. The answers of `fleet status --json` and `fleet context --json`, and the `counts` of

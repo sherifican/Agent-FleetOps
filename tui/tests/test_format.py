@@ -590,7 +590,7 @@ async def test_every_notification_shows_text_as_it_is(monkeypatch, tmp_path, val
     monkeypatch.setattr(app_module.dispatch, "submit", lambda cmd, *args, **kw: "/x/" + out if cmd == "c" else None)
     for source, name, result in (
             ("ratings", "rate", True), ("actions", "request_action", True), ("jobs", "run_now", True), ("targets", "allowed_cmds", {"c"}),
-            ("research_playlists", "request_check", ""), ("modelstate", "list_models", [ModelState(text, loaded=True)])):
+            ("research_playlists", "request_check", "/x/request.json"), ("modelstate", "list_models", [ModelState(text, loaded=True)])):
         monkeypatch.setattr(getattr(app_module, source), name, lambda *args, result=result, **kw: result)
     monkeypatch.setattr(app_module, "resolve", lambda *args: str(tmp_path / ("[B]" if "[" in text else "shots")))
 
@@ -607,6 +607,9 @@ async def test_every_notification_shows_text_as_it_is(monkeypatch, tmp_path, val
         await pilot.pause()
         monkeypatch.setattr("subprocess.Popen", lambda *args, **kw: None)
         app.request_playlist_check(Playlist(value))
+        with monkeypatch.context() as failing:
+            failing.setattr(app_module.research_playlists, "request_check", lambda *args: "")
+            app.request_playlist_check(Playlist(value))
         app.action_unload_idle_models()
         monkeypatch.setattr(app, "export_screenshot", lambda **kw: "<svg/>")
         app.action_screenshot()
@@ -625,10 +628,11 @@ async def test_every_notification_shows_text_as_it_is(monkeypatch, tmp_path, val
         press(warm, "warm-0")
         monkeypatch.setattr("subprocess.Popen", fails)
         press(warm, "warm-0")
-    assert sent.pop(2).startswith(f"screenshot saved: {tmp_path}/{'[B]' if '[' in text else 'shots'}/Fleet_Fleet_")
+    assert sent.pop(3).startswith(f"screenshot saved: {tmp_path}/{'[B]' if '[' in text else 'shots'}/Fleet_Fleet_")
     out = "a\\" if value == "a\\" else line.replace("/", "")   # no blank before ".out"
     assert sent == [
-        f"▶ Requested check: {line} — the orchestrator will stage any new videos", f"✅ Unloaded idle models: {line}",
+        f"▶ Requested check: {line} — the orchestrator will stage any new videos",
+        f"Check not requested: {line} — the request could not be written", f"✅ Unloaded idle models: {line}",
         f"screenshot failed: {line}",
         f"▶ handed off: {line if len(text) < 60 else text[:60]} — queued for the orchestrator to action/route",
         f"▶ {line} triggered — runs on the next scheduler tick", f"👍 recorded for {line}",

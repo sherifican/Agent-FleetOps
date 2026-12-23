@@ -3,6 +3,8 @@ No live fleet, no network; all paths redirected to tmp via env vars."""
 import json
 import os
 
+import pytest
+
 from fleet_tui.sources import research_playlists as rp
 from fleet_tui.models import Playlist
 
@@ -72,3 +74,73 @@ def test_request_check_bad_dir_returns_empty(tmp_path, monkeypatch):
     monkeypatch.setenv("FLEET_RESEARCH_REQUEST_DIR", str(blocker / "sub"))
     monkeypatch.setenv("FLEET_RESEARCH_STATE", str(tmp_path / "state.json"))
     assert rp.request_check("AI Stuff") == ""
+
+
+@pytest.mark.parametrize("refused", [False, True])
+def test_a_deeply_nested_state_costs_neither_the_request_nor_the_state(tmp_path, monkeypatch, refused):
+    """The request was on disk and request_check() raised, and the state was cut off. How deep Python can write is not the same
+    in every version, so one case has a refusal of its own."""
+    state = tmp_path / "state.json"
+    deep = '"other": ' + "[" * 3000 + "]" * 3000
+    state.write_text("{" + deep + "}")
+    if refused:
+        def fails(*args, **kw):
+            raise RecursionError
+        monkeypatch.setattr(rp.json, "dumps", fails)
+    monkeypatch.setenv("FLEET_RESEARCH_STATE", str(state))
+    monkeypatch.setenv("FLEET_RESEARCH_REQUEST_DIR", str(tmp_path / "req"))
+    assert os.path.exists(rp.request_check("AI Stuff")) and [row["playlist"] for row in rp.pending_requests()] == ["AI Stuff"]
+    assert state.read_text().startswith("{" + deep) and state.read_text().endswith("}")   # with the new time or, if refused, without
+    assert not refused or state.read_text() == "{" + deep + "}"
+
+
+def _in_the_way(folder):
+    folder.write_text("a file")
+
+
+def _not_writable(folder):
+    folder.mkdir(mode=0o500)
+
+
+def _script(tmp_path, monkeypatch):
+    monkeypatch.setenv("FLEET_TUI_CURATION_DIR", str(tmp_path))
+
+
+def _no_script(tmp_path, monkeypatch):
+    monkeypatch.delenv("FLEET_TUI_CURATION_DIR", raising=False)
+
+
+REQUESTED = "▶ Requested check: [/b] talks — the orchestrator will stage any new videos"
+NOT_REQUESTED = "Check not requested: [/b] talks — the request could not be written"
+ASKED = {"in-the-way": (_in_the_way, _script, NOT_REQUESTED), "not-writable": (_not_writable, _script, NOT_REQUESTED),
+         "in-the-way-no-script": (_in_the_way, _no_script, NOT_REQUESTED),
+         "control": (lambda folder: None, _script, REQUESTED), "control-no-script": (lambda folder: None, _no_script, "not configured: curation_dir")}
+
+
+@pytest.mark.parametrize("width", [80, 120, 200])
+@pytest.mark.parametrize("prepare,script,said", ASKED.values(), ids=ASKED)
+async def test_a_check_is_announced_only_if_the_request_was_written(tmp_path, monkeypatch, prepare, script, said, width):
+    """A click said "Requested check" and sent the message also when nothing had been written."""
+    app_module = pytest.importorskip("fleet_tui.app")
+    from textual.widgets._toast import Toast
+    requests, state, sent = tmp_path / "requests", tmp_path / "state.json", []
+    prepare(requests)
+    script(tmp_path, monkeypatch)
+    monkeypatch.setenv("FLEET_RESEARCH_REQUEST_DIR", str(requests))
+    monkeypatch.setenv("FLEET_RESEARCH_STATE", str(state))
+    app = app_module.FleetTUI()
+    app.refresh_panels = lambda: None
+    async with app.run_test(size=(width, 60), notifications=True) as pilot:
+        await pilot.pause()
+        monkeypatch.setattr("subprocess.Popen", lambda args, **kw: sent.append(args))
+        app._apply({**app_module.gather_data(), "path_notices": {}, "research_playlists": [Playlist("[/b] talks", "u")]})
+        await pilot.pause()
+        assert await pilot.click("#research_playlists", offset=(6, 1))
+        await pilot.pause()
+        toast, = app.query(Toast)
+        assert " ".join(str(toast.render()).split()).removeprefix("Research ") == said   # the title stands above it
+        shown = toast._notification
+    written = [row["playlist"] for row in rp.pending_requests()]
+    assert (written, state.exists()) == (([], False) if said == NOT_REQUESTED else (["[/b] talks"], True))
+    assert [args[1] for args in sent] == [str(tmp_path / "claude_tg.sh")] * (said == REQUESTED)
+    assert shown.severity == ("warning" if said == NOT_REQUESTED else "information")

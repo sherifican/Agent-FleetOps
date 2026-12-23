@@ -99,10 +99,11 @@ def _stamp_checked(name: str, ts: str) -> None:
         entry = st.get(name) if isinstance(st.get(name), dict) else {}
         entry["last_checked"] = ts
         st[name] = entry
+        text = json.dumps(st)   # before the file is opened, which empties it
         os.makedirs(os.path.dirname(sp), exist_ok=True)
         with open(sp, "w") as f:
-            json.dump(st, f)
-    except OSError:
+            f.write(text)
+    except (OSError, RecursionError):   # what can be read may still be nested too deeply to be written
         pass
 
 

@@ -1597,12 +1597,16 @@ class FleetTUI(App):
     def request_playlist_check(self, playlist) -> None:
         """Owner clicked a Research Playlists row → write the check-request intent + fire a Telegram
         confirmation. The TUI does NOT run the check (it is not an orchestrator); the request surfaces to
-        the orchestrator, who runs the actual check→stage flow. Best-effort; never blocks or crashes the UI."""
+        the orchestrator, who runs the actual check→stage flow. If the request could not be written, that is said and nothing
+        is sent. Best-effort; never blocks or crashes the UI."""
         name = getattr(playlist, "name", "")
         try:
-            research_playlists.request_check(name, getattr(playlist, "url", ""))
+            written = research_playlists.request_check(name, getattr(playlist, "url", ""))
         except Exception:
-            pass
+            written = ""
+        if not written:
+            self.notify(f"Check not requested: {_line(name)} — the request could not be written", title="Research", severity="warning", timeout=5)
+            return
         try:
             import subprocess
             script = resolve("curation_dir", "claude_tg.sh")
