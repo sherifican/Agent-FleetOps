@@ -600,8 +600,41 @@ FLOAT_ENDS = 2 ** 1024 - 2 ** 970       # the first whole number that float() re
 RAW_FIELDS = ('model', 't_start', 't_end', 'temp_max') + RATE_FIELDS
 
 
-def _json_rows(path, label):
-    """The rows of a retained file. One that is not UTF-8, no JSON or no object is an error that names its line."""
+def _usable(value):
+    """Whether VALUE is a number to reckon with: not true or false, not NaN or infinite, not too large for a float."""
+    return type(value) in (int, float) and -FLOAT_ENDS < value < FLOAT_ENDS
+
+
+def _sample_fault(smp, runs, temp_kind):
+    """What is wrong with a telemetry sample, or ''. Only the fields that the check below uses are judged: of a sample
+    outside every window that is the time. A field other than the time may be missing."""
+    if smp.get('ts') is None:
+        return 'has no ts'
+    if not _usable(smp['ts']):
+        return 'has no usable number as its ts'
+    if not any(x['t_start'] <= smp['ts'] <= x['t_end'] for x in runs):
+        return ''
+    load = 'util' if smp.get('util') is not None else 'gpu_busy'
+    used = {'power': smp.get('power'), load: smp.get(load)}
+    if temp_kind == 'junction':
+        if not isinstance(smp.get('temps') or {}, dict):
+            return 'has no JSON object as its temps'
+        used['junction temperature'] = (smp.get('temps') or {}).get('junction')
+    else:
+        used['temp'] = smp.get('temp')
+        if not isinstance(smp.get('index'), str):       # a card may have a name
+            used['index'] = smp.get('index')
+    for field, value in used.items():
+        if value is not None and not _usable(value):
+            return f'has no usable number as its {field}'
+    if used[load] is not None and used[load] >= 10 and smp.get('sclk') is not None and not _usable(smp['sclk']):
+        return 'has no usable number as its sclk'
+    return ''
+
+
+def _json_rows(path, label, fault=None):
+    """The rows of a retained file. One that is not UTF-8, no JSON or no object is an error that names its line, and
+    so is one of which FAULT says what is wrong."""
     with open(path, encoding='utf-8', errors='surrogateescape') as fh:   # the row is judged, not the file
         for number, line in enumerate(fh, 1):
             if not line.strip():
@@ -613,6 +646,9 @@ def _json_rows(path, label):
                 _power_error(f'{label}: line {number} of {os.path.relpath(path, SOURCE_DIR)} cannot be read')
             if not isinstance(row, dict):
                 _power_error(f'{label}: line {number} of {os.path.relpath(path, SOURCE_DIR)} is not a JSON object')
+            said = fault(row) if fault else ''
+            if said:
+                _power_error(f'{label}: line {number} of {os.path.relpath(path, SOURCE_DIR)} {said}')
             yield row
 
 
@@ -672,6 +708,12 @@ def _verify_power_against_raw():
                 if field.endswith('_duration') and v / 1e9 == 0:
                     _power_error(f'{label}: run {i} of {len(runs)} in {fname} has {field}={v!r}, which '
                                  f'is zero in seconds, so the row cannot be checked')
+                if field in ('t_start', 't_end') and not _usable(v):
+                    _power_error(f'{label}: run {i} of {len(runs)} in {fname} has no usable number as its '
+                                 f'{field}, so the row cannot be checked')
+                if field == 'model' and not isinstance(v, str):
+                    _power_error(f'{label}: run {i} of {len(runs)} in {fname} has no text as its model, so the '
+                                 f'row cannot be checked')
 
         # Identity: the row must describe the runs it points at.
         tags = {x.get('model') for x in runs}
@@ -691,7 +733,10 @@ def _verify_power_against_raw():
         # zone of the machine that checks is never read. That is two dates at any instant, and three
         # from 10:00 to 12:00 UTC, where the middle one is the UTC date. So this catches a wrong
         # day, not a wrong hour, and not a date that is off by one and still inside the range.
-        days = sorted({time.strftime('%Y-%m-%d', time.gmtime(t0 + hours * 3600)) for hours in (-12, 0, 14)})
+        try:
+            days = sorted({time.strftime('%Y-%m-%d', time.gmtime(t0 + hours * 3600)) for hours in (-12, 0, 14)})
+        except (OverflowError, ValueError, OSError):
+            _power_error(f'{label}: the earliest t_start in {fname} is too far away to have a date')
         if r['date'] not in days:
             _power_error(f"{label}: csv date {r['date']} but the runs started when the date was "
                          f"{days[0]} (UTC-12) to {days[-1]} (UTC+14)")
@@ -737,24 +782,28 @@ def _verify_power_against_raw():
         # summary would otherwise certify itself. The record's field is still checked for
         # shape, because a bare number cannot support a named-sensor claim at all.
         temps = []
-        for x in runs:
+        for i, x in enumerate(runs, 1):
             t = x['temp_max']
             if not isinstance(t, dict):
                 _power_error(f'{label}: temperature is a bare number, so a {r["temp_kind"]} claim cannot be checked')
             if r['temp_kind'] == 'junction':
                 if 'junction' not in t:
                     _power_error(f'{label}: raw record has no junction sensor')
-                temps.append(t['junction'])
+                used = [t['junction']]
             elif r['temp_kind'] == 'nvidia-smi':
                 if not t or not all(k.startswith('gpu') for k in t):
                     _power_error(f'{label}: nvidia record is not keyed by card: {sorted(t)}')
-                temps.append(max(t.values()))
+                used = list(t.values())
             else:
                 _power_error(f'{label}: unknown temp_kind {r["temp_kind"]}')
+            if not all(map(_usable, used)):
+                _power_error(f'{label}: run {i} of {len(runs)} in {fname} has no usable number as a temperature '
+                             f'in temp_max, so the row cannot be checked')
+            temps.append(max(used))
         tel_path_early = os.path.join(SOURCE_DIR, fname + '.telemetry.jsonl')
         if os.path.isfile(tel_path_early):
             tsamp = []
-            for smp in _json_rows(tel_path_early, label):
+            for smp in _json_rows(tel_path_early, label, lambda smp: _sample_fault(smp, runs, r['temp_kind'])):
                 if not any(x['t_start'] <= smp['ts'] <= x['t_end'] for x in runs):
                     continue
                 if r['temp_kind'] == 'junction':
@@ -778,6 +827,8 @@ def _verify_power_against_raw():
             k_txt, n_txt = claim.split('/', 1)
             if not all(shas):
                 _power_error(f'{label}: hashes claimed {claim} but a retained run has no response hash')
+            if not all(isinstance(h, str) for h in shas):
+                _power_error(f'{label}: hashes claimed {claim} but a retained run has no text as its response hash')
             agree = max(sum(1 for h in shas if h == cand) for cand in set(shas))
             if (int(k_txt), int(n_txt)) != (agree, len(shas)):
                 _power_error(f'{label}: hashes claimed {claim} but the retained runs agree {agree}/{len(shas)}')
@@ -820,7 +871,7 @@ def _verify_power_against_raw():
                 busy = [q for q in rows_at
                         if (q.get('util') if q.get('util') is not None else q.get('gpu_busy')) is not None
                         and (q.get('util') if q.get('util') is not None else q.get('gpu_busy')) >= 10]
-                total = sum(q['power'] for q in rows_at if q.get('power') is not None)
+                total = sum(float(q['power']) for q in rows_at if q.get('power') is not None)
                 # The MEDIAN is over active timestamps; the MAXIMUM is over the whole window,
                 # which is what the harness publishes. Taking the maximum over active
                 # timestamps only lets a high sample at an idle timestamp hide inside the
@@ -868,9 +919,11 @@ def _verify_power_against_raw():
         # overdrive bit was exposed. That is a cross-file claim, so check it across files rather
         # than trusting the prose.
         if r['condition'] == 'overdrive_exposed':
-            stock = _json_rows(os.path.join(SOURCE_DIR, 'boxb_v2.jsonl'), label)
-            stock_sha = {rec.get('response_sha') for rec in stock
-                         if rec.get('label') == 'B-W2-dense-decode' and not rec.get('warmup')}
+            stock = [rec.get('response_sha') for rec in _json_rows(os.path.join(SOURCE_DIR, 'boxb_v2.jsonl'), label)
+                     if rec.get('label') == 'B-W2-dense-decode' and not rec.get('warmup')]
+            if not all(h is None or isinstance(h, str) for h in stock):
+                _power_error(f'{label}: a run of B-W2-dense-decode in boxb_v2.jsonl has no text as its response hash')
+            stock_sha = set(stock)
             post = {x.get('response_sha') for x in runs}
             if not stock_sha or post != stock_sha:
                 _power_error('the parity row claims the post-overdrive output is identical to stock, '

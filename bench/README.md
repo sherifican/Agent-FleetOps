@@ -113,7 +113,7 @@ Chart 06 renders a stock-only preview labeled “undervolt: not yet measured,”
 script is a view of it. Two copies of a number that can drift silently is the defect this repo
 exists to argue against, so the check fails loudly rather than rendering a stale chart.
 
-The same invocation validates `power_undervolt.csv` and renders the sixth image. Either missing source CSV exits 2 before any image is written. Invalid power data or chart/source disagreement exits 1, and so does a row of a retained record or of its telemetry that is not a JSON object, which is named by file and line; existing images are not refreshed on those failures. The previous script read the throughput CSV at module import and raised a traceback with exit 1 before reaching its documented missing-source exit 2; the existence checks now run before that read. Chart/data agreement cannot by itself establish that a workload was measured correctly.
+The same invocation validates `power_undervolt.csv` and renders the sixth image. Either missing source CSV exits 2 before any image is written. Invalid power data or chart/source disagreement exits 1, and so does a row of a retained record or of its telemetry that is not a JSON object, which is named by file and line, and a row whose value in a field that the check uses is of the wrong kind or no usable number (text for a time, NaN for a wattage); a field that it does not use is not judged. Existing images are not refreshed on those failures. The previous script read the throughput CSV at module import and raised a traceback with exit 1 before reaching its documented missing-source exit 2; the existence checks now run before that read. Chart/data agreement cannot by itself establish that a workload was measured correctly.
 
 ## Planned
 

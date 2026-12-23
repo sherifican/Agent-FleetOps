@@ -391,6 +391,157 @@ def test_a_duration_that_is_zero_in_seconds_is_an_error(bench, field):
     _refused(_run(bench), f"{FIRST}: published ", f"/{field} give inf")
 
 
+# --- a row that is an object, with a value of the wrong kind in it
+
+BIG = 10 ** 400
+NO_NUMBER = {"text": "5", "list": [5], "object": {"a": 5}, "true": True, "nan": float("nan"), "infinity": float("inf"),
+             "larger-than-a-float": BIG}
+NO_TEXT = {"list": ["a"], "object": {"a": 5}, "true": True, "number": 5}
+TELEMETRY = "boxa_v2.jsonl.telemetry.jsonl"
+DISCRETE = "B-W2-dense-decode-postD1"            # its temperature is that of a named sensor
+
+
+def _edit_sample(bench, name, label, change, inside=True):
+    """Change the first telemetry sample inside a measured run of LABEL, or the first outside every run of the
+    file. Returns its line."""
+    runs = [json.loads(line) for line in (bench / name).read_text(encoding="utf-8").splitlines()]
+    windows = [(r["t_start"], r["t_end"]) for r in runs if not inside or r["label"] == label and not r["warmup"]]
+    path = bench / (name + ".telemetry.jsonl")
+    samples = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+    index = next(i for i, s in enumerate(samples) if any(a <= s["ts"] <= b for a, b in windows) == inside)
+    change(samples[index])
+    path.write_text("".join(json.dumps(s) + "\n" for s in samples), encoding="utf-8")
+    return index + 1
+
+
+def _said(bench, text):
+    result = _run(bench)
+    assert (result.returncode, result.stderr) == (1, f"make_charts: power CSV invalid: {text}; images not refreshed\n")
+    assert not list(bench.glob("*.png"))
+
+
+@pytest.mark.parametrize("kind", sorted(NO_NUMBER))
+@pytest.mark.parametrize("field", ["t_start", "t_end"])
+def test_a_time_of_a_run_that_is_no_number_is_an_error(bench, field, kind):
+    _edit_runs(bench, _edit_row(bench, FIRST, lambda row: None), lambda run: run.update({field: NO_NUMBER[kind]}), only=2)
+    _said(bench, f"{FIRST}: run 3 of 5 in boxa_v2.jsonl has no usable number as its {field}, so the row cannot be checked")
+
+
+@pytest.mark.parametrize("seconds", [1e300, -1e300, 10 ** 300, 7e16], ids=["float", "before", "whole-number", "less-far"])
+def test_a_time_that_has_no_date_is_an_error(bench, seconds):
+    _edit_runs(bench, _edit_row(bench, FIRST, lambda row: None), lambda run: run.update(t_start=seconds))
+    _said(bench, f"{FIRST}: the earliest t_start in boxa_v2.jsonl is too far away to have a date")
+
+
+@pytest.mark.parametrize("only", [None, 2], ids=["every-run", "one-run"])
+@pytest.mark.parametrize("kind", sorted(NO_TEXT))
+def test_a_model_that_is_no_text_is_an_error(bench, kind, only):
+    _edit_runs(bench, _edit_row(bench, FIRST, lambda row: None), lambda run: run.update(model=NO_TEXT[kind]), only=only)
+    _said(bench, f"{FIRST}: run {1 if only is None else 3} of 5 in boxa_v2.jsonl has no text as its model, so the "
+                 "row cannot be checked")
+
+
+@pytest.mark.parametrize("kind", [*sorted(NO_NUMBER), "null"])
+@pytest.mark.parametrize("label, sensor", [(FIRST, "gpu1"), (DISCRETE, "junction")])
+def test_a_temperature_of_a_run_that_is_no_number_is_an_error(bench, label, sensor, kind):
+    row = _edit_row(bench, label, lambda row: None)
+
+    def change(run):
+        assert sensor in run["temp_max"]
+        run["temp_max"][sensor] = NO_NUMBER.get(kind)
+    _edit_runs(bench, row, change, only=1)
+    _said(bench, f"{label}: run 2 of {row['n']} in {row['notes'].split(';')[0]} has no usable number as a temperature in "
+                 "temp_max, so the row cannot be checked")
+
+
+@pytest.mark.parametrize("only", [None, 2], ids=["every-run", "one-run"])
+@pytest.mark.parametrize("kind", sorted(NO_TEXT))
+def test_a_response_hash_that_is_no_text_is_an_error(bench, kind, only):
+    _edit_runs(bench, _edit_row(bench, FIRST, lambda row: None), lambda run: run.update(response_sha=NO_TEXT[kind]), only=only)
+    _said(bench, f"{FIRST}: hashes claimed 5/5 but a retained run has no text as its response hash")
+
+
+def test_a_stock_hash_that_is_no_text_is_an_error_for_the_parity_row_too(bench):
+    """The parity row reads the file of another row. Standing first, it is the first to read it."""
+    stock = _edit_row(bench, "B-W2-dense-decode", lambda row: None)
+    _edit_runs(bench, stock, lambda run: run.update(response_sha=["a"]), only=2)
+    path = bench / "power_undervolt.csv"
+    header, *lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
+    path.write_text("".join([header, *sorted(lines, key=lambda line: "overdrive_exposed" not in line)]), encoding="utf-8")
+    _said(bench, f"{DISCRETE}: a run of B-W2-dense-decode in boxb_v2.jsonl has no text as its response hash")
+
+
+@pytest.mark.parametrize("inside", [True, False], ids=["in-a-window", "outside"])
+@pytest.mark.parametrize("kind", [*sorted(NO_NUMBER), "null", "missing"])
+def test_a_sample_without_a_usable_time_is_an_error_wherever_it_stands(bench, kind, inside):
+    """Nobody can say whether it belongs to a run."""
+    def change(sample):
+        if kind == "missing":
+            del sample["ts"]
+        else:
+            sample["ts"] = NO_NUMBER.get(kind)
+    line = _edit_sample(bench, "boxa_v2.jsonl", FIRST, change, inside)
+    _said(bench, f"{FIRST}: line {line} of {TELEMETRY} has no {'usable number as its ' if kind in NO_NUMBER else ''}ts")
+
+
+@pytest.mark.parametrize("field, kind", [(field, kind) for field in ("temp", "power", "util", "sclk", "index")
+                                         for kind in sorted(NO_NUMBER) if (field, kind) != ("index", "text")])
+def test_a_reading_that_is_no_number_is_an_error(bench, field, kind):
+    """A card may have a name for its index."""
+    value = NO_NUMBER[kind]
+    line = _edit_sample(bench, "boxa_v2.jsonl", FIRST, lambda sample: sample.update({"util": 99.0, field: value}))
+    _said(bench, f"{FIRST}: line {line} of {TELEMETRY} has no usable number as its {field}")
+
+
+@pytest.mark.parametrize("kind", sorted(NO_NUMBER))
+@pytest.mark.parametrize("field", ["power", "gpu_busy", "sclk", "junction temperature"])
+def test_a_reading_of_the_other_box_that_is_no_number_is_an_error(bench, field, kind):
+    def change(sample):
+        sample["gpu_busy"] = 99
+        (sample["temps"] if field.startswith("junction") else sample)[field.split()[0]] = NO_NUMBER[kind]
+    line = _edit_sample(bench, "boxb_d1parity.jsonl", DISCRETE, change)
+    _said(bench, f"{DISCRETE}: line {line} of boxb_d1parity.jsonl.telemetry.jsonl has no usable number as its {field}")
+
+
+@pytest.mark.parametrize("value", ["5", [5], 5, True, float("nan")], ids=["text", "list", "number", "true", "nan"])
+def test_sensors_that_are_no_object_are_an_error(bench, value):
+    line = _edit_sample(bench, "boxb_d1parity.jsonl", DISCRETE, lambda sample: sample.update(temps=value))
+    _said(bench, f"{DISCRETE}: line {line} of boxb_d1parity.jsonl.telemetry.jsonl has no JSON object as its temps")
+
+
+def test_two_cards_whose_sum_no_float_holds_are_an_error(bench):
+    """Each is a number that a float holds."""
+    path = bench / TELEMETRY
+    path.write_text("".join(json.dumps({**json.loads(line), "power": 10 ** 308}) + "\n"
+                            for line in path.read_text(encoding="utf-8").splitlines()), encoding="utf-8")
+    _refused(_run(bench), f"{FIRST}: published ", " W but the telemetry gives inf W when every device is summed ")
+
+
+@pytest.mark.parametrize("kind", [*sorted(NO_NUMBER), "null"])
+def test_control_a_value_in_a_field_that_is_not_used_is_accepted(bench, kind):
+    """NaN among them, which JSON has no word for and Python reads."""
+    value = NO_NUMBER.get(kind)
+    _edit_runs(bench, _edit_row(bench, FIRST, lambda row: None), lambda run: run.update(power_median=value, remark=value))
+    parity = _edit_row(bench, DISCRETE, lambda row: None)
+    _edit_runs(bench, parity, lambda run: run["temp_max"].update(edge=value))
+    _edit_sample(bench, "boxb_d1parity.jsonl", DISCRETE, lambda sample: (sample.update(fan=value, temp=value, index=value),
+                                                                        sample["temps"].update(edge=value)))
+    _edit_sample(bench, "boxa_v2.jsonl", FIRST, lambda sample: sample.update(fan=value, gpu_busy=value))
+    _edit_sample(bench, "boxa_v2.jsonl", FIRST, inside=False, change=lambda sample: sample.update(
+        temp=value, power=value, util=value, sclk=value, index=value))
+    result = _run(bench)
+    assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.parametrize("change", [dict(temp=None), dict(sclk=None), dict(index=None), dict(index="card one"),
+                                    dict(util=0, sclk=float("nan"))],
+                         ids=["no-temperature", "no-clock", "no-index", "a-name-for-a-card", "the-clock-of-an-idle-card"])
+def test_control_a_sample_that_lacks_a_reading_is_read_as_before(bench, change):
+    _edit_sample(bench, "boxa_v2.jsonl", FIRST, lambda sample: sample.update(change))
+    result = _run(bench)
+    assert result.returncode == 0, result.stderr
+
+
 def test_control_a_row_with_other_characters_is_read(bench):
     row = _edit_row(bench, FIRST, lambda row: None)
     _edit_runs(bench, row, lambda run: run.update(remark="HERE"), only=2)
