@@ -317,6 +317,7 @@ def test_control_a_target_that_holds_the_subject(gate):
     (("+pytest suite", "-set -o pipefail && pytest suite | tail"), SUITE),          # which of the two failed?
     (("+pytest suite", "-set -o pipefail; pytest suite 2>&1 | tee out.log"), SUITE),
     (("+pytest suite", "-npm run build && pytest suite"), SUITE),                   # did the tests run at all?
+    (("+pytest suite", "-(cd a && pytest suite)"), SUITE),                          # parentheses are not looked into
     (("+pytest suite", "-pytest suite && ./ship"), SUITE),
     (("+pytest suite", "-bash -c 'pytest suite && ./ship'"), SUITE),
     (("+pytest suite", "-bash -c 'pytest suite | tail -3'"), SUITE),
