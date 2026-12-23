@@ -396,3 +396,4 @@ def test_the_claim_of_a_prefilter_mutation_quotes_the_check_that_must_catch_it(m
     mutation = next(x for x in m.MUTATIONS if x["id"] == mid)
     quoted = re.match("'([^']+)'", mutation["claims"])
     assert quoted and mutation["expect"].startswith(quoted[1]), mutation["claims"]
+    assert "no fixture" not in mutation["claims"].lower()
