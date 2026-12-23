@@ -12,8 +12,10 @@ ID_RE = re.compile(r"^[A-Za-z0-9_-]{11}$")
 
 
 def normalize_id(value):
-    """Return a YouTube ID from a supported URL or bare 11-character ID, else None."""
-    value = value.strip()
+    """Return a YouTube ID from a supported URL or bare 11-character ID, else None.
+
+    Byte order marks at the start are no part of it: left on, the first new entry of a list was not printed."""
+    value = value.lstrip("\ufeff").strip()
     if ID_RE.fullmatch(value):
         return value
     parsed = urlparse(value)
