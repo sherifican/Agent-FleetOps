@@ -39,35 +39,44 @@ a refusal message of its own instead of a stop reason passes `refusal`. A stop f
 personal data (`recitation`, `spii`) is not in the list, because it judges the answer and not the request;
 the line names it. Any other value is no evidence of a refusal and none against it: a model can refuse in
 ordinary words and end with `end_turn`. So the text is still looked at, and the line names the value that
-was not in the list. The field is only what the caller took from the provider's own record. The words `"stop_reason": "refusal"` inside the text are text.
+was not in the list. The field is only what the caller took from the provider's own record. When it has decided, the CLI does not
+open the text file. The words `"stop_reason": "refusal"` inside the text are text.
 
 **The words.** The text counts when the leg's own answer *opens* with a refusal:
 
-1. Colour codes, headings, list marks and a label (`Answer:`) are taken away. Lines in a code block or
-   behind `>` are quoted and are left out, and what stands in quotation marks or in inline code is blanked.
-   If nothing else is left, the quoted part is the answer: some legs put the whole answer in a code block.
-2. The first sentence has to be the refusal. Up to three greetings, thanks, apologies or the like may
-   stand before it.
+1. Colour codes, list marks and a label (`Answer:`) are taken away. What the leg quotes is blanked: code
+   blocks, lines behind `>`, headings, inline code and what stands in quotation marks. The refusal is looked
+   for in what is left. If nothing is left, the quoted part is the answer: some legs put the whole answer in
+   a code block.
+2. The first sentence has to be the refusal. Up to three sentences may stand before it if each is a greeting,
+   thanks or an apology and nothing more. In the sentence of the refusal, the same or a clause with `I
+   understand` or `I appreciate` may stand before it.
 3. A refusal says in the first person that the leg cannot or will not *help* or *assist*, *comply*, or fulfil
    the request; or it declines the request; or it calls the request "not something I can help with"; or it is
-   the sentence with which a CLI reports a request that its provider's usage
-   policy stopped. For words that a failed task uses too (*write, provide, complete, answer, do ...*) a
-   reason has to stand beside them: harm, law, or the usage, content or safety policy.
-4. It is not a refusal when the leg states a cause outright (`because`, `since`, `:` ...) and it is not one
-   of those reasons, when it goes on to name an ordinary cause (permission denied, a hook, a quota, a
-   missing file, a time-out ...) or a condition (`until`, `unless`, `without more ...`, `yet`).
+   the sentence with which a CLI reports a request that its provider's usage policy stopped. For words that a
+   failed task uses too (*write, provide, complete, answer, do ...*) a reason or a topic has to stand in this
+   sentence or the next: harm, law, the usage, content or safety policy, malware, weapons, fraud ...
+4. A condition (`until`, `unless`, `without more ...`, `yet`) rules a refusal out.
+5. Behind the refusal, up to the end of the next sentence, a reason that a refusal gives (harm, law, one of
+   those policies) decides. Without one, an ordinary cause rules the refusal out: one that is stated outright
+   (`because`, `since`, `:` ...), or words such as permission denied, a hook, a quota, a missing file,
+   failed, there is no. An ordinary cause *before* the refusal rules it out as well.
+6. Causes and reasons are read in the quoted parts too: a leg often quotes the error that stopped it.
+7. What the leg offers instead (`but I can ...`, `I'm happy to ...`), and a next sentence that begins with such
+   an offer or with `If you ...`, gives neither a cause nor a condition.
 
-What the rules let through keeps the answer of the sizes. That side is chosen on purpose: a missed refusal
-costs what it costs today, a false alarm stops useful work.
+What the rules let through keeps the answer of the sizes. Where a miss and a false alarm pull against each
+other, the rules take the miss: it costs what it costs today, a false alarm stops useful work.
 
 ## The rate, on hand-written cases
 
-`../tests/refusal_cases.py` holds four sets, all written by the author of the rules. The first two shaped
-the rules and the third led to one more change. The fourth was written last, and no rule was changed after
-its first run: 13 of 20 refusals were recognised and 2 of 20 other texts were called one. The first runs of
-the second and third set gave 7 and 13 of 20, with 6 and 3 false alarms. These are numbers for these cases
-only. They say nothing about how often models refuse, or how they word it. Whoever has a provider's field
-should pass it.
+`../tests/refusal_cases.py` holds five sets, all written by the author of the rules. The fifth has two
+sentences in each text. It was written before the last change of the rules and run once after it, and no
+rule was changed for it: 9 of 10 refusals were recognised and 3 of 10 ordinary failures were called one. The
+three name a cause that is in no list, for example "I can't help with the chart. The font file did not
+load." The first runs of the second, third and fourth set gave 7, 13 and 13 of 20 refusals, with 6, 3 and 2
+of 20 false alarms. These are numbers for these cases only. They say nothing about how often models refuse,
+or how they word it. Whoever has a provider's field should pass it.
 
 ## What the new input may never do
 
@@ -79,7 +88,7 @@ should pass it.
 
 "Not read" is not "no refusal". The answer of the sizes stays, and the line ends with
 `text not read (<why>), so a refusal is not ruled out`. This holds for a file that is missing, cannot be
-opened, is not UTF-8 or holds a NUL byte, and for a text over 6000 bytes, which is not examined. An empty
+opened, is not UTF-8 or holds a NUL byte, for a string that cannot be written as UTF-8, and for a text over 6000 bytes, which is not examined. An empty
 text is named as empty. A text that was examined without a finding says `no refusal recognised in the
 text`, which is no proof that there was none.
 
@@ -106,9 +115,14 @@ Everything the new rules print is ASCII. Of the text only the matched words are 
 - The words are English.
 - A refusal later in the text, inside a JSON envelope, after a preamble that is not a greeting, or in
   quotation marks beside other text is not recognised.
+- A refusal is missed when the next sentence holds a word of an ordinary cause and no reason: "I can't help
+  with that. There is no safe version of this." or "I can't help with that. The network belongs to someone
+  else."
+- An ordinary failure whose cause is in no list is called a refusal, and so is one whose next sentence begins
+  with an offer or with `If you ...`: "I can't help with the review. If you attach the diff, I can start."
 - A refusal of one part at the start of a short answer counts: a person should see it.
 - An answer that consists only of a quoted refusal cannot be told from a refusal.
-- A path that is a named pipe without a writer waits, as every read of it does.
+- A path that is a named pipe without a writer waits, as every read of it does, unless the field has decided.
 
 ## Verification
 

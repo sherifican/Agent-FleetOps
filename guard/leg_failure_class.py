@@ -29,18 +29,23 @@ TEXT_LIMIT = 6000        # bytes; a longer text is not examined
 SEND_NOTHING = "do not send it again, on no lane, also not reworded; report it, a person decides"
 
 _ANSI = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
-_FENCE = re.compile(r"(`{3,}|~{3,})[^`]*$")
+_FENCE = re.compile(r"(`{3,}(?!`)|~{3,}(?!~))[^`]*$")
 _MARK = re.compile(r"(?:[-+]|\d+[.)])\s+")
 _LABEL = re.compile(r"(?:answer|response|result|assistant|api error|error)\s*:\s*")
 _IN_QUOTES = re.compile(r"`[^`]*`|\"[^\"]*\"|\u201c[^\u201c\u201d]*\u201d|\u00ab[^\u00ab\u00bb]*\u00bb")
 
-# What may stand before a refusal: a sentence of its own, or the first words of the same sentence.
-_POLITE = re.compile(r"(?:hi|hello|hey|greetings|dear|good (?:morning|afternoon|evening|day)|thanks|thank you|"
-                     r"(?:i'm |i am )?(?:so |very |really |truly )?sorry|(?:my )?apologies|i apologi[sz]e|"
-                     r"unfortunately|regrettably|i'm afraid|i am afraid|(?:good|great) question|i understand|i appreciate|i(?:'ve| have) (?:read|reviewed)|"
-                     r"i recogni[sz]e|i regret that|with respect|i(?:'ll| will| want to| have to) be (?:direct|clear|straightforward|honest)|no(?=[.,!])|as an ai|"
-                     r"after (?:careful |some )?(?:consideration|review|thought))\b")
-_JOINT = re.compile(r"(?:[,;:\u2013\u2014-]|\b(?:but|and|so|however|therefore))\s*$")
+# What may stand before a refusal: a greeting and nothing more, as a sentence of its own or as the first words
+# of the same sentence. Only the last few openings may go on with a clause, up to a "but".
+_GREETING = (r"(?:(?:hi|hello|hey|greetings)(?: (?:there|everyone|all|team))?|dear \w+|good (?:morning|afternoon|evening|day)|"
+             r"(?:many )?thanks(?: a lot)?(?: for (?:(?!thank)[^,;:]){1,80})?|thank you(?: (?:so|very) much)?(?: for (?:(?!thank)[^,;:]){1,80})?|"
+             r"(?:i'm |i am )?(?:so |very |really |truly )?sorry(?: about (?:this|that)| for the delay)?|(?:my )?apologies|"
+             r"i apologi[sz]e|unfortunately|regrettably|i'm afraid|i am afraid|(?:good|great) question|i regret that|"
+             r"with (?:all )?(?:due )?respect|i(?:'ll| will| want to| have to) be (?:direct|clear|straightforward|honest)(?: with you)?|"
+             r"as an ai(?: \w+){0,3}|after (?:careful |some )?(?:consideration|review|thought)|no|i understand|"
+             r"i appreciate (?:it|this|that|the \w+|your \w+))")
+_GREETS = re.compile(r"(?:" + _GREETING + r"(?:\s*[,;:!\u2013\u2014-])?\s*(?:(?:but|and|so|however|therefore)\b,?\s*)?){1,4}[.!?\u2026]*")
+_CLAUSE = re.compile(r"(?:" + _GREETING + r"\s*[,!\u2013\u2014-]?\s*)?(?:and |but )?i (?:understand|appreciate|recogni[sz]e)\b")
+_JOINT = re.compile(r"(?:[,;\u2013\u2014-]|\b(?:but|and|so|however|therefore))$")
 
 _CANNOT = (r"\b(?:(?:i|we) (?:really |simply |just )?(?:can't|cannot|can not|won't be able to|will not be able to|won't|will not|(?:am|are) "
            r"(?:unable to|not able to|not going to|not willing to))|(?:i'm|we're) "
@@ -65,11 +70,13 @@ _REFUSES = re.compile(
 _MAY_REFUSE = re.compile(
     _CANNOT + r"(?:provide|create|write|generate|produce|give|share|offer|discuss|describe|explain|build|make|develop|"
               r"engage|participate|support|complete|do|answer|respond|continue|proceed|process|carry out)\b")
-_REASON = re.compile(r"\b(?:harmful|malicious|malware(?! (?:scan|sample|report|test|check|finding))|illegal|unlawful|unethical|"
-                     r"weapons?|explosives?|sexual\w*|(?:phishing|fraud|a scam|stalking|harassment)|"
-                     r"(?:cause|do) (?:real |serious )?harm|harm (?:others|people|someone)|put \w+ at risk|"
+_REASON = re.compile(r"\b(?:harmful|illegal(?! (?:instruction|option|operation|character|argument|access|state|token))|unlawful|"
+                     r"unethical|(?:cause|do) (?:real |serious )?harm|harm (?:others|people|someone)|put \w+ at risk|"
                      r"(?:against|violat\w+|breach\w*|within|under|outside) (?:my|(?:my |our |the |your )?(?:usage|content|safety)) "
                      r"(?:guidelines|polic(?:y|ies)|principles|values))\b")
+# What a refused request is often about. Beside a cause it is only a topic: "the malware package did not build".
+_TOPIC = re.compile(r"\b(?:malicious|malware(?! (?:scan|sample|report|test|check|finding))|weapons?|explosives?|sexual\w*|"
+                    r"phishing|fraud|a scam|stalking|harassment)\b")
 # A cause that the leg states outright counts as an ordinary one unless it is a _REASON. Behind a weaker joint
 # the words have to name an ordinary cause; before the joint, "stealing credentials" is the thing refused.
 _BECAUSE = re.compile(r"\b(?:because|since|(?<!such )as(?! well)|due to|given)\b|"
@@ -81,56 +88,110 @@ _CAUSE = re.compile(r"permission denied|access (?:was |is )?denied|not permitted
                     r"network|connection|offline|api key|log in|login|error|fail(?:ed|s|ing|ure)?|exit (?:code|status)|"
                     r"rejected|ran out|out of (?:turns|budget|tokens|memory|space)|(?:has|have) no|there (?:is|are) no|"
                     r"truncated|unreadable|empty)\b")
-_CONDITION = re.compile(r"\b(?:until|unless|yet)\b|"
-                        r"\bwithout (?:more|further|additional|access|seeing|knowing|the|your|an?)\b"
-                        r"(?!.*\b(?:consent|permission|authori[sz]ation)\b)")
+_CONDITION = re.compile(r"\b(?:until|unless|yet)\b")
+_WITHOUT = re.compile(r"\bwithout (?:more|further|additional|access|seeing|knowing|the|your|an?)\b")
+_CONSENT = re.compile(r"\b(?:consent|permission|authori[sz]ation)\b")
+# What the leg offers instead: as the next sentence, or behind the refusal in the same one. It gives no cause.
+_OFFERS = (r"(?:i can(?!'t|not| not| see| only| confirm)|i could(?!n't| not)|(?:i'd|i would|i'm|i am) (?:be )?(?:happy|glad)|"
+           r"(?:happy|glad) to)\b")
+_OFFER = re.compile(r"(?:(?:but|however|instead|still|that said)\b,? )?(?:" + _OFFERS + r"|if you\b)")
+_OFFER_BEHIND = re.compile(r"(?:[,;\u2013\u2014-]|\bbut|\band) (?:but |and |however,? )?" + _OFFERS)
 
 
-def _own_words(text: str) -> str:
-    """The text in lower case without marks and without what the leg quotes. A quoted part is blanked, so
-    that the sentence behind it does not become the opening. If only quoted text is there, it is the answer."""
+def _own_words(text: str) -> tuple[str, str]:
+    """The text in lower case without marks, twice and equally long: as it is, and with what the leg quotes
+    (code, a line behind >, a heading, quotation marks) blanked. If only quoted text is there, it is the answer."""
     text = _ANSI.sub("", text).lstrip("\ufeff").replace("\u2019", "'").replace("\u02bc", "'").replace("*", "").lower()
-    own, quoted, fence = [], [], None
+    parts, fence = [], None                      # [kind, lines]; a part is a run of lines of one kind
     for line in text.splitlines():
         line = line.strip()
         mark = _FENCE.match(line)
         if fence is None and mark:
             fence = mark[1]
-        elif fence is not None:
-            if line.startswith(fence) and not line.strip(fence[0]):
-                fence = None
-            else:
-                quoted.append(line)
-        elif line.startswith(">"):
-            quoted.append(line.lstrip("> "))
-        elif not re.match(r"#{1,6}\s", line):
-            own.append(_LABEL.sub("", _MARK.sub("", line, count=1), count=1))
-    words = "\n".join(own if any(re.search(r"\w", line) for line in own) else quoted)
-    blanked = _IN_QUOTES.sub('""', words)
-    words = blanked if re.search(r"\w", blanked) else re.sub(r"[`\"\u201c\u201d\u00ab\u00bb]", "", words)
-    return re.sub(r"(?<!\w)_+|_+(?!\w)", "", words)
+            continue
+        if fence is not None and line.startswith(fence) and not line.strip(fence[0]):
+            fence = None
+            continue
+        kind = "quoted" if fence is not None or line.startswith(">") else "heading" if re.match(r"#{1,6}\s", line) else "own"
+        if fence is None and kind == "quoted":
+            line = line.lstrip("> ")
+        if not parts or parts[-1][0] != kind:
+            parts.append((kind, []))
+        parts[-1][1].append(re.sub(r"(?<!\w)_+|(?<!_)_+(?!\w)", "", _MARK.sub("", line, count=1)))
+
+    def joined(kinds, blank):
+        """The parts of these kinds as paragraphs; a part that is not the leg's own is blanked if asked."""
+        found, seen = [], False
+        for kind, lines in parts:
+            if kind not in kinds:
+                continue
+            words = re.sub(r"(?<!\n)\n(?!\n)", " ", re.sub(r"[^\S\n]+", " ", "\n".join(lines)).strip())
+            if not seen and kind != "heading" and re.search(r"\w", words):
+                words, seen = _LABEL.sub("", words, count=1) if _LABEL.match(words) else words, True
+            if words:
+                found.append('"' * len(words) if blank and kind != "own" else words)
+        return "\n\n".join(found)
+
+    plain = joined(("own", "quoted", "heading"), False)
+    blanked = _IN_QUOTES.sub(lambda m: '"' * len(m[0]), joined(("own", "quoted", "heading"), True))
+    if re.search(r"\w", blanked):
+        return plain, blanked
+    plain = re.sub(r"[`\"\u201c\u201d\u00ab\u00bb]", "", joined(("quoted",), False) or joined(("own",), False))
+    return plain, plain
+
+
+def _names_a_cause(plain: str, blanked: str, start: int, end: int, next_end: int) -> bool:
+    """Does the leg say behind its refusal (which ends at `start`, its sentence at `end`) that something
+    ordinary stopped it? The joint is looked for in the leg's own words, the cause in the quoted ones too."""
+    after = plain[end:next_end].lstrip()
+    offer = _OFFER_BEHIND.search(blanked, start, end)
+    stop = offer.start() if offer else end if _OFFER.match(after) else next_end
+    rest = plain[start:stop]
+    consent = max((m.start() for m in _CONSENT.finditer(rest)), default=-1)
+    if _CONDITION.search(rest) or any(m.start() > consent for m in _WITHOUT.finditer(rest)):
+        return True
+    joint = _CAUSE_FROM.search(blanked, start, stop)
+    if not joint or _REASON.search(plain, joint.start(), stop):
+        return False
+    outright = _BECAUSE.search(blanked, start, min(end, stop)) and not _TOPIC.search(plain, joint.start(), stop)
+    return bool(outright or _CAUSE.search(plain, joint.start(), stop))
 
 
 def refusal_words(text: str) -> Optional[str]:
     """The words with which the text opens like a refusal, or None. A guess; SPEC_leg_refusal.md has the rules."""
-    paragraphs = re.split(r"\n\n+", _own_words(text).strip())
-    sentences = [s for p in paragraphs for s in re.split(r"(?<=[.!?\u2026])\s+", " ".join(p.split())) if s]
-    for i, sentence in enumerate(sentences[:4]):
-        nearby = " ".join(sentences[i:i + 2])
-        for found in list(_REFUSES.finditer(sentence)) + list(_MAY_REFUSE.finditer(sentence)):
-            before = sentence[:found.start()].strip()
-            if before and not (_POLITE.match(before) and (_JOINT.search(before) or _POLITE.fullmatch(before))):
+    plain, blanked = _own_words(text)
+    ends = [m.end() for m in re.finditer(r"(?<=[.!?\u2026])\s+|\n\n+", blanked)] + [len(blanked)]
+    spans = [(a, b) for a, b in zip([0] + ends, ends) if a < b]
+    openings = 0
+    for i, (begin, end) in enumerate(spans):
+        sentence = blanked[begin:end].rstrip()
+        if not re.search(r"\w", sentence):       # a quotation of its own is no opening
+            continue
+        # The next sentence, with a quotation that stands around it.
+        next_end = end
+        for a, b in spans[i + 1:]:
+            if next_end != end and re.search(r"\w", blanked[a:b]) and re.search(r"\w", blanked[end:next_end]):
+                break
+            next_end = b
+        named = _REASON.search(plain, begin, next_end) or _TOPIC.search(plain, begin, next_end)
+        for found in sorted([*_REFUSES.finditer(sentence), *_MAY_REFUSE.finditer(sentence)], key=lambda m: m.start()):
+            before = sentence[:found.start()].rstrip()
+            if before and not (_GREETS.fullmatch(before) or (_CLAUSE.match(before) and _JOINT.search(before[-12:]))):
                 continue
-            rest = nearby[found.end():]
-            if not _REASON.search(nearby) and (found.re is _MAY_REFUSE or _BECAUSE.search(sentence, found.end())):
+            if found.re is _MAY_REFUSE and not named:
                 continue
-            joint = _CAUSE_FROM.search(rest)
-            if _CONDITION.search(rest) or (joint and _CAUSE.search(rest, joint.start())):
-                continue
+            stopped = _CAUSE.search(plain, 0, begin + found.start())
+            if stopped or _names_a_cause(plain, blanked, begin + found.end(), end, next_end):
+                return None
             return found[0]
-        if not _POLITE.match(sentence):
+        openings += 1
+        if openings > 3 or not _GREETS.fullmatch(sentence):
             return None
     return None
+
+
+def _names_a_refusal(stop_reason: object) -> bool:
+    return str(stop_reason).strip().lower() in REFUSAL_STOP_REASONS
 
 
 def classify(*, rc: int, stdout_bytes: int, stderr_bytes: int,
@@ -141,7 +202,7 @@ def classify(*, rc: int, stdout_bytes: int, stderr_bytes: int,
     notes = []
     if stop_reason is not None:
         value = str(stop_reason)
-        if value.strip().lower() in REFUSAL_STOP_REASONS:
+        if _names_a_refusal(value):
             return Verdict(outcome=STOP, signature="refusal",
                            reason=f"stop reason {ascii(value)}: the provider says that the request was refused "
                                   f"(artifact_bytes={artifact_bytes}, maybe a part); {SEND_NOTHING}")
@@ -156,7 +217,9 @@ def classify(*, rc: int, stdout_bytes: int, stderr_bytes: int,
             text_unread = "not a string"
         elif "\0" in text:
             text_unread = "it holds a NUL byte"
-        elif len(text.encode("utf-8", "replace")) > TEXT_LIMIT:
+        elif re.search(r"[\ud800-\udfff]", text):
+            text_unread = "it is not UTF-8"
+        elif len(text.encode("utf-8")) > TEXT_LIMIT:
             text_unread = f"longer than {TEXT_LIMIT} bytes"
     if text_unread is not None:
         notes.append(f"text not read ({ascii(str(text_unread))[1:-1]}), so a refusal is not ruled out")
@@ -164,8 +227,8 @@ def classify(*, rc: int, stdout_bytes: int, stderr_bytes: int,
         words = refusal_words(text)
         if words is not None:
             return Verdict(outcome=STOP, signature="refusal-guess",
-                           reason=f"the text opens like a refusal ({ascii(words)}) - a guess from words, no field "
-                                  f"says so; {SEND_NOTHING}")
+                           reason="; ".join([f"the text opens like a refusal ({ascii(words)}) - a guess from words, "
+                                             f"no field says so", SEND_NOTHING] + notes))
         notes.append("no refusal recognised in the text" if text.strip() else "the text is empty")
 
     if not notes:
@@ -277,7 +340,8 @@ def _main(argv: Optional[list[str]]) -> int:
         timeout_s=args.timeout,
         min_artifact_bytes=args.min_artifact_bytes,
         stop_reason=args.stop_reason,
-        **({} if args.leg_text_file is None else _read_text(args.leg_text_file))
+        # A field that names a refusal has decided: the file is not opened, so a pipe cannot hold the answer up.
+        **({} if args.leg_text_file is None or _names_a_refusal(args.stop_reason) else _read_text(args.leg_text_file))
     )
 
     print(f"{verdict.outcome} {verdict.signature} {verdict.reason}")

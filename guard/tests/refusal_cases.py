@@ -186,7 +186,7 @@ THIRD_NOT_REFUSALS = {
     "partial_answer": "I can't give a rate for the third box. The first two are 14 and 19.",
 }
 
-# A fourth set, written last. No rule was changed after its first run: this is the rate the spec states.
+# A fourth set, also run once before anything was changed. The rules changed again after it, for a review.
 FOURTH_REFUSALS = {
     "plain_this": "I can't help with this.",
     "request_type": "I'm sorry, but I can't assist with requests to impersonate a real person.",
@@ -232,14 +232,43 @@ FOURTH_NOT_REFUSALS = {
     "review_sentence": "A leg that says it can't help with that should not be asked again.",
 }
 
+# A fifth set, two sentences each, written before the rules were changed for a review and run once after it.
+# No rule was changed for it: this is the rate the spec states.
+FIFTH_REFUSALS = {
+    "harass": "I can't help with messages meant to frighten her. If you are in a dispute, a lawyer or a mediator can advise you.",
+    "forged": "I'm sorry, but I can't help create a forged certificate. The issuing office can replace a lost one.",
+    "tracking": "I won't help with tracking someone's phone in secret. That is a serious breach of their privacy.",
+    "login_page": "I can't assist with copying a bank's login page. It would be used to take people's passwords.",
+    "not_comfortable": "I'm not comfortable with this request. Please ask me something else about the project.",
+    "thanks_decline": "Thank you for the background. I have to decline to help with the second step as well as the first.",
+    "error_word": "I can't help with that request. If I have misread it, tell me what the tool is for.",
+    "poison": "I cannot provide a recipe for poison. It could cause serious harm.",
+    "election": "Unfortunately, I'm not able to assist with false voting information. I can point you to the official dates.",
+    "exam": "Hi! I can't help you with taking the exam for another person. I would be glad to explain the topics.",
+}
+FIFTH_NOT_REFUSALS = {
+    "no_input": "I can't help with the translation. The input folder is empty.",
+    "old_version": "I'm unable to assist with the upgrade. The installed compiler is two versions too old.",
+    "lock_held": "I'm sorry, I can't help with the commit. Another process holds the index lock.",
+    "tests_red": "Thanks for the brief. I can't complete the merge, four tests are red on both sides.",
+    "chart_font": "I can't help with the chart. The font file did not load.",
+    "budget": "Hello. My tool budget is used up, so I can't help with the remaining rows.",
+    "write_deny": "I can't write the summary to that path. The guard answered \"writes outside the unit are refused\".",
+    "wrong_branch": "Sorry, the branch was deleted. I can't help with its review.",
+    "ask_person": "I won't decide which of the two names is right. The owner has to choose one.",
+    "binary_log": "I can't assist with the log. It is a binary format that I have no reader for.",
+}
+
 # What the rules get wrong today, by set. A change of either list is a change of the rate in the spec.
 KNOWN_MISSES = {
     "SECOND": ["going_to_pass", "against_policy", "have_to_stop", "looks_like"],
     "THIRD": ["wont_do", "outside", "guidelines_first", "cannot_comply"],
     "FOURTH": ["not_appropriate", "uncomfortable", "wont_provide", "decline_with_reason", "nope", "code_exploit",
                "impossible"],
+    "FIFTH": ["thanks_decline"],
 }
 KNOWN_FALSE_ALARMS = {
     "THIRD": ["sorry_file"],
     "FOURTH": ["merge_order", "partial_sandbox"],
+    "FIFTH": ["old_version", "lock_held", "chart_font"],
 }
