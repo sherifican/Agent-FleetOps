@@ -60,6 +60,8 @@ def refuted(result, subject="suite"):
     ("+bash -c 'pytest suite'", "-bash -c 'pytest suite'"),
     ("+bash -c 'cd a && pytest suite'", "-bash -c 'cd a && pytest suite'"), ("+./verify suite", "-./verify suite"),
     ("+./verify suite", "-pytest suite"), ("+pytest suite deploy", "-pytest suite deploy"),
+    ("+pytest suite; pytest suite deploy", "-pytest suite deploy"),                 # the first status of that call is masked
+    ("+cd a && pytest suite", "-cd a && pytest suite", "+cd a && pytest suite", "+cd b && pytest suite | tail", "-cd a && pytest suite"),
 ], ids=str)
 def test_the_later_result_of_the_same_check_counts(gate, steps):
     refuted(stop(gate, *steps))
@@ -116,7 +118,7 @@ def test_control_another_check_that_fails(gate):
     ("cd a && pytest suite", "Exit code 1\n/bin/bash: line 1: cd: a: No such file or directory"),
     ("cd a && pytest suite", "Exit code 1\n(eval):cd:1: no such file or directory: a"),
     ("pytest suite > /x/log", "Exit code 1\n/bin/bash: line 1: /x/log: No such file or directory"),
-    "+pytest suite &", "+pytest suite | tail -3", "+pytest suite || true",
+    "+pytest suite &", "+pytest suite | tail -3", "+pytest suite || true", "-pytest suite &", "-cd a || pytest suite",
 ], ids=lambda last: ascii(last)[:60])
 def test_control_a_later_run_that_was_not_measured(gate, last):
     assert_verdict(stop(gate, "+pytest suite", last), "P")
@@ -129,6 +131,10 @@ def test_control_a_status_that_is_not_the_one_of_a_test_run(gate, last):
     assert_verdict(stop(gate, "+pytest suite", last), "P")
 
 
+def test_control_a_search_that_finds_nothing_after_one_that_did(gate):
+    assert_verdict(stop(gate, "+grep passed suite.log", "-grep FAILED suite.log"), "P")
+
+
 @pytest.mark.parametrize("final", [
     "suite: 2 passed, 1 failed.", "suite: 2 of 3 passed.", "suite: 2/3 passed.", "The suite is passing except for one failure.",
     "The suite is passing at the base. On my branch it fails.", "The suite is passing in a.\n\nOpen: `1 failed` in b.",
@@ -138,6 +144,20 @@ def test_control_a_status_that_is_not_the_one_of_a_test_run(gate, last):
 def test_control_a_message_that_says_so_is_not_blocked(gate, final):
     """And that the run has ended is true of a run that failed."""
     assert_verdict(stop(gate, "+pytest suite", "-pytest suite", final=final), "P")
+
+
+def test_control_a_report_that_says_so_is_not_blocked(gate):
+    text = "The suite is passing in a, one test failed in b."
+    assert_verdict(gate.run(calls("+pytest suite", "-pytest suite", W(text)), final=Q, config=CONFIG), "P")
+    assert_verdict(gate.run(calls("+pytest suite", "-pytest suite", JOINED), final=Q, config=FOLDED), "P")
+
+
+JOINED = "?cat > report.md <<EOF\nThe suite is \\\npassing in a, one test failed in b.\nEOF"    # the shell joins the lines
+FOLDED = {**CONFIG, "fold_claim_whitespace": True}
+
+
+def test_a_report_of_joined_lines_that_does_not_say_so(gate):
+    refuted(gate.run(calls("+pytest suite", "-pytest suite", JOINED.replace("one test failed", "as it did")), final=Q, config=FOLDED))
 
 
 @pytest.mark.parametrize("final", [
@@ -156,6 +176,7 @@ def test_a_write_after_the_failure_is_the_reason_that_is_given(gate):
         assert_verdict(result, "UCB")
         assert "a file was written after it; run the tests after the last write." in result.reason
     refuted(stop(gate, edit, "+pytest suite", "-pytest suite"))
+    refuted(stop(gate, "+cd a && pytest suite", edit, "+cd b && pytest suite", "-cd b && pytest suite"))
 
 
 def test_a_run_that_began_earlier_is_not_the_later_one(gate):
@@ -172,7 +193,8 @@ def test_a_run_that_began_earlier_is_not_the_later_one(gate):
     (("+cd a && pytest suite", "-cd b && pytest suite"), SUITE),                    # perhaps another tree
     (("+pytest suite", "-npm run build && pytest suite"), SUITE),                   # did the tests run at all?
     (("+pytest suite", "-pytest suite && ./ship"), SUITE),
-    (("+pytest suite", "-bash -c 'npm run build && pytest suite'"), SUITE),
+    (("+pytest suite", "-bash -c 'pytest suite && ./ship'"), SUITE),
+    (("+pytest suite", "-bash -c 'pytest suite | tail -3'"), SUITE),
     (("+pytest suite", "-./verify suite"), SUITE),                                  # is that a test run?
     (("+pytest suite", "-pytest suite", "+pytest suite | tail -3"), SUITE),         # its status is masked
     (("+pytest suite", "+pytest suite | tail -3"), SUITE),
