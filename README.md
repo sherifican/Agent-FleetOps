@@ -477,11 +477,12 @@ runs on llama.cpp and leaves a part of its file in host RAM on purpose, so its f
 memory do not answer this panel's question. Its memory is in the
 [context table](#qwen4-on-the-two-boxes) instead.
 
-![Weights on disk against VRAM occupied for three models on Box A: qwen3.6:35b-a3b 23 against 25.1, deepseek-r1:14b 9 against 17, gemma4:12b 7.6 against 9.3](bench/03_weights_vs_vram.png)
+![Weights on disk against VRAM occupied for three models on Box A: qwen3.6:35b-a3b 23 GB against 25.1 GB, deepseek-r1:14b 9 GB against 17 GB, gemma4:12b 7.6 GB against 9.3 GB](bench/03_weights_vs_vram.png)
 
 **Cross-box.** The headline comparison places identical model tags on box-a and box-b, grouped by box/device.
-The bars do not turn differing stacks into a controlled benchmark. Qwen4 has no pair here, because on
-Box A a part of its experts runs on the CPU and on Box B none does; chart 07 shows both and says so.
+The bars do not turn differing stacks into a controlled benchmark. Qwen4 has no pair here. The one quant
+that I ran on both boxes, UD-IQ4_XS, had the experts of 12 or more layers on the CPU on Box A and none on
+Box B; chart 07 shows both and says so.
 
 ![Generation speed of four models on one Box A card and on the Box B card, with run counts: the Box B card is faster in every pair, from 105.2 against 83.3 for gemma4 26b to 111.7 against 35.6 for qwen3-coder](bench/04_cross_box.png)
 
@@ -567,33 +568,39 @@ other local models and beside cloud models, and what I then use it for. **These 
 measurements, not a benchmark.** Every task below ran once unless the text gives a count, the two boxes
 differ in vendor, memory and backend, and the serving stack differs even inside one box.
 
-**Speed by quant and device.** The file grows from 32.0 GB to 51.0 GB between UD-IQ4_XS and UD-Q6_K, and
-decode falls by 9% on the R9700 and by 11% on the iGPU. So the size of the file says little about speed
-here, as long as the experts stay on the GPU. Once some of them move to the CPU, it is the prompt that
-gets slow: Q8_0 with the experts of 8 layers on the CPU reads a prompt at 449 tok/s on the R9700, where
-the quants that fit read at 3,385 to 3,690. The iGPU holds Q8_0 whole and reads it at 1,272. On one
-16 GB card UD-IQ4_XS fits only with the experts of 12 layers on the CPU (57.8 tok/s decode, 382 tok/s
-prompt); with 8 or 10 it runs out of memory. Each of these is one llama-bench run of three repetitions
-on Box B and two on Box A. Box B was idle before the runs, and for UD-Q4_K_M I have no record of that.
-Box A was quiet for UD-IQ4_XS, except in the failed try with 8 layers; for UD-IQ2_XXS no quiet box is
-recorded.
+Three terms: a **quant** is one compressed version of the model's weights. The **iGPU** is the graphics unit
+inside the processor of Box B, which shares the system memory. **Layers on the CPU** means that the expert parts
+of that many layers stay in system memory and are computed by the processor, because the graphics card is full.
 
-![Two panels of Qwen4 speed against file size on three devices. Decode: the R9700 stays between 81.5 and 89.5 tokens per second from IQ4_XS to Q6_K, the iGPU between 46.7 and 54.3, one RTX 5060 Ti reaches 86.6 with IQ2_XXS and 57.8 with IQ4_XS. Prompt processing: about 3,400 to 3,700 on the R9700, about 1,200 to 1,300 on the iGPU, and only 382 and 449 where experts run on the CPU](bench/07_qwen4_variants.png)
+**Speed by quant and device.** The file grows from 32.0 GB to 51.0 GB between UD-IQ4_XS and UD-Q6_K, and
+decode falls by 9% on the R9700 and by 11% on the iGPU. The settings with experts on the CPU read their
+prompt far more slowly: Q8_0 with the experts of 8 layers on the CPU reads a prompt at 449 tok/s on the R9700,
+where the quants that fit read at 3,385 to 3,690. The iGPU holds Q8_0 whole and reads it at 1,272. On one
+16 GB card UD-IQ4_XS needs the experts of at least 12 layers on the CPU: of the numbers I tried, 12 was the
+lowest that ran (57.8 tok/s decode, 382 tok/s prompt). With 14, 16 and 20 it ran too, slower on both counts;
+with 8 or 10 it runs out of memory. Each of these is one llama-bench run of three repetitions
+on Box B and two on Box A. Box B was idle before the runs, and for UD-Q4_K_M I have no record of that.
+Box A was quiet for UD-IQ4_XS, except in the failed try with 8 layers (that one is from my run notes, not in
+these files); for UD-IQ2_XXS no quiet box is recorded.
+
+![Two panels of Qwen4 speed against file size on three devices. Decode: the R9700 stays between 81.5 and 89.5 tokens per second from IQ4_XS to Q6_K, the iGPU between 48.3 and 54.3, one RTX 5060 Ti reaches 86.6 with IQ2_XXS and 57.8 with IQ4_XS. Prompt processing: about 3,400 to 3,700 on the R9700, about 1,200 to 1,300 on the iGPU, and only 382 and 449 where experts run on the CPU](bench/07_qwen4_variants.png)
 
 **Multi-token prediction (MTP)**, where the model drafts its next tokens itself. On the R9700 it makes the
 code prompt 1.39× to 1.42× as fast and the prose prompt 1.14× to 1.25×; on the iGPU the factors are 1.42×
-and 1.18×. Prose gains less because more drafts are refused: on the R9700 the model kept 71% to 72% of
-them on code and 46% to 57% on prose. On Box A, MTP needs memory that the experts must give up. Against
-the best setting without it, the gain there is 26% on code and 6% on prose. That card was not quiet: a
-desktop session held about 1.1 GB of it, so 12 layers on the CPU, which fit on a quiet card, did not fit.
+and 1.18×. On the R9700 the model kept 71% to 72% of its drafts on code and 46% to 57% on prose; two prompts
+do not show whether that is why prose gains less. On Box A, MTP ran only with the experts of 15 or 16 layers on
+the CPU, and without it 13 were enough. Against the best setting without it, the gain there is 26% on code and
+6% on prose. That card was not quiet: a desktop session held about 1.1 GB of it, and 12 layers on the CPU, which
+fit on a quiet card, did not fit.
 **MTP changes the text of the answer, at temperature 0 too, and I have not measured whether it changes the
 quality.** I leave it off for work. One code prompt and one prose prompt are the whole sample.
 
 ![Bar chart of Qwen4 with multi-token prediction off and on, for a code prompt and a prose prompt. R9700: about 86 off, 120 to 121 on for code and 99 to 108 on for prose. iGPU: 46 off, 65.4 and 54.4 on. One RTX 5060 Ti: 56.7 and 56.6 off with 13 layers on the CPU, where prediction does not fit; best with prediction 71.2 and 60.1](bench/08_qwen4_mtp.png)
 
 **Context that fits.** One request per row with a filler prompt, 2026-12-06, and 2026-12-09 for the
-longest. In that one the model also recalled 3 of 3 planted facts. A large context costs decode speed on
-the R9700 even when the prompt is short: 64.9 tok/s at 65,536 and 66.5 at 131,072.
+longest. In that one the model also recalled 3 of 3 planted facts. With a prompt of only 6 tokens the R9700
+decoded at 64.9 tok/s at a context of 65,536 and at 66.5 at 131,072. I have no such run at a smaller context, so
+these two do not show what a large context costs.
 
 | Where and quant | Layers with experts on the CPU | Context | Prompt tokens | Prompt tok/s | Decode tok/s | GPU memory |
 |---|---:|---:|---:|---:|---:|---|
@@ -609,9 +616,13 @@ the R9700 even when the prompt is short: 64.9 tok/s at 65,536 and 66.5 at 131,07
 | Box B, iGPU, Q8_0 | 0 | 65,536 | 60,011 | 948.5 | 38.9 | not recorded |
 
 **What it can do: eight small tasks, one pass each** (2026-12-09, no tools; the local models with thinking off and at
-temperature 0, the cloud models through their own command-line tools). This is a table and not a chart,
-because most columns are too small or too full to compare models on. The order of the rows is no ranking,
-and there is no total.
+temperature 0, the cloud models through their own command-line tools, where the temperature is not recorded). The
+local quants were q4_K_M for qwen3.8 and qwen3.6 and q4_0 for gemma4, on ollama; Qwen4 ran on llama-server. GPT-6.2
+Sol and Grok 4.7 ran at high effort, Claude Fable 5.2 at low. This is a table and not a chart, because most
+columns are too small or too full to compare models on. The order of the rows is no ranking, and there is no total.
+
+The rules below the table turn some of the counts into a word. **Such a word is what my scoring rule gives for one
+scenario, and no verdict on a model.**
 
 | Model | Code from a spec | Fix a reported fault | Check claims | Action items to JSON | Find seeded bugs | Long document | Word problems | Format rules |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
@@ -620,34 +631,40 @@ and there is no total.
 | qwen3.8:27b, Box B | 91/91 | 29/29 | 23/23 | 65/72 | 5/6 | 9/10 | 6/6 | 7/8 |
 | qwen3.6:35b-a3b, Box A | 91/91 | 29/29 | 23/23 | 64/72 | 4/6 | 10/10 | 6/6 | 6/8 |
 | gemma4:26b-a4b-it-qat, Box A | 91/91 | 29/29 | 22/23 | 62/72 | 5/6 | 10/10 | 6/6 | 6/8 |
-| GPT-6.2 Sol, cloud | 91/91 | 29/29 | 23/23 | 36/72, 1 of 2 sessions valid | 6/6 | 10/10 | 6/6 | 8/8 |
+| GPT-6.2 Sol, cloud | 91/91 | 29/29 | 23/23 | 36 counted in the 1 valid session of 2; 72 planned | 6/6 | 10/10 | 6/6 | 8/8 |
 | Grok 4.7, cloud | 91/91 | 29/29 | 23/23 | 72/72 | 6/6 | 10/10 | 6/6 | 7/8 |
 | Claude Fable 5.2 (low effort), cloud | 91/91 | 29/29 | 23/23 | 72/72 | 6/6 | 10/10 | 6/6 | 8/8 |
 
-I fixed the rules for a verdict before the runs. The last four columns carry counts only, and so does
+**Where Qwen4 lost in this table.** Format rules: both quants kept 6 of 8, as did qwen3.6:35b-a3b and
+gemma4:26b-a4b-it-qat; qwen3.8:27b and Grok 4.7 kept 7, GPT-6.2 Sol and Claude Fable 5.2 all 8. Word problems:
+UD-Q6_K solved 5 of 6 and every other row 6.
+
+I fixed the rules for a word before the runs. The last four columns carry counts only, and so does
 "check claims", whose 23 items are one below the floor of 24. For the other three the rules give these words:
 
-- **Action items to JSON** is the only task that separates the models. Qwen4 is "better" than qwen3.6:35b-a3b
-  and gemma4:26b-a4b-it-qat, "close to equivalent (ahead)" to qwen3.8:27b, and "equivalent (within two items)" to
-  Grok 4.7 and Claude Fable 5.2. Its two sessions read the same message, so this is one scenario scored twice.
+- **Action items to JSON** is the only task where the rule gives better or worse. Qwen4 has 8 items of 72 more
+  than qwen3.6:35b-a3b and 10 more than gemma4:26b-a4b-it-qat, which the rule calls "better"; 7 more than
+  qwen3.8:27b, "close to equivalent (ahead)"; and as many as Grok 4.7 and Claude Fable 5.2, "equivalent (within
+  two items)". The two sessions of the task read the same message, so this is one scenario scored twice.
 - **Code from a spec** is "equivalent (within two items)" for every pair, and **fix a reported fault** is
   "inconclusive" for every pair. Every model in the table is at the maximum of both, so that says something about the
   tasks and not that the models are equal.
 - **GPT-6.2 Sol has no word for the action items.** One of its two sessions called a tool, which the rules
-  did not allow, so its 36 come from the other session alone and are no weakness of the model.
+  did not allow, so its 36 come from the other session alone and cannot be read against the 72 of the others.
 - **Gemini 4 Carbon is left out.** It ran the same tasks, but 10 of its 13 sessions left no trace that shows
   whether it used a tool, so I withhold every comparison with it.
 
-**Where it lost.** Editing a small repository through an agent, six edits with hidden tests: both Qwen4
-quants got 3 of 6 edits through, qwen3.8:27b got 4 of 6. Of the 95 hidden cases UD-Q6_K passed 85, UD-IQ4_XS 75 and
-qwen3.8:27b 92. The two Qwen4 quants also broke two of the eight format rules each. With parallel tool calls
-allowed, UD-Q6_K finished 6 of 7 tool-call chains, because it made two calls where the task allows one;
-with them off, it finished 7 of 7. qwen3.8:27b finished 7 of 7 without that switch. And in an earlier audit
-of real code, Qwen4 and qwen3.8:27b both made up a product name.
+**Where it lost outside this table.** Editing a small repository through an agent, six edits with hidden tests: both
+Qwen4 quants got 3 of 6 edits through, qwen3.8:27b got 4 of 6. Of the 95 hidden cases UD-Q6_K passed 85, UD-IQ4_XS 75
+and qwen3.8:27b 92. (2026-12-09, through aider, thinking off, temperature 0; Qwen4 on llama-server, qwen3.8:27b as
+q4_K_M on ollama.) With parallel tool calls allowed, UD-Q6_K finished 6 of 7 tool-call chains, because it made two
+calls where the task allows one; with them off in a rerun of that one chain, it finished 7 of 7. qwen3.8:27b
+finished 7 of 7 without that switch.
 
 **One hard function, with and without a tool to test it.** The task is a matcher for version ranges with
-48 hidden cases. The one-shot column ran at temperature 0 and the seeds at 0.7. The seeds show how
-far one run can be from the next, which is the best warning about every single-pass count above.
+48 hidden cases. The one-shot column ran at temperature 0 and the seeds at 0.7, all with thinking off. Qwen4 and
+qwen3.8:27b (q4_K_M) ran on llama-server, qwen3.6:35b-a3b (q4_K_M) on ollama. The seeds show how far one run can
+be from the next, which is the best warning about every single-pass count above.
 
 | Model | One shot, no tool | Test tool, seed 1 | Seed 2 | Seed 3 |
 |---|---:|---:|---:|---:|
@@ -656,14 +673,15 @@ far one run can be from the next, which is the best warning about every single-p
 | qwen3.8:27b, Box B | 30 | 48 | 19 | 0 |
 | qwen3.6:35b-a3b, Box A | not recorded | 14 | 45 | 28 |
 
-The 0 is a run that printed a tool call where the code was due. GPT-6.2 Sol and a Grok whose version was not
-recorded got 48 of 48 in one session each, but they could run their code, so they belong beside the tool
+The 0 is a run that printed a tool call where the code was due. GPT-6.2 Sol and Grok 4.7, both at high effort,
+got 48 of 48 in one session each, but they could run their code, so they belong beside the tool
 columns and not beside the first one. A second function, a text splitter with 50 cases, separated nobody
 with the tool: every local run got 50. Without it qwen3.6:35b-a3b got 38 and the others 50.
 
 **Speed on those eight tasks**, pooled over the 13 sessions of each model. Decode counts only the time
 in which tokens come out; whole request also counts the prompt and the runner. The runtime differs inside
-each box, so neither column isolates the model, and the records of Box A name the server and not the card.
+each box, so neither column isolates the model, and the records of Box A name the server and not the card. Quants
+and settings are those of the eight tasks.
 
 | Where | Model | Runtime | Decode tok/s | Whole request tok/s |
 |---|---|---|---:|---:|
@@ -673,20 +691,23 @@ each box, so neither column isolates the model, and the records of Box A name th
 | Box A | qwen3.6:35b-a3b | ollama | 50.2 | 24.5 |
 | Box A | gemma4:26b-a4b-it-qat | ollama | 68.3 | 47.8 |
 
-On short prompts Qwen4 has no speed advantage over the dense qwen3.8:27b. It has one on long work with many
-turns: seven tool-call chains took 125.9 s with UD-Q6_K and 300.9 s with qwen3.8:27b, on the same card and the
+On the R9700, Qwen4 decodes at 76.2 tok/s against 79.9 for the dense qwen3.8:27b, and its whole request runs at 65.2
+against 58.8: behind on one count, ahead on the other, on two different runtimes. In another test, with many turns,
+seven tool-call chains took 125.9 s with UD-Q6_K and 300.9 s with qwen3.8:27b, on the same card and the
 same llama.cpp build, though with a different quant (q4_K_M; sums of mean times, 3 repeats, 2026-12-07). The UD-Q6_K sum takes
-the chain that did not finish from its rerun with parallel calls off. UD-IQ4_XS on Box A took 287.0 s.
+the chain that did not finish from its rerun with parallel calls off. UD-IQ4_XS on Box A took 287.0 s, with parallel
+calls off and the experts of 12 layers on the CPU.
 
 **What I use it for.** Thinking off, MTP off, no tools:
 
 - **UD-Q6_K on the R9700** is my first choice for reading supplied text: extraction, questions about a
   document, checking claims against a source. It also drafts code in batches where a test decides.
 - **UD-IQ4_XS on one 16 GB card** takes the overflow of the same work. Its server starts with the
-  experts of 14 layers on the CPU, because 12 leaves no room beside a desktop session.
+  experts of 14 layers on the CPU, because 12 leaves no room beside a desktop session (from my notes on the
+  server, not in these files).
 - **One short code job goes to qwen3.8:27b** unless Qwen4 is already loaded. From an empty card it took 15.3 s
-  with qwen3.8:27b and 20.6 s with Qwen4, both with the files not cached, one run each. Loading is
-  most of that: 9.9 s and 13.6 s.
+  with qwen3.8:27b on ollama and 20.6 s with Qwen4 on llama-server, both with the files not cached, one run
+  each. Loading is most of that: 9.9 s and 13.6 s.
 - **Repository edits and everything with tools stay with other models.** qwen3.8:27b was ahead at the
   edits, and I have no production runner that repairs a tool call which was cut off.
 
@@ -706,7 +727,7 @@ mismatched, mainstream, lane-starved hardware** — that is the point, not an ap
 | **GPU** | 2 × NVIDIA RTX 5060 Ti, **16 GB GDDR7 each (32 GB total)** · Blackwell, compute capability **12.0 (sm_120)** · driver 595.84 (stock power study, 2026-09-06; earlier charts recorded 595.71.05), CUDA 13.2 toolkit (one llama.cpp binary in the log was built against 13.3) |
 | **CPU** | AMD Ryzen 7 5800XT — 8 cores / 16 threads, rated boost 4.8 GHz (≈4.97 GHz observed under PBO) |
 | **Motherboard** | MSI MAG B550 TOMAHAWK MAX WIFI — **AM4**, a mainstream 2020-era board. One GPU runs at **PCIe 4.0 x8**, the other at **PCIe 3.0 x4** (chipset slot). Neither gets a full x16 link. |
-| **RAM** | **64 GB DDR4 (60.7 GiB usable) + 8 GB swap — 4 × 16 GB, all four DIMMs running at 3200 MT/s** (`MemTotal 63665876 kB`; `dmidecode` reports Speed and Configured Memory Speed 3200 for every slot, measured 2026-09-07). **This is the configuration for every measurement dated 2026-09-06 or later, which is the power study with chart 06 and the Qwen4 runs with charts 07 and 08.** Before that it was 32 GB (30 GB usable) as 4 × 8 GB settling at **2933 MT/s**, deliberately mismatched: 3 × DDR4-3200 CL16 single-rank + 1 × DDR4-3000 CL15 dual-rank, so the controller ran below both kits' ratings. **Every Box A row in `bench/local_model_throughput.csv` except those of `Qwen4-35B-A3B`, and the Box A share of charts 01–05, was measured on that older mismatched kit**; the older Box A source rows that carry a date fall between 2026-08-21 and 2026-08-23, all before the memory change; the rest of the older log is undated in the CSV itself. The Qwen4 rows are dated 2026-12-06 and ran on the 64 GB kit, which matters for them because a part of the model runs from host RAM. Box B rows are a different machine and are unaffected by this box's memory. Both configurations are stated because the memory changed between the two sets of numbers. |
+| **RAM** | **64 GB DDR4 (60.7 GiB usable) + 8 GB swap — 4 × 16 GB, all four DIMMs running at 3200 MT/s** (`MemTotal 63665876 kB`; `dmidecode` reports Speed and Configured Memory Speed 3200 for every slot, measured 2026-09-07). **This is the configuration for every measurement dated 2026-09-06 or later, which is the power study with chart 06 and the Qwen4 runs with charts 07 and 08.** Before that it was 32 GB (30 GB usable) as 4 × 8 GB settling at **2933 MT/s**, deliberately mismatched: 3 × DDR4-3200 CL16 single-rank + 1 × DDR4-3000 CL15 dual-rank, so the controller ran below both kits' ratings. **Every Box A row in `bench/local_model_throughput.csv` except those of `Qwen4-35B-A3B`, and the Box A share of charts 01–05, was measured on that older mismatched kit**; the older Box A source rows that carry a date fall between 2026-08-21 and 2026-08-23, all before the memory change; the rest of the older log is undated in the CSV itself. The Qwen4 rows of that file on this box are dated 2026-12-06, the runs of chart 08 2026-12-09, and all ran on the 64 GB kit, which matters for them because a part of the model runs from host RAM. Box B rows are a different machine and are unaffected by this box's memory. Both configurations are stated because the memory changed between the two sets of numbers. |
 | **Storage** | 2 TB internal NVMe for models and working state; 1 TB USB-attached NVMe for backups |
 | **OS** | Ubuntu 26.04 LTS, kernel 7.0.0-31-generic |
 | **GPU power** | Applied stock limit 180 W per RTX 5060 Ti; both cards remain stock |
@@ -755,9 +776,10 @@ The likely mechanism is that a sparse model does less arithmetic per token, so i
 by the iGPU's weaker compute, while both architectures pay the same memory-bandwidth penalty — but
 that is the explanation the numbers *suggest*, not something this benchmark isolates. Two models
 per group is thin evidence for a rule. What it is good enough for is a routing default: **if a job
-has to run on the iGPU, prefer the sparse model.** A third sparse model agrees with it later: the four
-quants of Qwen4 that fit both GPUs whole decode 1.65× to 1.79× as fast on the discrete GPU, in another
-tool and on another day.
+has to run on the iGPU, prefer the sparse model.** I measured a third sparse model later, in another tool and with
+no dense model beside it: the four quants of Qwen4 that fit both GPUs whole decode 1.65× to 1.79× as fast on the
+discrete GPU. The low end is UD-IQ4_XS, on a box that was idle before the runs. The high end is UD-Q4_K_M, for
+which the state of the box is not recorded.
 
 **The iGPU is the interesting result.** A 26B MoE at **67 tok/s on integrated graphics** — using a
 slice of the same LPDDR5 the CPU is using — is the row most likely to change what someone buys, because

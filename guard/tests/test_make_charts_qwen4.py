@@ -565,7 +565,8 @@ def test_the_table_of_the_eight_tasks_is_the_csv():
     for r in single:
         cell = f"{r['passed']}/{r['total']}"
         if r["sessions_valid"] != r["sessions_total"]:
-            cell += f", {r['sessions_valid']} of {r['sessions_total']} sessions valid"
+            cell = (f"{r['passed']} counted in the {r['sessions_valid']} valid session of {r['sessions_total']}; "
+                    f"{r['total']} planned")
         want.setdefault(f"{model_name(r)}, {BOX[r['ran_on']]}", []).append(cell)
     assert tables()[1] == [[name, *cells] for name, cells in want.items()]
 
@@ -640,6 +641,52 @@ def claims():
     hard, split = "version ranges, 48 cases", "text splitter, 50 cases"
     once, ran_code = {"attempt": "one shot without a tool"}, {"attempt": "one session that could run its code"}
     withheld = task("all eight", model="Gemini 4 Carbon (high)")
+
+    def settings(suite, who, *parts, **where):
+        """PARTS stand in the note of every row of the suite and the model."""
+        rows = [r for r in ROWS[TASKS] if r["suite"] == suite and r["model"] == who and all(r[k] == v for k, v in where.items())]
+        assert rows and all(part in r["note"].split("; ") for r in rows for part in parts), (suite, who, parts)
+
+    def more(who):
+        """How many action items Qwen4 has more than WHO; the same for both quants."""
+        gap = {count(JSON_TASK, q) - count(JSON_TASK, who) for q in ("UD-Q6_K", "UD-IQ4_XS")}
+        assert len(gap) == 1
+        return gap.pop()
+
+    gemma, sol, grok, fable = "gemma4:26b-a4b-it-qat", "GPT-6.2 Sol", "Grok 4.7", "Claude Fable 5.2 (low effort)"
+    for suite in ("single pass", "repository edits"):
+        settings(suite, qwen4, "2026-12-09 llama-server", "thinking off", "temperature 0")
+        settings(suite, dense, "2026-12-09 ollama", "thinking off", "temperature 0", quant="q4_K_M")
+    settings("single pass", moe, "2026-12-09 ollama", "thinking off", "temperature 0", quant="q4_K_M")
+    settings("single pass", gemma, "2026-12-09 ollama", "thinking off", "temperature 0", quant="q4_0")
+    for who, effort in ((sol, "high"), (grok, "high"), (fable, "low")):
+        settings("single pass", who, "2026-12-09 its own command-line tool", f"effort {effort}", "temperature not recorded")
+    settings("repository edits", dense, "edits through aider")
+    settings("repository edits", qwen4, "edits through aider")
+    for who, program in ((qwen4, "llama-server b12997"), (dense, "llama-server b12997"), (moe, "ollama 0.40.12")):
+        rows = [r for r in ROWS[TASKS] if r["suite"] == "tool loop" and r["model"] == who]
+        assert {r["quant"] for r in rows} == ({"UD-Q6_K", "UD-IQ4_XS"} if who == qwen4 else {"q4_K_M"})
+        for r in rows:
+            assert program in r["note"] and "thinking off" in r["note"]
+            assert f"temperature {'0.7' if 'seed' in r['attempt'] else '0'}" in r["note"].split("; ")
+    settings("tool loop", sol, "effort high")
+    settings("tool loop", grok, "effort high")
+    others = (dense, moe, gemma, sol, grok, fable)
+    assert {count("word problems", who) for who in (*others, "UD-IQ4_XS")} == {6}
+    assert [count("format rules", who) for who in others] == [7, 6, 6, 8, 7, 8]
+    assert more(grok) == more(fable) == 0
+    bench_a = {r["moe_layers_on_cpu"]: r for r in ROWS[VARIANTS] if r["test"] == "llama-bench" and r["quant"] == "UD-IQ4_XS"
+               and r["device"] == "dgpu-a"}
+    ran = [n for n in bench_a if bench_a[n]["status"] == "ok"]
+    assert min(ran, key=int) == "12" and sorted(ran, key=int)[1:] == ["14", "16", "20"]
+    assert all(float(bench_a[n][f"{m}_tok_per_sec"]) < float(bench_a["12"][f"{m}_tok_per_sec"])
+               for n in ran[1:] for m in ("decode", "prefill"))
+    fits = {on: sorted({int(r["moe_layers_on_cpu"]) for r in ROWS[MTP] if (r["box"], r["mtp"], r["status"]) == ("box-a", on, "ok")})
+            for on in ("off", "on")}
+    assert fits == {"off": [13, 14, 15, 16], "on": [15, 16]}
+    decode, request_speed = "single-pass tasks, decode", "single-pass tasks, whole request"
+    assert "parallel tool calls off; experts of 12 layers on the CPU" in \
+        only(ROWS[TIMINGS], measurement="tool-call chains, one pass over 7 tasks", quant="UD-IQ4_XS")["condition"]
     assert count(edits, "UD-Q6_K") == count(edits, "UD-IQ4_XS")
     assert count(hard, "GPT-6.2 Sol", **ran_code) == count(hard, "Grok 4.7", **ran_code) == 48
     assert {r["passed"] for r in ROWS[TASKS] if r["task"] == split and "seed" in r["attempt"]} == {"50"}
@@ -653,33 +700,53 @@ def claims():
         f"{speed('Q8_0', 'dgpu-b', 'prefill'):.0f} tok/s on the R9700, where the quants that fit read at "
         f"{min(whole):,.0f} to {max(whole):,.0f}. The iGPU holds Q8_0 whole and reads it at "
         f"{speed('Q8_0', 'igpu', 'prefill'):,.0f}.",
-        f"the experts of 12 layers on the CPU ({speed('UD-IQ4_XS', 'dgpu-a', layers='12')} tok/s decode, "
-        f"{speed('UD-IQ4_XS', 'dgpu-a', 'prefill', '12'):.0f} tok/s prompt); with {' or '.join(failed)} it runs out of memory",
+        f"UD-IQ4_XS needs the experts of at least 12 layers on the CPU: of the numbers I tried, 12 was the lowest that ran "
+        f"({speed('UD-IQ4_XS', 'dgpu-a', layers='12')} tok/s decode, {speed('UD-IQ4_XS', 'dgpu-a', 'prefill', '12'):.0f} "
+        f"tok/s prompt). With 14, 16 and 20 it ran too, slower on both counts; with {' or '.join(failed)} it runs out of memory",
         f"makes the code prompt {gains['code'][0]:.2f}× to {gains['code'][-1]:.2f}× as fast and the prose prompt "
         f"{gains['prose'][0]:.2f}× to {gains['prose'][-1]:.2f}×; on the iGPU the factors are {gain('Q8_0', 'code'):.2f}× and "
         f"{gain('Q8_0', 'prose'):.2f}×",
-        f"kept {kept('code')} of them on code and {kept('prose')} on prose",
+        f"kept {kept('code')} of its drafts on code and {kept('prose')} on prose",
+        "MTP ran only with the experts of 15 or 16 layers on the CPU, and without it 13 were enough",
+        "a desktop session held about 1.1 GB of it",
         f"the gain there is {100 * (best('code', 'on') / best('code', 'off') - 1):.0f}% on code and "
         f"{100 * (best('prose', 'on') / best('prose', 'off') - 1):.0f}% on prose",
-        "so 12 layers on the CPU, which fit on a quiet card, did not fit",
-        f"{request('65536', '6')} tok/s at 65,536 and {request('131072', '6')} at 131,072",
+        "12 layers on the CPU, which fit on a quiet card, did not fit",
+        f"With a prompt of only 6 tokens the R9700 decoded at {request('65536', '6')} tok/s at a context of 65,536 and at "
+        f"{request('131072', '6')} at 131,072. I have no such run at a smaller context",
+        "the local models with thinking off and at temperature 0, the cloud models through their own command-line tools, where "
+        "the temperature is not recorded",
+        "q4_K_M for qwen3.8 and qwen3.6 and q4_0 for gemma4, on ollama; Qwen4 ran on llama-server. GPT-6.2 Sol and Grok 4.7 ran "
+        "at high effort, Claude Fable 5.2 at low",
+        f"Format rules: both quants kept {count('format rules', 'UD-Q6_K')} of 8, as did {moe} and {gemma}; {dense} and Grok 4.7 "
+        f"kept {count('format rules', dense)}, GPT-6.2 Sol and Claude Fable 5.2 all 8. Word problems: UD-Q6_K solved "
+        f"{count('word problems', 'UD-Q6_K')} of 6 and every other row 6.",
+        f"Qwen4 has {more(moe)} items of 72 more than {moe} and {more(gemma)} more than {gemma}, which the rule calls \"better\"; "
+        f"{more(dense)} more than {dense}, \"close to equivalent (ahead)\"; and as many as Grok 4.7 and Claude Fable 5.2, "
+        "\"equivalent (within two items)\"",
         "recalled 3 of 3 planted facts",
         f"{int(withheld['sessions_total']) - int(withheld['sessions_valid'])} of its {withheld['sessions_total']} sessions left no trace",
-        f"so its {count(JSON_TASK, 'GPT-6.2 Sol')} come from the other session alone",
+        f"so its {count(JSON_TASK, 'GPT-6.2 Sol')} come from the other session alone and cannot be read against the 72 of the others",
         f"both Qwen4 quants got {count(edits, 'UD-Q6_K')} of 6 edits through, {dense} got {count(edits, dense)} of 6",
         f"Of the 95 hidden cases UD-Q6_K passed {count(cases, 'UD-Q6_K')}, UD-IQ4_XS {count(cases, 'UD-IQ4_XS')} and {dense} "
         f"{count(cases, dense)}",
         f"UD-Q6_K finished {count(chains, 'UD-Q6_K', **allowed)} of 7 tool-call chains",
-        f"it finished {count(chains, 'UD-Q6_K', **off)} of 7. {dense} finished {count(chains, dense, **allowed)} of 7 without",
+        "2026-12-09, through aider, thinking off, temperature 0; Qwen4 on llama-server, qwen3.8:27b as q4_K_M on ollama",
+        f"with them off in a rerun of that one chain, it finished {count(chains, 'UD-Q6_K', **off)} of 7. {dense} finished {count(chains, dense, **allowed)} of 7 without",
         "a matcher for version ranges with 48 hidden cases", "The 0 is a run that printed a tool call",
-        "got 48 of 48 in one session each",
+        "The one-shot column ran at temperature 0 and the seeds at 0.7, all with thinking off. Qwen4 and qwen3.8:27b (q4_K_M) ran "
+        "on llama-server, qwen3.6:35b-a3b (q4_K_M) on ollama",
+        "GPT-6.2 Sol and Grok 4.7, both at high effort, got 48 of 48 in one session each",
         f"with 50 cases, separated nobody with the tool: every local run got 50. Without it {moe} got "
         f"{count(split, moe, **once)} and the others 50",
         f"pooled over the {timing_n('single-pass tasks, decode')} sessions of each model",
+        f"On the R9700, Qwen4 decodes at {timing(decode, qwen4, 'UD-Q6_K')} tok/s against {timing(decode, dense)} for the dense "
+        f"{dense}, and its whole request runs at {timing(request_speed, qwen4, 'UD-Q6_K')} against {timing(request_speed, dense)}",
         f"took {timing(chain, qwen4, 'UD-Q6_K')} s with UD-Q6_K and {timing(chain, dense)} s with {dense}",
         f"{timing_n(chain)} repeats, 2026-12-07",
-        f"UD-IQ4_XS on Box A took {timing(chain, qwen4, 'UD-IQ4_XS')} s",
-        f"it took {timing(job, dense)} s with {dense} and {timing(job, qwen4)} s with Qwen4",
+        f"UD-IQ4_XS on Box A took {timing(chain, qwen4, 'UD-IQ4_XS')} s, with parallel calls off and the experts of 12 layers on "
+        "the CPU",
+        f"it took {timing(job, dense)} s with {dense} on ollama and {timing(job, qwen4)} s with Qwen4 on llama-server",
         f"{timing(load, dense)} s and {timing(load, qwen4)} s",
     ]
 
@@ -693,8 +760,7 @@ def timing_n(measurement):
 # Numbers of the section that are no measurement of the CSV files, and what they are.
 OTHER = {
     "about 3B active parameters": "the model", "On one 16 GB card": "the card", "on one 16 GB card**": "the card",
-    "held about 1.1 GB of it": "stated in bench/README.md with the protocol",
-    "at temperature 0 too": "a setting", "at temperature 0,": "a setting", "at temperature 0 and the seeds at 0.7": "a setting",
+    "at temperature 0 too": "a setting",
     "whose 23 items are one below the floor of 24": "the rules",
     "the experts of 14 layers on the CPU, because 12 leaves no room": "the setting of the server",
     "except in the failed try with 8 layers": "the state of the box", "In December 2026": "a date",
@@ -722,8 +788,11 @@ def test_the_words_of_the_readme_are_those_of_the_csv():
     assert said == {"qwen3.6:35b-a3b": "better", "gemma4:26b-a4b-it-qat": "better", "qwen3.8:27b": "close to equivalent (ahead)",
                     "Grok 4.7": "equivalent (within two items)", "Claude Fable 5.2 (low effort)": "equivalent (within two items)",
                     "GPT-6.2 Sol": "counts only"}
-    assert ('Qwen4 is "better" than qwen3.6:35b-a3b and gemma4:26b-a4b-it-qat, "close to equivalent (ahead)" to qwen3.8:27b, and '
-            '"equivalent (within two items)" to Grok 4.7 and Claude Fable 5.2.') in text
+    # Which model gets which word, and with how many items, is one of the claims.
+    assert "is the only task where the rule gives better or worse" in text
+    assert {r["task"] for r in ROWS[TASKS] if r["qwen4_against_it"] in ("better", "worse")} == {JSON_TASK}
+    before = text.index("Such a word is what my scoring rule gives for one scenario, and no verdict on a model.")
+    assert before < text.index("| Model | Code from a spec")
     for name, word in (("code from a spec", "equivalent (within two items)"), ("fix a reported fault", "inconclusive")):
         assert {r["qwen4_against_it"] for r in ROWS[TASKS] if r["task"] == name} == {"", word}
     assert not any("carbon" in " ".join(row).lower() for table in tables() for row in table)
@@ -743,16 +812,57 @@ def test_the_descriptions_of_the_two_pictures_name_plotted_numbers(specs):
         exact = re.findall(r"\b\d+\.\d\b", shown[path])
         assert len(exact) >= 6 and set(exact) <= plotted[number]
 
+    def span(device, metric):
+        """The slowest and the fastest of the four quants from IQ4_XS to Q6_K."""
+        cells = [only(ROWS[VARIANTS], test="llama-bench", device=device, quant=q)[f"{metric}_tok_per_sec"]
+                 for q in ("UD-IQ4_XS", "UD-Q4_K_M", "UD-Q5_K_M", "UD-Q6_K")]
+        return min(cells, key=float), max(cells, key=float)
+    decode = {d: [rounded(cell, 1) for cell in span(d, "decode")] for d in ("dgpu-b", "igpu")}
+    prefill = {d: [f"{round(float(cell), -2):,.0f}" for cell in span(d, "prefill")] for d in ("dgpu-b", "igpu")}
+    text = shown["bench/07_qwen4_variants.png"]
+    assert (f"the R9700 stays between {' and '.join(decode['dgpu-b'])} tokens per second from IQ4_XS to Q6_K, "
+            f"the iGPU between {' and '.join(decode['igpu'])}, one RTX") in text
+    assert (f"about {' to '.join(prefill['dgpu-b'])} on the R9700, about {' to '.join(prefill['igpu'])} on the iGPU") in text
+
+
+def test_the_description_of_chart_03_gives_the_units_of_its_labels(specs):
+    shown = dict((path, alt) for alt, path in re.findall(r"!\[([^\]]*)\]\((bench/[^)]+\.png)\)", README))
+    bars = specs[3]["data"]["values"]
+    for model in {b["model"] for b in bars}:
+        disk, used = (only(bars, model=model, kind=kind)["lbl"].split("  ")[0] for kind in ("weights on disk", "VRAM occupied"))
+        assert f"{model} {disk} against {used}" in shown["bench/03_weights_vs_vram.png"]
+
 
 def test_the_split_of_the_sparse_quants_is_computed_from_the_rows():
-    ratio = []
+    ratio = {}
     for r in ROWS[VARIANTS]:
         if r["test"] == "llama-bench" and r["device"] == "dgpu-b" and r["moe_layers_on_cpu"] == "0":
             other = only(ROWS[VARIANTS], test="llama-bench", device="igpu", quant=r["quant"])
-            ratio.append(float(r["decode_tok_per_sec"]) / float(other["decode_tok_per_sec"]))
+            ratio[r["quant"]] = float(r["decode_tok_per_sec"]) / float(other["decode_tok_per_sec"])
     assert len(ratio) == 4
-    assert (f"the four quants of Qwen4 that fit both GPUs whole decode {min(ratio):.2f}× to {max(ratio):.2f}× as fast on the "
-            "discrete GPU") in " ".join(README.split())
+    low, high = min(ratio, key=ratio.get), max(ratio, key=ratio.get)
+    assert (f"the four quants of Qwen4 that fit both GPUs whole decode {ratio[low]:.2f}× to {ratio[high]:.2f}× as fast on the "
+            f"discrete GPU. The low end is {low}, on a box that was idle before the runs. The high end is {high}, for which the "
+            "state of the box is not recorded.") in " ".join(README.split())
+    log = [r for r in rows_of(BENCH / LOG) if r["model"] == "Qwen4-35B-A3B" and r["serving_stack"].startswith("llama.cpp")
+           and r["box"] == "box-b"]
+    assert all("box idle before the run" in r["condition"] for r in log if r["quant"] == low)
+    assert all("state of the box not recorded" in r["condition"] for r in log if r["quant"] == high)
+
+
+def test_the_dates_of_the_text_are_those_of_the_rows():
+    log = [r for r in rows_of(BENCH / LOG) if r["model"] == "Qwen4-35B-A3B"]
+    dates = {r["condition"][:10] for r in log}
+    for name in (MTP, TIMINGS):
+        dates |= {r["condition"][:10] for r in ROWS[name]}
+    dates |= {r["note"][:10] for r in ROWS[TASKS] if r["model"] == "Qwen4-35B-A3B"}
+    text = " ".join((BENCH / "README.md").read_text(encoding="utf-8").split())
+    assert f"I ran `Qwen4-35B-A3B` between {min(dates)} and {max(dates)} on both boxes" in text
+    later = [r for r in ROWS[TASKS] if r["note"][:10] > max(dates)]
+    assert {(r["suite"], r["model"], r["note"][:10]) for r in later} == {("tool loop", "qwen3.6:35b-a3b", "2026-12-10")}
+    assert "the tool loop of qwen3.6:35b-a3b that stands beside it is from 2026-12-10" in text
+    assert {r["condition"][:10] for r in log if r["box"] == "box-a"} == {"2026-12-06"}
+    assert ("The Qwen4 rows of that file on this box are dated 2026-12-06, the runs of chart 08 2026-12-09") in README
 
 
 def test_the_counts_of_the_bench_readme_are_those_of_the_log():
