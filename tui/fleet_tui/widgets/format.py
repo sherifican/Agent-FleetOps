@@ -315,12 +315,14 @@ def format_posture(p: dict) -> str:
             for c in crit[:3]:
                 lines.append(f"  [{ac}]‣ {_line(c.get('name','?'))} "
                              f"{_line(c.get('local','?'))}→{_line(c.get('latest','?'))}[/]")
-        elif u.get("unread"):
+        if u.get("unread"):
             lines.append("[yellow]upstream: log could not be read[/]")
-        elif u.get("checked"):
-            lines.append("[green]upstream: all current[/]")
-        else:   # missing, empty, or without a check in it, as for the backup log
-            lines.append("[gray]upstream: no log[/]")
+        elif u.get("unusable") and not u.get("rows"):
+            lines.append("[yellow]upstream: the last check could not be read[/]")
+        elif u.get("unusable"):
+            lines.append(format_unusable(u["unusable"], box="upstream"))
+        elif not behind:   # no log: missing, empty, or without a check in it, as for the backup log
+            lines.append("[green]upstream: all current[/]" if u.get("checked") else "[gray]upstream: no log[/]")
         return "\n".join(lines)
     except Exception:
         return "[gray]posture unavailable[/]"

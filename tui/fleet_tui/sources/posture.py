@@ -119,12 +119,16 @@ def _parse_supply(text):
 
 
 def _parse_upstream(text):
-    """Parse upstream updates text and return dict with checked, behind, and critical items."""
+    """Parse upstream updates text and return dict with checked, behind, critical items, and the counts of usable and unusable
+    rows. Notes may stand below the rows, also as list items, so one there counts as an unusable row only if it has a part of a
+    row in it. In a check without one usable row, every line that is not blank counts."""
     if not text.strip():
         return {
             'checked': None,
             'behind': 0,
-            'critical': []
+            'critical': [],
+            'rows': 0,
+            'unusable': 0
         }
     
     # Split into blocks by headers
@@ -145,7 +149,9 @@ def _parse_upstream(text):
         return {
             'checked': None,
             'behind': 0,
-            'critical': []
+            'critical': [],
+            'rows': 0,
+            'unusable': 0
         }
     
     # Extract timestamp from header
@@ -153,7 +159,7 @@ def _parse_upstream(text):
     checked_ts = check_match.group(1) if check_match else None
     
     # Parse items in the block
-    behind_count = 0
+    behind_count = rows = unusable = other = 0   # other: list items since the last usable row that look like no row
     critical_items = []
     
     item_lines = last_block_content.strip().split('\n') if last_block_content.strip() else []
@@ -165,8 +171,13 @@ def _parse_upstream(text):
         # Extract name, local, and latest versions
         name_match = re.match(r'^- (.+?): local `([^`]*)` / latest `([^`]*)`', line)
         if not name_match:
+            looks_like_a_row = any(part in line for part in (": local", "/ latest", "BEHIND"))
+            unusable += looks_like_a_row
+            other += not looks_like_a_row
             continue
             
+        rows += 1
+        unusable, other = unusable + other, 0
         name = name_match.group(1).strip()
         local = name_match.group(2).strip()
         latest = name_match.group(3).strip()
@@ -190,7 +201,9 @@ def _parse_upstream(text):
     return {
         'checked': checked_ts,
         'behind': behind_count,
-        'critical': critical_items
+        'critical': critical_items,
+        'rows': rows,
+        'unusable': unusable if rows else sum(1 for line in item_lines if line.strip())
     }
 
 

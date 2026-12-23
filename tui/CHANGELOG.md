@@ -6,6 +6,9 @@
   prints no status. Before, it said `down`, as for an app-server that does not answer.
 - The POSTURE panel says `upstream: no log` for an upstream log that is missing, empty or without a check in it. Before, it
   said `upstream: all current`, in green.
+- It says `upstream: 1 row could not be used` for a row of the last check that it cannot parse, and `upstream: the last check
+  could not be read` if there are lines in that check and none of them is a row it can parse. Before, such rows were passed
+  over, and it said `upstream: all current` if no other row was behind. Notes below the rows are still no rows.
 - A `jobs.json`, `boxes.json` or `research_playlists.json` that is there and could not be read, or whose jobs, boxes or
   playlists are no list, is named in its panel. This includes an empty file. Before, the panel said `(no jobs)` or that no
   playlists are configured, or showed one box as if no other was configured. The titles of the JOBS and RESEARCH PLAYLISTS

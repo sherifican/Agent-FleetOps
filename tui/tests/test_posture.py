@@ -157,13 +157,13 @@ def test_control_a_flag_file_that_can_be_read_is_pending_or_not(tmp_path, monkey
     assert any("pending" in line for line in lines) is pending
 
 
-async def _shown(monkeypatch):
+async def _shown(monkeypatch, width=120):
     """The lines of the POSTURE panel for the files as they are."""
     app_module = pytest.importorskip("fleet_tui.app")
     data = {**app_module.gather_data(), "posture": posture.snapshot()}
     monkeypatch.setattr(app_module, "gather_data", lambda: data)
     app = app_module.FleetTUI()
-    async with app.run_test(size=(120, 60)) as pilot:
+    async with app.run_test(size=(width, 60)) as pilot:
         await pilot.pause()
         app._data = data
         app._paint()
@@ -259,3 +259,31 @@ async def test_an_upstream_log_without_a_check_does_not_say_that_all_is_current(
 async def test_control_an_upstream_log_with_a_check_is_shown_as_before(tmp_path, monkeypatch, log, shown):
     _setup(tmp_path, monkeypatch, upstream=log)
     assert [line for line in await _shown(monkeypatch) if line.startswith("upstream")] == shown
+
+
+# ---- a row of the last check that cannot be parsed is not current ----
+
+HEAD, NOTES = "## check 2026-07-06T15:47:03\n", "\n- **HOLD** the harness for now\nthe reasons:\n- it is late\n| a | table |\n"
+NOT_ONE, NONE = "⚠ upstream: 1 row could not be used", "upstream: the last check could not be read"
+PASSED_OVER = {
+    "cut-off": (CURRENT + "- syncthing: local `1.2", [NOT_ONE]), "cut-off-then-a-row": ("- sync\n" + CURRENT, [NOT_ONE]),
+    "no-backticks": (CURRENT + "- a: local 1 / latest 2 — ⬆ BEHIND · CRITICAL — x\n", [NOT_ONE]), "other-words": (CURRENT + "- a 1 to 2 — ⬆ BEHIND\n", [NOT_ONE]),
+    "two-and-notes": ("- x\n- [/y]\n" + CURRENT + NOTES, ["⚠ upstream: 2 rows could not be used"]),
+    "beside-one-behind": ("- x\n- b: local `1` / latest `2` — ⬆ BEHIND · MED\n", ["upstream 1 behind", NOT_ONE]),
+    "none-of-them": ("- a 1 to 2 — BEHIND\n- b\n", [NONE]), "a-table": ("| a | 1 | 2 | BEHIND |\n", [NONE]), "other-bullets": (CURRENT.replace("- ", "* "), [NONE])}
+
+
+@pytest.mark.parametrize("width", [80, 120, 200])
+@pytest.mark.parametrize("rows,said", PASSED_OVER.values(), ids=PASSED_OVER)
+async def test_a_row_of_the_check_that_cannot_be_parsed_is_not_all_current(tmp_path, monkeypatch, rows, said, width):
+    """It was passed over, and the panel said "upstream: all current"."""
+    _setup(tmp_path, monkeypatch, upstream=HEAD + rows)
+    assert [line for line in await _shown(monkeypatch, width) if "upstream" in line] == said
+
+
+@pytest.mark.parametrize("width", [80, 120, 200])
+@pytest.mark.parametrize("before,rows", [("", CURRENT), ("", CURRENT + NOTES), (HEAD + "- x\n", CURRENT), ("- x\n", CURRENT), ("", "")],
+                         ids=["rows", "rows-and-notes", "an-older-check", "above-the-check", "no-line"])
+async def test_control_notes_and_older_checks_are_no_rows_of_the_last_one(tmp_path, monkeypatch, before, rows, width):
+    _setup(tmp_path, monkeypatch, upstream=before + HEAD + rows)
+    assert (await _shown(monkeypatch, width))[-1] == "upstream: all current"
