@@ -434,8 +434,9 @@ def _own_lines(handle, what, rel):
     UnicodeDecodeError quotes a byte. Read whole, because Python counts the offset from the start of the
     piece it decodes when it reads line by line.
 
-    ONE BYTE ORDER MARK AT THE VERY START IS NOT PART OF THE FIRST ROW. Some editors write it. Left on, it
-    made the first term match nothing, and a tree that held the term was CLEAN.
+    A BYTE ORDER MARK AT THE START OF A ROW, ONE OR SEVERAL, IS NO PART OF THAT ROW. Some editors write one
+    at the start of a file, and joining files leaves it before a later row. Left on, it made the term match
+    nothing, and a tree that held the term was CLEAN. A mark inside a row, after its first character, stays.
     """
     try:
         text = handle.buffer.read().decode("utf8")
@@ -443,7 +444,7 @@ def _own_lines(handle, what, rel):
         raise ScanRefused(f"{what}-not-utf8 {rel!r} (byte offset {error.start})") from None
     except OSError as error:
         raise ScanRefused(f"unreadable-{what} {rel!r} ({error.strerror})") from None
-    return io.StringIO(text.removeprefix("\ufeff"), newline=None)
+    return [row.lstrip("\ufeff") for row in io.StringIO(text, newline=None)]
 
 
 def _git(staging, args, reason, rel="."):

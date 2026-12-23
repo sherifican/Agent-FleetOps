@@ -175,8 +175,9 @@ preflight() {
   # here; a file this cannot read falls through to the self-test. No line of the file is printed.
   if [ "$(python3 - "$terms" 2>/dev/null <<'PY'
 import sys
-with open(sys.argv[1], encoding="utf-8-sig") as handle:  # one leading byte order mark is no part of a row
-    print("some" if any(t.strip() and not t.startswith("#") for t in handle) else "none")
+with open(sys.argv[1], encoding="utf-8") as handle:
+    rows = (t.lstrip("\ufeff") for t in handle)  # byte order marks at its start are no part of a row
+    print("some" if any(t.strip() and not t.startswith("#") for t in rows) else "none")
 PY
   )" = none ]; then
     refuse "_tools/identity_terms.txt holds no term yet, only comments and blank lines; add your own terms, one per line, below the comments, then rerun"

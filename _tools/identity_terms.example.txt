@@ -26,4 +26,4 @@
 #    shape; the local part is the identifying half and is not.
 #
 # One term per line below this comment block. Comments and blank lines are ignored. Save the file as
-# UTF-8; one byte order mark at its very start is ignored too.
+# UTF-8; byte order marks at the start of a line are ignored too.

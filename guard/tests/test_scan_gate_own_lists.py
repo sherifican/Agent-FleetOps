@@ -131,18 +131,43 @@ def test_the_place_of_a_bad_byte_counts_the_mark(tree: Tree, name: str, what: st
     assert run(tree) == refused("%s-not-utf8 '_tools/%s' (byte offset 12)" % (what, name))
 
 
-@pytest.mark.parametrize("before", [MARK, b"another-made-up-term\n"], ids=["second mark", "second row"])
-def test_a_mark_anywhere_else_stays_in_its_term(tree: Tree, before: bytes) -> None:
-    """The term is then the mark and the word, and it finds only that. The word alone is not found."""
+LATER = pytest.mark.parametrize("before", [
+    MARK, MARK * 2, b"# a comment\n", MARK + b"# a comment\n" + MARK, b"# a comment\r\n", b"# a comment\r"],
+    ids=["two marks", "three marks", "second row", "joined files", "after CRLF", "after CR"])
+
+
+@LATER
+def test_marks_at_the_start_of_any_row_hide_no_term(tree: Tree, before: bytes) -> None:
     (tree.tool / TERMS).write_bytes(before + MARK + TERM.encode() + b"\n")
-    assert (run(tree)[0], tree.report()) == (0, CLEAN)
-    tree.write("docs/a.md", "ask \ufeff" + TERM + "\n")
     assert (run(tree)[0], tree.report()) == (1, FOUND)
 
 
-def test_control_a_mark_before_a_later_phrase_row_is_malformed(tree: Tree) -> None:
+@LATER
+def test_marks_at_the_start_of_any_row_hide_no_phrase(tree: Tree, before: bytes) -> None:
     path = tree.tool / HASHES
-    path.write_bytes(b"# a comment\n" + MARK + path.read_bytes())
+    path.write_bytes(before + MARK + path.read_bytes())
+    tree.write("docs/a.md", "a %s b\n" % PHRASE)
+    assert (run(tree)[0], tree.report()) == (1, "BANNED\towner-phrase\tcontent\tdocs/a.md:1\n")
+
+
+@pytest.mark.parametrize("row", [TERM[:3] + "\ufeff" + TERM[3:], TERM + "\ufeff"], ids=["in the word", "at its end"])
+def test_control_a_mark_inside_a_row_stays_in_its_term(tree: Tree, row: str) -> None:
+    """The term finds the text that has the mark too, and not the word alone."""
+    (tree.tool / TERMS).write_text(row + "\n", encoding="utf-8")
+    assert (run(tree)[0], tree.report()) == (0, CLEAN)
+    tree.write("docs/a.md", "ask " + row + "\n")
+    assert (run(tree)[0], tree.report()) == (1, FOUND)
+
+
+@pytest.mark.parametrize("at", [1, 64, 66], ids=["in the first field", "before the blank", "before the length"])
+def test_control_a_mark_inside_a_phrase_row_is_malformed(tree: Tree, at: int) -> None:
+    path = tree.tool / HASHES
+    lines = path.read_text(encoding="utf-8").splitlines(True)
+    rows = [n for n, line in enumerate(lines) if line.strip() and not line.startswith("#")]
+    for n in rows:
+        lines[n] = lines[n][:at] + "\ufeff" + lines[n][at:]
+    path.write_text("".join(lines), encoding="utf-8")
+    tree.write("docs/a.md", "a %s b\n" % PHRASE)
     assert run(tree) == refused("malformed-owner-banned-hashes")
 
 
