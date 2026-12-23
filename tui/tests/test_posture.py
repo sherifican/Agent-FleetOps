@@ -266,8 +266,9 @@ async def test_control_an_upstream_log_with_a_check_is_shown_as_before(tmp_path,
 HEAD, NOTES = "## check 2026-07-06T15:47:03\n", "\n- **HOLD** the harness for now\nthe reasons:\n- it is late\n| a | table |\n"
 NOT_ONE, NONE = "⚠ upstream: 1 row could not be used", "upstream: the last check could not be read"
 PASSED_OVER = {
-    "cut-off": (CURRENT + "- syncthing: local `1.2", [NOT_ONE]), "cut-off-then-a-row": ("- sync\n" + CURRENT, [NOT_ONE]),
+    "cut-off": (CURRENT + "- syncthing: local `1.2", [NOT_ONE]), "cut-off-then-rows": ("- sync\n" + CURRENT * 2, [NOT_ONE]),
     "no-backticks": (CURRENT + "- a: local 1 / latest 2 — ⬆ BEHIND · CRITICAL — x\n", [NOT_ONE]), "other-words": (CURRENT + "- a 1 to 2 — ⬆ BEHIND\n", [NOT_ONE]),
+    "no-local": (CURRENT + "- a `1` / latest `1` — current\n", [NOT_ONE]),
     "two-and-notes": ("- x\n- [/y]\n" + CURRENT + NOTES, ["⚠ upstream: 2 rows could not be used"]),
     "beside-one-behind": ("- x\n- b: local `1` / latest `2` — ⬆ BEHIND · MED\n", ["upstream 1 behind", NOT_ONE]),
     "none-of-them": ("- a 1 to 2 — BEHIND\n- b\n", [NONE]), "a-table": ("| a | 1 | 2 | BEHIND |\n", [NONE]), "other-bullets": (CURRENT.replace("- ", "* "), [NONE])}

@@ -662,7 +662,7 @@ async def test_the_window_of_the_alerts_names_the_file_above_older_alerts(files)
 
 @pytest.mark.parametrize("how,running,unread", [("cut-off", 0, True), ("directory", 0, True), ("running", 1, False), ("missing", 0, False), ("empty-list", 0, False)])
 def test_the_json_answers_say_that_the_jobs_could_not_be_read(files, monkeypatch, capsys, how, running, unread):
-    """They said 0 and no more. The last three are controls."""
+    """They said 0 and no more. In the last three the file is read or missing, and only the key is new."""
     import sys
     from fleet_tui.fleet_cli import __main__ as cli
     if how == "running":
