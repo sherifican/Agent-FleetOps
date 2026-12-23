@@ -29,6 +29,9 @@
 - A playlist file, or the file of its last checks, that is nested too deeply no longer stops the refresh.
 - A target in `dispatch_targets.json` with `"prefix": null` has no prefix. Before, pressing its button ended the monitor. An
   entry whose `prefix` is anything else than text is left out and named, like one without a `cmd`.
+- The theme file is written when the theme changes, and again with the next refresh if that failed. Before, it was written at
+  the start and with every refresh, once a second, so two monitors also overwrote the theme of each other. A start without a
+  change leaves the file as it is, or absent.
 - A pipe in the place of the theme file, or a link to one, no longer holds the start or a refresh of the monitor. It is left as
   it is, and the theme is not saved. A link to a file is still followed.
 - Names, titles, briefs, log lines and other text from files and services are now printed as they are in every panel, modal and

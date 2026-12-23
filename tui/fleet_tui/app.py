@@ -1288,6 +1288,7 @@ class FleetTUI(App):
                 self.theme = saved
         except Exception:
             pass
+        self._theme_saved = self.theme   # what a start gives without a change; the theme file is not touched for it
         self._theme_loaded = True
         for pid, title in self.PANEL_TITLES.items():
             self.query_one(f"#{pid}", Static).border_title = title
@@ -1327,12 +1328,14 @@ class FleetTUI(App):
         except Exception:
             counter = ""
         self.sub_title = f"v{VERSION}{counter} · {theme}"
-        # persist ONLY user-initiated changes (after on_mount restore) so it survives reopen
-        if getattr(self, "_theme_loaded", False):
+        # persist ONLY user-initiated changes (after on_mount restore) so it survives reopen; every refresh comes here
+        if getattr(self, "_theme_loaded", False) and theme != self._theme_saved:
             try:
+                self._theme_saved = None   # until it is written: the next refresh tries again
                 os.makedirs(os.path.dirname(THEME_FILE), exist_ok=True)
                 with open(THEME_FILE, "w", opener=regular) as f:
                     f.write(theme)
+                self._theme_saved = theme
             except Exception:
                 pass
 

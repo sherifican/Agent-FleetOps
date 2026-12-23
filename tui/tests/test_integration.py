@@ -699,3 +699,74 @@ async def test_the_theme_is_not_written_into_a_pipe_that_another_program_reads(t
 async def test_control_a_theme_file_and_a_link_to_one_are_read_and_written(tmp_path, monkeypatch, how):
     assert await _with_theme_file(tmp_path, monkeypatch, how, "start") == ("nord", "gruvbox", False)
     assert (tmp_path / "theme").read_text() == "gruvbox" and (tmp_path / "theme").is_symlink() is (how == "link")
+
+
+# ---- the theme file is written when the theme changes ----
+
+async def _theme_file_after(monkeypatch, app_module, path, width, *steps):
+    """The theme at the start, and after each step how often the file was opened for writing and what it holds then (None: no
+    file). A step is a theme to change to, "refresh", or a function."""
+    opened, real, found = [], open, []
+
+    def counted(name, mode="r", *args, **options):
+        if str(name) == str(path) and "w" in mode:
+            opened.append(mode)
+        return real(name, mode, *args, **options)
+    monkeypatch.setattr(app_module, "THEME_FILE", str(path))
+    monkeypatch.setattr(app_module, "open", counted, raising=False)
+    data = app_module.gather_data()
+    app = app_module.FleetTUI()
+    app.refresh_panels = lambda: None
+    async with app.run_test(size=(width, 60)) as pilot:
+        await pilot.pause()
+        first = app.theme
+        for step in ("start", *steps):
+            if callable(step):
+                step()
+            elif step == "refresh":
+                app._apply(data)
+            elif step != "start":
+                app.theme = step
+            await pilot.pause()
+            found.append((len(opened), path.read_text() if path.is_file() else None))
+            assert app.sub_title.endswith(" · " + app.theme)
+            opened.clear()
+    return first, found
+
+
+@pytest.mark.parametrize("width", [80, 120, 200])
+@pytest.mark.parametrize("before", ["nord", "", "no-such-theme", None], ids=["a-theme", "empty", "unknown", "missing"])
+async def test_the_theme_file_is_written_when_the_theme_changes_and_not_with_a_refresh(tmp_path, monkeypatch, before, width):
+    """It was written at the start and with every refresh, once a second."""
+    import fleet_tui.app as app_module
+    path = tmp_path / "config" / "theme"
+    if before is not None:
+        path.parent.mkdir()
+        path.write_text(before)
+    first, found = await _theme_file_after(monkeypatch, app_module, path, width, "refresh", "refresh", "gruvbox", "refresh", "dracula", "refresh",
+                                           "gruvbox")
+    assert (first == "nord") is (before == "nord")
+    assert found == [(0, before)] * 3 + [(1, "gruvbox"), (0, "gruvbox"), (1, "dracula"), (0, "dracula"), (1, "gruvbox")]
+
+
+async def test_a_theme_that_another_monitor_saved_stays(tmp_path, monkeypatch):
+    import fleet_tui.app as app_module
+    path = tmp_path / "theme"
+    path.write_text("nord")
+    _, found = await _theme_file_after(monkeypatch, app_module, path, 120, lambda: path.write_text("dracula"), "refresh")
+    assert found == [(0, "nord"), (0, "dracula"), (0, "dracula")]
+
+
+@pytest.mark.parametrize("back", ["gruvbox", "nord"], ids=["kept", "changed-back"])
+async def test_a_theme_that_could_not_be_saved_is_saved_with_a_later_refresh(tmp_path, monkeypatch, back):
+    """Also if it was changed back meanwhile: what a failed write left in the file is not known."""
+    import fleet_tui.app as app_module
+    path = tmp_path / "theme"
+    path.write_text("nord")
+
+    def folder():
+        path.unlink()
+        path.mkdir()
+    _, found = await _theme_file_after(monkeypatch, app_module, path, 120, folder, "gruvbox", "refresh", back, path.rmdir, "refresh", "refresh")
+    assert [content for _, content in found] == ["nord", None, None, None, None, None, back, back]
+    assert [bool(count) for count, _ in found] == [False, False, True, True, back == "nord", False, True, False]
