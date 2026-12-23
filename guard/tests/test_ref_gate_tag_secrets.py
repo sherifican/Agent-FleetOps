@@ -225,6 +225,76 @@ def test_a_stray_ref_whose_own_name_holds_a_secret_is_shown_without_it(repo, cap
     assert AWS not in out and KEY not in out and DOC not in out
 
 
+def _allowed_tag(repo, name, how):
+    """A tag on the publishing ref. HOW "header" has the name inside the object as well."""
+    if how == "lightweight":
+        _git(repo, "tag", name)
+        return _git(repo, "rev-parse", "HEAD")[:9]
+    return _headed_tag(repo, name=name.encode() if how == "header" else b"v1", ref=name)[4:]
+
+
+NAMES = {"alone": AWS, "inside-a-longer-name": "release/" + KEY + "/x", "around-a-documentation-address": DOC}
+
+
+@pytest.mark.parametrize("how", ["lightweight", "annotated"])
+@pytest.mark.parametrize("case", sorted(NAMES))
+def test_a_tag_on_published_history_whose_name_holds_a_secret_is_a_finding(repo, capsys, case, how):
+    """Rule 1 lets the tag pass, so nothing read its name, and a push publishes that name."""
+    _git(repo, "tag", "v0.1")
+    sha = _allowed_tag(repo, NAMES[case], how)
+    status, out, err = _check(repo, capsys)
+    assert (status, err) == (1, ""), out + err
+    lines = out.split("\n")
+    head = lines.index("  [FAIL] 1 tag(s) on published history whose name holds a secret:")
+    assert lines[head + 1:] == [f"         (not shown: the name of this ref holds a secret) @ {sha}",
+                                "  => VIOLATIONS", ""]
+    assert "  [OK]   no stray publishable refs" in lines
+    assert AWS not in out and KEY not in out and DOC not in out and "v0.1" not in out
+
+
+def test_the_name_of_a_tag_and_the_name_in_its_object_are_two_findings(repo, capsys):
+    sha = _allowed_tag(repo, AWS, "header")
+    status, out, _ = _check(repo, capsys)
+    assert status == 1 and _findings(out) == [f"tag {sha}:name  SECRET  aws-key"]
+    assert f"         (not shown: the name of this ref holds a secret) @ {sha}" in out.split("\n")
+
+
+def test_a_name_with_a_secret_is_found_beside_a_stray_ref(repo, capsys):
+    """Only the tag that passes is under the new heading; the stray one stays under rule 1."""
+    sha, stray = _allowed_tag(repo, AWS, "lightweight"), _stray(repo, "refs/tags/" + KEY)
+    status, out, _ = _check(repo, capsys)
+    assert status == 1
+    assert [line for line in out.split("\n") if "FAIL" in line or " @ " in line] == [
+        line for line in out.split("\n") if line.startswith("  [FAIL] 1 ref(s) outside the allow-list")] + [
+        f"         (not shown: the name of this ref holds a secret) @ {stray}",
+        "  [FAIL] 1 tag(s) on published history whose name holds a secret:",
+        f"         (not shown: the name of this ref holds a secret) @ {sha}"]
+
+
+def test_a_long_list_of_names_is_cut_and_says_so(repo, capsys):
+    for number in range(22):
+        _git(repo, "tag", f"{AWS}/{number}")
+    status, out, _ = _check(repo, capsys)
+    assert status == 1 and "  [FAIL] 22 tag(s) on published history whose name holds a secret:" in out
+    assert out.count("the name of this ref holds a secret) @ ") == 20 and "         … and 2 more" in out
+
+
+@pytest.mark.parametrize("ref", ["refs/heads/" + AWS, "refs/tags/" + AWS])
+def test_a_publishing_ref_whose_name_holds_a_secret_is_refused_without_it(repo, capsys, ref):
+    """The report names the publishing ref, so it is looked at before the first line."""
+    _git(repo, "update-ref", ref, "HEAD")
+    _git(repo, "config", "fleetops.publishRef", ref)
+    assert _check(repo, capsys) == (1, "ref_gate: REFUSED fleetops.publishRef holds a secret, so it is not shown\n", "")
+
+
+def test_control_a_configured_publishing_ref_passes(repo, capsys):
+    _git(repo, "branch", "-m", "main", "release")
+    _git(repo, "config", "fleetops.publishRef", "refs/heads/release")
+    _git(repo, "tag", "sk-ant-short")
+    status, out, err = _check(repo, capsys)
+    assert (status, err) == (0, "") and "publishable allow-list: ['refs/heads/release']" in out
+
+
 def test_control_a_clean_stray_name_is_shown_as_before(repo, capsys):
     names = ["refs/heads/side", "refs/tags/v9", "refs/heads/sk-ant-short", "refs/original/refs/heads/192.0.2.7"]
     lines = [f"         {name} @ {_stray(repo, name)}" for name in names]
@@ -398,8 +468,11 @@ def test_a_gate_without_its_scanner_refuses_only_when_there_is_text_to_scan(repo
     if SCANNERS[broken] is not None:
         (tools / "scan_gate.py").write_text(SCANNERS[broken], encoding="utf-8")
     gate = _load("ref_gate", tools / "ref_gate.py")
-    _git(repo, "tag", "light")
     assert _check(repo, capsys, gate)[0] == 0
+    _git(repo, "tag", "light")
+    status, out, err = _check(repo, capsys, gate)
+    assert status == 2 and "CLEAN" not in out, out + err
+    assert "the names of the tags were not scanned" in err and "refusing to emit a verdict" in err
     _tag(repo, "v1", "release")
     status, out, err = _check(repo, capsys, gate)
     assert status == 2, out + err

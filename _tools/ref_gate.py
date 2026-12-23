@@ -48,15 +48,18 @@ Rules enforced:
      refs/original/) goes through the same patterns before it is printed: if one matches, or if the
      scanner does not work, the report shows a fixed text and the short id in place of the name. The
      exit status does not depend on that, the ref is a violation anyway. A message of git, which can
-     name a ref, is treated the same way. The name of a ref that rule 1 allows is not scanned. The PERSONAL
+     name a ref, is treated the same way. The full name of a tag that rule 1 lets pass, lightweight or
+     annotated, goes through these patterns too, because a push publishes it: a match is a violation, and
+     the report shows the fixed text and the short id. If the scanner does not work the gate refuses with
+     2. A publishing ref from the configuration whose name holds a secret is refused with 1. The PERSONAL
      class of scan_gate.py is not applied: its list of terms is private and a CI checkout does
      not have it. Nor is the owner-phrase list. Commit messages are not scanned here; the
      pre-push hook does that. Where it is unclear at which line the header of a tag ends, both
      this rule and rule 3 read more of the tag, not less.
      Two limits. The tags of this repository are lightweight today: they have no text and name
-     nobody, so this rule has nothing to read, and who made a tag is not checked. And the workflow
+     nobody, so this rule has only their names to read, and who made a tag is not checked. And the workflow
      that runs this gate starts on a push to main and on a pull request, not when only a tag is
-     pushed: the text of such a tag is read by the next run, after it was published.
+     pushed: the text and the name of such a tag are read by the next run, after they were published.
 
 fleetops.publishRef loses git config's one final LF, then ASCII space and tab
 are trimmed from both ends; every other character stays. An absent or empty value defaults to refs/heads/main.
@@ -290,6 +293,22 @@ def stray_refs(repo, allowed=None, target=None):
                     raise RuntimeError(f"merge-base failed rc={mb.returncode}: {git_message(mb.stderr)}")
         strays.append((name, sha[:9]))
     return strays
+
+
+def passed_names_with_a_secret(repo, strays, allowed):
+    """Rule 4 — the short id of every tag that rule 1 lets pass and whose own name holds a secret.
+
+    A push publishes the name as well. A lightweight tag has nothing else to read. The publishing ref
+    is looked at before, in check(), because the report names it.
+    """
+    out = git(["for-each-ref", "--format=%(refname) %(objectname)", *PUSHABLE_PREFIXES], repo)
+    refs = [line.partition(" ")[::2] for line in out.split("\n") if line.strip()]
+    judged = allowed | {name for name, _ in strays}
+    passed = [(name, sha[:9]) for name, sha in refs if name not in judged]
+    if not passed:
+        return []
+    found = texts_with_a_secret([name for name, _ in passed], "the names of the tags were")
+    return [sha for name, sha in passed if name in found]
 
 
 def banned_objects(repo):
@@ -545,6 +564,10 @@ def check(repo, quiet=False):
     ref = next(iter(allowed))
 
     try:
+        if ref != DEFAULT_PUBLISH_REF and texts_with_a_secret([ref], "the name of the publishing ref was"):
+            say("ref_gate: REFUSED fleetops.publishRef holds a secret, so it is not shown")
+            return 1
+
         anchor_ref, target, reason = publish_anchor(repo, ref)
 
         if reason == "not-a-commit":
@@ -566,6 +589,7 @@ def check(repo, quiet=False):
         tags = annotated_tags(repo)      # read once: both checks judge the same bytes
         trailers = banned_trailers(repo, tags=tags)
         tags_read, secrets = tag_secrets(repo, tags)
+        secret_names = passed_names_with_a_secret(repo, strays, allowed)
     except RuntimeError as error:
         sys.stderr.write(f"ref_gate: {display_value(str(error))} — refusing to emit a verdict\n")
         return 2
@@ -617,7 +641,14 @@ def check(repo, quiet=False):
     elif tags_read:
         say(f"  [OK]   no secret in the text of {tags_read} annotated tag(s)")
 
-    rc = 1 if (strays or objs or trailers or secrets) else 0
+    if secret_names:
+        say(f"  [FAIL] {len(secret_names)} tag(s) on published history whose name holds a secret:")
+        for sha in secret_names[:20]:
+            say(f"         (not shown: the name of this ref holds a secret) @ {sha}")
+        if len(secret_names) > 20:
+            say(f"         … and {len(secret_names) - 20} more")
+
+    rc = 1 if (strays or objs or trailers or secrets or secret_names) else 0
     say(f"  => {'VIOLATIONS' if rc else 'CLEAN'}")
     return rc
 
@@ -666,11 +697,12 @@ def self_test():
             return path
 
         def isolated(label, path, want):
-            # want is one of "strays", "objs", "trailers", "secrets"
+            # want is one of "strays", "objs", "trailers", "secrets", "names"
             found = {"strays": bool(stray_refs(path)),
                      "objs": bool(banned_objects(path)),
                      "trailers": bool(banned_trailers(path)),
-                     "secrets": bool(tag_secrets(path)[1])}
+                     "secrets": bool(tag_secrets(path)[1]),
+                     "names": bool(passed_names_with_a_secret(path, stray_refs(path), publishable_refs(path)))}
             others = [k for k, v in found.items() if v and k != want]
             if not found[want] or others:
                 failures.append(f"FIXTURE {label}: expected only {want} to be present, found {sorted(k for k, v in found.items() if v)}")
@@ -711,6 +743,10 @@ def self_test():
             git(["-c", "user.name=t", "-c", "user.email=t@t", "tag", "--no-sign", "-a", "v0.0.1",
                  "-m", "release\n\n" + "sk-ant-" + "x1" * 12], sec)
             isolated("RULE 4 (secret in a tag)", sec, "secrets")
+
+        light = fresh("rule4-name")
+        git(["tag", "sk-ant-" + "x1" * 12], light)
+        isolated("RULE 4 (secret in the name of a lightweight tag)", light, "names")
 
         # Tip-detection pairs have different verdict branches from stray+object.
         # The object-trailer pair also has an older trailer; REACH below supplies
