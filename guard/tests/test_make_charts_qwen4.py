@@ -496,6 +496,97 @@ def test_chart_01_shows_qwen4_and_a_sample_size_on_every_bar(specs):
     assert all(re.search(r" · n=\d+\Z", bar["detail"]) for bar in bars)
 
 
+def test_chart_01_names_the_eligible_tag_without_a_bar_and_the_reason(specs, bench):
+    said = specs[1]["title"]["subtitle"]
+    decode = {r["model"] for r in rows_of(BENCH / LOG) if r["metric"] in ("generation", "decode")}
+    assert len(decode) - len(specs[1]["hconcat"][1]["data"]["values"]) == 1
+    assert [line for line in said if "not plotted" in line] == \
+        ["Eligible but not plotted: qwen3.8-flash-next-pruned, a third-party prune of the official build, which is shown."]
+    edit(bench, LOG, lambda rows: rows.append(dict(rows[0], model="another", tok_per_sec="12.3")))
+    result = run(bench)
+    assert result.returncode == 0, result.stderr
+    assert "Eligible but not plotted: another, no reason recorded." in \
+        json.loads((bench / "spec1.json").read_text(encoding="utf-8"))["title"]["subtitle"]
+
+
+def test_chart_02_gives_no_mean_over_decode_and_prompt_processing(specs):
+    rows = specs[2]["hconcat"][1]["data"]["values"]
+    kind = {r["change"]: "prompt processing" if "PREFILL" in r["change"] else "decode" for r in rows}
+    said = " ".join(specs[2]["title"]["subtitle"])
+    for text, group in ((r"mean of the 5 that improved \((.+?)\): (\S+)%", [r for r in rows if r["delta"] > 0]),
+                        (r"mean of the 2 that did not \((.+?)\): (\S+)%", [r for r in rows if r["delta"] <= 0])):
+        found = re.search(text, said)
+        assert found, said
+        assert {found[1]} == {kind[r["change"]] for r in group}
+        assert found[2] == f"{sum(r['delta'] for r in group) / len(group):+.1f}"
+    assert "same-model tuning, row by row: decode +13.1%   ·   prompt processing -1.4% and -5.6%" in said
+    assert {r["dlabel"]: kind[r["change"]] for r in rows if r["group"] == "tune"} == \
+        {"+13.1%": "decode", "-1.4%": "prompt processing", "-5.6%": "prompt processing"}
+    assert "+2.0%" not in said and "axes" not in said
+    assert "+2.0%" not in README and "so the group has no mean" in " ".join(README.split())
+
+
+@pytest.mark.parametrize("old,new", [
+    ("115.7, 114.1,", "115.7, 199.9,"),     # a prompt-processing row that improved, among the decode rows
+    ("95.6, 108.1,", "108.1, 95.6,"),       # a decode row that lost, among the prompt-processing rows
+])
+def test_a_mean_that_would_mix_the_two_kinds_is_refused(bench, old, new):
+    script = bench / "make_charts.py"
+    text = script.read_text(encoding="utf-8")
+    assert text.count(old) == 1
+    script.write_text(text.replace(old, new), encoding="utf-8")
+    result = run(bench)
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert result.stderr.startswith("make_charts: a mean would mix decode and prompt-processing rows: "), result.stderr
+    assert "PREFILL" in result.stderr and "images not refreshed" in result.stderr
+    assert not list(bench.glob("*.png"))
+
+
+def test_chart_03_draws_both_units_on_one_axis(specs):
+    bars = specs[3]["data"]["values"]
+    # What ollama lists, and the smallest and the largest file in GB that it lists like that.
+    listed = {"qwen3.6:35b-a3b": ("23", 23, 24), "deepseek-r1:14b": ("9", 8.95, 9.05), "gemma4:12b": ("7.6", 7.55, 7.65)}
+    assert {b["model"] for b in bars} == set(listed)
+    for r in rows_of(BENCH / LOG):
+        cards = re.match(r"ollama bake-off; 100% GPU; (\d+)/(\d+) MiB", r["condition"])
+        model = r["model"].replace("-q4_K_M", "")
+        if not cards or model not in listed:
+            continue
+        used, disk = (only(bars, model=model, kind=kind) for kind in ("VRAM occupied", "weights on disk"))
+        said, small, large = listed.pop(model)
+        assert used["gib"] == round((int(cards[1]) + int(cards[2])) / 1024, 1)      # so the memory is GiB
+        assert disk["gib"] == pytest.approx(float(said) * 1e9 / 2 ** 30)            # and the file is decimal GB
+        assert disk["lbl"] == f"{said} GB"
+        numbers = re.fullmatch(r"(\S+) GiB  \(\+(\S+)(?: to (\S+))?, (\S+?)(?: to (\S+))?×\)", used["lbl"])
+        assert numbers, used["lbl"]
+        value, low, high, least, most = (n and float(n) for n in numbers.groups())
+        file = [x * 1e9 / 2 ** 30 for x in (large, small)]
+        assert value == used["gib"]
+        assert [low, high or low] == [round(value - x, 1) for x in file]
+        assert [least, most or least] == [round(value / x, 1) for x in file]
+    assert not listed
+    x = specs[3]["layer"][0]["encoding"]["x"]
+    assert (x["field"], x["title"]) == ("gib", "gibibytes (GiB)")
+    for path in (REPO / "README.md", BENCH / "README.md"):
+        text = " ".join(path.read_text(encoding="utf-8").split())
+        assert "occupies **2.0×** its 9 GB" in text and "occupies **1.1× to 1.2×** its 23 GB" in text
+
+
+def test_chart_07_keeps_every_label_off_the_zero_line(specs):
+    for facet in specs[7]["vconcat"]:
+        top = facet["layer"][1]["encoding"]["y"]["scale"]["domain"][1]
+        for p in facet["data"]["values"]:
+            if p["below"]:                                       # its middle is 18 below the point, its height 12
+                assert p["tps"] / top * facet["height"] >= 18 + 12, p["label"]
+    prompt = specs[7]["vconcat"][1]["data"]["values"]
+    assert {p["label"]: p["below"] for p in prompt if p["offload"]} == {"382": False, "449": False}
+
+
+def test_control_chart_07_keeps_the_other_labels_where_they_were(specs):
+    below = sorted(p["label"] for f in specs[7]["vconcat"] for p in f["data"]["values"] if p["below"] and not p["offload"])
+    assert below == sorted(["54.3", "49.0", "50.0", "48.3", "46.7", "1,254", "1,202", "1,209"])
+
+
 def _sizes(node):
     if isinstance(node, dict):
         for key, value in node.items():

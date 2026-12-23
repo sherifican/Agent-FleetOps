@@ -376,7 +376,7 @@ rather than a slope — a model either fits or it doesn't:
 - **One 16 GB card is not sized from weight files.** On Box A, named models in this band have weight
   files of 5.2–15 GB: LFM2.5-8B (5.2), Ornith-9B (5.6), gemma4:12b (7.6), deepseek-r1:14b (9.0),
   gemma4:26b-a4b-it-qat (15). Do not infer 16 GiB fit or KV-cache headroom from those sizes — the
-  third chart is the evidence: a 9 GB model (`deepseek-r1:14b`) occupies **17.0 GiB** loaded. Use the
+  third chart is the evidence: a 9 GB file (`deepseek-r1:14b`) occupies **17.0 GiB** loaded. Use the
   CSV's measured loaded footprint at the intended context length. `gemma4:26b-a4b-it-qat`,
   `qwen3-coder:30b`, and `gemma4:31b-it-qat` all have `device=dgpu-a` rows in the same log; one-card
   placement is a measured run property, not a weight-size guarantee. The review leg is re-derived as
@@ -390,9 +390,10 @@ rather than a slope — a model either fits or it doesn't:
   are not the two-card story. A single 32 GB card is a different layout. On decode the two-card rows
   land at ~105–115 tok/s (the higher figures that used to sit here were prompt-processing, not
   decode).
-- **Runtime overhead does not scale with weight size.** The third chart's three rows add 1.7, 8.0
-  and 2.1 GiB on top of files of 7.6, 9.0 and 23 GB respectively — the largest model there carries
-  nearly the smallest overhead. Budget it per model from the log; it is not a percentage.
+- **Runtime overhead does not scale with weight size.** The third chart's three rows add about 2.2, 8.6
+  and 3 GiB on top of files of 7.6, 9.0 and 23 GB respectively (decimal GB, converted before the
+  subtraction) — the largest file there carries less than half the overhead of the 9 GB one. Budget it
+  per model from the log; it is not a percentage.
 - **CPU is not the bottleneck** for GPU-resident inference; it matters for loading and for the
   orchestration around the models. System RAM matters more than core count. The throughput charts were
   measured with 32 GB, which was adequate but not generous once several services and a browser were
@@ -442,8 +443,9 @@ Group mean **+348.3%**. Seeded-bug recall on the two sets the chart labels: 18/1
 
 Same-model tuning, three rows: **+13.1%** speculative decoding on qwen3-coder:30b (95.6 → 108.1
 tok/s, n=2, same prompt), and **−1.4%** and **−5.6%** on llama.cpp `pp2048` prefill (stock vs
-MoE-offload accelerator, -ngl 8 and 24). Group mean **+2.0%**. Decode was not the prefill
-measurement; the claimed offload win did not reproduce. The two red rows stay red.
+MoE-offload accelerator, -ngl 8 and 24). The first is a decode row and the other two are prompt
+processing, so the group has no mean. The claimed offload win did not reproduce. The two red rows
+stay red.
 
 Placement is its own group, one row: the same prompt and the same model on a different device.
 `qwen3.8:27b` runs 21.8 → 74.6 tok/s (**+242.2%**) moving off two 16 GB cards over PCIe onto a single
@@ -470,14 +472,16 @@ A record that only keeps its wins is not a record.
 ![Seven before and after pairs in tokens per second: three model swaps gained 295 to 376 percent, a move to one 32 GB card 242 percent, speculative decoding 13 percent, and two offload builds lost 1.4 and 5.6 percent](bench/02_before_after.png)
 
 **Weights vs VRAM actually occupied.** Runtime footprint does not scale with weight size —
-`deepseek-r1:14b` occupies **1.89×** its 9 GB of weights once loaded, while `qwen3.6:35b-a3b`
-occupies **1.09×** its 23 GB. Sizing VRAM from model size alone goes badly wrong on the small model.
+`deepseek-r1:14b` occupies **2.0×** its 9 GB of weights once loaded, while `qwen3.6:35b-a3b`
+occupies **1.1× to 1.2×** its 23 GB. Sizing VRAM from model size alone goes badly wrong on the small model.
+The file sizes are decimal GB as ollama lists them, the memory is GiB, and the ratios compare the two in
+one unit. The larger file has a range because ollama cuts a size from 10 GB on to whole GB.
 This panel is box-a-only and holds the three models of one ollama bake-off. Qwen4 is not in it: it
 runs on llama.cpp and leaves a part of its file in host RAM on purpose, so its file size and its GPU
 memory do not answer this panel's question. Its memory is in the
 [context table](#qwen4-on-the-two-boxes) instead.
 
-![Weights on disk against VRAM occupied for three models on Box A: qwen3.6:35b-a3b 23 GB against 25.1 GB, deepseek-r1:14b 9 GB against 17 GB, gemma4:12b 7.6 GB against 9.3 GB](bench/03_weights_vs_vram.png)
+![Weights on disk against VRAM occupied for three models on Box A: qwen3.6:35b-a3b 23 GB against 25.1 GiB, deepseek-r1:14b 9 GB against 17 GiB, gemma4:12b 7.6 GB against 9.3 GiB](bench/03_weights_vs_vram.png)
 
 **Cross-box.** The headline comparison places identical model tags on box-a and box-b, grouped by box/device.
 The bars do not turn differing stacks into a controlled benchmark. Qwen4 has no pair here. The one quant

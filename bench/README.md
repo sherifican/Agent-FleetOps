@@ -57,9 +57,12 @@ Three further constraints worth naming:
   quality parity — the smaller MoE model also found *more* seeded bugs (5/5 vs 4/5, 18/18 vs 16/18).
   Speculative decoding on the same model averaged **+13%**. Both are real; they are not the same
   size of lever.
-- **Runtime footprint does not scale with weight size.** `deepseek-r1:14b` occupies **1.89×** its
-  9 GB of weights once loaded, while `qwen3.6:35b-a3b` occupies **1.09×** its 23 GB. Sizing VRAM
-  from model size alone will be badly wrong on the small model.
+- **Runtime footprint does not scale with weight size.** `deepseek-r1:14b` occupies **2.0×** its
+  9 GB of weights once loaded, while `qwen3.6:35b-a3b` occupies **1.1× to 1.2×** its 23 GB. Sizing VRAM
+  from model size alone will be badly wrong on the small model. Chart 03 has two units: the file sizes are
+  decimal GB as ollama lists them, and the memory is GiB, the sum of the MiB per card in `condition`.
+  ollama cuts a size from 10 GB on to whole GB (a file of 23.94 GB is listed as 23 GB), so the larger file
+  has a range. Until 2026-12-23 the chart called both units GB and gave 1.89× and 1.09×.
 - **In the Qwen4 runs file size said little about speed while the experts stayed on the GPU.** Decode was 9%
   lower on the R9700 with a file of 50.95 GB than with one of 32.04 GB. The settings with experts on the CPU were
   slower, the prompt far more than the decode (chart 07). This is one sparse model.
@@ -83,7 +86,7 @@ Chart 06 renders a stock-only preview labeled “undervolt: not yet measured,”
 
 **Method publication.** I retain the original script and prompt filenames and the append-only result/telemetry schema. The harness carries two changes made after the runs: `--host` is required rather than defaulting to a local address, and aggregate power is now summed over the whole device set at each retained timestamp instead of per card (the sixth defect above). Everything else is the file that produced the records, and the published figures are re-derived from those records rather than from the harness's own summary line. The two recorded run scripts take `OLLAMA_ENDPOINT` instead of embedding an address. They retain their original staging layouts: `run_boxa.sh` expects sibling `h/`, `prompts/`, and `runs/` directories after changing to its parent; `run_boxb.sh` expects the harness and prompt basenames under `/tmp`. I do not run these scripts as part of chart reproduction. `prompts/long2k.txt` is retained method material but is not used by these stock configurations.
 
-**Historical chart coverage.** The throughput CSV contains 116 data rows and 23 distinct tags: 22 have generation/decode rows and one is prefill-only (`Ornith-1.0-35B-A3B-MoE-Q4`). Chart 01's plotting list contains 21 tags; `qwen3.8-flash-next-pruned` is eligible but absent from that list. I preserve that plotting list and make the subtitle distinguish plotted coverage from the CSV census.
+**Historical chart coverage.** The throughput CSV contains 116 data rows and 23 distinct tags: 22 have generation/decode rows and one is prefill-only (`Ornith-1.0-35B-A3B-MoE-Q4`). Chart 01's plotting list contains 21 tags; `qwen3.8-flash-next-pruned` is eligible but absent from that list. I left it out on purpose: it is a third-party expert prune, the chart shows the official build `qwen3.8-flash-next-stock`, and the prune's decode speed (23.50 against 22.96 tok/s) is inside the noise. Its rows stay in the CSV. The subtitle names every eligible tag without a bar, with the reason or with "no reason recorded".
 
 
 **Clocks.** Dates in `power_undervolt.csv` and in the prose are the local operating day (America/Los_Angeles). The raw JSONL keeps UTC timestamps, so a run listed here as 2026-09-06 carries a `t_start_iso` of 2026-09-07 in the file. Both stock sittings and the post-overdrive parity run happened on the evening of 2026-09-06 local.
@@ -143,8 +146,8 @@ older row are not a controlled pair either.
 |---|---|
 | `local_model_throughput.csv` | the record with 116 data rows, including box, device, quant, stack, quality, and verdict |
 | `01_peak_throughput.png` | best recorded row per model, coloured by family, with GPU and run count |
-| `02_before_after.png` | the seven measured A/B pairs with deltas, including the two that went backwards |
-| `03_weights_vs_vram.png` | weights on disk vs VRAM actually occupied |
+| `02_before_after.png` | the seven measured A/B pairs with deltas, including the two that went backwards; no mean mixes decode and prompt processing |
+| `03_weights_vs_vram.png` | weights on disk (decimal GB) vs VRAM actually occupied (GiB), drawn on one axis in GiB |
 | `04_cross_box.png` | identical model tags on box-a and box-b, grouped by box/device |
 | `05_device_split.png` | box-b dGPU versus iGPU for the paired models, with ratios |
 | `06_undervolt_vs_stock.png` | stock-only preview by box, model and workload; separate decode/prefill axes and n on every bar |
@@ -170,7 +173,7 @@ older row are not a controlled pair either.
 script is a view of it. Two copies of a number that can drift silently is the defect this repo
 exists to argue against, so the check fails loudly rather than rendering a stale chart.
 
-The same invocation validates `power_undervolt.csv` for the sixth image and the four `qwen4_*.csv` files for the last two and for the tables in the root README. A missing source CSV exits 2 before any image is written. In the Qwen4 files these exit 1: a column that is not documented; a number that is not plain digits; a row that repeats another, also in another spelling; a status, context, unit or quant that is not one of the recorded ones; a prompt longer than its context; more drafts accepted than offered; a score without a valid session; half of an off/on pair; and a word that the rules do not give or that lacks one of the two Qwen4 quants. A speed in `qwen4_variants.csv` must stand in the operating log with the same quant, device, layers on the CPU, test, context, prompt and n; for the log these are read from `condition`, and a Qwen4 row that does not state them exits 1 too. Invalid power data or chart/source disagreement exits 1, and so does a row of a retained record or of its telemetry that is not a JSON object, which is named by file and line. A value of the wrong kind in a field that the check uses, or one that is no usable number (text for a time, NaN for a wattage), exits 1 as well; a field that it does not use is not judged. Existing images are not refreshed on those failures. The previous script read the throughput CSV at module import and raised a traceback with exit 1 before reaching its documented missing-source exit 2; the existence checks now run before that read. Chart/data agreement cannot by itself establish that a workload was measured correctly.
+The same invocation validates `power_undervolt.csv` for the sixth image and the four `qwen4_*.csv` files for the last two and for the tables in the root README. A missing source CSV exits 2 before any image is written. In the Qwen4 files these exit 1: a column that is not documented; a number that is not plain digits; a row that repeats another, also in another spelling; a status, context, unit or quant that is not one of the recorded ones; a prompt longer than its context; more drafts accepted than offered; a score without a valid session; half of an off/on pair; and a word that the rules do not give or that lacks one of the two Qwen4 quants. A speed in `qwen4_variants.csv` must stand in the operating log with the same quant, device, layers on the CPU, test, context, prompt and n; for the log these are read from `condition`, and a Qwen4 row that does not state them exits 1 too. Invalid power data, chart/source disagreement or a before/after mean that would mix decode and prompt processing exits 1, and so does a row of a retained record or of its telemetry that is not a JSON object, which is named by file and line. A value of the wrong kind in a field that the check uses, or one that is no usable number (text for a time, NaN for a wattage), exits 1 as well; a field that it does not use is not judged. Existing images are not refreshed on those failures. The previous script read the throughput CSV at module import and raised a traceback with exit 1 before reaching its documented missing-source exit 2; the existence checks now run before that read. Chart/data agreement cannot by itself establish that a workload was measured correctly.
 
 ## Planned
 

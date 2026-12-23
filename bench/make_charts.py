@@ -81,6 +81,8 @@ peak = [
 # Sorted here rather than by hand: when a re-measurement changes a value, a hand-kept order
 # silently stops matching the bars. (It did: qwen3-coder went 111.7 -> 135.5 and stayed 5th.)
 peak = sorted(peak, key=lambda t: -t[1])
+# Why a tag that has a decode row gets no bar. The subtitle names every such tag, also one that is missing here.
+LEFT_OUT = {"qwen3.8-flash-next-pruned": "a third-party prune of the official build, which is shown"}
 
 # ---------------------------------------------------------------- silicon labels
 # Every bar states the GPU it actually ran on. The mapping is derived from the CSV rather than
@@ -145,27 +147,55 @@ for lab, b, a, grp, note in ab:
                "dlabel": f"{d:+.1f}%", "dir": "gain" if d > 0 else "loss",
                "lo": min(a, b), "hi": max(a, b)})
 
+# Two units: a file size is decimal GB, as ollama lists it, and the memory is GiB, the sum of the MiB per card in the CSV.
+# ollama rounds a size below 10 GB to one decimal and cuts a larger one to whole GB: a file of 23.94 GB is listed as 23 GB.
+# So the overhead is worked out for the smallest and the largest file that would be listed like that.
 vram = [("qwen3.6:35b-a3b", 23.0, 25.1), ("deepseek-r1:14b", 9.0, 17.0), ("gemma4:12b", 7.6, 9.3)]
 vram_order = [m for m, *_ in vram]
+GB_IN_GIB = 1e9 / 2 ** 30
+
+
+def _span(low, high):
+    low, high = f"{low:.1f}", f"{high:.1f}"
+    return low if low == high else f"{low} to {high}"
+
+
 p3 = []
 for m, w, v in vram:
-    p3 += [{"model": m, "kind": "weights on disk", "gb": w, "lbl": f"{w:g} GB"},
-           {"model": m, "kind": "VRAM occupied",   "gb": v, "lbl": f"{v:g} GB  (+{v-w:.1f}, {v/w:.2f}×)"}]
+    small, large = (x * GB_IN_GIB for x in ((w, w + 1) if w >= 10 else (w - 0.05, w + 0.05)))
+    p3 += [{"model": m, "kind": "weights on disk", "gib": w * GB_IN_GIB, "lbl": f"{w:g} GB"},
+           {"model": m, "kind": "VRAM occupied",   "gib": v,
+            "lbl": f"{v:g} GiB  (+{_span(v - large, v - small)}, {_span(v / large, v / small)}×)"}]
 
-pos = [r["delta"] for r in p2 if r["delta"] > 0]
-neg = [r["delta"] for r in p2 if r["delta"] <= 0]
-swap = [r["delta"] for r in p2 if r["group"] == "swap"]
-tune = [r["delta"] for r in p2 if r["group"] == "tune"]
-place = [r["delta"] for r in p2 if r["group"] == "place"]
-sub2 = (f"mean of the {len(pos)} that improved: +{sum(pos)/len(pos):.1f}%   ·   "
-        f"mean of the {len(neg)} that did not: {sum(neg)/len(neg):.1f}%   ·   "
-        f"model-swap group: +{sum(swap)/len(swap):.1f}%\n"
-        f"placement (same prompt, different device): +{sum(place)/len(place):.1f}%   ·   "
-        # `pos[-1]` reported the single winning tune row as if it were the class average.
-        # The tune group carries its losers too (-1.4%, -5.6%), so the mean is computed over
-        # every tune row rather than quoted from the best one; `len(tune)` is printed so the
-        # figure cannot be read as a per-run guarantee.
-        f"same-model tuning (mean of {len(tune)}): {sum(tune)/len(tune):+.1f}%")
+
+def _kind(r):
+    """What a before/after row measures. The gate below refuses a prefill row whose label does not say so."""
+    return "prompt processing" if "prefill" in r["change"].lower() else "decode"
+
+
+def _mean(rows):
+    """'mean of the n ... (kind): x%'. Decode and prompt processing are two quantities and get no common mean."""
+    kinds = sorted({_kind(r) for r in rows})
+    if len(kinds) != 1:
+        sys.stderr.write("make_charts: a mean would mix decode and prompt-processing rows: "
+                         + "; ".join(r["change"] for r in rows) + "; images not refreshed\n")
+        sys.exit(1)
+    return kinds[0], f'{sum(r["delta"] for r in rows) / len(rows):+.1f}%'
+
+
+pos = [r for r in p2 if r["delta"] > 0]
+neg = [r for r in p2 if r["delta"] <= 0]
+swap = [r for r in p2 if r["group"] == "swap"]
+place = [r for r in p2 if r["group"] == "place"]
+# The tuning rows are of both kinds, so each result stands for itself, the losers too.
+tune = {kind: " and ".join(r["dlabel"] for r in p2 if r["group"] == "tune" and _kind(r) == kind)
+        for kind in ("decode", "prompt processing")}
+(_pos_kind, _pos_mean), (_neg_kind, _neg_mean) = _mean(pos), _mean(neg)
+sub2 = (f"mean of the {len(pos)} that improved ({_pos_kind}): {_pos_mean}   ·   "
+        f"mean of the {len(neg)} that did not ({_neg_kind}): {_neg_mean}\n"
+        f"model swap, mean of {len(swap)}: {_mean(swap)[1]}   ·   "
+        f"placement (same prompt, different device): {_mean(place)[1]}\n"
+        f"same-model tuning, row by row: decode {tune['decode']}   ·   prompt processing {tune['prompt processing']}")
 
 
 def tps_axis(values, step=50):
@@ -237,10 +267,12 @@ _eligible_count = len({r['model'] for r in _inventory if r['metric'] in ('genera
 _peak_census = (f"Best recorded generation/decode rows: {len(peak)} plotted of {_inventory_count} tags "
                 f"({_eligible_count} eligible; {_inventory_count - _eligible_count} prefill-only). "
                 "Mixed stacks and boxes.")
+_no_bar = sorted(set(_SIL) - {ALIAS.get(m, m) for m, *_ in peak})
+_peak_left_out = [f"Eligible but not plotted: {m}, {LEFT_OUT.get(m, 'no reason recorded')}." for m in _no_bar]
 
 panel1 = {
     "title": {"text": "Local model throughput — two-box operating log",
-              "subtitle": [_peak_census,
+              "subtitle": [_peak_census, *_peak_left_out,
                            "Directional operating data, not a controlled cross-vendor benchmark.",
                            "Each row names the GPU that measurement ran on. Placement is a property of the run, not the model:",
                            "ollama packs by free VRAM at load time, so a model that fits one card may still span two."],
@@ -290,7 +322,7 @@ panel2 = {
     "title": {"text": f"Before / after — {len(p2)} A/B pairs, same task on both sides",
               "subtitle": [*sub2.split("\n"),
                            f"Grey dot = before. Coloured dot = after. {len(neg)} of {len(p2)} are negatives.",
-                           "Rows marked PREFILL are prompt-processing, not decode — the two axes are not comparable."],
+                           "Rows marked PREFILL are prompt processing, not decode: they share the axis, but the two kinds of speed are not comparable."],
               "anchor": "start", "color": FG, "fontSize": 17, "subtitleColor": MUTED,
               "subtitleFontSize": 11.5},
     "hconcat": [p2_text, p2_plot], "spacing": 14,
@@ -299,7 +331,8 @@ panel2 = {
 panel3 = {
     "title": {"text": "Weights on disk vs VRAM actually occupied (box-a, both dGPUs summed)",
               "subtitle": ["Runtime overhead is KV cache + engine and does NOT scale with weight size:",
-                           "deepseek-r1:14b nearly doubles its 9 GB footprint.",
+                           "deepseek-r1:14b takes about twice the size of its 9 GB file.",
+                           "File sizes are decimal GB as ollama lists them (23 GB is cut, not rounded), memory is GiB; the bars are all in GiB.",
                            "Only the models of the ollama bake-off; a model that is not here is not zero."],
               "anchor": "start", "color": FG, "fontSize": 16, "subtitleColor": MUTED, "subtitleFontSize": 11},
     "width": 730, "height": 175,
@@ -309,7 +342,7 @@ panel3 = {
                  "yOffset": {"field": "kind"}},
     "layer": [
         {"mark": {"type": "bar", "height": 20},
-         "encoding": {"x": {"field": "gb", "type": "quantitative", "title": "gibibytes",
+         "encoding": {"x": {"field": "gib", "type": "quantitative", "title": "gibibytes (GiB)",
                             "scale": {"domain": [0, 32]}, "axis": {"tickCount": 8}},
                       "color": {"field": "kind", "type": "nominal",
                                 "scale": {"domain": ["weights on disk", "VRAM occupied"],
@@ -317,7 +350,7 @@ panel3 = {
                                 "legend": {"title": None, "labelFontSize": 11, "labelColor": FG, "orient": "bottom-right",
                                            "direction": "horizontal"}}}},
         {"mark": {"type": "text", "align": "left", "dx": 6, "fontSize": 11.5, "color": FG},
-         "encoding": {"x": {"field": "gb", "type": "quantitative"}, "text": {"field": "lbl"}}},
+         "encoding": {"x": {"field": "gib", "type": "quantitative"}, "text": {"field": "lbl"}}},
     ],
 }
 
@@ -1299,16 +1332,16 @@ for _r in _fit.values():
         p7.append({'quant': _r['quant'], 'gb': float(_r['file_gb']), 'metric': _m, 'tps': float(_r[f'{_m}_tok_per_sec']), 'n': _r['n_runs'],
                    'place': QWEN4_PLACES[_r['box'], _r['device']], 'offload': _r['moe_layers_on_cpu'],
                    'label': _qwen4_rounded(_r[f'{_m}_tok_per_sec'], 1 if _m == 'decode' else 0)})
-for _r in p7:       # the lowest of several points at one size has its label below, the others above
-    _column = [r['tps'] for r in p7 if (r['gb'], r['metric']) == (_r['gb'], _r['metric'])]
-    _r['below'] = len(_column) > 1 and _r['tps'] == min(_column)
 _sizes = sorted({(r['gb'], r['quant'].replace('UD-', '')) for r in p7})
 _size_labels = ' : '.join(f"datum.value == {gb} ? ['{q}', '{gb:.1f} GB']" for gb, q in _sizes) + " : ''"
 
 
-def _qwen4_facet(metric, title, step, last):
+def _qwen4_facet(metric, title, step, last, height=270):
     rows = [r for r in p7 if r['metric'] == metric]
     scale, ticks = tps_axis([r['tps'] * 1.08 for r in rows], step=step)
+    for r in rows:      # the lowest of several points at one size has its label below, if that clears the zero line; the others above
+        column = [o['tps'] for o in rows if o['gb'] == r['gb']]
+        r['below'] = len(column) > 1 and r['tps'] == min(column) and r['tps'] / scale['domain'][1] * height >= 30
     x = {'field': 'gb', 'type': 'quantitative', 'scale': {'domain': [20, 63]},
          'title': 'size of the file on disk, decimal GB' if last else None,
          'axis': {'values': [gb for gb, _ in _sizes], 'labelExpr': _size_labels, 'labelOverlap': False}}
@@ -1333,7 +1366,7 @@ def _qwen4_facet(metric, title, step, last):
                       'mark': {'type': 'text', 'dy': 18 if below else -15, 'fontSize': 12, 'color': FG},
                       'encoding': {'x': x, 'y': y, 'text': {'field': 'label'}}})
     return {'title': {'text': title, 'color': FG, 'fontSize': 14, 'anchor': 'start'},
-            'width': 780, 'height': 270, 'data': {'values': rows}, 'layer': marks}
+            'width': 780, 'height': height, 'data': {'values': rows}, 'layer': marks}
 
 
 _n7 = {place: sorted({r['n'] for r in p7 if r['place'] == place}) for place in PLACE_SCALE['domain']}
