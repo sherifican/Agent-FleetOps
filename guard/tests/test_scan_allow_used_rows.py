@@ -112,12 +112,15 @@ def test_lines_are_counted_and_not_matches(tree: Scanned) -> None:
 
 
 def test_wide_text_is_counted_once(tree: Scanned) -> None:
-    """REPAIRED: the scanner reads such a file in several decodings. A line is one line in all of them."""
+    """REPAIRED: the scanner reads such a file in several decodings. A line is one line in all of them: the
+    first line of the third file holds an address as UTF-8 and another one as UTF-16."""
     tree.write("docs/a.txt", (MAIL + "\n" + MAIL + "\n").encode("utf-16-le"))
     tree.write("docs/b.txt", "﻿{0}\n{0}\n".format(MAIL).encode("utf-16-be"))
-    tree.rows("docs/a.txt\temail", "docs/b.txt\temail")
-    assert tree.scan() == "".join(USED + "%d: 'docs/%s.txt' 'email' content: hid 2 matching lines\n" % at
-                                  for at in ((1, "a"), (2, "b"))) + CLEAN
+    tree.write("docs/c.txt", (MAIL + "   \n").encode() + ("other." + MAIL).encode("utf-16-le"))
+    tree.rows("docs/a.txt\temail", "docs/b.txt\temail", "docs/c.txt\temail")
+    assert tree.scan() == (USED + "1: 'docs/a.txt' 'email' content: hid 2 matching lines\n"
+                           + USED + "2: 'docs/b.txt' 'email' content: hid 2 matching lines\n"
+                           + USED + "3: 'docs/c.txt' 'email' content: hid 1 matching line\n" + CLEAN)
 
 
 def test_two_rows_for_one_path_are_two_lines(tree: Scanned) -> None:
@@ -293,18 +296,20 @@ def test_different_rows_are_different_lines(clone: Pushed) -> None:
 
 def test_two_rows_with_private_paths_stay_two_rows(clone: Pushed) -> None:
     """REPAIRED: both paths are withheld, so the scanner's lines differ only in the number. The older commit
-    uses the row that stands second in the newer one."""
+    uses the row that stands second in the newer one. The third row differs from the first in its surface."""
     names = ["docs/%s-%s.md" % (TERM, n) for n in "ab"]
     clone.write(names[1], "nothing\n")
     clone.rows(names[1] + "\towner-identity\tname", LIST + "\towner-identity")
     clone.commit()
-    clone.write(names[0], "nothing\n")
-    clone.rows(*(name + "\towner-identity\tname" for name in names), LIST + "\towner-identity")
+    clone.write(names[0], TERM + "\n")
+    clone.rows(*(name + "\towner-identity\tname" for name in names), names[0] + "\towner-identity",
+               LIST + "\towner-identity")
     head = clone.commit()
     withheld = "(path withheld) 'owner-identity' name: hid 1 matching path"
     out = clone.hook()
     assert out == [used(1, head, withheld, 1), used(2, head, withheld, 2),
-                   used(3, head, "'_tools/scan_allow.tsv' 'owner-identity' content: hid 2 matching lines", 2), verdict(2)]
+                   used(3, head, "(path withheld) 'owner-identity' content: hid 1 matching line", 1),
+                   used(4, head, "'_tools/scan_allow.tsv' 'owner-identity' content: hid 3 matching lines", 2), verdict(2)]
     assert TERM not in "\n".join(out)
 
 
@@ -343,14 +348,21 @@ def test_a_hook_that_stops_early_counts_nothing(clone: Pushed) -> None:
     USED + "1: 'forged'\n" + USED + "1: 'forged' 'email' content: hid 1 matching line",
     "x\n::error::forged\n" + USED + "1:"],
     ids=["newline", "carriage return", "line separator", "the text itself", "both", "command"])
-@pytest.mark.parametrize("body", [AWS + "\n", b"\xff\xfe\x00"], ids=["finding", "refusal"])
-def test_a_file_name_cannot_forge_a_line(clone: Pushed, name: str, body) -> None:
-    """CONTROL: the name of a file with a finding, or with content that is refused, holds the text of such a
-    line. The commit also has a list, so a line that was taken in would find a row."""
-    clone.rows("docs/other.md\temail")
+@pytest.mark.parametrize("body, exempted", [
+    pytest.param(AWS + "\n", False, id="finding"),
+    pytest.param(AWS + "\n", True, id="finding beside a used row"),
+    pytest.param(b"\xff\xfe\x00", True, id="refusal"),
+])
+def test_a_file_name_cannot_forge_a_line(clone: Pushed, name: str, body, exempted: bool) -> None:
+    """The name of a file with a finding, or with content that is refused, holds the text of such a line.
+    REPAIRED where a row was used: its line and no other. CONTROL without a list, and for a refused scan."""
+    if exempted:
+        clone.write("docs/a.md", MAIL + "\n")
+        clone.rows("docs/a.md\temail")
     clone.write(name, body)
     head = clone.commit()
-    assert clone.hook(code=1) == [BLOCKED % head]
+    line = [used(1, head, ONE, 1)] if exempted and body[:1] != b"\xff" else []
+    assert clone.hook(code=1) == [BLOCKED % head, *line]
 
 
 def test_a_hostile_name_in_an_exempted_row_stays_in_its_quotes(clone: Pushed) -> None:
