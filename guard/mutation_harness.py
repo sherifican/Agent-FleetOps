@@ -1082,10 +1082,12 @@ class CleanupFailed(Exception):
 def run_guard(sandbox, guard_key, timeout=180):
     """Run one guard from the sandbox. Returns (rc, combined_output), or raises CleanupFailed."""
     rel, _marker = GUARDS[guard_key]
-    env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1")
-    p, trouble = run_group([sys.executable, os.path.join(sandbox, rel)], timeout, text=True,
-                           cwd=sandbox, env=env)
-    rc, out = (-1, "<TIMEOUT>") if p.returncode is None else (p.returncode, p.stdout + p.stderr)
+    # failed_checks() reads the guard's lines, so it prints them as they are, whatever this program's own output
+    # can encode.
+    env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1", PYTHONIOENCODING="utf-8")
+    p, trouble = run_group([sys.executable, os.path.join(sandbox, rel)], timeout, cwd=sandbox, env=env)
+    rc, out = (-1, "<TIMEOUT>") if p.returncode is None else (
+        p.returncode, re.sub("\r\n?", "\n", (p.stdout + p.stderr).decode("utf-8")))
     if trouble:
         raise CleanupFailed(f"clean-up after guard {guard_key} (rc={rc}) failed: {trouble}")
     return rc, out
@@ -1334,6 +1336,10 @@ def main():
 
 
 if __name__ == "__main__":
+    # What the output cannot encode is shown escaped. Under LC_ALL=C it prints the bytes of a name as they are.
+    if hasattr(sys.stdout, "reconfigure") and (
+            sys.stdout.encoding, sys.stdout.errors) != ("utf-8", "surrogateescape"):
+        sys.stdout.reconfigure(errors="backslashreplace")
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # python3 -I leaves it out
     from verdict_file import claim, state
     verdict = claim()

@@ -134,13 +134,13 @@ def test_an_exception_prints_its_own_word_on_one_line_and_exits_1():
     assert "CRASHED" not in (OK, RETRYABLE, TERMINAL)
 
 
-def test_an_output_that_cannot_encode_the_reason_says_so():
-    """The quota-cap reason holds an em dash. With an ASCII output the CLI ended in a traceback, and its
-    exit status 1 read as RETRYABLE for a TERMINAL failure."""
+def test_an_output_that_cannot_encode_the_reason_still_gets_the_verdict():
+    """The quota-cap reason holds an em dash. With an ASCII output the CLI ended with exit status 1, first by a
+    traceback and then by its CRASHED line. 1 reads as RETRYABLE, and this failure is TERMINAL."""
     p = subprocess.run([sys.executable, MODULE] + _args(rc=1, elapsed=4.0), capture_output=True, text=True,
                        env=dict(os.environ, PYTHONIOENCODING="ascii"), timeout=60)
-    assert p.stdout.startswith("CRASHED UnicodeEncodeError "), (p.stdout, p.stderr[-300:])
-    assert p.returncode == 1 and not p.stderr, (p.returncode, p.stderr)
+    assert p.stdout.startswith("TERMINAL quota-cap ") and "\\u2014" in p.stdout, (p.stdout, p.stderr[-300:])
+    assert p.returncode == 2 and not p.stderr, (p.returncode, p.stderr)
 
 
 def test_control_unusable_arguments_are_no_crash():

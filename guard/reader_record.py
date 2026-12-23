@@ -129,6 +129,8 @@ def _permission_record():
 
 
 if __name__ == "__main__":
+    if hasattr(sys.stdout, "reconfigure"):      # what the output cannot encode is shown escaped
+        sys.stdout.reconfigure(errors="backslashreplace")
     if len(sys.argv) == 2 and sys.argv[1] == "--selftest":
         sys.exit(selftest())
     if len(sys.argv) != 2:

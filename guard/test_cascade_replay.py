@@ -16,6 +16,9 @@ sys.path.insert(0, "./vision_measure")
 import vision_ingest as vi
 import replay_cascade as rc
 
+if __name__ == "__main__" and hasattr(sys.stdout, "reconfigure"):      # what the output cannot encode is shown escaped
+    sys.stdout.reconfigure(errors="backslashreplace")
+
 FAIL = []
 
 

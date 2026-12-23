@@ -882,6 +882,8 @@ def _selftest():
 
 
 if __name__ == "__main__":
+    if hasattr(sys.stdout, "reconfigure"):      # what the output cannot encode is shown escaped
+        sys.stdout.reconfigure(errors="backslashreplace")
     if "--selftest" in sys.argv:
         raise SystemExit(_selftest())
     # --release: count coverage is mandatory — a skipped instrument behind a documented

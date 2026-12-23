@@ -153,6 +153,8 @@ def self_test():
         shutil.rmtree(tmp)
 
 if __name__ == "__main__":
+    if hasattr(sys.stdout, "reconfigure"):      # what the output cannot encode is shown escaped
+        sys.stdout.reconfigure(errors="backslashreplace")
     if "--self-test" in sys.argv:
         sys.exit(self_test())
     staging = sys.argv[1] if len(sys.argv) > 1 else os.path.dirname(os.path.dirname(os.path.abspath(__file__)))

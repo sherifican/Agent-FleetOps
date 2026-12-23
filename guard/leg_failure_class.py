@@ -295,7 +295,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     """The CLI. A failure inside it says CRASHED, a word no verdict uses, and exits 1.
 
     1 is also RETRYABLE: a broken classifier keeps the caller's retry. The caller sees which it was by
-    the word. The line is ASCII, because an output that cannot encode a reason is one such failure."""
+    the word. The line is ASCII, so that no output fails to encode it."""
     try:
         return _main(argv)
     except Exception as exc:
@@ -349,4 +349,6 @@ def _main(argv: Optional[list[str]]) -> int:
 
 
 if __name__ == "__main__":
+    if hasattr(sys.stdout, "reconfigure"):      # what the output cannot encode is shown escaped
+        sys.stdout.reconfigure(errors="backslashreplace")
     sys.exit(main())

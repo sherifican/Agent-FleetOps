@@ -74,4 +74,6 @@ def main():
 
 
 if __name__ == "__main__":
+    if hasattr(sys.stdout, "reconfigure"):      # what the output cannot encode is shown escaped
+        sys.stdout.reconfigure(errors="backslashreplace")
     raise SystemExit(main())

@@ -1544,15 +1544,42 @@ def test_a_transaction_only_gives_back_the_lock_it_took():
         assert rc == 1 and path in lines[-1], lines
 
 
+def _acquire_into(d, encoding, *args):
+    """What `--acquire` prints to an output that raises at a character it cannot encode. The command itself
+    escapes such a character, so main() is called here without that."""
+    raw = io.BytesIO()
+    with contextlib.redirect_stdout(io.TextIOWrapper(raw, encoding=encoding)) as out, \
+            mock.patch.object(sys, "argv", [CLI, "--repo", d, "--acquire", *args]):
+        try:
+            gate.main()
+        except UnicodeEncodeError:
+            out.flush()
+            return raw.getvalue()
+    raise AssertionError("everything was printed: %r" % raw.getvalue())
+
+
 def test_a_proceed_that_cannot_be_printed_gives_the_lock_back():
     """BROKEN LOCK: the command failed, so its job did not start, and the lock stayed."""
     with tempfile.TemporaryDirectory() as t:
         d = _repo(t)
-        p = subprocess.run([sys.executable, CLI, "--repo", d, "--acquire"],
-                           capture_output=True, env=dict(_ENV, PYTHONIOENCODING="ascii"))
+        _acquire_into(d, "ascii")
         left = os.path.exists(os.path.join(d, ".git", gate.LOCK_NAME))
-    assert p.returncode != 0 and b"UnicodeEncodeError" in p.stderr, p
     assert not left, "a command that failed left its lock behind"
+
+
+def test_the_command_takes_the_lock_whatever_its_output_can_encode():
+    """It refused with a traceback, status 1, at the dash of its own "proceed" line, or at a name in a note."""
+    for encoding, dash in (("ascii", b"\\u2014"), ("cp1252", b"\x97")):
+        with tempfile.TemporaryDirectory() as t:
+            d = _repo(t)
+            p = subprocess.run([sys.executable, CLI, "--repo", d, "--acquire", "--owner", "job-a",
+                                "--claim", "\u65e5/../x"], capture_output=True,
+                               env=dict(_ENV, PYTHONIOENCODING=encoding))
+            holder = gate.held_by(d) or {}
+        lines = p.stdout.splitlines()
+        assert p.returncode == 0 and not p.stderr and holder.get("owner") == "job-a", (p, holder)
+        assert lines[0].startswith(b"proceed " + dash + b" lock held by 'job-a'"), lines
+        assert lines[1].startswith(b"NOTE: the claim '\\u65e5/../x' authorizes nothing"), lines
 
 
 def test_nobody_reads_proceed_when_a_note_after_it_cannot_be_printed():
@@ -1561,13 +1588,12 @@ def test_nobody_reads_proceed_when_a_note_after_it_cannot_be_printed():
     "proceed" line and not the name in the note."""
     with tempfile.TemporaryDirectory() as t:
         d = _repo(t)
-        args = [sys.executable, CLI, "--repo", d, "--acquire", "--claim", "\u65e5/../x"]
-        p = subprocess.run(args, capture_output=True, env=dict(_ENV, PYTHONIOENCODING="cp1252"))
+        said = _acquire_into(d, "cp1252", "--claim", "\u65e5/../x")
         left = os.path.exists(_lock_file(d))
-        printed = subprocess.run(args, capture_output=True,
-                                 env=dict(_ENV, PYTHONIOENCODING="utf-8"))
-    assert p.returncode != 0 and b"UnicodeEncodeError" in p.stderr and not left, (p, left)
-    assert p.stdout == b"", "a reader was told to proceed without a lock: %r" % p.stdout
+        printed = subprocess.run([sys.executable, CLI, "--repo", d, "--acquire", "--claim", "\u65e5/../x"],
+                                 capture_output=True, env=dict(_ENV, PYTHONIOENCODING="utf-8"))
+    assert not left, "a command that failed left its lock behind"
+    assert said == b"", "a reader was told to proceed without a lock: %r" % said
     lines = printed.stdout.decode("utf-8").splitlines()
     assert printed.returncode == 0 and len(lines) == 2, printed
     assert lines[0].startswith("proceed") and lines[1].startswith("NOTE: the claim"), lines

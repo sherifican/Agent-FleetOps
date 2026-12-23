@@ -14,6 +14,9 @@ import numpy as np
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import vision_semantic as vs
 
+if __name__ == "__main__" and hasattr(sys.stdout, "reconfigure"):      # what the output cannot encode is shown escaped
+    sys.stdout.reconfigure(errors="backslashreplace")
+
 FAILED = []
 rng = np.random.default_rng(20260801)
 

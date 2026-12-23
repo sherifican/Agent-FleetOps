@@ -12,6 +12,9 @@ import os, sys, math, random
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import vision_ingest as vi
 
+if __name__ == "__main__" and hasattr(sys.stdout, "reconfigure"):      # what the output cannot encode is shown escaped
+    sys.stdout.reconfigure(errors="backslashreplace")
+
 FAILED = []
 
 

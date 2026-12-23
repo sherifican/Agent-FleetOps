@@ -108,8 +108,10 @@ Exit codes so bash can branch with `if`: **0 = OK · 1 = RETRYABLE · 2 = TERMIN
 An exception inside the classifier prints one line, `CRASHED <exception type> <message> - no verdict
 was reached; exit 1 keeps the retry`, and exits 1. `CRASHED` is not an outcome: `classify` never
 returns it. It separates "a retry may help" from "the classifier broke", which the exit status alone
-does not. The line is ASCII only, because a standard output that cannot encode the `—` in a reason is
-itself such an exception.
+does not. The line is ASCII only, so that every standard output can encode it.
+
+A character of a reason that the standard output cannot encode, for example the `—` where the output is
+ASCII, is printed escaped (`\u2014`). It changes neither the outcome nor the exit status.
 
 ## Hard rules
 

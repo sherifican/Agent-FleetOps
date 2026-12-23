@@ -110,4 +110,8 @@ def main():
 
 
 if __name__ == "__main__":
+    # What the output cannot encode is shown escaped. Under LC_ALL=C it prints the bytes of a name as they are.
+    if hasattr(sys.stdout, "reconfigure") and (
+            sys.stdout.encoding, sys.stdout.errors) != ("utf-8", "surrogateescape"):
+        sys.stdout.reconfigure(errors="backslashreplace")
     sys.exit(main())

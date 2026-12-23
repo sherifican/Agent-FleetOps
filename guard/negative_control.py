@@ -75,10 +75,11 @@ def verdict(rc, out):
 
 
 def run(config, gate=GATE):
-    env = dict(os.environ, HONESTY_GATE_CONFIG=config)
+    # Its lines are compared below, so it prints them as they are, whatever this program's own output can encode.
+    env = dict(os.environ, HONESTY_GATE_CONFIG=config, PYTHONIOENCODING="utf-8")
     try:
         proc = subprocess.run([sys.executable, gate, "--check-config"], env=env,
-                              capture_output=True, text=True)
+                              capture_output=True, encoding="utf-8")
     except OSError as exc:
         return None, str(exc)
     return proc.returncode, proc.stdout + proc.stderr
@@ -107,4 +108,6 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
+    if hasattr(sys.stdout, "reconfigure"):      # what the output cannot encode is shown escaped
+        sys.stdout.reconfigure(errors="backslashreplace")
     sys.exit(main())
