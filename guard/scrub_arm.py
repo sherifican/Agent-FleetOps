@@ -245,12 +245,15 @@ def _why(err):
 
 
 def load_overlay(path):
-    """One regex per line; # comments; optional `quoted-speech:` class prefix."""
+    """One regex per line; # comments; optional `quoted-speech:` class prefix.
+
+    Byte order marks at the start of a line are no part of it: left on, the rule matched nothing, and the tree
+    was clean. A mark inside a line, after its first character, stays."""
     rules = []
     with open(path, encoding="utf-8") as fh:
         # Read whole: line by line, a decoding error would give its place within a piece of the file.
         for i, raw in enumerate(fh.read().split("\n"), 1):
-            line = raw.strip()
+            line = raw.lstrip("\ufeff").strip()
             if not line or line.startswith("#"):
                 continue
             cls = "private-material"
