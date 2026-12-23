@@ -14,7 +14,12 @@ import sys
 
 # Bind the sibling module even with Python safe-path / isolated execution.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import honesty_stop_gate as gate
+_kept = sys.dont_write_bytecode
+sys.dont_write_bytecode = True      # no __pycache__ beside the guard
+try:
+    import honesty_stop_gate as gate
+finally:
+    sys.dont_write_bytecode = _kept
 
 
 class InvocationError(ValueError):

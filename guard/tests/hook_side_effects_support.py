@@ -265,8 +265,10 @@ def try_strace(program):
 @dataclass(frozen=True)
 class Wall:
     """bubblewrap, without root: the run has its own mounts and its own network. Of the disk it sees /usr, /etc and the
-    interpreter, read-only, and the arena; so there is no home, no repository and no other temporary directory to
-    reach. Its network is a loopback interface of its own."""
+    interpreter's directory, read-only, and two directories that it may write: the arena, and the one for the trace.
+    So it reaches no repository and no other temporary directory, and nothing of a home, with one exception: where the
+    interpreter is installed in the home, its own directory there is seen, read-only. Its network is a loopback
+    interface of its own."""
     bwrap: str = None
     why_not: str = ""
 

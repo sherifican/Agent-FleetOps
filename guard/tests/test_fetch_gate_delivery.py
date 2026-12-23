@@ -438,3 +438,23 @@ def test_the_command_scans_the_characters_a_utf8_reader_receives(stub, tmp_path,
     (scanned,) = stub[1]()
     assert scanned == page
     assert _quoted(result.stdout.decode("utf-8", "replace")) == scanned
+
+
+@pytest.mark.parametrize("before", [True, False])
+@pytest.mark.parametrize("ending,verdict", [
+    ("", "CLEAN"), ("raise ValueError\n", "scan-error:ValueError"), ("raise SystemExit(5)\n", None)])
+def test_bytecode_is_off_while_the_detector_loads_and_then_as_before(tmp_path, monkeypatch, before, ending, verdict):
+    """The old value comes back too when the load fails, also with an exit that scan() does not catch."""
+    seen = tmp_path / "seen"
+    detector = tmp_path / "detect_poison.py"
+    detector.write_text(f"import sys\nopen({str(seen)!r}, 'w').write(str(sys.dont_write_bytecode))\n{ending}"
+                        "def scan(text, title=''):\n    return {'verdict': 'CLEAN'}\n", encoding="utf-8")
+    monkeypatch.setattr(fetch_gate, "DETECTOR", str(detector))
+    monkeypatch.setattr(sys, "dont_write_bytecode", before)
+    if verdict is None:
+        with pytest.raises(SystemExit):
+            fetch_gate.scan(PROSE)
+    else:
+        assert fetch_gate.scan(PROSE) == verdict
+    assert (seen.read_text(), sys.dont_write_bytecode) == ("True", before)
+    assert not (tmp_path / "__pycache__").exists()

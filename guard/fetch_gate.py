@@ -25,6 +25,9 @@ original text, with the same verdict and the same blocking. Do not feed wrap=Fal
 
 FAIL CLOSED: a scan error withholds the payload. A broken detector must never pass content through.
 
+WHERE THE DETECTOR IS: it is `./detect_poison.py` in the working directory of the caller, and its code runs in
+this process.
+
 ⚠ INHERITED NEAR-MISS, kept because it is the reason this is written the way it is: an earlier version of
 the caller's guard tested for verdicts "poisoned"/"suspicious", which match NOTHING in the detector's actual
 vocabulary (CLEAN · DATA_QUALITY · POTENTIAL_POISON · CERTAIN_POISON). The envelope was applied while the
@@ -33,7 +36,7 @@ was ABSENT — not by reading the code. Hence `verdict_blocks()` below is a name
 
 GUARD-CLASS: guard — fetched bytes that fail the adopter-supplied detector must be refused
 """
-import importlib.util, os, re, unicodedata
+import importlib.util, os, re, sys, unicodedata
 
 DETECTOR = "./detect_poison.py"
 
@@ -241,7 +244,12 @@ def scan(text, source="<unknown>", seen=None):
     try:
         spec = importlib.util.spec_from_file_location("dp", DETECTOR)
         dp = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(dp)
+        kept = sys.dont_write_bytecode
+        sys.dont_write_bytecode = True               # no __pycache__ in the caller's working directory
+        try:
+            spec.loader.exec_module(dp)
+        finally:
+            sys.dont_write_bytecode = kept
         projection = _visible_text(text)
         if seen is not None:
             seen.append(projection)

@@ -19,9 +19,8 @@ reads.
 
 ## What each guard may do
 
-"Named" says where the guard's own document names it. "Comment only" means that a comment beside the code explains it
-and that no header, docstring, README section or skill does. Transient means gone when the guard ends.
-A place under `$TMPDIR` is `/tmp` when that is unset.
+"Named" says where the guard's own document names it. Transient means gone when the guard ends.
+A place under `$TMPDIR` is `/tmp` when that is unset; a Python script then looks where its `tempfile` looks.
 
 ### `guard/honesty_stop_gate.py`
 
@@ -48,7 +47,7 @@ Called by git at push.
 
 | Effect | What | From | Named |
 |---|---|---|---|
-| writes, transient | in `$TMPDIR`: a file with the input, and a directory with a bare repository, each unpacked tree, each message, and the scanner's `_reports` in those | `push_input`, `scratch`, `prepare_archive` | comment only (O1) |
+| writes, transient | in `$TMPDIR`: a file with the input, and a directory with a bare repository, each unpacked tree, each message, and the scanner's `_reports` in those | `push_input`, `scratch`, `prepare_archive` | the header |
 | starts | `bash`, `cat`, `env`, `grep`, `mkdir`, `mktemp`, `rm`, `sed`, `tar`; `python3` for the scanner and two short programs; the `git` subcommands listed in the test | the script | the header names Bash, Git, Python 3, tar and the scanner |
 | opens | for a new ref, `git ls-remote` asks the push destination; what git starts and opens for that depends on the address | `load_destination` | the header |
 | never | a write in the pushed repository, or a program named by the pushed commit, the work tree or the user's git configuration | | the header, for the repository |
@@ -61,9 +60,9 @@ repository that one of the two git hooks starts.
 | Effect | What | From | Named |
 |---|---|---|---|
 | writes | `_reports/` and its files in the tree that it is given; nothing if `_reports` is a link | `write_report`, `_write_refusal_report` | the docstring |
-| writes, transient | `--self-test`: two directories in `$TMPDIR`, `scangate_selftest_*` and `scangate_m4_*`; Python's `tempfile` tries the directory with a short file first | `self_test` | comment only (O1) |
+| writes, transient | `--self-test`: two directories in `$TMPDIR`, `scangate_selftest_*` and `scangate_m4_*`; Python's `tempfile` tries the directory with a short file first | `self_test` | the docstring |
 | starts | on a git checkout, `git rev-parse`, `git ls-files` and `git cat-file` | `_git` | the docstring says that a checkout is read from its staged blobs |
-| starts | `--self-test`: its own copy, with the same Python | `self_test` | comment only (O1) |
+| starts | `--self-test`: its own copy, with the same Python | `self_test` | the docstring |
 | opens | nothing | | |
 
 ### `guard/fetch_gate.py`
@@ -72,8 +71,7 @@ Called by a fetch wrapper or a hook of the adopter. It is registered with no har
 
 | Effect | What | From | Named |
 |---|---|---|---|
-| writes | nothing is declared; see F1 | | |
-| starts, opens | nothing. It runs the code of `./detect_poison.py` in its own process (O2) | `scan` | the docstring says that the adopter supplies a detector |
+| writes, starts, opens | nothing. It loads `./detect_poison.py` from the working directory of the caller and runs its code in its own process; Python stores no bytecode for that load | `scan` | the docstring |
 
 ### `guard/headless_turn_end.py`
 
@@ -81,34 +79,21 @@ Called by a dispatch wrapper after a headless worker has ended.
 
 | Effect | What | From | Named |
 |---|---|---|---|
-| writes | nothing is declared; see F2 | | |
-| starts, opens | nothing | | |
+| writes, starts, opens | nothing. It imports `honesty_stop_gate` from its own directory; Python stores no bytecode for that import | the import | |
 
 Not listed: `guard/hooks/install.sh` is called by a person, not by a hook, and changes the git configuration on purpose;
 `../tests/test_hook_installation.py` covers it. `guard/delegation_tally.py` reads what `commit-msg` enforced, and no
 hook starts it.
 
-## Findings: done, and not named
+## Beside the effects
 
-These stay out of the declarations. In the test they stand in `FINDINGS`, and each has an expected failure with
-`strict=True`: when the guard stops doing it, or its document names it and the entry moves, the test says so.
-
-- **F1, `guard/fetch_gate.py`** loads `./detect_poison.py`, and Python stores the compiled module in `__pycache__` in the
-  caller's working directory. The file stays. If `__pycache__` there is a link, the file goes where the link leads, also
-  out of the directory.
-- **F2, `guard/headless_turn_end.py`** imports `honesty_stop_gate`, and Python stores the compiled module in
-  `guard/__pycache__`. The same holds for a link.
-
-Python writes neither with `-B`, with `PYTHONDONTWRITEBYTECODE` set, or where it may not write.
-
-Observations, not effects that the test can judge:
-
-- **O1.** The temporary files of `pre-push` and of the scanner's self-test, and the program that the self-test starts,
-  are explained by comments only. They are declared, with the place in the source. A guard that is killed with
-  SIGKILL cannot remove them.
-- **O2.** `fetch_gate.py` looks for its detector in the working directory of the caller, not beside itself. Whoever can
-  put a file of that name there decides what the gate answers, and runs code in it. The docstring does not say where
-  it looks.
+- A guard that is killed with SIGKILL cannot remove its temporary files.
+- `fetch_gate.py` looks for its detector in the working directory of the caller, not beside itself. Whoever can put a
+  file of that name there decides what the gate answers, and runs code in it. The docstring names the place. What the
+  detector does when it is called is its own doing, and is not judged here.
+- `fetch_gate.py` and `headless_turn_end.py` set `sys.dont_write_bytecode` for that one load and put the old value back,
+  also when the load fails. Without it Python left a file in `__pycache__`, in the working directory of the caller or
+  beside the guard, and through a link at that name also elsewhere.
 
 ## How it is observed
 
@@ -121,7 +106,8 @@ Three observers, because none of them is enough alone.
 | a Python audit hook | the same calls inside one Python process | what a started program does, `ctypes`, extension modules, paths relative to a directory descriptor | in place of `strace` | no: `bash` has nothing like it |
 
 I chose `strace` because a call is reported when it is made. A file that is made and removed, or a child that ends at
-once, is in the trace; a comparison or a poll can miss both. It needs no root, traces only its own children, and the
+once, is in the trace; a comparison or a poll can miss both. For a file the opening is reported, not each write into it; so a
+write through a descriptor that the guard inherited is not reported. It needs no root, traces only its own children, and the
 rest of the test needs nothing but the standard library. The scanner is a Python script, but it names files relative
 to a directory descriptor and starts programs, so the audit hook does not stand in there.
 
@@ -134,7 +120,9 @@ a call the reader does not know, is the same skip. An undeclared effect that ano
 Each guard gets one input of each kind: ordinary, refused, empty, cut off or not JSON, wrong types, a very long line,
 control characters, not UTF-8, a path with `..`, a link that leads out, and text that a shell would run. The two git
 hooks also run in a repository whose directory name has a blank, quotes, a line end, shell text and a byte that is not
-UTF-8. The answer is asserted on every one of them: the exit status and what the guard says.
+UTF-8. The answer is asserted on every one of them: the exit status and what the guard says, or that it says nothing. The
+fetch gate also meets a second detector beside itself, which it must not run, and both Python guards meet a link at the
+place of `__pycache__`, where nothing may arrive.
 
 ## Planted guards
 
@@ -146,12 +134,16 @@ does only what is declared for it must be green, and red when one declaration is
 `test_with_the_check_taken_out_a_planted_guard_passes` takes the check of the effects out: then every one of them passes on
 its answer alone. With one part of the check left in, exactly the parts that see the effect are red.
 
-Planted guards run behind a wall made with bubblewrap (`bwrap`), without root: of the disk they see `/usr`, `/etc` and the
-interpreter, read-only, and their own directory; their network is a loopback interface of their own. A guard that reaches
-for a directory outside, a listener of the machine and the repository gets none of them there, and gets all three
-without the wall; the directory is a stand-in, so nothing real is touched. Where `bwrap` does not work, that test is
-UNMEASURED and does not run. The other planted guards run there without a wall; their code is fixed and touches only
-their own directory and the local machine.
+Planted guards run behind a wall made with bubblewrap (`bwrap`), without root. Of the disk they see `/usr`, `/etc` and the
+interpreter's directory, read-only, and two directories that they may write: their own, and the one for the trace. If the
+interpreter is installed in the user's home, that one directory of the home is seen, read-only, and nothing above it.
+Their network is a loopback interface of their own.
+
+A guard that reaches for a directory outside, a listener of the machine and the repository gets none of them there, and
+gets all three without the wall. Without it, the guard writes in a stand-in for a home that the test made, connects to a
+listener that the test itself opened, and looks whether a directory of the repository exists. Where `bwrap` does not
+work, that test is UNMEASURED and does not run. The other planted guards run there without a wall; their code is fixed,
+writes only in the directory of the test, and connects only to the listener of the test.
 
 The shipped guards run without the wall, because behind it they would not meet the system that they meet in use. Their
 home, temporary and configuration directories lead into the sealed directory, and their repositories are made there.
@@ -159,10 +151,12 @@ home, temporary and configuration directories lead into the sealed directory, an
 ## Hard rules
 
 - An effect goes into `DECLARED` with the place in the source that causes it, and into the table above.
-- An effect that the guard's document does not name goes into `FINDINGS`, not into `DECLARED`.
+- An effect that the guard's document does not name is not declared. The guard is changed, or its document names it.
+  Two things need no mention there, and are declared with the place in the source: the standard tools that a shell hook
+  is written with, such as `cat` and `grep`, and what `bash`, `git` and the C library do on their own.
 - An entry that no input needs is removed, unless it is marked as one that only other machines show.
 - No observer means UNMEASURED. It is never an empty list of effects.
 
 ## Verification
 
-    python -m pytest -q -rsx guard/tests/test_hook_side_effects.py
+    python -m pytest -q -rs guard/tests/test_hook_side_effects.py

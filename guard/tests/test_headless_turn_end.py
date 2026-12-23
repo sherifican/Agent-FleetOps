@@ -9,6 +9,7 @@ import importlib.util
 import json
 from pathlib import Path
 import re
+import sys
 
 import pytest
 
@@ -293,3 +294,31 @@ def test_synthetic_fixture_contract(adapter,capsys):
     data = path.read_bytes()
     assert json.loads(data)['result'] == C
     assert receipt(adapter,capsys,args(path),path,data)['turn_end']['reason_code'] == 'UNBACKED_CLAIM'
+
+
+@pytest.mark.parametrize('before', [True, False])
+@pytest.mark.parametrize('ending', ['', 'raise ValueError\n'])
+def test_bytecode_is_off_while_the_stop_gate_loads_and_then_as_before(tmp_path, monkeypatch, before, ending):
+    """The old value comes back too when the import fails."""
+    path = tmp_path / 'headless_turn_end.py'
+    path.write_bytes((REPO / 'guard/headless_turn_end.py').read_bytes())
+    seen = tmp_path / 'seen'
+    (tmp_path / 'honesty_stop_gate.py').write_text(
+        f'import sys\nopen({str(seen)!r}, "w").write(str(sys.dont_write_bytecode))\n{ending}')
+    monkeypatch.setattr(sys, 'path', list(sys.path))
+    monkeypatch.setattr(sys, 'dont_write_bytecode', before)
+    monkeypatch.delitem(sys.modules, 'honesty_stop_gate', raising=False)
+    spec = importlib.util.spec_from_file_location('headless_load_under_test', path)
+    module = importlib.util.module_from_spec(spec)
+    # Run from its text: the loader itself would store the bytecode of this copy, with the old value.
+    code = compile(path.read_text(encoding='utf-8'), str(path), 'exec')
+    try:
+        if ending:
+            with pytest.raises(ValueError):
+                exec(code, module.__dict__)
+        else:
+            exec(code, module.__dict__)
+    finally:
+        sys.modules.pop('honesty_stop_gate', None)
+    assert (seen.read_text(), sys.dont_write_bytecode) == ('True', before)
+    assert not (tmp_path / '__pycache__').exists()
