@@ -175,6 +175,48 @@ def test_an_overlay_that_is_not_text_is_named_and_not_quoted(tmp_path):
     assert result[1].startswith("CANNOT_CHECK — ") and "zebra" not in result[1]
 
 
+# The reason that Python gives. Behind some of them it quotes a piece of the pattern, here always "quagga" or "q".
+FAULTS = {
+    "quagga[a-": ("unterminated character set", 7), "(quagga": ("missing ), unterminated", 1),
+    "quagga)": ("unbalanced parenthesis", 7), "*quagga": ("nothing to repeat", 1), "quagga**": ("multiple repeat", 8),
+    "quagga{3,2}": ("min repeat greater than max repeat", 8), "quagga{99999999999}": ("the repetition number is too large", None),
+    "[z-quagga]": ("bad character range", 2), "\\quagga": ("bad escape", 1), "\\xquagga": ("incomplete escape", 1),
+    "(?P=quagga)": ("unknown group name", 5), "(?P<quagga>a)(?P<quagga>b)": ("redefinition of group name", 18),
+    "(?P<quagga x>a)": ("bad character in group name", 5), "\\N{quagga}": ("undefined character name", 1),
+    "(?quagga)": ("unknown extension", 2), "quagga(?i)": ("global flags not at the start of the expression", 7),
+    "(?<=quagga+)b": ("look-behind requires fixed-width pattern", None), "(?a)(?u)quagga": ("ASCII and UNICODE flags are incompatible", None),
+    "(" * 20000 + "quagga": ("maximum recursion depth exceeded", None)}
+
+
+@pytest.mark.parametrize("prefix", ["", "quoted-speech: "], ids=["bare", "with a class"])
+@pytest.mark.parametrize("pattern", FAULTS, ids=lambda pattern: pattern[:26])
+def test_a_rule_that_is_no_pattern_is_named_by_its_row_and_not_quoted(tmp_path, pattern, prefix):
+    """It ended the arm in a traceback with 1, its status for private material, and the error text quoted the rule."""
+    said, place = FAULTS[pattern]
+    overlay = put(tmp_path / "overlay.txt", "# names\r\nzebra\r\n\r\n" + prefix + pattern + "\r\nlast(\r\n")
+    rc, out, err = scrub(tmp_path, "zebra\n", overlay)
+    assert (rc, err) == (2, ""), out + err[-300:]
+    assert out == "CANNOT_CHECK — the overlay at %s could not be read: row 4 is not a valid pattern%s%s. exit 2.\n" % (
+        overlay, ": " * bool(said) + said, " (character %d of the pattern)" % place if place else "")
+
+
+def test_a_reason_that_is_not_known_is_not_printed(monkeypatch):
+    """Another version of Python may word its errors in another way."""
+    monkeypatch.syspath_prepend(str(REPO / "guard"))
+    import scrub_arm
+
+    def refuse(pattern, flags):
+        raise re.error("a new reason: " + pattern, pattern, 3)
+    monkeypatch.setattr(scrub_arm.re, "compile", refuse)
+    assert scrub_arm._pattern_fault("quagga") == "is not a valid pattern (character 4 of the pattern)"
+
+
+def test_control_a_rule_that_is_a_pattern_is_used(tmp_path):
+    overlay = put(tmp_path / "overlay.txt", "qu[a-g]+\n(?i)zebra{2,3}|x\\)\n")
+    rc, out, err = scrub(tmp_path, "quagga\nX)\n", overlay)
+    assert (rc, err) == (1, "") and re.findall(r"a\.md:(\d) \S*overlay:(\d)", out) == [("1", "1"), ("2", "2")], out
+
+
 def test_control_the_line_number_of_an_overlay_rule_does_not_depend_on_the_line_ends(tmp_path):
     overlay = put(tmp_path / "overlay.txt", b"# a\r\n\r\n# b \x0c c\xc2\x85d\nzebra\r\nlast")
     out = scrub(tmp_path, "zebra\nlast\n", overlay)[1]

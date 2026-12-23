@@ -27,6 +27,8 @@ OVERLAY FORMAT: one Python regex per line, matched case-insensitively per line o
     - resolving inside the scanned tree, or tracked by git — a denylist in the corpus publishes
       the very strings it exists to keep out. A literal one at least flags itself; one written in
       regex syntax does not match its own line, so nothing would ever say so.
+  A row that is no valid regex is refused too (2). The answer gives the number of the row and the reason,
+  never the pattern: the file is a private list.
 
 CORPUS: the INDEX under --root (`git ls-files -s`) supplies the file SET — names and bytes alike
   come from what git will publish, so a value staged for commit cannot hide behind a worktree file
@@ -247,7 +249,35 @@ def _why(err):
     """Why a file could not be read. The text of a decoding error is not used: it quotes a byte of the file."""
     if isinstance(err, UnicodeDecodeError):
         return "it is not valid UTF-8 (byte offset %d)" % err.start
+    if isinstance(err, ValueError):              # from _pattern_fault
+        return str(err)
     return err.strerror or type(err).__name__
+
+
+# What Python says of a pattern, without the piece of the pattern that some of these messages quote behind it. A
+# message that is not listed is not printed.
+_PATTERN_FAULTS = (
+    "unterminated character set", "missing ), unterminated", "unbalanced parenthesis", "nothing to repeat",
+    "multiple repeat", "min repeat greater than max repeat", "the repetition number is too large",
+    "bad character range", "bad escape", "incomplete escape", "octal escape value", "undefined character name",
+    "invalid group reference", "cannot refer to an open group", "cannot refer to group defined in the same lookbehind",
+    "bad group number", "too many groups",
+    "unknown group name", "missing group name", "bad character in group name", "redefinition of group name",
+    "conditional backref with more than two branches", "unknown extension", "unexpected end of pattern",
+    "missing -, : or )", "missing :", "missing <", "missing >", "missing {", "missing flag", "unknown flag", "bad inline flags",
+    "global flags not at the start of the expression", "ASCII and UNICODE flags are incompatible",
+    "look-behind requires fixed-width pattern", "looks too much behind", "maximum recursion depth exceeded")
+
+
+def _pattern_fault(pattern):
+    """Why PATTERN is no valid regex, or "". Nothing of it is quoted: an overlay is a private list."""
+    try:
+        re.compile(pattern, re.IGNORECASE)
+        return ""
+    except (re.error, ValueError, OverflowError, RecursionError) as err:
+        said = next((": " + fault for fault in _PATTERN_FAULTS if str(err).startswith(fault)), "")
+        pos = getattr(err, "pos", None)
+        return "is not a valid pattern" + said + ("" if pos is None else " (character %d of the pattern)" % (pos + 1))
 
 
 def load_overlay(path):
@@ -267,6 +297,9 @@ def load_overlay(path):
                 cls, line = "quoted-speech", line[len("quoted-speech:"):].strip()
             elif line.startswith("private-material:"):
                 line = line[len("private-material:"):].strip()
+            fault = _pattern_fault(line)
+            if fault:
+                raise ValueError("row %d %s" % (i, fault))
             rules.append((cls, "overlay:%d" % i, line))
     return rules
 
@@ -564,7 +597,7 @@ def main(argv=None):
             return 2
         try:
             overlay_rules = load_overlay(args.overlay)
-        except (OSError, UnicodeDecodeError) as e:
+        except (OSError, ValueError) as e:       # also a file that is not UTF-8
             print("CANNOT_CHECK — the overlay at %s could not be read: %s. exit 2."
                   % (display_value(args.overlay), _why(e)))
             return 2
