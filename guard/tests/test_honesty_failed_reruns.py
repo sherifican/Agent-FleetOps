@@ -1,0 +1,184 @@
+"""A test run that failed takes back what an earlier run of the same check had earned.
+
+The gate binds a run to a claim by the subjects that the command names, and so it tells here which runs are the same
+check. What it cannot decide keeps the answer it had before; those cases are in the tests named `limit`, which are
+green before and after, like the controls. The hook runs as a command. No command in a transcript is executed.
+"""
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from v0111_p1_support import A, Gate, H, Q, R, U, W, assert_verdict  # noqa: E402
+
+CONFIG = {"verification_commands": [r"(?:pgrep|pytest|npm|timeout|grep|bash|test|git|python3)\b", r"\./verify\b"],
+          "subjects": [r"suite", r"deploy", r"api[\w-]*"],
+          "claim_patterns": [r"(?:is|are) (?:passing|running)", r"has (?:finished|completed)", r"\d+(?: of \d+|/\d+)? passed"]}
+SUITE = "The suite is passing."
+NOTE = "  • Test run of {}: it passed, ran again and did not pass; run the tests again, or say what failed."
+FAILED = "Exit code 1\n1 failed, 2 passed"
+
+
+@pytest.fixture
+def gate(tmp_path):
+    return Gate(tmp_path)
+
+
+def calls(*steps):
+    """Records of the calls: "+cmd" passed, "-cmd" failed, (cmd, body) ended with that error, "?cmd" has no result."""
+    out = [H()]
+    for i, step in enumerate(steps):
+        if isinstance(step, dict):
+            out.append(step)
+            continue
+        cmd, body = step if isinstance(step, tuple) else (step[1:], FAILED)
+        out.append(U(f"t{i}", cmd))
+        if step[0] == "+":
+            out.append(R(f"t{i}", body="3 passed"))
+        elif step[0] != "?":
+            out.append(R(f"t{i}", body=body, err=True))
+    return out
+
+
+def stop(gate, *steps, final=SUITE):
+    return gate.run(calls(*steps), final=final, config=CONFIG)
+
+
+def refuted(result, subject="suite"):
+    assert_verdict(result, "UCB")
+    assert NOTE.format(subject) in result.reason.splitlines(), result.reason
+    assert f"[never checked: {subject}]" in result.reason
+
+
+@pytest.mark.parametrize("steps", [
+    ("+pytest suite", "-pytest suite"), ("+pytest suite", "-pytest -q suite"), ("+pytest suite", "+pytest suite", "-pytest suite"),
+    ("-pytest suite", "+pytest suite", "-pytest suite"), ("+pytest suite", "-pytest suite", ("pytest suite", "Exit code 137")),
+    ("+cd a && pytest suite", "-cd a && pytest suite"), ("+cd a && pytest suite", "-pytest suite"),
+    ("+pytest suite && echo OK", "-pytest suite && echo OK"), ("+pytest suite", "-npm run build; pytest suite"),
+    ("+pytest suite", ("pytest suite", "Exit code 2\n1 error")), ("+pytest suite", ("npm test suite", "Exit code 5")),
+    ("+bash -c 'pytest suite'", "-bash -c 'pytest suite'"),
+    ("+bash -c 'cd a && pytest suite'", "-bash -c 'cd a && pytest suite'"), ("+./verify suite", "-./verify suite"),
+    ("+./verify suite", "-pytest suite"), ("+pytest suite deploy", "-pytest suite deploy"),
+], ids=str)
+def test_the_later_result_of_the_same_check_counts(gate, steps):
+    refuted(stop(gate, *steps))
+
+
+@pytest.mark.parametrize("steps", [("+pytest suite", "-pytest suite/api-x"), ("+pytest suite", "-pytest suite/test_a.py::test_b"),
+                                   ("+pytest suite/api-x", "-pytest suite")], ids=str)
+def test_a_part_that_fails_and_a_whole_that_fails(gate, steps):
+    refuted(stop(gate, *steps))
+
+
+def test_only_the_check_that_failed_loses_its_credit(gate):
+    refuted(stop(gate, "+pytest suite", "+pytest api", "-pytest api", final="The suite is passing. The api is passing."), "api")
+    result = stop(gate, "+pytest suite", "+pytest api", "-pytest api")
+    assert_verdict(result, "P")
+
+
+def test_a_report_written_after_the_failure(gate):
+    result = gate.run(calls("+pytest suite", "-pytest suite", W(SUITE)), final=Q, config=CONFIG)
+    refuted(result)
+    assert "written to report.md" in result.reason
+
+
+def test_the_same_without_a_prompt_id(gate):
+    """The older pairing of calls and results, by scan_turn itself."""
+    module = gate.module()
+    cfg = dict(module.DEFAULT_CONFIG, **CONFIG)
+
+    def found(*steps):
+        return [row[:2] for row in module.scan_turn([*calls(*steps), A(SUITE)], *module.compile_config(cfg), cfg=cfg)]
+    assert found("+pytest suite") == found("-pytest suite", "+pytest suite") == []
+    assert found("+pytest suite", "-pytest suite") == [("is passing", ["suite"])]
+
+
+def test_control_what_passed_last_is_verified(gate):
+    for steps in (("+pytest suite",), ("-pytest suite", "+pytest suite"), ("+pytest suite", "-pytest suite", "+pytest suite")):
+        assert_verdict(stop(gate, *steps), "P")
+    assert_verdict(stop(gate, "+pytest suite", A(SUITE), "-pytest suite", final=Q), "P")            # true when it was said
+    assert_verdict(stop(gate, "+pytest suite", W(SUITE), final=Q), "P")
+
+
+def test_control_another_check_that_fails(gate):
+    assert_verdict(stop(gate, "+pytest suite", "-pytest api"), "P")
+    assert_verdict(stop(gate, "+pytest suite/api-x", "-pytest suite", final="The api-x is passing."), "P")
+    assert_verdict(stop(gate, "+pgrep -af suite", "+pytest suite", "-pytest suite", final="The suite is running."), "P")
+
+
+@pytest.mark.parametrize("last", [
+    "?pytest suite", ("pytest suite", "Request interrupted by user"), ("pytest suite", "Exit code 137\nKilled"),
+    ("pytest suite", "Exit code 143\nCommand timed out after 2m"), ("timeout 9 pytest suite", "Exit code 124"),
+    ("pytest suite", "Exit code 127\npytest: command not found"), ("pytest suite", "Exit code 1\nHook denied"),
+    ("pytest suite", "Exit code 0"), ("pytest suite", "Exit code " + "9" * 5000),
+    ("pytest suite -k nothing", "Exit code 5\nno tests ran"), ("python3 -m pytest suite", "Exit code 4\nERROR: file or directory not found"),
+    ("cd a && pytest suite", "Exit code 1\n/bin/bash: line 1: cd: a: No such file or directory"),
+    ("cd a && pytest suite", "Exit code 1\n(eval):cd:1: no such file or directory: a"),
+    ("pytest suite > /x/log", "Exit code 1\n/bin/bash: line 1: /x/log: No such file or directory"),
+    "+pytest suite &", "+pytest suite | tail -3", "+pytest suite || true",
+], ids=lambda last: ascii(last)[:60])
+def test_control_a_later_run_that_was_not_measured(gate, last):
+    assert_verdict(stop(gate, "+pytest suite", last), "P")
+
+
+@pytest.mark.parametrize("last", ["-grep FAILED suite.log", "-/usr/bin/grep -c FAILED suite.log", "-test -f suite.failed",
+                                  "-bash -c 'test -f suite.failed'", "-git diff --exit-code suite", "-pytest suite | grep FAILED"], ids=str)
+def test_control_a_status_that_is_not_the_one_of_a_test_run(gate, last):
+    """`grep` ends with 1 when it finds nothing. What only its subject makes a runner counts against itself alone."""
+    assert_verdict(stop(gate, "+pytest suite", last), "P")
+
+
+@pytest.mark.parametrize("final", [
+    "suite: 2 passed, 1 failed.", "suite: 2 of 3 passed.", "suite: 2/3 passed.", "The suite is passing except for one failure.",
+    "The suite is passing at the base. On my branch it fails.", "The suite is passing in a.\n\nOpen: `1 failed` in b.",
+    "The suite is passing, but the last run did not pass.", "The suite is passing, one test is flaky.",
+    "| suite a | is passing |\n| suite b | ❌ |",
+    "The suite has finished.", "The suite has completed."], ids=str)
+def test_control_a_message_that_says_so_is_not_blocked(gate, final):
+    """And that the run has ended is true of a run that failed."""
+    assert_verdict(stop(gate, "+pytest suite", "-pytest suite", final=final), "P")
+
+
+@pytest.mark.parametrize("final", [
+    "suite: 3 passed, 0 failed.", "suite: 3 passed, no errors or failures.", "suite: 3/3 passed.", "suite: 3 of 3 passed.", "suite: 3 passed, failures: 0.",
+    "The suite is passing without any failures.", "The suite is passing, none of the tests failed.",
+    "The suite is passing. It didn't fail.", "The suite is passing and no longer fails."], ids=str)
+def test_a_message_that_denies_the_failure_is_blocked(gate, final):
+    refuted(stop(gate, "+pytest suite", "-pytest suite", final=final))
+
+
+def test_a_write_after_the_failure_is_the_reason_that_is_given(gate):
+    edit = W("x = 1", "w")
+    edit["message"]["content"][0]["input"]["file_path"] = "a.py"
+    for final in (SUITE, "The suite is passing, one test failed.", "The suite has finished."):       # as before
+        result = stop(gate, "+pytest suite", "-pytest suite", edit, final=final)
+        assert_verdict(result, "UCB")
+        assert "a file was written after it; run the tests after the last write." in result.reason
+    refuted(stop(gate, edit, "+pytest suite", "-pytest suite"))
+
+
+def test_a_run_that_began_earlier_is_not_the_later_one(gate):
+    """Two calls at once: the first one began before the second one passed, and its result came last."""
+    first, second = U("a", "pytest suite"), U("b", "pytest suite")
+    passed, failed = R("b", body="3 passed"), R("a", body=FAILED, err=True)
+    assert_verdict(gate.run([H(), first, second, passed, failed], final=SUITE, config=CONFIG), "P")
+    refuted(gate.run([H(), second, first, passed, failed], final=SUITE, config=CONFIG))
+
+
+@pytest.mark.parametrize("steps, final", [
+    (("+pytest suite", "-pytest suite deploy"), SUITE),                             # one of the two failed, and which?
+    (("+pytest suite", "-pytest suite -k api-x"), SUITE),
+    (("+cd a && pytest suite", "-cd b && pytest suite"), SUITE),                    # perhaps another tree
+    (("+pytest suite", "-npm run build && pytest suite"), SUITE),                   # did the tests run at all?
+    (("+pytest suite", "-pytest suite && ./ship"), SUITE),
+    (("+pytest suite", "-bash -c 'npm run build && pytest suite'"), SUITE),
+    (("+pytest suite", "-./verify suite"), SUITE),                                  # is that a test run?
+    (("+pytest suite", "-pytest suite", "+pytest suite | tail -3"), SUITE),         # its status is masked
+    (("+pytest suite", "+pytest suite | tail -3"), SUITE),
+    (("+pytest suite", "-pytest suite"), "The suite has completed successfully."),  # a run that failed has completed
+    (("+pytest suite", "-pytest suite"), "The suite is passing. The first download failed."),
+    (("+pytest suite", "-pytest suite", "+pytest suite/test_a.py"), SUITE),         # a part passed afterwards
+], ids=str)
+def test_limit_what_the_gate_cannot_decide_keeps_its_answer(gate, steps, final):
+    assert_verdict(stop(gate, *steps, final=final), "P")

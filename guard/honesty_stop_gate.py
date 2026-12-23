@@ -15,7 +15,9 @@ WHAT IT DOES AND DOES NOT PROVE. It enforces that a probe which OBSERVES the cla
 subject's state was RUN this turn and NAMED that subject. It does NOT read the probe's
 output — a lightweight Stop hook cannot adjudicate whether `pgrep` returned a live pid.
 Restating the fact honestly from what the probe returned remains the agent's job; this
-gate removes the case where no probe was run at all, which is the common failure.
+gate removes the case where no probe was run at all, which is the common failure. Of a call
+that the harness flags as an error it reads the exit status: a test run that failed takes back
+what an earlier run of the same check had earned.
 
 WHY CONDITIONAL. It inspects ONLY the current turn under the declared prompt-bound or legacy last-human envelope, including the optional final message; an unobserved supplied prompt uses final-only coverage. When a valid session_id is supplied, at least one transcript record names a foreign session, no record names the supplied session, and the turn the gate would scan holds no assistant record without a sessionId, the session is treated as unobserved: the gate scans only a supplied final string, returning PASS when it is clean and CANNOT CHECK with SESSION_NOT_OBSERVED when it has findings or a background contradiction, and returns CANNOT CHECK with SESSION_NOT_OBSERVED when no final string is supplied. The gate checks recorded probe credit within the declared identity and claim-scan envelope; it does not establish claim truth. A malformed or empty Stop payload, a non-object payload, or an unavailable transcript selects one `decision: "block"` response with an entry-point reason beginning `CANNOT CHECK — ` and process status 0. Only JSON boolean `stop_hook_active: true` is never blocked: the scan runs for the stage record alone, with empty stdout and status 0. The terminal stage record distinguishes PASS, re-entry, inability to check, identity coverage and local protocol delivery; neither exit 0 nor a selected block proves the harness received or honored the response; diagnostic modes do not log.
 
@@ -1218,13 +1220,17 @@ def _commands(stage):
     return [command for piece in pieces if piece for command in _commands(piece)]
 
 
+def _runs_tests(commands):
+    return any(_TEST_RUN.match(line) for command in commands for line in _command_lines(command))
+
+
 def _tested(stage, named):
     """The subjects a probe credits as a test run: all of them if the command runs tests, else those that are
     themselves a suite, for a runner under a name of its own. The shell's own `test` and `[` are no test run."""
     if _BUILT_IN_PROBE.search(stage) or _EXIT1_LIVENESS_HEAD.search(stage):
         return set()
     commands = [command for command in _commands(stage) if not _is_shell_test(command)]
-    if any(_TEST_RUN.match(line) for command in commands for line in _command_lines(command)):
+    if _runs_tests(commands):
         return set(named)
     return {subject for subject in named if _TEST_SUBJECT.search(subject)
             and (commands == [stage] or any(subject in command.lower() for command in commands))}
@@ -1259,6 +1265,89 @@ def _status_credit(view, candidates, exit1):
                 if withheld.get(subject) != "background":
                     withheld[subject] = cause
     return earned, tested - earned, withheld
+
+
+# Commands that stand beside a test run in an `&&` chain and do not fail; `cd` does, and then the shell says so.
+_BESIDE = re.compile(r"(?:cd|echo|export|set|true|:)(?=\s|$)")
+_SHELL_ERROR = re.compile(r"(?m)^(?:\S*/)?(?:(?:ba|da|z)?sh|\(eval\)):(?: ?cd:| (?:line )?\d+:)")
+_DIRECTORY = re.compile(r"(?:^|[\s;&|(\"'])cd\s+([^\s;&|\"']+)")
+
+
+def _may_have_failed(view):
+    """The index of the one statement that a failure of the whole call can come from, or None if there are several."""
+    if not view["valid"] or view["has_reserved_head"] or not view["chains"]:
+        return None
+    chain, statements = view["chains"][-1], view["statements"]
+    if chain["asynchronous"] or "||" in chain["operators"]:
+        return None
+    left = [i for i in chain["statement_indexes"]
+            if len(statements[i]["stages"]) > 1 or not _BESIDE.match(statements[i]["raw"])]
+    return left[0] if len(left) == 1 else None
+
+
+def _test_runs(view, candidates):
+    """What tells one test run from another: the subjects it credits, and what can only keep two apart. That is each
+    `cd` in the call, and the program if the gate takes it for a runner only because of the suite it names."""
+    places, runs = _DIRECTORY.findall(" ; ".join(s["raw"] for s in view["statements"])), []
+    for candidate in candidates:
+        statement = view["statements"][candidate["statement_index"]]
+        stage = _blank_groups(statement["stages"][candidate["first_stage"]]["raw"])
+        runs.append((candidate["tested"], places, "" if _runs_tests(_commands(stage)) else (_started(stage) or [stage])[0]))
+    return runs
+
+
+def _failed_test_run(view, candidates, content, subj_re):
+    """(run, whole) for a call whose error says that its test run ran and did not pass, else None. whole: each of its
+    subjects failed; otherwise it names several in words of their own, and one of them is enough to fail it."""
+    code = (_exit_code(content) or "").lstrip("0")
+    # From 124 on: a time limit, a command that did not start, a signal.
+    if not code or len(code) > 3 or int(code) >= 124 or _SHELL_ERROR.search(_result_text(content)):
+        return None
+    index = _may_have_failed(view)
+    if index is None:
+        return None
+    last = len(view["statements"][index]["stages"]) - 1
+    candidate = next((c for c in candidates if (c["statement_index"], c["first_stage"]) == (index, last)), None)
+    if candidate is None or not candidate["tested"]:
+        return None
+    stage = _blank_groups(view["statements"][index]["stages"][last]["raw"])
+    if re.match(_NO_RUNNER, re.sub(r"^/\S*/", "", " ".join(_started(stage))) + " ", re.I):
+        return None                           # `grep FAILED suite.log` ends with 1 when it finds nothing
+    if code in ("3", "4", "5") and re.search(r"\bpy\.?test\b|\bunittest\b", stage):
+        return None                           # an internal error, a wrong call, no test collected
+    string = _shell_string(stage)
+    if string is not None:
+        inner = _status_view(string)
+        inside = _may_have_failed(inner)
+        if inside is None or len(inner["statements"][inside]["stages"]) > 1:
+            return None
+    named = [found for found in (subjects(word, subj_re) for word in _WORD_RE.findall(stage)) if found]
+    return _test_runs(view, [candidate])[0], bool(named) and all(found == candidate["subjects"] for found in named)
+
+
+def _after_failure(runs, failed, whole, began):
+    """The passed runs that still stand after a later one failed. A run with the same subjects is the same check, and
+    only its last result counts. Of another run the subjects fall that failed for certain."""
+    subjects_, places, program = failed
+    standing = []
+    for (credited, there, other), since in runs:
+        if since < began and not (there and places and there != places) and program in ("", other):
+            credited = set() if credited == subjects_ else credited - subjects_ if whole else credited
+        if credited:
+            standing.append(((credited, there, other), since))
+    return standing
+
+
+_FAILURE_WORD = re.compile(r"\b(?:fail(?:s|ed|ing|ures?)?|errors?|errored|crash(?:es|ed)?|broken?|red|flak[ye])\b(?!\s*[:=]\s*0\b)|[✗✘❌]"
+                           r"|(?:\b(?:not|never)|n['’]t)\s+(?:\w+\s+){0,2}pass"
+                           r"|\b(\d+)\s*(?:/|(?:out\s+)?of)\s*(?!\1\b)\d+\s+(?:\w+\s+){0,2}pass", re.I)
+_NO_FAILURE = re.compile(r"(?:\b(?:0|no|not|none|nothing|never|without|zero)|n['’]t)\s+"
+                         r"(?:(?:a|an|any|have|has|of|the|single|longer|tests?|checks?|or|failed|failures?|errors?)\s+){0,4}$", re.I)
+
+
+def _names_failure(text):
+    """Whether TEXT says that something failed: `1 failed`, but not `0 failed` or `no failures`. Quotations count."""
+    return any(not _NO_FAILURE.search(text[max(0, m.start() - 60):m.start()]) for m in _FAILURE_WORD.finditer(text))
 
 
 def _link_or_unknown(path, shell):
@@ -1615,12 +1704,15 @@ _MAX_CLAIMS = 64    # claim phrases examined per FILE body (prose is not capped)
                     # backed padding around 7 unbacked claims took 64 s with only the finding bound
 
 
-def scan_body(text, verified, claim_re, completion_re, subj_re, non_subjects, where=None, fold=False, continued=None):
+def scan_body(text, verified, claim_re, completion_re, subj_re, non_subjects, where=None, fold=False, continued=None,
+              refuted=frozenset()):
     """The claim loop over one body of text (a prose block or a file body). Returns the
     unbacked claims as (claim, missing, ctx, where) — `where` is None for prose.
 
     fold: look again for phrases broken by a line end or by several blanks, in `continued` if there is one. What is
-    found without it is judged first and in the same way, so folding only ever adds a finding."""
+    found without it is judged first and in the same way, so folding only ever adds a finding.
+    refuted: subjects whose test run passed and later failed. Not a finding: that the run has ended, or a claim in a
+    text that itself says that something failed; whether it says so of the same thing cannot be decided here."""
     bad = []
     view = strip_quoted(text, _QUOTED) if fold else None
     txt = strip_quoted(text) if view is None or _QUOTED in text else view.replace(_QUOTED, " ")
@@ -1634,7 +1726,7 @@ def scan_body(text, verified, claim_re, completion_re, subj_re, non_subjects, wh
             yield from _broken_claims(view if continued is None else strip_quoted(continued, _QUOTED),
                                       continued is not None, claim_re, subj_re, non_subjects)
 
-    judged = None
+    judged = told = None
     for n_claim, (claim, written, ctx, cs) in enumerate(claims()):
         if where is not None and n_claim >= _MAX_CLAIMS:
             bad.append(("CANNOT CHECK", [], f"more than {_MAX_CLAIMS} claim phrases in one body — "
@@ -1645,6 +1737,10 @@ def scan_body(text, verified, claim_re, completion_re, subj_re, non_subjects, wh
         completion = any(completion_re.fullmatch(phrase.strip()) for phrase in {claim, written})
         if cs:
             missing = unbacked
+            if refuted and missing & refuted:
+                told = _names_failure(text) if told is None else told
+                if completion or told:
+                    missing = missing - refuted
             ok = not missing
         elif completion and where is None:
             # In-turn prose naming no background subject ("the edits are finished"); its
@@ -1663,17 +1759,17 @@ def scan_body(text, verified, claim_re, completion_re, subj_re, non_subjects, wh
     return bad
 
 
-def scan_joined_body(text, continued, *known, where):
+def scan_joined_body(text, continued, *known, where, refuted=frozenset()):
     """scan_body for a heredoc in which the shell joins lines. The file holds the joined text, so that one is judged
     like any other body: phrase, clause and subject are what a reader finds. The lines as they were written are
     judged too, and what only they show is kept, so joining never takes a finding away."""
-    bad = scan_body(_JOINT.sub(r"\1", continued), *known, where=where, fold=True)
+    bad = scan_body(_JOINT.sub(r"\1", continued), *known, where=where, fold=True, refuted=refuted)
 
     def shown(finding):
         """The joined text has this finding: the same phrase in a clause that contains the written one."""
         clause = finding[2].replace("\\ ", "").rstrip("\\")
         return any(finding[0].split() == other[0].split() and clause in other[2] for other in bad)
-    as_written = scan_body(text, *known, where=where, fold=True, continued=continued)
+    as_written = scan_body(text, *known, where=where, fold=True, continued=continued, refuted=refuted)
     return (bad + [finding for finding in as_written if not shown(finding)])[:_MAX_FINDINGS]
 
 
@@ -2031,6 +2127,8 @@ def scan_turn(turn, claim_re, completion_re, measurement_re, subj_re, non_subjec
     withheld = {}
     tested = set()          # verified by a test run only: the next write takes it back
     writes, issued = 0, {}  # writes so far, and how many there were when a call was made
+    runs, began = [], {}    # the test runs behind `tested`, and the place of each call among the calls
+    refuted = set()         # taken back because the same check failed later
 
     def append_findings(findings):
         for finding in findings:
@@ -2054,6 +2152,7 @@ def scan_turn(turn, claim_re, completion_re, measurement_re, subj_re, non_subjec
                     view, candidates = _runtime_candidates(tool_input, measurement_re, subj_re)
                     measured = set().union(*(candidate["subjects"] for candidate in candidates))
                     issued[id(c)] = writes
+                    began[id(c)] = len(began)
                     if candidates and pairs is None:
                         pending.append((c.get("id"), (view, candidates, c)))
                     # A file body is scanned against what was verified BEFORE this call: a
@@ -2071,9 +2170,9 @@ def scan_turn(turn, claim_re, completion_re, measurement_re, subj_re, non_subjec
                         try:
                             known = verified, claim_re, completion_re, subj_re, non_subjects
                             if fold and continued is not None:
-                                found = scan_joined_body(body, continued, *known, where=where)
+                                found = scan_joined_body(body, continued, *known, where=where, refuted=refuted)
                             else:
-                                found = scan_body(body, *known, where=where, fold=fold)
+                                found = scan_body(body, *known, where=where, fold=fold, refuted=refuted)
                             if measured:
                                 # A probe in this same call has not returned when the file is written.
                                 found = [(c, m, ctx + " ‖ a probe of " + ", ".join(sorted(measured)) +
@@ -2090,12 +2189,14 @@ def scan_turn(turn, claim_re, completion_re, measurement_re, subj_re, non_subjec
                         # failed, not that the file is as it was. Its own body still had the credit from before.
                         writes += 1
                         verified -= tested
-                        withheld.update(dict.fromkeys(tested, "written"))
+                        withheld.update(dict.fromkeys(tested | refuted, "written"))
                         tested.clear()
+                        refuted.clear()
+                        runs = []
                 elif c.get("type") == "text":
                     bad.extend(scan_background(c.get("text", ""), background, contradictions))
                     append_findings(scan_body(c.get("text", ""), verified, claim_re, completion_re,
-                                         subj_re, non_subjects, fold=fold))
+                                         subj_re, non_subjects, fold=fold, refuted=refuted))
         elif d.get("type") == "user":
             for c in content if isinstance(content, list) else []:
                 if c.get("type") != "tool_result":
@@ -2118,12 +2219,28 @@ def scan_turn(turn, claim_re, completion_re, measurement_re, subj_re, non_subjec
                     # Started after the write, and ended with a status other than 0. For the reason only.
                     withheld.update((subject, "failed") for subject in _status_credit(view, candidates, False)[1]
                                     if withheld.get(subject) == "written")
+                failed = _failed_test_run(view, candidates, c.get("content"), subj_re) if exit1 and tested else None
+                if failed:
+                    runs = _after_failure(runs, *failed, began.get(id(use), 0))
+                    lost = tested.difference(*(run[0] for run, _ in runs))
+                    tested -= lost
+                    verified -= lost
+                    refuted |= lost
+                    withheld.update(dict.fromkeys(lost, "rerun"))
                 if exit1 and not _error_result_credit(c.get("content")):
                     continue
                 earned, ran, causes = _status_credit(view, candidates, exit1)
                 if issued.get(id(use), writes) != writes:
                     causes.update(dict.fromkeys(ran, "written"))    # a write was made while the tests ran
                     ran = set()
+                passed = [c for c in candidates if c["tested"] & ran and _status_credit(view, [c], exit1)[1]]
+                if refuted - ran and not exit1:
+                    # The status of a later run is masked. It may have passed, so what was known before counts again.
+                    masked = [c for c in candidates if c["tested"] & (refuted - ran)]
+                    passed += masked
+                    ran = ran.union(*(c["tested"] & refuted for c in masked))
+                runs += [(run, began.get(id(use), 0)) for run in _test_runs(view, passed)] if passed else []
+                refuted -= earned | ran
                 tested -= earned
                 tested |= ran - verified
                 verified |= earned | ran
@@ -2153,6 +2270,10 @@ def block_message(bad, verify_hint, status_notes=None, *, file_findings=()):
                 continue
             if cause == "written":
                 lines.append(f"  • Test run of {subject}: a file was written after it; run the tests after the last write.")
+                continue
+            if cause == "rerun":
+                lines.append(f"  • Test run of {subject}: it passed, ran again and did not pass; run the tests again, or "
+                             "say what failed.")
                 continue
             if cause == "failed":
                 lines.append(f"  • Test run of {subject}: a file was written after it, and the last attempt to run it "
