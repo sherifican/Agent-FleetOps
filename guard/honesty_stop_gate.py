@@ -1276,9 +1276,22 @@ _FAILED_COUNT = re.compile(r"\b[1-9]\d* (?:tests? )?(?:failed|failing|failures?|
 _ENDS_EARLY = re.compile(r"\b(?:set|\w*sh)\s+(?:\S+\s+){0,4}?-\w*e|\b(?:errexit|exit|trap|failglob)\b")
 
 
-def _call(view):
-    """The text of the call. When `cd a || exit 1` fails the shell says so, as after `cd a &&`."""
-    return re.sub(r"\bcd\s+\S+\s*(?:;|\|\|)\s*exit\b", "cd", " ; ".join(s["raw"] for s in view["statements"]))
+def _once(view):
+    """Read once for each call: its text, and the folder that its `cd` commands lead to, before each statement and at
+    the end ("" for none). When `cd a || exit 1` fails the shell says so, as after `cd a &&`."""
+    if "once" not in view:
+        folders = [""]
+        for statement in view["statements"]:
+            head = _stage_head(_blank_groups(statement["raw"]))[0] if len(statement["stages"]) == 1 else None
+            folders.append(folders[-1] if head != "cd" else
+                           _inside(folders[-1], " ".join(_stage_head(statement["raw"])[1]) or "~"))
+        text = " ; ".join(statement["raw"] for statement in view["statements"])
+        view["once"] = re.sub(r"\bcd\s+\S+\s*(?:;|\|\|)\s*exit\b", "cd", text), folders
+    return view["once"]
+
+
+def _inside(folder, path):
+    return os.path.normpath(os.path.join(folder, path)) if path else folder
 
 
 def _may_have_failed(view, call):
@@ -1294,32 +1307,24 @@ def _may_have_failed(view, call):
     return left[0] if len(left) == 1 and not (len(statements[left[0]]["stages"]) > 1 and "pipefail" in call) else None
 
 
-def _folder(folder, statements):
-    """The folder that the `cd` commands among the statements lead to from `folder`; "" if there is none."""
-    for statement in statements:
-        if len(statement["stages"]) == 1 and _stage_head(_blank_groups(statement["raw"]))[0] == "cd":
-            folder = os.path.normpath(os.path.join(folder, " ".join(_stage_head(statement["raw"])[1]) or "~"))
-    return folder
-
-
 def _test_run(view, candidate, subj_re, began):
-    """(run, whole, stage, statements) of a candidate. A run is what tells one from another: the subjects it names, its
+    """(run, whole, stage, views) of a candidate. A run is what tells one from another: the subjects it names, its
     folder, its program if the gate takes it for a runner only because of the suite it names, and its place among the
     calls. whole: every word that names one names all of them, so if the run fails, each of them failed. stage: what
     gives the call its status, also inside the string of a shell; None if that cannot be said."""
-    call = _call(view)
-    index, number, folder, seen = candidate["statement_index"], candidate["first_stage"], "", []
+    call, views, folder = _once(view)[0], [view], ""
+    index, number = candidate["statement_index"], candidate["first_stage"]
     while True:
-        seen += view["statements"]
-        folder = _folder(folder, view["statements"][:index])
+        folder = _inside(folder, _once(view)[1][index])
         stage = _blank_groups(view["statements"][index]["stages"][number]["raw"])
         string = _shell_string(stage)
         if string is None:
             break
         view = _status_view(string)
+        views.append(view)
         index, number = _may_have_failed(view, call), -1
         if index is None:
-            folder = _folder(folder, view["statements"])
+            folder = _inside(folder, _once(view)[1][-1])
             break
     # The target of a redirect is no subject; `suite>out.txt` is taken apart first.
     head, args, _, _ = _stage_head(re.sub(r"(?<=[^\s&>\d])(\d*)(?=&?>)", r"\1 ", stage))
@@ -1328,7 +1333,7 @@ def _test_run(view, candidate, subj_re, began):
     known = _runs_tests(_commands(stage))
     run = named or frozenset(candidate["subjects"]), folder, "" if known else (_started(stage) or [stage])[0], began
     decided = index is not None and (known or _tested(stage, named))
-    return run, bool(words) and all(found == named for found in words), stage if decided else None, seen
+    return run, bool(words) and all(found == named for found in words), stage if decided else None, views
 
 
 def _can_fail_first(statement):
@@ -1344,19 +1349,20 @@ def _failed_test_run(view, candidates, content, subj_re, began):
     # From 124 on: a time limit, a command that did not start, a signal.
     if not code or len(code) > 3 or int(code) >= 124:
         return None
-    index = _may_have_failed(view, _call(view))
+    index = _may_have_failed(view, _once(view)[0])
     candidate = next((c for c in candidates if c["statement_index"] == index and c["tested"]
                       and c["first_stage"] == len(view["statements"][index]["stages"]) - 1), None)
     if candidate is None:
         return None
-    run, whole, stage, seen = _test_run(view, candidate, subj_re, began)
+    run, whole, stage, views = _test_run(view, candidate, subj_re, began)
     if stage is None or re.match(_NO_RUNNER, re.sub(r"^/\S*/", "", " ".join(_started(stage))) + " ", re.I):
         return None                           # `grep FAILED suite.log` ends with 1 when it finds nothing
     if code in ("3", "4", "5") and re.search(r"\bpy\.?test\b|\bunittest\b", stage):
         return None                           # an internal error, a wrong call, no test collected
     text = _result_text(content)
     error = _SHELL_ERROR.search(text)
-    if error and not _FAILED_COUNT.search(text) and (error[1] or any(map(_can_fail_first, seen))):
+    if error and not _FAILED_COUNT.search(text) and (
+            error[1] or any(_can_fail_first(statement) for each in views for statement in each["statements"])):
         return None
     return run, whole
 

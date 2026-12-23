@@ -142,7 +142,7 @@ def test_control_a_search_that_finds_nothing_after_one_that_did(gate):
     "| suite a | is passing |\n| suite b | ❌ |",
     "The suite is passing without the flag; with it, it ends with status 1.", "The suite is passing in a; one regression in b.",
     "The suite is passing in a; in b one test timed out.", "The suite is passing in a, and b is red.",
-    "The suite is passing in a; b went red.", "The suite is passing in a; still red in b.", "The suite is passing in a.\nsuite b: red",
+    "The suite is passing in a; b went red.", "The suite is passing in a; b is red everywhere.", "The suite is passing in a; still red in b.", "The suite is passing in a.\nsuite b: red",
     "The suite has finished.", "The suite has completed."], ids=str)
 def test_control_a_message_that_says_so_is_not_blocked(gate, final):
     """And that the run has ended is true of a run that failed."""
@@ -222,6 +222,12 @@ BUILD = "Exit code 1\nnpm error"
     "test -d a || exit 1; pytest suite", "trap 'false' EXIT; pytest suite", "shopt -s failglob; pytest suite"], ids=str)
 def test_control_a_status_that_another_command_can_have_given(gate, command):
     assert_verdict(stop(gate, "+pytest suite", (command, BUILD)), "P")
+    assert_verdict(stop(gate, "+pytest suite", "+" + command, (command, BUILD)), "P")
+
+
+def test_control_the_last_command_of_a_string_fails_twice(gate):
+    command = "bash -c 'pytest suite; ./build'"
+    assert_verdict(stop(gate, "+" + command, "-" + command), "P")
 
 
 @pytest.mark.parametrize("command", [
@@ -258,7 +264,8 @@ def test_control_an_error_of_the_shell_before_the_tests(gate, command, body):
 @pytest.mark.parametrize("steps", [
     ("+cd 'a' && pytest suite", "-cd 'b' && pytest suite"), ('+cd "a b" && pytest suite', '-cd "a c" && pytest suite'),
     ("+cd a && pytest suite", "-cd a && cd b && pytest suite"), ("+cd a && pytest suite", "-cd a; ls; cd b; pytest suite"),
-    ("+cd a && bash -c 'pytest suite'", "-bash -c 'cd b && pytest suite'"), ("+cd $A && pytest suite", "-cd $B && pytest suite")], ids=str)
+    ("+cd a && bash -c 'pytest suite'", "-bash -c 'cd b && pytest suite'"),
+    ("+bash -c 'cd a; pytest suite && ls'", "-cd b && pytest suite"), ("+cd $A && pytest suite", "-cd $B && pytest suite")], ids=str)
 def test_control_two_folders_can_be_two_trees(gate, steps):
     assert_verdict(stop(gate, *steps), "P")
 
@@ -291,6 +298,7 @@ def test_a_masked_run_brings_back_only_what_it_may(gate):
 def test_the_target_of_a_redirect_is_no_subject(gate, target):
     refuted(stop(gate, "+pytest suite", f"-pytest suite {target}"))
     refuted(stop(gate, f"+pytest suite {target}", "-pytest suite"))
+    refuted(stop(gate, "+pytest suite", "-pytest suite" + target.replace("2> ", ">")))       # glued to the subject
     refuted(stop(gate, "+pytest suite > run1.txt", f"-pytest suite {target}"))
 
 

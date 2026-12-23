@@ -46,11 +46,14 @@ def test_the_time_of_a_scan_grows_with_the_text(unit):
     assert grown < 25
 
 
-@pytest.mark.parametrize("unit, end", [("echo x | ", "cat"), ("echo x |& ", "cat"), ("echo x ; ", "cat")],
-                         ids=["pipe", "pipe of both", "control list"])
+@pytest.mark.parametrize("unit, end", [("echo x | ", "cat"), ("echo x |& ", "cat"), ("echo x ; ", "cat"),
+                                       ("pytest suite && ", "pytest suite")],
+                         ids=["pipe", "pipe of both", "control list", "test runs"])
 def test_the_work_on_a_command_grows_with_its_stages(unit, end):
     """Calls of functions, not time. For eight times the stages there were nearly 60 times as many: every `echo` asked every
-    stage behind it for a file."""
+    stage behind it for a file. Each test run of a call is told from the others by the folder that the call is in."""
+    config = {**gate.DEFAULT_CONFIG, "verification_commands": [r"pytest\b"], "subjects": ["suite"]}
+
     def calls(stages):
         count = 0
 
@@ -59,11 +62,12 @@ def test_the_work_on_a_command_grows_with_its_stages(unit, end):
             count += event == "call"
         use = {"type": "assistant", "message": {"content": [
             {"type": "tool_use", "id": "t", "name": "Bash", "input": {"command": unit * stages + end}}]}}
-        compiled = gate.compile_config(gate.DEFAULT_CONFIG)
+        result = {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "t", "content": "ok"}]}}
+        compiled = gate.compile_config(config)
         before = sys.getprofile()
         sys.setprofile(count_call)
         try:
-            assert gate.scan_turn([use], *compiled, gate.DEFAULT_CONFIG) == []
+            assert gate.scan_turn([use, result], *compiled, config) == []
         finally:
             sys.setprofile(before)
         return count
