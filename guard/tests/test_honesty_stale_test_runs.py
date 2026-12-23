@@ -225,6 +225,7 @@ OTHERS = ["supervisorctl status test-worker", "pm2 describe test", "squeue -u te
           "special a", "testbedctl a", "cargo check", "health check", "grep pytest a", "cat pytest.log", "pgrep pytest",
           "timeout 5 grep pytest a", "env X=1 pgrep -f pytest", "timeout 5 pgrep test", "timeout 60 cat pytest.log", "timeout 5 test -f a.pid",
           "python3 -W ignore status.py pytest", *SEARCHES, "env X=pytest ctl a", "env", "timeout 5", "timeout -k", "bash -x deploy.sh pytest"]
+STATED_LIMITS_TOO_MANY = ["sudo test -f a.pid", "nohup test -f a.pid"]
 STATED_LIMITS = ["uv run --with x python -m pytest a", "sudo pytest a", "nice pytest a", "docker run img pytest a", "node -r x --test a",
                  "./verify a"]
 
@@ -238,9 +239,39 @@ def test_a_search_for_the_word_test_is_no_test_run(gate):
     assert_verdict(run(gate, ran(cmd="look test deploy"), tool("Edit"), final=claim, config=config), "P")
 
 
+SHELLS = {**CONFIG, "verification_commands": [r"(?:(?:ba|da|z)?sh|env|timeout|test|\./test|npm)\b", r"\["], "claim_patterns": [r"is (?:running|passing)"]}
+
+
+@pytest.mark.parametrize("command", [
+    'bash -c "test -f deploy.pid"', "sh -c 'test -f deploy.pid'", "/bin/sh -c 'test -f deploy.pid'", "env test -f deploy.pid",
+    'env X=1 bash -c "test -f deploy.pid"', 'bash -lc "test -f deploy.pid"',
+    'bash -euo pipefail -c "(test -f deploy.pid)"', "bash -c $'test -f deploy.pid'", 'bash -c "test -f deploy.pid && echo yes"',
+    'cd x && env test -f deploy.pid', 'cd x && bash -c "test -d x || test -f deploy.pid"',
+    'cd x && test -f suite.pid', "test -f suite.pid", "[ -f suite.pid ]", 'bash -c "[ -f suite.pid ]"',
+    'bash -c "test -f suite.pid; echo yes"', "timeout 5 test -f suite.pid"])
+def test_the_own_test_of_the_shell_is_no_test_run(gate, command):
+    """It looks at a file. It lost its credit to a write, and the reason called it a test run."""
+    claim = f"The {'suite' if 'suite' in command else 'deploy'} is running."
+    assert_verdict(run(gate, ran(cmd=command), tool("Edit"), final=claim, config=SHELLS), "P")
+
+
+@pytest.mark.parametrize("command", [
+    'bash -c "test -d venv && pytest deploy"', "sh -c 'test -d venv || exit 1; npm test deploy'",
+    'env X=1 bash -c "test -d venv && (cd x; python3 -m pytest deploy)"', 'bash -c "! test -d x && ./verify suite"',
+    'bash -c "pytest deploy"', "env npm test deploy", "test -d venv && npm test deploy", "./test suite",
+    "bash test.sh deploy", 'bash -c "test.sh deploy"', "sh tests/run.sh deploy"])
+def test_control_a_runner_beside_it_is_still_a_test_run(gate, command):
+    """Green before and after."""
+    subject = "suite" if "suite" in command else "deploy"
+    result = run(gate, ran(cmd=command), tool("Edit"), final=f"The {subject} is passing.", config=SHELLS)
+    assert_verdict(result, "UCB")
+    assert NOTE.replace("suite", subject) in result.reason.splitlines(), result.reason
+
+
 def test_which_commands_run_tests(gate):
     module = gate.module()
     assert [c for c in RUNS if module._tested(c, {"a"}) != {"a"}] == []
     assert [c for c in OTHERS if module._tested(c, {"a"})] == []
+    assert [c for c in STATED_LIMITS_TOO_MANY if module._tested(c, {"a"}) != {"a"}] == []
     assert [c for c in STATED_LIMITS if module._tested(c, {"a"})] == []
     assert module._tested("ctl show", {"a", "suite", "unit-tests", "api-test", "test-runner", "latest", "spec"}) == {"suite", "unit-tests", "spec"}

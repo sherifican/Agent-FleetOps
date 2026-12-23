@@ -1152,9 +1152,12 @@ _STARTERS = {"env": (("-u", "--unset", "-C", "--chdir"), 0), "timeout": (("-s", 
 _VALUED = re.compile(r"python[\d.]* -[A-Za-z]*[WX]|(?:ba|da|z)?sh -[A-Za-z]*[oO]")
 
 
-def _command_lines(stage):
-    """The command as it stands, and then without what only says how it is started."""
-    yield re.sub(r"^\s*(?:[A-Za-z_]\w*=\S+\s+)*(?:/\S*/)?", "", stage)
+# The shell's own check of a file or a string. `./test` is a program of somebody's own.
+_SHELL_TEST = {"test", "[", "[[", "/bin/test", "/usr/bin/test", "/bin/[", "/usr/bin/["}
+
+
+def _started(stage):
+    """The words of the command without what only says how it is started."""
     words, i = _WORD_RE.findall(stage), 0
     while i < len(words):
         name = words[i].rsplit("/", 1)[-1]
@@ -1168,10 +1171,17 @@ def _command_lines(stage):
             i += 1
         else:
             break
-    if i >= len(words):
+    return words[i:]
+
+
+def _command_lines(stage):
+    """The command as it stands, and then without what only says how it is started."""
+    yield re.sub(r"^\s*(?:[A-Za-z_]\w*=\S+\s+)*(?:/\S*/)?", "", stage)
+    words = _started(stage)
+    if not words:
         return
-    line, rest, k = [re.sub(r"^/\S*/", "", words[i])], words[i + 1:], 0
-    name = words[i].rsplit("/", 1)[-1]
+    line, rest, k = [re.sub(r"^/\S*/", "", words[0])], words[1:], 0
+    name = words[0].rsplit("/", 1)[-1]
     while k < len(rest) and rest[k].startswith("-"):
         line.append(rest[k])
         k += 2 if _VALUED.fullmatch(f"{name} {rest[k]}") else 1
@@ -1180,14 +1190,44 @@ def _command_lines(stage):
         yield line
 
 
+def _is_shell_test(command):
+    words = _started(command)
+    return bool(words) and _unquote(words[0]) in _SHELL_TEST
+
+
+def _shell_string(stage):
+    """The commands that a shell is given as one string, as in `bash -c "test -f x"`, else None."""
+    words, k, found = _started(stage), 1, False
+    name = _unquote(words[0]).rsplit("/", 1)[-1] if words else ""
+    if not re.fullmatch(r"(?:ba|da|z)?sh", name):
+        return None
+    while k < len(words) and words[k].startswith("-"):
+        found = found or re.match(r"-[A-Za-z]*c", words[k]) is not None
+        k += 2 if _VALUED.fullmatch(f"{name} {words[k]}") else 1
+    return _unquote(words[k]).lstrip("$") if found and k < len(words) else None
+
+
+def _commands(stage):
+    """The stage itself, or each command in the string of a shell if that begins with the shell's own test. Any other
+    string is left closed: how it begins says whether it is a test run, as before."""
+    string = _shell_string(stage)
+    if string is None or not _is_shell_test(string.lstrip(" \t\n({!")):
+        return [stage]
+    pieces = (re.sub(r"^(?:\s|!|(?:if|then|elif|else|while|until|do|time)\s)+", "", piece)
+              for piece in re.split(r"[;&|\n(){}`]", string))
+    return [command for piece in pieces if piece for command in _commands(piece)]
+
+
 def _tested(stage, named):
     """The subjects a probe credits as a test run: all of them if the command runs tests, else those that are
-    themselves a suite, for a runner under a name of its own."""
+    themselves a suite, for a runner under a name of its own. The shell's own `test` and `[` are no test run."""
     if _BUILT_IN_PROBE.search(stage) or _EXIT1_LIVENESS_HEAD.search(stage):
         return set()
-    if any(_TEST_RUN.match(line) for line in _command_lines(stage)):
+    commands = [command for command in _commands(stage) if not _is_shell_test(command)]
+    if any(_TEST_RUN.match(line) for command in commands for line in _command_lines(command)):
         return set(named)
-    return {subject for subject in named if _TEST_SUBJECT.search(subject)}
+    return {subject for subject in named if _TEST_SUBJECT.search(subject)
+            and (commands == [stage] or any(subject in command.lower() for command in commands))}
 
 
 def _status_credit(view, candidates, exit1):
