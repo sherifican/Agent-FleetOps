@@ -249,7 +249,7 @@ SHELLS = {**CONFIG, "verification_commands": [r"(?:(?:ba|da|z)?sh|env|timeout|te
     'cd x && env test -f deploy.pid', 'cd x && bash -c "test -d x || test -f deploy.pid"',
     'cd x && test -f suite.pid', "test -f suite.pid", "[ -f suite.pid ]", 'bash -c "[ -f suite.pid ]"',
     'bash -c "test -f suite.pid; echo yes"', 'bash -c "test -d x; ! test -f suite.pid"', "env /usr/bin/test -f suite.pid",
-    "timeout 5 test -f suite.pid"])
+    "timeout 5 test -f suite.pid", "X=1 test -f suite.pid", "X=1 test -f deploy.pid"])
 def test_the_own_test_of_the_shell_is_no_test_run(gate, command):
     """It looks at a file. It lost its credit to a write, and the reason called it a test run."""
     claim = f"The {'suite' if 'suite' in command else 'deploy'} is running."
@@ -267,6 +267,13 @@ def test_control_a_runner_beside_it_is_still_a_test_run(gate, command):
     result = run(gate, ran(cmd=command), tool("Edit"), final=f"The {subject} is passing.", config=SHELLS)
     assert_verdict(result, "UCB")
     assert NOTE.replace("suite", subject) in result.reason.splitlines(), result.reason
+
+
+@pytest.mark.parametrize("command", ["bash -c 'true; test -f suite.pid'", "bash -c 'test -d x; echo \"a; pytest suite; b\"'"])
+def test_limit_what_the_string_of_a_shell_can_hide(gate, command):
+    """Taken for a test run, before and after. It asks for a new run after a write and never lets a claim through."""
+    assert_verdict(run(gate, ran(cmd=command), final="The suite is running.", config=SHELLS), "P")
+    assert_verdict(run(gate, ran(cmd=command), tool("Edit"), final="The suite is running.", config=SHELLS), "UCB")
 
 
 def test_which_commands_run_tests(gate):

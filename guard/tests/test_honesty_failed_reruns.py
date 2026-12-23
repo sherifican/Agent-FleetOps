@@ -194,12 +194,120 @@ def test_a_run_that_began_earlier_is_not_the_later_one(gate):
     refuted(gate.run([H(), second, first, passed, failed], final=SUITE, config=CONFIG))
 
 
+def test_the_order_is_the_one_in_which_the_runs_began(gate):
+    """The later run failed, whichever result arrives first; a run that began after both of them counts again."""
+    first, second, third = (U(name, "pytest suite") for name in "abc")
+    passed, failed = R("a", body="3 passed"), R("b", body=FAILED, err=True)
+    refuted(gate.run([H(), first, second, failed, passed], final=SUITE, config=CONFIG))
+    refuted(gate.run([H(), first, second, passed, failed], final=SUITE, config=CONFIG))
+    assert_verdict(gate.run([H(), first, second, failed, passed, third, R("c", body="3 passed")], final=SUITE, config=CONFIG), "P")
+    edit = W("x = 1", "w")
+    edit["message"]["content"][0]["input"]["file_path"] = "a.py"
+    records = [H(), first, second, failed, edit, third, R("c", body="3 passed"), passed]
+    assert_verdict(gate.run(records, final=SUITE, config=CONFIG), "P")                  # a write begins anew
+    other = U("a", "cd a && pytest suite"), U("b", "cd b && pytest suite")
+    assert_verdict(gate.run([H(), *other, failed, passed], final=SUITE, config=CONFIG), "P")
+
+
+BUILD = "Exit code 1\nnpm error"
+
+
+@pytest.mark.parametrize("command", [
+    "bash -c 'pytest suite; false'", "bash -c 'test -d .; pytest suite; false'", "bash -c 'pytest suite; ls x'",
+    "bash -c \"bash -c 'pytest suite; false'\"",
+    "set -o pipefail; npm run build | pytest suite", "bash -c 'set -o pipefail; npm run build | pytest suite'",
+    "bash -o pipefail -c 'npm run build | pytest suite'",
+    "set -e; npm run build; pytest suite", "set -euo pipefail; npm run build; pytest suite",
+    "bash -ec 'npm run build; pytest suite'", "bash -c 'set -e; npm run build; pytest suite'",
+    "test -d a || exit 1; pytest suite", "trap 'false' EXIT; pytest suite", "shopt -s failglob; pytest suite"], ids=str)
+def test_control_a_status_that_another_command_can_have_given(gate, command):
+    assert_verdict(stop(gate, "+pytest suite", (command, BUILD)), "P")
+
+
+@pytest.mark.parametrize("command", [
+    "bash -c 'npm run build; pytest suite'", "bash -c \"bash -c 'pytest suite'\"", "npm run build | pytest suite",
+    "set -euo pipefail; cd a; pytest suite", "bash -ec 'cd a; pytest suite'", "cd a || exit 1; pytest suite"], ids=str)
+def test_a_status_that_only_the_test_run_can_have_given(gate, command):
+    refuted(stop(gate, "+pytest suite", "-" + command))
+
+
+NO_SCRIPT = "Exit code 1\nbash: line 1: ./script: No such file or directory"
+
+
+@pytest.mark.parametrize("command, body", [
+    ("pytest suite", NO_SCRIPT), ("pytest suite", NO_SCRIPT + "\n1 failed"), ("cd a && pytest suite", NO_SCRIPT + "\n1 failed"),
+    ("pytest suite > out.txt", NO_SCRIPT + "\nFAILED (failures=1)"), ("pytest suite > /dev/null 2>&1", NO_SCRIPT),
+    ("pytest suite 2>&1", NO_SCRIPT + "\n2 errors")], ids=ascii)
+def test_an_error_line_of_a_shell_that_the_tests_started(gate, command, body):
+    refuted(stop(gate, "+pytest suite", (command, body)))
+
+
+@pytest.mark.parametrize("command, body", [
+    ("cd a && pytest suite", "Exit code 1\nbash: line 1: cd: a: No such file or directory"),
+    ("cd a || exit 1; pytest suite", "Exit code 1\nbash: line 1: cd: a: No such file or directory"),
+    ("pytest suite < in.txt", "Exit code 1\nbash: line 1: in.txt: No such file or directory"),
+    ("pytest suite &> /x/log", "Exit code 1\nbash: line 1: /x/log: Permission denied"),
+    ("pytest suite/*.x", "Exit code 1\n(eval):1: no matches found: suite/*.x"),
+    ("set -u; pytest suite $X", "Exit code 1\n/bin/bash: line 1: X: unbound variable"),
+    ("pytest suite )", "Exit code 2\n/bin/bash: -c: line 1: syntax error near unexpected token `)'"),
+    ("cd a && pytest suite", "Exit code 1\nbash: line 1: cd: a: No such file or directory\n0 failed")], ids=ascii)
+def test_control_an_error_of_the_shell_before_the_tests(gate, command, body):
+    assert_verdict(stop(gate, "+pytest suite", (command, body)), "P")
+
+
+@pytest.mark.parametrize("steps", [
+    ("+cd 'a' && pytest suite", "-cd 'b' && pytest suite"), ('+cd "a b" && pytest suite', '-cd "a c" && pytest suite'),
+    ("+cd a && pytest suite", "-cd a && cd b && pytest suite"), ("+cd a && pytest suite", "-cd a; ls; cd b; pytest suite"),
+    ("+cd a && bash -c 'pytest suite'", "-bash -c 'cd b && pytest suite'"), ("+cd $A && pytest suite", "-cd $B && pytest suite")], ids=str)
+def test_control_two_folders_can_be_two_trees(gate, steps):
+    assert_verdict(stop(gate, *steps), "P")
+
+
+@pytest.mark.parametrize("steps", [
+    ("+cd a && pytest suite", '-cd a && pytest suite -k "not cd into tmp"'), ("+cd a && pytest suite", "-cd ./a && pytest suite"),
+    ("+cd a && pytest suite", "-cd a/ && pytest suite"), ("+cd a && pytest suite", "-cd 'a' && pytest suite"),
+    ('+pytest suite && echo "cd a"', '-pytest suite && echo "cd b"'), ("+cd a && pytest suite", "-cd a && pytest suite && cd b"),
+    ("+cd a/b && pytest suite", "-cd a; cd b; pytest suite"),
+    ("+cd a && pytest suite", '-echo "cd b" && pytest suite'), ("+cd a && pytest suite", "-echo $(cd b && pwd) && pytest suite")], ids=str)
+def test_only_a_cd_before_the_runner_gives_the_folder(gate, steps):
+    refuted(stop(gate, *steps))
+
+
+def test_what_a_run_named_is_not_what_is_left_of_its_credit(gate):
+    refuted(stop(gate, "+pytest suite deploy", "-pytest deploy", "-pytest suite deploy"))
+    refuted(stop(gate, "+pytest suite deploy", "-pytest deploy", final="The deploy is passing."), "deploy")
+    assert_verdict(stop(gate, "+pytest suite deploy", "-pytest deploy"), "P")
+
+
+def test_a_masked_run_brings_back_only_what_it_may(gate):
+    steps = "+pytest suite", "-pytest suite", "+cd a && pytest api", "+cd b && pytest suite api | tail"
+    refuted(stop(gate, *steps, "-cd a && pytest api", final="The api is passing."), "api")
+    assert_verdict(stop(gate, *steps, "-cd a && pytest api"), "P")
+    assert_verdict(stop(gate, *steps, final="The api is passing."), "P")
+
+
+@pytest.mark.parametrize("target", ["> out.txt", ">out.txt", ">> run.txt", "2> suite.log", "&> out.txt", "> out.txt 2>&1", "> suite.log",
+                                    "> api-x.log", "> /tmp/deploy.txt"], ids=str)
+def test_the_target_of_a_redirect_is_no_subject(gate, target):
+    refuted(stop(gate, "+pytest suite", f"-pytest suite {target}"))
+    refuted(stop(gate, f"+pytest suite {target}", "-pytest suite"))
+    refuted(stop(gate, "+pytest suite > run1.txt", f"-pytest suite {target}"))
+
+
+def test_control_a_target_that_holds_the_subject(gate):
+    assert_verdict(stop(gate, "+pytest suite", "-pytest api > suite.log"), "P")
+    assert_verdict(stop(gate, "+pytest suite > out1.txt", "-pytest api > out2.txt"), "P")
+    assert_verdict(stop(gate, "+pytest suite", "-pytest suite | tee out.log"), "P")     # the status is the one of `tee`
+
+
 @pytest.mark.parametrize("steps, final", [
     (("+pytest suite", "-pytest suite deploy"), SUITE),                             # one of the two failed, and which?
     (("+pytest suite", "-pytest suite -k api-x"), SUITE),
     (("+pytest suite", "-pytest -k 'suite or deploy'"), SUITE),
     (("+pytest suite", "-bash -c 'pytest suite deploy'"), SUITE),
     (("+cd a && pytest suite", "-cd b && pytest suite"), SUITE),                    # perhaps another tree
+    (("+pytest suite", "-set -o pipefail && pytest suite | tail"), SUITE),          # which of the two failed?
+    (("+pytest suite", "-set -o pipefail; pytest suite 2>&1 | tee out.log"), SUITE),
     (("+pytest suite", "-npm run build && pytest suite"), SUITE),                   # did the tests run at all?
     (("+pytest suite", "-pytest suite && ./ship"), SUITE),
     (("+pytest suite", "-bash -c 'pytest suite && ./ship'"), SUITE),
@@ -213,3 +321,12 @@ def test_a_run_that_began_earlier_is_not_the_later_one(gate):
 ], ids=str)
 def test_limit_what_the_gate_cannot_decide_keeps_its_answer(gate, steps, final):
     assert_verdict(stop(gate, *steps, final=final), "P")
+
+
+@pytest.mark.parametrize("steps", [
+    ("+pytest suite", "-cd b && pytest suite"), ("+cd a && pytest suite", "-pytest suite"),     # a `cd` of an earlier call stays
+    ("+env -C a pytest suite", "-env -C b pytest suite"),                                       # only `cd` is followed
+], ids=str)
+def test_limit_a_folder_that_the_call_does_not_name_with_cd(gate, steps):
+    config = {**CONFIG, "verification_commands": [r"(?:env|pytest)\b"]}
+    refuted(gate.run(calls(*steps), final=SUITE, config=config))

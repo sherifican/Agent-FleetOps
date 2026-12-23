@@ -1269,73 +1269,111 @@ def _status_credit(view, candidates, exit1):
 
 # Commands that stand beside a test run in an `&&` chain and do not fail; `cd` does, and then the shell says so.
 _BESIDE = re.compile(r"(?:cd|echo|export|set|true|:)(?=\s|$)")
-_SHELL_ERROR = re.compile(r"(?m)^(?:\S*/)?(?:(?:ba|da|z)?sh|\(eval\)):(?: ?cd:| (?:line )?\d+:)")
-_DIRECTORY = re.compile(r"(?:^|[\s;&|(\"'])cd\s+([^\s;&|\"']+)")
+_SHELL_ERROR = re.compile(r"^(?:\S*/)?(?:(?:ba|da|z)?sh|\(eval\)):(?: ?cd:| ?(?:-c: |eval: )?(?:line )?\d+:(.*(?:syntax|parse) error)?)",
+                          re.M | re.I)
+_FAILED_COUNT = re.compile(r"\b[1-9]\d* (?:tests? )?(?:failed|failing|failures?|errors?)\b|\b(?:failures|errors)=[1-9]", re.I)
+# With these an earlier statement can end the call: `set -e`, `bash -ec`, `test -d a || exit 1`.
+_ENDS_EARLY = re.compile(r"\b(?:set|\w*sh)\s+(?:\S+\s+){0,4}?-\w*e|\b(?:errexit|exit|trap|failglob)\b")
 
 
-def _may_have_failed(view):
-    """The index of the one statement that a failure of the whole call can come from, or None if there are several."""
+def _call(view):
+    """The text of the call. When `cd a || exit 1` fails the shell says so, as after `cd a &&`."""
+    return re.sub(r"\bcd\s+\S+\s*(?:;|\|\|)\s*exit\b", "cd", " ; ".join(s["raw"] for s in view["statements"]))
+
+
+def _may_have_failed(view, call):
+    """The index of the one statement that a failure can come from, or None if there are several. CALL is the text of
+    the whole call: an option that a shell is started with holds for the string that it runs."""
     if not view["valid"] or view["has_reserved_head"] or not view["chains"]:
         return None
     chain, statements = view["chains"][-1], view["statements"]
     if chain["asynchronous"] or "||" in chain["operators"]:
         return None
-    left = [i for i in chain["statement_indexes"]
+    left = [i for i in (range(len(statements)) if _ENDS_EARLY.search(call) else chain["statement_indexes"])
             if len(statements[i]["stages"]) > 1 or not _BESIDE.match(statements[i]["raw"])]
-    return left[0] if len(left) == 1 else None
+    return left[0] if len(left) == 1 and not (len(statements[left[0]]["stages"]) > 1 and "pipefail" in call) else None
 
 
-def _test_runs(view, candidates):
-    """What tells one test run from another: the subjects it credits, and what can only keep two apart. That is each
-    `cd` in the call, and the program if the gate takes it for a runner only because of the suite it names."""
-    places, runs = _DIRECTORY.findall(" ; ".join(s["raw"] for s in view["statements"])), []
-    for candidate in candidates:
-        statement = view["statements"][candidate["statement_index"]]
-        stage = _blank_groups(statement["stages"][candidate["first_stage"]]["raw"])
-        runs.append((candidate["tested"], places, "" if _runs_tests(_commands(stage)) else (_started(stage) or [stage])[0]))
-    return runs
+def _folder(folder, statements):
+    """The folder that the `cd` commands among the statements lead to from `folder`; "" if there is none."""
+    for statement in statements:
+        if len(statement["stages"]) == 1 and _stage_head(_blank_groups(statement["raw"]))[0] == "cd":
+            folder = os.path.normpath(os.path.join(folder, " ".join(_stage_head(statement["raw"])[1]) or "~"))
+    return folder
 
 
-def _failed_test_run(view, candidates, content, subj_re):
-    """(run, whole) for a call whose error says that its test run ran and did not pass, else None. whole: each of its
-    subjects failed; otherwise it names several in words of their own, and one of them is enough to fail it."""
+def _test_run(view, candidate, subj_re, began):
+    """(run, whole, stage, statements) of a candidate. A run is what tells one from another: the subjects it names, its
+    folder, its program if the gate takes it for a runner only because of the suite it names, and its place among the
+    calls. whole: every word that names one names all of them, so if the run fails, each of them failed. stage: what
+    gives the call its status, also inside the string of a shell; None if that cannot be said."""
+    call = _call(view)
+    index, number, folder, seen = candidate["statement_index"], candidate["first_stage"], "", []
+    while True:
+        seen += view["statements"]
+        folder = _folder(folder, view["statements"][:index])
+        stage = _blank_groups(view["statements"][index]["stages"][number]["raw"])
+        string = _shell_string(stage)
+        if string is None:
+            break
+        view = _status_view(string)
+        index, number = _may_have_failed(view, call), -1
+        if index is None:
+            folder = _folder(folder, view["statements"])
+            break
+    # The target of a redirect is no subject; `suite>out.txt` is taken apart first.
+    head, args, _, _ = _stage_head(re.sub(r"(?<=[^\s&>\d])(\d*)(?=&?>)", r"\1 ", stage))
+    words = [found for word in " ".join([head or "", *args]).split() if (found := subjects(word, subj_re))]
+    named = frozenset().union(*words)
+    known = _runs_tests(_commands(stage))
+    run = named or frozenset(candidate["subjects"]), folder, "" if known else (_started(stage) or [stage])[0], began
+    decided = index is not None and (known or _tested(stage, named))
+    return run, bool(words) and all(found == named for found in words), stage if decided else None, seen
+
+
+def _can_fail_first(statement):
+    """Whether the shell itself can fail in it before the command runs: at a `cd`, a redirect to a file, `$X`, `*`."""
+    heads = [_stage_head(_blank_groups(stage["raw"])) for stage in statement["stages"]]
+    return re.search(r"[<$*?\[]", statement["raw"]) is not None or any(
+        head == "cd" or any(not target.startswith("/dev/") for target in targets) for head, _, targets, _ in heads)
+
+
+def _failed_test_run(view, candidates, content, subj_re, began):
+    """(run, whole) for a call whose error says that its test run ran and did not pass, else None."""
     code = (_exit_code(content) or "").lstrip("0")
     # From 124 on: a time limit, a command that did not start, a signal.
-    if not code or len(code) > 3 or int(code) >= 124 or _SHELL_ERROR.search(_result_text(content)):
+    if not code or len(code) > 3 or int(code) >= 124:
         return None
-    index = _may_have_failed(view)
-    if index is None:
+    index = _may_have_failed(view, _call(view))
+    candidate = next((c for c in candidates if c["statement_index"] == index and c["tested"]
+                      and c["first_stage"] == len(view["statements"][index]["stages"]) - 1), None)
+    if candidate is None:
         return None
-    last = len(view["statements"][index]["stages"]) - 1
-    candidate = next((c for c in candidates if (c["statement_index"], c["first_stage"]) == (index, last)), None)
-    if candidate is None or not candidate["tested"]:
-        return None
-    stage = _blank_groups(view["statements"][index]["stages"][last]["raw"])
-    if re.match(_NO_RUNNER, re.sub(r"^/\S*/", "", " ".join(_started(stage))) + " ", re.I):
+    run, whole, stage, seen = _test_run(view, candidate, subj_re, began)
+    if stage is None or re.match(_NO_RUNNER, re.sub(r"^/\S*/", "", " ".join(_started(stage))) + " ", re.I):
         return None                           # `grep FAILED suite.log` ends with 1 when it finds nothing
     if code in ("3", "4", "5") and re.search(r"\bpy\.?test\b|\bunittest\b", stage):
         return None                           # an internal error, a wrong call, no test collected
-    string = _shell_string(stage)
-    if string is not None:
-        inner = _status_view(string)
-        inside = _may_have_failed(inner)
-        if inside is None or len(inner["statements"][inside]["stages"]) > 1:
-            return None
-    named = [found for found in (subjects(word, subj_re) for word in re.split(r"[\s'\"]+", stage)) if found]
-    return _test_runs(view, [candidate])[0], bool(named) and all(found == candidate["subjects"] for found in named)
+    text = _result_text(content)
+    error = _SHELL_ERROR.search(text)
+    if error and not _FAILED_COUNT.search(text) and (error[1] or any(map(_can_fail_first, seen))):
+        return None
+    return run, whole
 
 
-def _after_failure(runs, failed, whole, began):
-    """The passed runs that still stand after a later one failed. A run with the same subjects is the same check, and
-    only its last result counts. Of another run the subjects fall that failed for certain."""
-    subjects_, places, program = failed
-    standing = []
-    for (credited, there, other), since in runs:
-        if since < began and not (there and places and there != places) and program in ("", other):
-            credited = set() if credited == subjects_ else credited - subjects_ if whole else credited
-        if credited:
-            standing.append(((credited, there, other), since))
-    return standing
+def _began(failed):
+    return failed[0][3]
+
+
+def _standing(run, credit, failed, whole):
+    """What is left of the credit of a run that passed, when another one failed. The run that began later counts. Runs
+    that name the same subjects are the same check. Of another run the subjects fall that failed for certain."""
+    named, folder, program, began = run
+    failed_named, failed_folder, failed_program, failed_began = failed
+    if (began > failed_began or (folder and failed_folder and folder != failed_folder)
+            or failed_program not in ("", program)):
+        return credit
+    return set() if named == failed_named else credit - failed_named if whole else credit
 
 
 _FAILURE_WORD = re.compile(
@@ -2132,7 +2170,8 @@ def scan_turn(turn, claim_re, completion_re, measurement_re, subj_re, non_subjec
     withheld = {}
     tested = set()          # verified by a test run only: the next write takes it back
     writes, issued = 0, {}  # writes so far, and how many there were when a call was made
-    runs, began = [], {}    # the test runs behind `tested`, and the place of each call among the calls
+    began = {}              # the place of each call among the calls
+    runs, failures = [], [] # since the last write: (run, credit) behind `tested`, and the runs that failed
     refuted = set()         # taken back because the same check failed later
 
     def append_findings(findings):
@@ -2197,7 +2236,7 @@ def scan_turn(turn, claim_re, completion_re, measurement_re, subj_re, non_subjec
                         withheld.update(dict.fromkeys(tested | refuted, "written"))
                         tested.clear()
                         refuted.clear()
-                        runs = []
+                        runs, failures = [], []
                 elif c.get("type") == "text":
                     bad.extend(scan_background(c.get("text", ""), background, contradictions))
                     append_findings(scan_body(c.get("text", ""), verified, claim_re, completion_re,
@@ -2224,10 +2263,12 @@ def scan_turn(turn, claim_re, completion_re, measurement_re, subj_re, non_subjec
                     # Started after the write, and ended with a status other than 0. For the reason only.
                     withheld.update((subject, "failed") for subject in _status_credit(view, candidates, False)[1]
                                     if withheld.get(subject) == "written")
-                failed = _failed_test_run(view, candidates, c.get("content"), subj_re) if exit1 and tested else None
+                place = began.get(id(use), 0)
+                failed = _failed_test_run(view, candidates, c.get("content"), subj_re, place) if exit1 else None
                 if failed:
-                    runs = _after_failure(runs, *failed, began.get(id(use), 0))
-                    lost = tested.difference(*(run[0] for run, _ in runs))
+                    bisect.insort(failures, failed, key=_began)
+                    runs = [(run, left) for run, credit in runs if (left := _standing(run, credit, *failed))]
+                    lost = tested.difference(*(credit for _, credit in runs))
                     tested -= lost
                     verified -= lost
                     refuted |= lost
@@ -2238,13 +2279,22 @@ def scan_turn(turn, claim_re, completion_re, measurement_re, subj_re, non_subjec
                 if issued.get(id(use), writes) != writes:
                     causes.update(dict.fromkeys(ran, "written"))    # a write was made while the tests ran
                     ran = set()
-                passed = [c for c in candidates if c["tested"] & ran and _status_credit(view, [c], exit1)[1]]
-                if refuted - ran and not exit1:
-                    # The status of a later run is masked. It may have passed, so what was known before counts again.
-                    masked = [c for c in candidates if c["tested"] & (refuted - ran)]
-                    passed += masked
-                    ran = ran.union(*(c["tested"] & refuted for c in masked))
-                runs += [(run, began.get(id(use), 0)) for run in _test_runs(view, passed)] if passed else []
+                # The status of a later run can be masked. It may have passed, so what was known before counts again.
+                back, stands = set() if exit1 else refuted - ran, set()
+                for candidate in candidates if ran or back else ():
+                    credit = candidate["tested"] & back
+                    if candidate["tested"] & ran:
+                        credit = credit | _status_credit(view, [candidate], exit1)[1] & ran
+                    run = _test_run(view, candidate, subj_re, place)[0] if credit else None
+                    # A failed run that began later may have ended before.
+                    for failed in failures[bisect.bisect(failures, place, key=_began):] if credit else ():
+                        credit = _standing(run, credit, *failed)
+                    if credit:
+                        runs.append((run, credit))
+                        stands |= credit
+                lost, ran = ran - stands - verified, stands
+                withheld.update(dict.fromkeys(lost, "rerun"))
+                refuted |= lost
                 refuted -= earned | ran
                 tested -= earned
                 tested |= ran - verified
