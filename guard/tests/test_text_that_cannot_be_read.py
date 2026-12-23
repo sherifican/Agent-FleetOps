@@ -208,6 +208,22 @@ def test_a_source_file_that_is_not_text_is_named(tmp_path):
     assert_named(run("guard/fd_ownership_check.py", source), "f.py", offset)
 
 
+def test_a_byte_order_mark_does_not_change_the_answer(tmp_path):
+    plain, marked = put(tmp_path / "f.py", GAP), put(tmp_path / "m/f.py", "\ufeff" + GAP)
+    answers = [run("guard/fd_ownership_check.py", path) for path in (plain, marked)]
+    assert "f.py:5  f  os.open" in answers[0][1] and answers[0][0] == 1
+    assert answers[1] == (1, answers[0][1].replace(str(plain), str(marked)), "")
+    offset = spoil(marked)
+    assert_named(run("guard/fd_ownership_check.py", marked), "f.py", offset)
+
+
+@pytest.mark.parametrize("text, line", [("\ufeff\ufeff" + GAP, 1), ("x = 1\n\ufeff" + GAP, 2)], ids=["twice", "line 2"])
+def test_control_a_byte_order_mark_anywhere_else_does_not_parse(tmp_path, text, line):
+    result = run("guard/fd_ownership_check.py", put(tmp_path / "f.py", text))
+    assert_named(result, "f.py")
+    assert "it does not parse as Python (line %d)\n" % line in result[1]
+
+
 @pytest.mark.parametrize("name, check", [
     ("bench/local_model_throughput.csv", "bench measurement rows"), ("guard/run_guards.sh", "guards that can go red"),
     ("guard/mutation_harness.py", "guards that can go red")])

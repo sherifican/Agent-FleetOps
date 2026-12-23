@@ -608,6 +608,7 @@ def analyse(path: Path, source: str | None = None) -> list[Site]:
     """Classify every descriptor acquisition in PATH. Never raises on a classification it cannot
     make: that becomes an ``unsupported-shape`` site."""
     text = source if source is not None else Path(path).read_text(encoding="utf8")
+    text = text.removeprefix("\ufeff")          # Python takes one leading byte order mark, ast.parse(str) does not
     tree = ast.parse(text)
     acquirers = derive_acquirers(tree, STDLIB_ACQUIRERS)
     releasers = derive_releasers(tree, STDLIB_RELEASERS)
