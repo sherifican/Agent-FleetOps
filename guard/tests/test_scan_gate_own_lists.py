@@ -80,7 +80,7 @@ def test_a_list_whose_bytes_cannot_be_read_is_named(tree: Tree, name: str, what:
 def test_an_allow_list_whose_bytes_cannot_be_read_is_named(tree: Tree) -> None:
     (tree.root / "_tools").mkdir()
     (tree.root / "_tools/scan_allow.tsv").symlink_to(NO_READ)
-    assert run(tree) == refused("allowlist-unreadable '_tools/scan_allow.tsv'")
+    assert run(tree) == refused("allowlist-unreadable '_tools/scan_allow.tsv' (Input/output error)")
 
 
 @LISTS

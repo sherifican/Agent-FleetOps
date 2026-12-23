@@ -330,8 +330,8 @@ def _allowlist(staging: str, entries=None, from_index=None):
         with handle:
             try:
                 raw = handle.buffer.read()
-            except OSError:
-                raise ScanRefused(f"allowlist-unreadable {_ALLOW_REL!r}") from None
+            except OSError as error:
+                raise ScanRefused(f"allowlist-unreadable {_ALLOW_REL!r} ({error.strerror})") from None
     # DECODED AND SPLIT HERE FOR BOTH, AND DECODED WHOLE BEFORE A ROW IS READ. An index used to take
     # bytes that are not UTF-8 and an export refused them, so the same list was good by hand and
     # refused by the hook.
