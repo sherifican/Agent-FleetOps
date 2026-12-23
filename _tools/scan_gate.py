@@ -80,12 +80,13 @@ def _load_identity_terms():
             "   including any box alias used in benchmark or log annotations; LAN domain suffixes;\n"
             "   personal email local-parts.\n")
         raise ScanRefused("missing-identity-terms")
-    handle = _open_untrusted_text(p)
+    why = []
+    handle = _open_untrusted_text(p, why)
     if handle is None:
-        raise ScanRefused("missing-identity-terms")   # not a regular file is not a terms file
+        raise ScanRefused(f"unreadable-identity-terms '_tools/identity_terms.txt' ({why[0]})")
     with handle:
-        terms = [t.strip() for t in handle if t.strip() and not t.startswith("#")]
-    return terms
+        return [t.strip() for t in _own_lines(handle, "identity-terms", "_tools/identity_terms.txt")
+                if t.strip() and not t.startswith("#")]
 
 
 def _identity_terms():
@@ -134,12 +135,13 @@ def _load_banned_windows():
         sys.stderr.write(
             "scan_gate: _tools/owner_banned.hashes missing — refusing a scan with no phrase arm.\n")
         raise ScanRefused("missing-owner-banned-hashes")
-    handle = _open_untrusted_text(p)
+    why = []
+    handle = _open_untrusted_text(p, why)
     if handle is None:
-        raise ScanRefused("missing-owner-banned-hashes")
+        raise ScanRefused(f"unreadable-owner-banned-hashes '_tools/owner_banned.hashes' ({why[0]})")
     windows = {}
     with handle:
-        for raw in handle:
+        for raw in _own_lines(handle, "owner-banned-hashes", "_tools/owner_banned.hashes"):
             row = raw.strip()
             if not row or row.startswith("#"):
                 continue
@@ -326,7 +328,10 @@ def _allowlist(staging: str, entries=None, from_index=None):
         if handle is None:
             return []                                 # absent, or not a regular file: fail closed
         with handle:
-            raw = handle.buffer.read()
+            try:
+                raw = handle.buffer.read()
+            except OSError:
+                raise ScanRefused(f"allowlist-unreadable {_ALLOW_REL!r}") from None
     # DECODED AND SPLIT HERE FOR BOTH, AND DECODED WHOLE BEFORE A ROW IS READ. An index used to take
     # bytes that are not UTF-8 and an export refused them, so the same list was good by hand and
     # refused by the hook.
@@ -392,8 +397,9 @@ class ScanRefused(Exception):
 _GIT_TIMEOUT = 10
 
 
-def _open_untrusted_text(path):
-    """Open PATH for reading without waiting for a writer. None when it is not a regular file.
+def _open_untrusted_text(path, why=None):
+    """Open PATH for reading without waiting for a writer. None when it is not a regular file or cannot
+    be opened; a list passed as WHY then receives the reason, which holds nothing of the file.
 
     NEVER BLOCKS, and `os.path.isfile` is not enough to promise that. That call answers about a
     NAME, and the open after it is a second syscall: a named pipe created in the window between
@@ -405,16 +411,36 @@ def _open_untrusted_text(path):
     """
     try:
         fd = os.open(path, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0))
-    except OSError:
+    except OSError as error:
+        if why is not None:
+            why.append(error.strerror)
         return None
     try:
         if not stat.S_ISREG(os.fstat(fd).st_mode):
             _close_quietly(fd)
+            if why is not None:
+                why.append("not a regular file")
             return None
         return os.fdopen(fd, "r", encoding="utf8")
     except BaseException:
         _close_quietly(fd)
         raise
+
+
+def _own_lines(handle, what, rel):
+    """The lines of a list that stands beside this scanner, or a refusal that names it.
+
+    NOTHING OF THE LIST IS IN THE REFUSAL. One of these files holds private terms, and the text of a
+    UnicodeDecodeError quotes a byte. Read whole, because Python counts the offset from the start of the
+    piece it decodes when it reads line by line.
+    """
+    try:
+        text = handle.buffer.read().decode("utf8")
+    except UnicodeDecodeError as error:
+        raise ScanRefused(f"{what}-not-utf8 {rel!r} (byte offset {error.start})") from None
+    except OSError as error:
+        raise ScanRefused(f"unreadable-{what} {rel!r} ({error.strerror})") from None
+    return io.StringIO(text, newline=None)
 
 
 def _git(staging, args, reason, rel="."):
