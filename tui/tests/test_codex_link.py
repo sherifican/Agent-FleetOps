@@ -101,12 +101,12 @@ def test_cached(monkeypatch):
 
 
 def test_probe_helpers_never_raise(monkeypatch):
-    # subprocess blowing up must degrade to "not known"/0, never raise
+    # subprocess blowing up must degrade to "not known", never raise
     def boom(*a, **k):
         raise OSError("no ss/curl")
     monkeypatch.setattr(cl.subprocess, "run", boom)
     assert cl._port_listening(4500) is None
-    assert cl._readyz(4500) == 0
+    assert cl._readyz(4500) is None
 
 
 def _ss(monkeypatch, *addresses):
@@ -212,26 +212,25 @@ NOT_SAID = {"not-installed": FileNotFoundError(2, "No such file or directory", "
             "failed": (1, ""), "failed-after-the-heading": (1, HEADING), "nothing": (0, ""), "blank": (0, "\n")}
 
 
-async def _bridge(monkeypatch, answer):
-    """The bridge's status and its row in the HEALTH panel for what `ss` does, the programs started, and the alerts."""
+async def _bridge(monkeypatch, answer, curl=(0, "200"), width=120):
+    """The bridge's status and its row in the HEALTH panel for what `ss` and `curl` do, the programs started, and the alerts."""
     app_module = pytest.importorskip("fleet_tui.app")
     from fleet_tui.models import HealthSnapshot
     started = []
 
     def run(command, **options):
         started.append(command[0])
-        if command[0] == "curl":
-            return type("Result", (), {"stdout": "200", "returncode": 0})
-        if isinstance(answer, Exception):
-            raise answer
-        return type("Result", (), {"stdout": answer[1], "returncode": answer[0]})
+        said = curl if command[0] == "curl" else answer
+        if isinstance(said, Exception):
+            raise said
+        return type("Result", (), {"stdout": said[1], "returncode": said[0]})
     with monkeypatch.context() as patch:
         patch.setattr(cl.subprocess, "run", run)
         _reset()
         status = cl.read_status()
     app = app_module.FleetTUI()
     app.refresh_panels = lambda: None
-    async with app.run_test(size=(120, 60)) as pilot:
+    async with app.run_test(size=(width, 60)) as pilot:
         await pilot.pause()
         app._apply({**app_module.gather_data(), "health": HealthSnapshot(), "network": {"codex": status}})
         row = [line for line in str(app.query_one("#health").render()).split("\n") if line.startswith("bridges")]
@@ -254,3 +253,30 @@ async def test_control_an_ss_that_answers_is_believed(monkeypatch, answer, state
     status, row, started, alerts = await _bridge(monkeypatch, answer)
     assert status["state"] == state and row == [f"bridges: codex↔test-peer {state}"] and not alerts
     assert started == ["ss"] + ["curl"] * (state == "up")
+
+
+# ---- a `curl` that did not say what the app-server answers ----
+
+NOT_ASKED = {"not-installed": FileNotFoundError(2, "No such file or directory", "curl"), "not-allowed": PermissionError(13, "Permission denied"),
+             "too-slow": cl.subprocess.TimeoutExpired("curl", 5), "no-text": UnicodeDecodeError("utf-8", b"\xff", 0, 1, "x"),
+             "failed": (2, ""), "killed": (-9, ""), "nothing": (0, ""), "no-number": (0, "x")}
+
+
+@pytest.mark.parametrize("width", [80, 120, 200])
+@pytest.mark.parametrize("curl", NOT_ASKED.values(), ids=NOT_ASKED)
+async def test_an_app_server_that_could_not_be_asked_is_not_called_down(monkeypatch, curl, width):
+    """Without a usable `curl` the row said "down", as for an app-server that does not answer."""
+    status, row, started, alerts = await _bridge(monkeypatch, (0, LISTED), curl, width)
+    assert status == {"state": "unasked", "port": 4500, "host_label": "test-peer", "http_code": None,
+                      "detail": "tunnel up, the app-server could not be checked (curl)"}
+    assert row == ["bridges: codex↔test-peer app-server could not be checked (curl)"]
+    assert started == ["ss", "curl"] and not alerts
+
+
+@pytest.mark.parametrize("width", [80, 120, 200])
+@pytest.mark.parametrize("curl,state,code", [((0, "200"), "up", 200), ((0, "503"), "down", 503), ((7, "000"), "down", None), ((28, "000"), "down", None)],
+                         ids=["ready", "not-ready", "nobody-answers", "answers-too-late"])
+async def test_control_a_curl_that_answers_is_believed(monkeypatch, curl, state, code, width):
+    """`curl` prints 000 if no answer came."""
+    status, row, _, alerts = await _bridge(monkeypatch, (0, LISTED), curl, width)
+    assert (status["state"], status["http_code"], row, alerts) == (state, code, [f"bridges: codex↔test-peer {state}"], set())

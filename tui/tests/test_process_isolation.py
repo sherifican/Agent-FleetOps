@@ -48,7 +48,7 @@ def test_unmocked_processes_are_blocked(tmp_path, _isolate_processes):
     ('jobs', 'read_crontab', (), '', 'crontab'),
     ('cloud_legs', '_claude_cmdlines', (), [], 'pgrep'),
     ('codex_link', '_port_listening', (4500,), None, 'ss'),
-    ('codex_link', '_readyz', (4500,), 0, 'curl'),
+    ('codex_link', '_readyz', (4500,), None, 'curl'),
 ])
 def test_source_readers_use_the_blocked_boundary(
         module_name, reader, args, expected, command, _isolate_processes, monkeypatch):

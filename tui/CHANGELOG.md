@@ -2,6 +2,8 @@
 
 - The `codex` bridge says `port could not be checked (ss -ltn)` if there is no `ss`, or if it fails, takes too long or prints
   nothing. Before, it said `off`, as for a tunnel that is down.
+- It says `app-server could not be checked (curl)` if the port is listening and there is no `curl`, or if it hangs or
+  prints no status. Before, it said `down`, as for an app-server that does not answer.
 - The POSTURE panel says `upstream: no log` for an upstream log that is missing, empty or without a check in it. Before, it
   said `upstream: all current`, in green.
 - A `jobs.json`, `boxes.json` or `research_playlists.json` that is there and could not be read, or whose jobs, boxes or

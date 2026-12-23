@@ -383,6 +383,8 @@ def format_health(snap: HealthSnapshot, frame=None, hist=None, net=None) -> str:
             seg.append("codex [yellow]settings could not be read[/]")
         elif _cxst == "unchecked":
             seg.append(f"codex↔{cx_label} [yellow]port could not be checked[/] (ss -ltn)")
+        elif _cxst == "unasked":
+            seg.append(f"codex↔{cx_label} [yellow]app-server could not be checked[/] (curl)")
         elif _cxst and _cxst != "disabled":   # owner-disabled bridge is omitted entirely, not shown as "off"
             cx_s = f"[{okc}]up[/]" if _cxst == "up" else (f"[{failc}]down[/]" if _cxst == "down" else "[gray]off[/]")
             seg.append(f"codex↔{cx_label} {cx_s}")

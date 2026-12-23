@@ -4,7 +4,7 @@ Pure headless reader (ZERO textual import). It only READS status — it never op
 The link is: an SSH tunnel forwards Fleet 127.0.0.1:<port> -> the Windows codex app-server, which serves
 /readyz (HTTP 200 when up). So: UP = the local port is listening AND /readyz returns 200; DOWN = the port
 is listening but the app-server isn't ready; OFF = the tunnel isn't up; UNCHECKED = `ss` did not say whether
-the port is listening. Subprocess checks are CACHED (~12s) because the TUI refresh loop is ~1s and must never hammer ss/curl (crash-hardening rule).
+the port is listening; UNASKED = it is, and `curl` did not say what the app-server answers. Subprocess checks are CACHED (~12s) because the TUI refresh loop is ~1s and must never hammer ss/curl (crash-hardening rule).
 Config: ~/.fleet_tui/codex_link.json  {"port": 4500, "host_label": "peer"}. Without that file there
 is no link: state "disabled", nothing probed. A file that is there and cannot be read says nothing about the link:
 state "unreadable", nothing probed either. The same holds for an "enabled" that is neither true nor false.
@@ -57,16 +57,17 @@ def _port_listening(port) -> bool | None:
         return None
 
 
-def _readyz(port) -> int:
-    """HTTP status of the app-server /readyz through the tunnel; 0 on any error."""
+def _readyz(port) -> int | None:
+    """HTTP status of the app-server /readyz through the tunnel; 0 if nobody answered, for which `curl` prints 000. None if
+    `curl` did not say: it is not installed, took longer than its own limit, or printed no number."""
     try:
         r = subprocess.run(
             ["curl", "-s", "-m", "3", "-o", os.devnull, "-w", "%{http_code}",
              f"http://127.0.0.1:{port}/readyz"],
             capture_output=True, text=True, timeout=5)
-        return int((r.stdout or "").strip() or 0)
+        return int(r.stdout)
     except Exception:
-        return 0
+        return None
 
 
 def _compute() -> dict:
@@ -86,6 +87,8 @@ def _compute() -> dict:
     code = _readyz(port) if listening else 0
     if listening is None:
         state = "unchecked"
+    elif code is None:
+        state = "unasked"
     elif code == 200:
         state = "up"
     elif listening:
@@ -93,13 +96,14 @@ def _compute() -> dict:
     else:
         state = "off"
     detail = {"up": "app-server reachable", "down": "tunnel up, app-server not ready",
-              "off": "tunnel down", "unchecked": "the port could not be checked (ss -ltn)"}[state]
+              "off": "tunnel down", "unchecked": "the port could not be checked (ss -ltn)",
+              "unasked": "tunnel up, the app-server could not be checked (curl)"}[state]
     return {"state": state, "port": port, "host_label": label,
             "http_code": (code or None), "detail": detail}
 
 
 def read_status(force: bool = False) -> dict:
-    """Cached Codex-PC-Link status: {state: up|down|off|unchecked|disabled|unreadable, port, host_label, http_code, detail}.
+    """Cached Codex-PC-Link status: {state: up|down|off|unchecked|unasked|disabled|unreadable, port, host_label, http_code, detail}.
     Safe default on any error; NEVER raises (the panel degrades to a muted cell)."""
     now = time.time()
     if not force and _cache["v"] is not None and now - _cache["t"] < 12:

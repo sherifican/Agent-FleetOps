@@ -166,7 +166,9 @@ set up, and with none set up there is no row.
 
 A `codex_link.json` that is there but holds no readable JSON object, or a port that is no number, is not taken for a
 setup: the row says `codex settings could not be read`, and nothing is probed. Whether the tunnel is up is read from
-`ss -ltn`. If there is no `ss`, or it fails, takes too long or prints nothing, the row says `port could not be checked`.
+`ss -ltn`. If there is no `ss`, or it fails, takes too long or prints nothing, the row says `port could not be checked`. Whether the
+app-server answers is asked with `curl`. If there is no `curl`, or it prints no status, the row says `app-server could not be
+checked`; `down` means that `curl` asked and got no answer, or one that is not 200.
 
 The two `PC` addresses are independent. The PC is pinged only when `FLEET_PC_IP` is set, and this
 machine's interfaces are searched only when `FLEET_LINK_IP` is set. The row says `not set` for the half
