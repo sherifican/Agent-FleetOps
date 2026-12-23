@@ -237,11 +237,19 @@ def overlay_placement(overlay, root):
     return ""
 
 
+def _why(err):
+    """Why a file could not be read. The text of a decoding error is not used: it quotes a byte of the file."""
+    if isinstance(err, UnicodeDecodeError):
+        return "it is not valid UTF-8 (byte offset %d)" % err.start
+    return err.strerror or type(err).__name__
+
+
 def load_overlay(path):
     """One regex per line; # comments; optional `quoted-speech:` class prefix."""
     rules = []
     with open(path, encoding="utf-8") as fh:
-        for i, raw in enumerate(fh, 1):
+        # Read whole: line by line, a decoding error would give its place within a piece of the file.
+        for i, raw in enumerate(fh.read().split("\n"), 1):
             line = raw.strip()
             if not line or line.startswith("#"):
                 continue
@@ -432,9 +440,9 @@ def selftest(plant_path):
     try:
         with open(plant_path, encoding="utf-8") as fh:
             lines = fh.read().splitlines()
-    except OSError as e:
+    except (OSError, UnicodeDecodeError) as e:
         print("SELFTEST CANNOT RUN — plant fixture %s unreadable: %s"
-              % (display_value(plant_path), e.strerror or type(e).__name__))
+              % (display_value(plant_path), _why(e)))
         return 2
     plants = [l for l in lines if l.startswith("PLANT:")]
     cleans = [l for l in lines if l.startswith("CLEAN:")]
@@ -547,9 +555,9 @@ def main(argv=None):
             return 2
         try:
             overlay_rules = load_overlay(args.overlay)
-        except OSError as e:
+        except (OSError, UnicodeDecodeError) as e:
             print("CANNOT_CHECK — the overlay at %s could not be read: %s. exit 2."
-                  % (display_value(args.overlay), e.strerror or type(e).__name__))
+                  % (display_value(args.overlay), _why(e)))
             return 2
         if not overlay_rules:
             print("CANNOT_CHECK — the overlay at %s compiles to ZERO rules (empty, or nothing but "
