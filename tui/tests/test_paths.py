@@ -677,11 +677,12 @@ def test_the_json_answers_say_that_the_jobs_could_not_be_read(files, monkeypatch
         if verb == "digest":
             assert list(found["counts"]) == ["jobs_ok", "jobs_fail", "jobs_running", "jobs_file_unread", "dispatches_recent", "dispatches_running",
                                              "open_feedback_debts", "pending_alerts", "services_down"]
-            assert (found["counts"]["jobs_running"], found["counts"]["jobs_file_unread"]) == (running, unread)
+            assert found["counts"]["jobs_running"] == running and found["counts"]["jobs_file_unread"] is unread
+            assert [type(found["counts"][key]) for key in ("jobs_ok", "jobs_fail", "jobs_running")] == [int] * 3
         else:
             assert list(found) == ["services", "loaded_models", "gpu", "cpu_temp", "ssd_temp", "uptime", "disk_free_gb", "disk_total_gb",
                                    "running_jobs_count", "jobs_file_unread", "active_cloud_legs_count"]
-            assert (found["running_jobs_count"], found["jobs_file_unread"]) == (running, unread) and type(found["running_jobs_count"]) is int
+            assert found["running_jobs_count"] == running and type(found["running_jobs_count"]) is int and found["jobs_file_unread"] is unread
 
 
 # ---- what a collapsed panel and the command line say of an unreadable settings file ----

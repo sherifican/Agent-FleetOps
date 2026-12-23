@@ -266,10 +266,14 @@ NOT_ASKED = {"not-installed": FileNotFoundError(2, "No such file or directory", 
 @pytest.mark.parametrize("curl", NOT_ASKED.values(), ids=NOT_ASKED)
 async def test_an_app_server_that_could_not_be_asked_is_not_called_down(monkeypatch, curl, width):
     """Without a usable `curl` the row said "down", as for an app-server that does not answer."""
+    from fleet_tui.models import HealthSnapshot
+    from fleet_tui.widgets import format as fmt
     status, row, started, alerts = await _bridge(monkeypatch, (0, LISTED), curl, width)
     assert status == {"state": "unasked", "port": 4500, "host_label": "test-peer", "http_code": None,
                       "detail": "tunnel up, the app-server could not be checked (curl)"}
     assert row == ["bridges: codex↔test-peer app-server could not be checked (curl)"]
+    marked = [line for line in fmt.format_health(HealthSnapshot(), net={"codex": status}).split("\n") if line.startswith("bridges")]
+    assert marked == ["bridges: codex↔test-peer [yellow]app-server could not be checked[/] (curl)"]   # as for `ss`
     assert started == ["ss", "curl"] and not alerts
 
 
