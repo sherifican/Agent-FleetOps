@@ -10,7 +10,7 @@ from pathlib import Path
 
 from fleet_tui.models import DeviceLabel, FleetBox, ModelState
 from fleet_tui.sources.inbox import regular
-from fleet_tui.sources.receipts import amount, load_json
+from fleet_tui.sources.receipts import Rows, amount, load_json
 
 CONFIG_PATH = Path.home() / ".fleet_tui" / "boxes.json"
 
@@ -48,16 +48,24 @@ def _box(raw):
 
 
 def read_boxes(path=None):
-    """Return configured boxes, or a useful zero-config single local box. Never raises."""
+    """Return configured boxes, or a useful zero-config single local box. Never raises.
+
+    A file that is there and could not be read, or whose boxes are no list, gives that local box too, with `unread` set: the
+    models of this machine are asked for here and do not come from the file. What else the file names is not known then.
+    """
     try:
         with open(path or CONFIG_PATH, encoding="utf-8", opener=regular) as f:
             raw = load_json(f.read())
-        rows = raw.get("boxes", raw) if isinstance(raw, dict) else raw
-        out = [_box(row) for row in rows] if isinstance(rows, list) else []
-        out = [row for row in out if row is not None]
-        return out or [FleetBox()]
-    except Exception:
+        rows = raw.get("boxes", []) if isinstance(raw, dict) else raw
+        if isinstance(rows, list):
+            out = [_box(row) for row in rows]
+            out = [row for row in out if row is not None]
+            return out or [FleetBox()]
+    except (FileNotFoundError, NotADirectoryError):
         return [FleetBox()]
+    except Exception:
+        pass
+    return Rows([FleetBox()], unread=1)
 
 
 def read_models(box, local_models=()):

@@ -3,16 +3,18 @@ from fleet_tui.paths import resolve
 
 from fleet_tui.models import Job
 from fleet_tui.sources.inbox import regular
-from fleet_tui.sources.receipts import load_json
+from fleet_tui.sources.receipts import Rows, load_json
 import os
 import subprocess
 import time
 
 HERMES_JOBS_PATH = resolve("hermes_cron_dir", "jobs.json")
+UNREAD = "jobs.json could not be read"   # what the views say if `unread` of list_jobs() is set
 
 
 def read_hermes_jobs(path=HERMES_JOBS_PATH) -> list:
-    """Read Hermes jobs from JSON file, return safe default on any error.
+    """Read Hermes jobs from JSON file. Never raises: a missing file gives [], and one that is there and could not be read,
+    or holds no list of jobs, an empty Rows with `unread` set.
 
     A number too long for Python costs only itself, and an entry that is no object only that entry.
     """
@@ -21,9 +23,14 @@ def read_hermes_jobs(path=HERMES_JOBS_PATH) -> list:
     try:
         with open(path, "r", opener=regular) as f:
             data = load_json(f.read())
-        return [job for job in data.get("jobs", []) if isinstance(job, dict)]
-    except Exception:
+        found = data.get("jobs", [])
+        if isinstance(found, list):
+            return [job for job in found if isinstance(job, dict)]
+    except (FileNotFoundError, NotADirectoryError):
         return []
+    except Exception:
+        pass
+    return Rows(unread=1)
 
 
 def run_now(job_id) -> bool:
@@ -187,5 +194,6 @@ def build_jobs(hermes_jobs: list, cron_text: str) -> list[Job]:
 
 
 def list_jobs() -> list[Job]:
-    """Convenience function to get all jobs."""
-    return build_jobs(read_hermes_jobs(), read_crontab())
+    """Convenience function to get all jobs. `unread` is set if those of jobs.json are missing because it could not be read."""
+    hermes_jobs = read_hermes_jobs()
+    return Rows(build_jobs(hermes_jobs, read_crontab()), unread=getattr(hermes_jobs, "unread", 0))

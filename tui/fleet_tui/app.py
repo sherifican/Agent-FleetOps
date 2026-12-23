@@ -926,15 +926,18 @@ class JobOutputModal(FleetModal):
     """Recent output for jobs that ran — the tail of each job's latest Hermes cron output file."""
     BINDINGS = [("escape", "dismiss", "Close")]
 
-    def __init__(self, outputs):
+    def __init__(self, outputs, unread=0):
         super().__init__()
         self._outputs = outputs
+        self._unread = unread   # jobs.json is there and could not be read
 
     def compose(self) -> ComposeResult:
         with Vertical(id="modalbox"):
             yield Static("JOBS — recent output", id="modaltitle")
             with VerticalScroll(id="modalbody"):
-                if not self._outputs:
+                if self._unread:
+                    yield Static(f"[yellow]⚠ {jobs.UNREAD}: the output of its jobs is not listed[/]")
+                elif not self._outputs:
                     yield Static(notice(missing(("hermes_cron_dir",))) or "No recent job output on disk (Hermes crons write to the configured cron output directory).")
                 else:
                     for o in self._outputs:
@@ -1461,12 +1464,15 @@ class FleetTUI(App):
             cloud_n = len(d.get("cloud", [])) + len(d.get("bg_agents", []))
             return self._title("models", "MODELS" + (f" · ☁ {cloud_n}" if cloud_n else ""), bool(cloud_n) and f is not None)
 
+        def counted(rows):   # a collapsed panel shows only this
+            return f"({len(rows)}{', file not read' if getattr(rows, 'unread', 0) else ''})"
+
         def jobs_title():
             jobs_active = any(getattr(j, "running", False) for j in d["jobs"]) and fj is not None
-            return self._title("jobs", f"JOBS ({len(d['jobs'])}) · body / o = output", jobs_active)
+            return self._title("jobs", f"JOBS {counted(d['jobs'])} · body / o = output", jobs_active)
 
         draw("research_playlists", lambda: fmt.format_research_playlists(d.get("research_playlists", [])),
-             lambda: self._title("research_playlists", f"RESEARCH PLAYLISTS ({len(d.get('research_playlists', []))})", False))
+             lambda: self._title("research_playlists", f"RESEARCH PLAYLISTS {counted(d.get('research_playlists', []))}", False))
         draw("health", lambda: fmt.format_health(d["health"], fh, net=d.get("network")), health_title)
         draw("models", models_body, models_title)
         draw("jobs", lambda: fmt.format_jobs(d["jobs"], fj), jobs_title)
@@ -1603,7 +1609,8 @@ class FleetTUI(App):
         self.push_screen(PassbackModal(passback.list_passback()))
 
     def action_show_jobs(self) -> None:
-        self.push_screen(JobOutputModal(joboutput.recent_outputs(jobs.list_jobs())))
+        jobs_list = jobs.list_jobs()
+        self.push_screen(JobOutputModal(joboutput.recent_outputs(jobs_list), getattr(jobs_list, "unread", 0)))
 
     def action_show_failures(self) -> None:
         self.push_screen(FailuresModal(failures.recent_failures()))

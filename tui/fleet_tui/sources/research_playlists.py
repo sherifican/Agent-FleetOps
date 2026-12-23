@@ -13,6 +13,7 @@ import datetime
 
 from fleet_tui.models import Playlist
 from fleet_tui.sources.inbox import regular
+from fleet_tui.sources.receipts import Rows
 
 CONFIG = os.path.expanduser("~/.fleet_tui/research_playlists.json")
 STATE = os.path.expanduser("~/.fleet_tui/research_playlists_state.json")   # last-checked per playlist
@@ -37,19 +38,23 @@ def _read_state() -> dict:
         with open(_state_path(), opener=regular) as f:
             data = json.load(f)
         return data if isinstance(data, dict) else {}
-    except (ValueError, OSError, TypeError):
+    except Exception:   # also a RecursionError, for a file nested too deeply
         return {}
 
 
 def read_playlists() -> list:
     """Read the configured playlists -> list[Playlist], merging last_checked/last_result from the state
-    sidecar. Safe default [] on a missing/malformed config; NEVER raises (degrade to an empty panel)."""
+    sidecar. A missing config gives []; one that is there and could not be read, or whose playlists are no list, an empty
+    Rows with `unread` set. NEVER raises (degrade to an empty panel)."""
     try:
         with open(_config_path(), opener=regular) as f:
             data = json.load(f)
+        found = data.get("playlists", [])
+        if not isinstance(found, list):
+            return Rows(unread=1)
         state = _read_state()
         out = []
-        for p in (data.get("playlists", []) if isinstance(data, dict) else []):
+        for p in found:
             if not isinstance(p, dict):
                 continue
             name = str(p.get("name", "")).strip()
@@ -64,8 +69,10 @@ def read_playlists() -> list:
                 last_result=str(st.get("last_result", "")),
             ))
         return out
-    except (ValueError, OSError, TypeError, AttributeError):
+    except (FileNotFoundError, NotADirectoryError):
         return []
+    except Exception:
+        return Rows(unread=1)
 
 
 def snapshot() -> list:

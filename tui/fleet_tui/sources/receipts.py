@@ -11,7 +11,8 @@ class Rows(list):
     """A reader's rows: an ordinary list that also says how many rows were left out.
 
     `unusable` counts rows that are not blank and could not be used; `by_box` splits that count by box.
-    `unread` counts files that are there and could not be read; only read_bg_agents() sets it.
+    `unread` counts files that are there and could not be read; the readers of background agents, jobs, boxes and playlists
+    set it.
     """
 
     def __init__(self, rows=(), unusable=0, by_box=None, unread=0):

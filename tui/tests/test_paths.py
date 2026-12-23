@@ -351,3 +351,131 @@ async def test_an_agent_of_one_box_does_not_hide_the_unread_file_of_another(file
     assert [agent["name"] for agent in data["bg_agents"]] == ["helper"] and any("helper" in line for line in lines)
     assert [line for line in lines if "background-agent" in line] == ["⚠ 1 background-agent row could not be used",
                                                                       "⚠ 1 background-agent file could not be read"]
+
+
+# ---- a settings file that could not be read is not an empty one ----
+
+SETTINGS = {   # the file -> the panel, what is said in it, its title, and its lines without the file
+    "cron/jobs.json": ("jobs", "⚠ jobs.json could not be read", "JOBS (0, file not read) · body / o = output", ["(no jobs)"]),
+    "playlists.json": ("research_playlists", "⚠ Research playlists could not be read (~/.fleet_tui/research_playlists.json).",
+                       "RESEARCH PLAYLISTS (0, file not read)", ["No research playlists configured (~/.fleet_tui/research_playlists.json)."]),
+    "boxes.json": ("models", "⚠ boxes.json could not be read: only this machine is shown, without its relay files", "MODELS", ["local MODELS", "n/a"])}
+KEY = {"cron/jobs.json": "jobs", "playlists.json": "playlists", "boxes.json": "boxes"}
+NOT_READ = {"empty": "", "cut-off": '{"KEY": [{', "nested": "[" * 100_000, "null": "null", "number": "5", "null-list": '{"KEY": null}',
+            "number-as-list": '{"KEY": 5}', "object-as-list": '{"KEY": {"a": {"name": "a"}}}', "no-text": b"\xff"}
+READ_AND_EMPTY = {"no-key": "{}", "empty-list": '{"KEY": []}'}
+
+
+def _put(path, how):
+    """`how` in the place of the file: a key of NOT_READ or READ_AND_EMPTY, a kind of file, or "whole" for the file as it is."""
+    if how in ("whole", "no-permission"):
+        path.chmod(0o600 if how == "whole" else 0)
+        return
+    path.unlink()
+    content = {**NOT_READ, **READ_AND_EMPTY}.get(how)
+    if how == "pipe":
+        os.mkfifo(path)
+    elif how == "directory":
+        path.mkdir()
+    elif how == "dangling-link":
+        path.symlink_to(path.parent / "nowhere")
+    elif content is not None:
+        path.write_bytes(content if isinstance(content, bytes) else content.replace("KEY", KEY[path.name if path.name in KEY else "cron/jobs.json"]).encode())
+
+
+async def _painted(data):
+    """The lines and the title of each of the three panels for this data, and the data's alerts."""
+    app_module = pytest.importorskip("fleet_tui.app")
+    app = app_module.FleetTUI()
+    app.refresh_panels = lambda: None
+    async with app.run_test(size=(120, 80)) as pilot:
+        await pilot.pause()
+        app._apply({**data, "path_notices": {}})
+        panels = {pid: app.query_one("#" + pid) for pid in ("jobs", "research_playlists", "models")}
+        return {pid: (str(panel.render()).split("\n"), str(panel.border_title)) for pid, panel in panels.items()}
+
+
+def _drawn(data):
+    """The lines of the three panels' parts for this data, without the app."""
+    from textual.content import Content
+    from fleet_tui.widgets import format as fmt
+    parts = {"jobs": fmt.format_jobs(data["jobs"]), "research_playlists": fmt.format_research_playlists(data["research_playlists"]),
+             "models": fmt.format_box_models(data["boxes"], data["models_by_box"], data["throughput"])}
+    return {pid: Content.from_markup(text).plain.split("\n") for pid, text in parts.items()}
+
+
+@pytest.mark.parametrize("name", SETTINGS)
+@pytest.mark.parametrize("how", [*NOT_READ, "pipe", "directory", "no-permission"])
+def test_a_settings_file_that_could_not_be_read_is_named(files, name, how):
+    """The panel said that there are no jobs or no playlists, or showed one box as if no other was configured. A playlist
+    file that is nested too deeply stopped the refresh."""
+    before = _drawn(files["gather"]())
+    _put(files[name], how)
+    with _at_most(5):
+        data = files["gather"]()
+    panel, said, *_ = SETTINGS[name]
+    assert _drawn(data) == {**before, panel: [said, "local MODELS", "n/a"] if panel == "models" else [said]}
+    assert data["alerts"] == []
+
+
+@pytest.mark.parametrize("name", SETTINGS)
+async def test_the_panel_and_its_title_name_the_file_that_could_not_be_read(files, name):
+    before = await _painted(files["gather"]())
+    _put(files[name], "cut-off")
+    shown = await _painted(files["gather"]())
+    panel, said, title, _ = SETTINGS[name]
+    lines = shown[panel][0]
+    assert lines.count(said) == 1 and shown[panel][1] == "▼ " + title
+    assert ("local MODELS" in lines) if panel == "models" else lines == [said]
+    assert {pid: shown[pid] for pid in shown if pid != panel} == {pid: before[pid] for pid in before if pid != panel}
+
+
+@pytest.mark.parametrize("name", SETTINGS)
+@pytest.mark.parametrize("how", ["missing", "dangling-link", *READ_AND_EMPTY])
+def test_control_without_the_file_or_with_an_empty_list_the_panel_is_as_before(files, name, how):
+    before = _drawn(files["gather"]())
+    _put(files[name], how)
+    data = files["gather"]()
+    panel, _, _, without = SETTINGS[name]
+    assert _drawn(data) == {**before, panel: without}
+    assert not any(getattr(data[key], "unread", 0) for key in ("jobs", "research_playlists", "boxes"))
+
+
+async def test_an_unread_jobs_file_is_named_after_the_jobs_of_the_crontab(files, monkeypatch):
+    """A click on a row counts from the top of the panel, so nothing may stand above the rows."""
+    from fleet_tui.sources import jobs
+    monkeypatch.setattr(jobs, "read_crontab", lambda: "0 4 * * * /x/backup.sh\n")
+    whole, _ = (await _painted(files["gather"]()))["jobs"]
+    _put(files["cron/jobs.json"], "cut-off")
+    lines, title = (await _painted(files["gather"]()))["jobs"]
+    assert [line.split()[0] for line in whole] == ["nightly", "backup.sh"]   # control
+    assert lines == [whole[1], "⚠ jobs.json could not be read"] and title == "▼ JOBS (1, file not read) · body / o = output"
+
+
+@pytest.mark.parametrize("how,said", [("cut-off", True), ("missing", False), ("whole", False)])
+async def test_the_other_views_of_the_jobs_name_an_unread_file_too(files, monkeypatch, capsys, how, said):
+    """The digest, `fleet status` and `fleet context` counted no jobs, and the window of the outputs said there are none."""
+    from types import SimpleNamespace
+    app_module = pytest.importorskip("fleet_tui.app")
+    from fleet_tui.fleet_cli import __main__ as cli, digest
+    _put(files["cron/jobs.json"], how)
+    note = " (jobs.json could not be read)" * said
+    jobs_line, = [line for line in digest.build_digest()["raw"].split("\n") if line.startswith("jobs:")]
+    assert jobs_line == "jobs: ok=0 fail=0 running=0" + note
+    for command, line in ((cli.fleet_status, "Running jobs: 0"), (cli.fleet_context, "- Running jobs: 0")):
+        capsys.readouterr()
+        command(SimpleNamespace(json=False))
+        assert line + note in capsys.readouterr().out.split("\n")
+    app = app_module.FleetTUI()
+    async with app.run_test(size=(120, 60)) as pilot:
+        app.action_show_jobs()
+        await pilot.pause()
+        text = "\n".join(str(widget.render()) for widget in app.screen.query("#modalbody Static"))
+    assert text.startswith("⚠ jobs.json could not be read: the output of its jobs is not listed" if said else "No recent job output on disk")
+
+
+def test_an_unread_state_of_the_playlists_costs_no_playlist(files):
+    """One nested too deeply stopped the refresh."""
+    _put(files["playlists_state.json"], "nested")
+    data = files["gather"]()["research_playlists"]
+    assert [playlist.name for playlist in data] == ["p"] and not getattr(data, "unread", 0)

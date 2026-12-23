@@ -26,9 +26,12 @@ def build_digest() -> dict:
     other = {"queued": 0, "cancelled": 0, "unrecognised": 0, "overdue": 0, "unread": 0}
     job_running: list[str] = []
     failed_jobs: list[str] = []
+    jobs_unread = 0
     try:
         now = time.time()
-        for j in jobs.list_jobs():
+        found_jobs = jobs.list_jobs()
+        jobs_unread = getattr(found_jobs, "unread", 0)
+        for j in found_jobs:
             if getattr(j, "running", False):
                 job_running.append(getattr(j, "name", "unnamed"))
             outcome = ops.job_outcome(getattr(j, "last_status", None))
@@ -97,7 +100,8 @@ def build_digest() -> dict:
     lines = [
         "=== Fleet fleet state (24h) ===",
         f"jobs: ok={job_ok} fail={job_fail} running={len(job_running)}"
-        + "".join(f" {name}={n}" for name, n in other.items() if n),
+        + "".join(f" {name}={n}" for name, n in other.items() if n)
+        + f" ({jobs.UNREAD})" * bool(jobs_unread),
     ]
     if failed_jobs:
         lines.append("failed jobs: " + ", ".join(sorted(set(failed_jobs))))

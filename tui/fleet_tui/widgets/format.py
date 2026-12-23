@@ -13,6 +13,7 @@ from fleet_tui.models import (Job, InboxItem, HealthSnapshot, LoadedModel, Focus
 from fleet_tui.widgets import anim
 from fleet_tui.sources import codex_link
 from fleet_tui.sources.dispatch import CLOCK_TOLERANCE
+from fleet_tui.sources.jobs import UNREAD as JOBS_UNREAD
 from fleet_tui.sources.ops import UNREAD_NOTE, item_at, job_outcome, job_state
 from fleet_tui.sources.receipts import screen_text
 
@@ -213,9 +214,11 @@ def format_jobs(jobs: list, frame=None) -> str:
     yellow ▶ when firing / » queued / × cancelled / ?? with the word for a status this monitor does not know /
     ! overdue / ?? if its state could not be read / blank if none was recorded), schedules colored by kind.
     What job_state() notes, such as overdue or paused, stands behind any of them. `frame` (int) animates actively-firing jobs
-    (pulsing spinner + 'running…' + glowing name); frame=None renders static (no animation)."""
+    (pulsing spinner + 'running…' + glowing name); frame=None renders static (no animation).
+    A jobs.json that could not be read is named after the rows, as a click counts them from the top."""
+    unread = f"[yellow]⚠ {JOBS_UNREAD}[/]" if getattr(jobs, "unread", 0) else ""
     if not jobs:
-        return "(no jobs)"
+        return unread or "(no jobs)"
 
     lines, now = [], time.time()
     for job in jobs:
@@ -236,7 +239,7 @@ def format_jobs(jobs: list, frame=None) -> str:
                 note = f"  [yellow]status: {_line(screen_text(job.last_status)[:40])}[/]" + note
         lines.append(f"{mark} {_line(job.name)}  {_sched(job)}{note}")
 
-    return "\n".join(lines)
+    return "\n".join(lines + [unread] * bool(unread))
 
 
 def format_inbox(items: list) -> str:
@@ -811,6 +814,8 @@ def _human_checked(ts: str) -> str:
 def format_research_playlists(playlists, frame=None) -> str:
     """Render the Research Playlists panel: one clickable row per playlist (▶ check = ask the orchestrator to check
     it for new videos + stage them). Pure — no I/O, no state. Names are literal text."""
+    if getattr(playlists, "unread", 0):
+        return "[yellow]⚠ Research playlists could not be read (~/.fleet_tui/research_playlists.json).[/]"
     if not playlists:
         return "[dim]No research playlists configured (~/.fleet_tui/research_playlists.json).[/]"
     lines = []
@@ -955,7 +960,7 @@ def format_receipt_grid(rows, boxes, width=58):
 
 def format_box_models(boxes, models_by_box, throughput=None):
     """Only serving rows receive a rate; labels and colors originate in boxes.json."""
-    lines = []
+    lines = ["[yellow]⚠ boxes.json could not be read: only this machine is shown, without its relay files[/]"] if getattr(boxes, "unread", 0) else []
     rates = throughput or {}
     for box in boxes or []:
         rows = list((models_by_box or {}).get(box.name, []) or [])

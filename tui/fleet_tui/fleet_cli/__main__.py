@@ -199,7 +199,7 @@ def fleet_status(args) -> None:
             print(f"SSD Temp: {health_snapshot.ssd_temp}°C")
             print(f"Uptime: {health_snapshot.uptime}")
             print(f"Disk: {health_snapshot.disk_free_gb:.1f}/{health_snapshot.disk_total_gb:.1f} GB free")
-            print(f"Running jobs: {len(running_jobs)}")
+            print(f"Running jobs: {len(running_jobs)}" + f" ({jobs.UNREAD})" * bool(getattr(all_jobs, "unread", 0)))
             print(f"Active cloud legs: {len(active_cloud_legs)}")
             
     except Exception as e:
@@ -508,7 +508,7 @@ def fleet_context(args) -> None:
             
             print("")
             print("### Jobs & Cloud")
-            print(f"- Running jobs: {len(running_jobs)}")
+            print(f"- Running jobs: {len(running_jobs)}" + f" ({jobs.UNREAD})" * bool(getattr(all_jobs, "unread", 0)))
             print(f"- Active cloud legs: {len(active_cloud_legs)}")
             
     except Exception as e:
