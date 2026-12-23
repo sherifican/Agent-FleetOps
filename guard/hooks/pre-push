@@ -3,9 +3,9 @@
 # Requires Bash 4+, Git, Python 3 and tar. The scanner is trusted local tooling.
 # New refs use a fresh advertisement from the actual push URL ($2), not tracking refs.
 # Existing refs use the old tip supplied by Git. No fetch or shared-repo writes occur.
-# Temporary files, in $TMPDIR (/tmp when unset): one with the push input, and a directory with a bare
-# repository, each unpacked tree and each message, and the scanner's _reports in those; the scanner's
-# self-test makes two directories of its own. All are removed at the end.
+# Temporary files, in $TMPDIR (/tmp when unset): one with the push input, and a directory with a bare repository, each
+# unpacked tree and each message, the scanner's _reports in those, what it printed on a tree, and the exemptions used;
+# the scanner's self-test makes two directories of its own. All are removed at the end.
 set -uo pipefail
 export GIT_NO_REPLACE_OBJECTS=1
 
@@ -135,6 +135,55 @@ prepare_archive() {
   archive_ready=1
 }
 
+# Which rows of _tools/scan_allow.tsv hid a match. Of all that the scanner prints on a tree only its line for such a row
+# is passed on: a finding or a refusal can name a path that is itself private. The start of the line tells it apart, and
+# no file name can forge that: each line on standard output starts with a word of the scanner, and a name with a line
+# break in it is printed as its repr. The list is the pushed commit's own, not the work tree's, so the line names the
+# commit that its row number and its count belong to: the first one scanned that used the row. A row is the same row in
+# another commit when its path, pattern and surface are, wherever it stands there. They are read from the list, because
+# the scanner withholds a path that is private, and none of them is printed from here.
+exemption_start='scan_gate: exempted by _tools/scan_allow.tsv line '
+note_exemptions() {  # $1 commit, $2 its unpacked tree
+  grep -q "^$exemption_start" "$scratch/scan-output" || return 0
+  python3 -I - "$1" "$exemption_start" "$scratch/scan-output" "$2/_tools/scan_allow.tsv" "$scratch/exemptions" \
+    <<'PY_EXEMPTIONS' || block "cannot read which exemptions commit $1 used."
+import os
+import sys
+commit, start, output, allow, table = sys.argv[1:]
+used = {}
+if os.path.exists(table):
+    with open(table, encoding="ascii") as handle:
+        for line in handle:
+            row, count, text = line.rstrip("\n").split("\t")
+            used[row] = [int(count), text]
+with open(allow, encoding="utf8") as handle:  # LF, CRLF and CR end a line, as in the scanner
+    rows = handle.read().split("\n")
+here = set()
+with open(output, encoding="ascii", errors="replace", newline="\n") as handle:
+    for line in handle:
+        if not line.startswith(start):
+            continue
+        number, _, text = line[len(start):].rstrip("\n").partition(":")
+        path, pattern, *surface = rows[int(number) - 1].split("\t")
+        row = ascii((path, pattern, "".join(surface).strip() or "content"))
+        if row not in here:                   # the same row twice in one list is one use
+            here.add(row)
+            used.setdefault(row, [0, f"{number} of commit {commit}:{text}"])[0] += 1
+with open(table, "w", encoding="ascii") as handle:
+    for row, (count, text) in used.items():
+        handle.write(f"{row}\t{count}\t{text}\n")
+PY_EXEMPTIONS
+}
+# After the last commit, also when a commit was rejected: the row did its work there too. Not when the hook stops before
+# that, because the count of commits would be short; the scanner prints no such line for a scan it did not finish.
+print_exemptions() {
+  local row count text
+  [ -e "$scratch/exemptions" ] || return 0
+  while IFS=$'\t' read -r row count text; do
+    printf '%s\n' "pre-push gate: ${exemption_start#scan_gate: }$text; row used in $count scanned commit(s)"
+  done < "$scratch/exemptions"
+}
+
 records=0 deletions=0 noops=0 scanned=0 bad=0 changes=0
 declare -A seen=()
 while IFS=$' \t' read -r localref localsha remoteref remotesha extra ||
@@ -207,12 +256,13 @@ while IFS=$' \t' read -r localref localsha remoteref remotesha extra ||
         GIT_OBJECT_DIRECTORY="$object_dir" GIT_ATTR_NOSYSTEM=1 \
       git --git-dir="$scratch/archive.git" -c core.attributesFile=/dev/null \
         archive --format=tar "$sha" 2>/dev/null | tar -xf - -C "$tree" 2>/dev/null; then
-      if python3 _tools/scan_gate.py "$tree" >/dev/null 2>&1 </dev/null; then
+      if python3 _tools/scan_gate.py "$tree" >"$scratch/scan-output" 2>/dev/null </dev/null; then
         scanned=$((scanned + 1))
       else
         echo "PRE-PUSH BLOCKED: scanner rejected commit $sha's archived tree (content violation or scanner error)."
         bad=1
       fi
+      note_exemptions "$sha" "$tree"
     else
       echo "PRE-PUSH BLOCKED: could not materialise commit $sha's tree; it was not scanned."
       bad=1
@@ -292,6 +342,7 @@ PY_TRAILERS
   done
 done < "$push_input"
 
+print_exemptions
 [ "$bad" -eq 0 ] || exit 1
 if [ "$scanned" -gt 0 ]; then
   echo "pre-push gate: CLEAN — scanned $scanned distinct selected commit tree(s) and their full message(s); author/committer and Co-authored-by/Signed-off-by trailer emails approved; deleted refs=$deletions; identical-tip no-ops=$noops."

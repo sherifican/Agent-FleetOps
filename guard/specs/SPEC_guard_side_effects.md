@@ -47,8 +47,8 @@ Called by git at push.
 
 | Effect | What | From | Named |
 |---|---|---|---|
-| writes, transient | in `$TMPDIR`: a file with the input, and a directory with a bare repository, each unpacked tree, each message, and the scanner's `_reports` in those | `push_input`, `scratch`, `prepare_archive` | the header |
-| starts | `bash`, `cat`, `env`, `grep`, `mkdir`, `mktemp`, `rm`, `sed`, `tar`; `python3` for the scanner and two short programs; the `git` subcommands listed in the test | the script | the header names Bash, Git, Python 3, tar and the scanner |
+| writes, transient | in `$TMPDIR`: a file with the input, and a directory with a bare repository, each unpacked tree, each message, the scanner's `_reports` in those, what the scanner printed on a tree, and the exemptions used | `push_input`, `scratch`, `prepare_archive`, `note_exemptions` | the header |
+| starts | `bash`, `cat`, `env`, `grep`, `mkdir`, `mktemp`, `rm`, `sed`, `tar`; `python3` for the scanner and three short programs; the `git` subcommands listed in the test | the script | the header names Bash, Git, Python 3, tar and the scanner |
 | opens | for a new ref, `git ls-remote` asks the push destination; what git starts and opens for that depends on the address | `load_destination` | the header |
 | never | a write in the pushed repository, or a program named by the pushed commit, the work tree or the user's git configuration | | the header, for the repository |
 

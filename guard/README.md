@@ -655,7 +655,9 @@ to the synthetic repository. Expect these states:
 - Install (step 4), check (step 5).
 - Clean acceptance: an ordinary commit pushed to the empty bare target succeeds with exit 0, the
   target's ref advances, and the hook prints `pre-push gate: CLEAN — scanned 1 distinct selected
-  commit tree(s) ...`. A no-op push (nothing to send) is not this control.
+  commit tree(s) ...`. Before that it prints one line for each row of the commit's `_tools/scan_allow.tsv`
+  that hid a match; this package has two, for the plant file of the scrub arm. A no-op push (nothing to
+  send) is not this control.
 - Planted refusal: commit a file in an ordinary tracked path containing a key-shaped literal
   (assemble it at run time, e.g. `api_key = '<24 alphanumerics>'`), confirm
   `--check-pre-push-config` still passes (policy and parity are intact), then push. Expected:

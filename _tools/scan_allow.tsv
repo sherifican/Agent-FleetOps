@@ -1,6 +1,8 @@
 # Purpose: exempt reviewed path, pattern, and surface combinations from the publication scan.
 # deliberate self-references, one human decision per line
-# A scan run by hand prints every row that exempted nothing. Remove a row it calls STALE;
+# A finished scan prints every row: one that hid something with the number of lines it hid, one that
+# exempted nothing with the reason. The pre-push hook prints the rows that hid something in the pushed
+# commits. A row number is a line of this file, comments counted. Remove a row a scan calls STALE;
 # an `owner-identity` row only when the scan used the terms list the row was written for.
 # ROW SHAPE: path<TAB>pattern<TAB>surface, where surface is `content` or `name`.
 # A two-column row means `content` — that is the whole of its meaning, not a shorthand for

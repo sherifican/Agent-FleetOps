@@ -29,11 +29,22 @@ be stale after a failed run. Authorize on a successful scan of the snapshot you 
 read from that run's exit status. A guard arm pins this limitation so it stays visible; a passing
 arm is evidence of awareness, not of mitigation.
 
-## Allow rows that exempt nothing
+## What a scan says about its allow rows
 
-An exemption in `_tools/scan_allow.tsv` can outlive the text it was written for, and would later
-excuse a match nobody looked at. A scan that finishes prints one line for each row whose match it did
-not find, with the row's line number, path, pattern and surface:
+A scan that finishes prints one line for each row of `_tools/scan_allow.tsv`, with the row's line
+number, path, pattern and surface.
+
+A row that hid something says how much:
+
+    scan_gate: exempted by _tools/scan_allow.tsv line 12: 'docs/a.md' 'email' content: hid 2 matching lines
+
+Lines are counted, not matches: a line with two addresses is one, as it is one finding without the row.
+For the surface `name` it is always `1 matching path`. When two rows excuse the same match, both are
+printed with the same count, because either would do it alone. Such a row stands beside `CLEAN` and
+beside findings alike.
+
+An exemption can also outlive the text it was written for, and would later excuse a match nobody
+looked at. A row whose match the scan did not find is printed with one of these answers:
 
   - `STALE`: the pattern was looked for at that path and surface and is not there, or the index has
     no such path, or no pattern of that name can be exempted. This is judged on the match itself,
@@ -50,10 +61,25 @@ in use: a row that is live with the maintainer's list is stale with another one.
 and such a row is only to be removed after a scan with the list it was written for.
 
 These lines go to standard output only. They change neither the exit status nor
-`scan_report.txt`, because a row that exempts nothing hides nothing in this tree. A status of `1`
-would also make the hook refuse every older commit that carries such a row, and no later commit can
-repair that. The hook discards the scanner's output, so run the scan by hand to see the lines. A
-refused scan prints none of them.
+`scan_report.txt`: a row that exempts nothing hides nothing in this tree, and one that hides something
+is a reviewed decision. A status of `1` would also make the hook refuse every older commit that
+carries such a row, and no later commit can repair that. A refused scan prints none of them.
+
+**What the pre-push hook shows.** The rows that hid something in a pushed commit, and nothing else of
+the scanner's output, because a finding or a refusal can name a path that is itself private. To see
+those and the `STALE` rows, run the scan by hand. After the last commit, before its verdict, the hook
+prints one line for each different row:
+
+    pre-push gate: exempted by _tools/scan_allow.tsv line 12 of commit <id>: 'docs/a.md' 'email' content: hid 2 matching lines; row used in 3 scanned commit(s)
+
+Each commit is judged by the list in that commit, not by the one in the work tree, and the row can
+stand on another line in each. So the line number and the count belong to the commit that is named, the
+first one scanned that used the row, which is as a rule the newest. Rows with the same path, pattern
+and surface are one row here, also when one list holds the row twice. The commits counted are those
+whose scan finished, the rejected ones too. The lines appear when the push is blocked because of a
+commit, since that is when somebody looks and the exemption was used all the same. They do not appear
+when the hook stops before the last commit (`shallow history`, a submodule, an unreadable object): the
+number of commits would be short.
 
 A list that is not valid UTF-8 refuses the scan with status 2, in a checkout and in a plain directory:
 `REFUSED allowlist-not-utf8`.
