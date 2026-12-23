@@ -489,7 +489,7 @@ OTHER = {
     "at temperature 0 too": "a setting", "at temperature 0,": "a setting", "at temperature 0 and the seeds at 0.7": "a setting",
     "whose 23 items are one below the floor of 24": "the rules",
     "the experts of 14 layers on the CPU, because 12 leaves no room": "the setting of the server",
-    "In December 2026": "a date",
+    "except in the failed try with 8 layers": "the state of the box", "In December 2026": "a date",
 }
 
 

@@ -575,7 +575,8 @@ the quants that fit read at 3,385 to 3,690. The iGPU holds Q8_0 whole and reads 
 16 GB card UD-IQ4_XS fits only with the experts of 12 layers on the CPU (57.8 tok/s decode, 382 tok/s
 prompt); with 8 or 10 it runs out of memory. Each of these is one llama-bench run of three repetitions
 on Box B and two on Box A. Box B was idle before the runs, and for UD-Q4_K_M I have no record of that.
-Box A was quiet for UD-IQ4_XS; for UD-IQ2_XXS no quiet box is recorded.
+Box A was quiet for UD-IQ4_XS, except in the failed try with 8 layers; for UD-IQ2_XXS no quiet box is
+recorded.
 
 ![Two panels of Qwen4 speed against file size on three devices. Decode: the R9700 stays between 81.5 and 89.5 tokens per second from IQ4_XS to Q6_K, the iGPU between 46.7 and 54.3, one RTX 5060 Ti reaches 86.6 with IQ2_XXS and 57.8 with IQ4_XS. Prompt processing: about 3,400 to 3,700 on the R9700, about 1,200 to 1,300 on the iGPU, and only 382 and 449 where experts run on the CPU](bench/07_qwen4_variants.png)
 
