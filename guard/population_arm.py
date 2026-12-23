@@ -172,10 +172,15 @@ def read_list(path):
 
     A manifest that is not UTF-8 is the same fact. It used to escape as a
     UnicodeDecodeError traceback, because only OSError was caught. ValueError covers it, and also
-    a path open() refuses outright (an embedded NUL)."""
+    a path open() refuses outright (an embedded NUL).
+
+    Byte order marks at the start of a line are no part of it. Left on, the first path named no file, and a
+    checker that answers a missing file with 1 "flagged" it: a missed positive read as caught. A path that
+    does begin with that character is written with "./" before it."""
     try:
         with open(path, encoding="utf-8") as fh:
-            return [ln.strip() for ln in fh if ln.strip() and not ln.strip().startswith("#")]
+            rows = [ln.lstrip("\ufeff").strip() for ln in fh]
+            return [row for row in rows if row and not row.startswith("#")]
     except (OSError, ValueError):
         return None
 

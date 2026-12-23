@@ -55,7 +55,9 @@ def provenance(staging: str):
     except (OSError, UnicodeDecodeError):
         return None
     for ln in lines:
-        ln = ln.rstrip("\n")
+        # Byte order marks at the start of a row are no part of it: in a joined manifest the row that names a
+        # path again would be a row for another path, and the source it names would not be judged.
+        ln = ln.rstrip("\n").lstrip("\ufeff")
         if not ln or ln.startswith("#"):
             continue
         parts = ln.split("\t")
