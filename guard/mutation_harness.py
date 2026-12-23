@@ -1086,8 +1086,8 @@ def run_guard(sandbox, guard_key, timeout=180):
     # can encode.
     env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1", PYTHONIOENCODING="utf-8")
     p, trouble = run_group([sys.executable, os.path.join(sandbox, rel)], timeout, cwd=sandbox, env=env)
-    rc, out = (-1, "<TIMEOUT>") if p.returncode is None else (
-        p.returncode, re.sub("\r\n?", "\n", (p.stdout + p.stderr).decode("utf-8")))
+    rc, out = (-1, "<TIMEOUT>") if p.returncode is None else (p.returncode, "".join(    # each stream by itself
+        re.sub("\r\n?", "\n", stream.decode("utf-8")) for stream in (p.stdout, p.stderr)))
     if trouble:
         raise CleanupFailed(f"clean-up after guard {guard_key} (rc={rc}) failed: {trouble}")
     return rc, out

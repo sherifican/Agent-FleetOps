@@ -1603,14 +1603,15 @@ def test_a_proceed_that_never_leaves_the_buffer_gives_the_lock_back():
     """BROKEN LOCK: on a full disk the write goes into a buffer and only the flush fails."""
     if not os.path.exists("/dev/full"):
         raise unittest.SkipTest("no /dev/full here, a file every flush to which fails")
-    with tempfile.TemporaryDirectory() as t:
-        d = _repo(t)
-        with open("/dev/full", "w", encoding="utf-8") as full:
-            p = subprocess.run([sys.executable, CLI, "--repo", d, "--acquire"], stdout=full,
-                               stderr=subprocess.PIPE, text=True, env=_ENV)
-        left = os.path.exists(_lock_file(d))
-    assert p.returncode != 0 and "No space left" in p.stderr, p
-    assert not left, "a command that failed left its lock behind"
+    for encoding in ("utf-8", "ascii"):              # with ASCII the dash of the line is shown escaped
+        with tempfile.TemporaryDirectory() as t:
+            d = _repo(t)
+            with open("/dev/full", "w", encoding="utf-8") as full:
+                p = subprocess.run([sys.executable, CLI, "--repo", d, "--acquire"], stdout=full,
+                                   stderr=subprocess.PIPE, text=True, env=dict(_ENV, PYTHONIOENCODING=encoding))
+            left = os.path.exists(_lock_file(d))
+        assert p.returncode != 0 and "No space left" in p.stderr, (encoding, p)
+        assert not left, "a command that failed left its lock behind"
 
 
 def test_a_lock_file_that_cannot_be_created_is_refused_with_the_reason():

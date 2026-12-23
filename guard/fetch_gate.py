@@ -438,6 +438,8 @@ def _selftest():
 if __name__ == "__main__":
     import sys
     if "--selftest" in sys.argv:
+        if hasattr(sys.stdout, "reconfigure"):      # what the output cannot encode is shown escaped
+            sys.stdout.reconfigure(errors="backslashreplace")
         sys.exit(_selftest())
     # --file: gate a page saved to disk. The "save link as" workaround (standing method from 2026-08-06)
     # produces HTML that never passes through smart-fetch, so it would otherwise reach a reader ungated —

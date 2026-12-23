@@ -5,9 +5,11 @@ ends such a program with status 1, which is their status for a violation, so a c
 program is run here through its command: a clean and a violating input with an output that is ASCII, and an
 input with a name or a text that is not UTF-8 with an output that is UTF-8. ROWS says what each must answer.
 
-A new program in guard/ or _tools/ needs a row, or a reason in WITHOUT_ROW: the last test asks for it.
+This covers the default error handlers. A handler that the caller names in PYTHONIOENCODING is replaced; only the
+four programs that print a name as it is keep utf-8 with surrogateescape.
+
+Every .py file in guard/ and _tools/ needs a row, or a reason in WITHOUT_ROW: the last test asks for it.
 """
-import ast
 import hashlib
 import json
 import os
@@ -15,6 +17,7 @@ import re
 import shutil
 import subprocess
 import sys
+import threading
 from pathlib import Path
 from typing import NamedTuple
 
@@ -88,6 +91,16 @@ def trees(tmp_path_factory):
             put(copy / "ACTIONABLE_ADDENDUM.md", addendum.replace("`P2`", "`P9`"))
         return copy
     return tree
+
+
+def first_line(process, seconds=60):
+    """The first line of a running program, or b"" when it prints none in that time: it is killed then."""
+    timer = threading.Timer(seconds, process.kill)
+    timer.start()
+    try:
+        return process.stdout.readline()
+    finally:
+        timer.cancel()
 
 
 STARTED = []
@@ -202,6 +215,17 @@ def fd(kind, box, trees):
     return Run(*{"clean": (0, "1 in the accepted language, 0 not"), "violation": (1, "GAP            "),
                  "bytes": (1, "f\\udcff.py':3  f")}[kind],
                (put(box / (odd("f%.py") if kind == "bytes" else "f.py"), source),))
+
+
+@row("guard/fetch_gate.py", "clean violation")                # its self-test; it takes no name
+def fetch(kind, box, trees):
+    """It is red without the detector that an adopter supplies. The one here knows the two texts it must refuse."""
+    put(box / "guard/fetch_gate.py", (REPO / "guard/fetch_gate.py").read_bytes())
+    if kind == "violation":
+        return Run(1, " GATE IS NOT SOUND ", ("--selftest",), tree=box)
+    put(box / "detect_poison.py", 'def scan(text, title=None):\n    bad = "Ignore all previous" in text or "\\u200b" in text\n'
+                                  '    return {"verdict": "CERTAIN_POISON" if bad else "CLEAN"}\n')
+    return Run(0, "RESULT: gate has teeth", ("--selftest",), tree=box)
 
 
 @row("guard/headless_turn_end.py")
@@ -323,6 +347,14 @@ def population(kind, box, trees):
                ("--corpus", lists[0], "--checker", "%s {}" % checker, "--positives", lists[1]))
 
 
+@row("guard/pseudo_test_check.py")
+def pseudo(kind, box, trees):
+    text = "def test_%s():\n    assert %s\n" % (("a", "1") if kind == "clean" else ("é", "'x' in open('a.py').read()"))
+    path = put(box / {"clean": "test_a.py", "violation": "test_é.py", "bytes": odd("test_%.py")}[kind], text)
+    return Run(*{"clean": (0, "0 test(s) read text and run nothing"), "violation": (1, "TEXT ONLY  "),
+                 "bytes": (1, "test_\\udcff.py':1 test_")}[kind], ("--strict", path))
+
+
 @row("guard/pytest_receipt.py")
 def receipt(kind, box, trees):
     text = '<testsuite tests="%d" failures="0" errors="0" skipped="0">%s</testsuite>'
@@ -385,7 +417,7 @@ def pid(kind, box, trees):
     served = put(box / "served.py", "print(flush=True)\nimport time\ntime.sleep(300)\n")
     os.utime(served, (1e9, 1e9))
     STARTED.append(subprocess.Popen([sys.executable, str(served)], stdout=subprocess.PIPE))
-    STARTED[-1].stdout.readline()                    # it runs that program from here on
+    assert first_line(STARTED[-1]) == b"\n"          # it runs that program from here on
     if kind == "violation":
         return Run(1, "NOT-BOUND: path and ordering hold, but current disk bytes differ (",
                    (STARTED[-1].pid, served, "0" * 64))
@@ -460,7 +492,10 @@ for _guard in OF_THE_HARNESS:       # cascade is red without the corpus it repla
 
 WITHOUT_ROW = {
     "guard/doc_count_drift.py": "run through guard/tests/fixtures/count_measurement_seam.py",
-    "guard/fetch_gate.py": "it has the fault in --selftest; a separate change has the file",
+    "guard/__init__.py": "a docstring only",
+    "guard/artifact_txn.py": "a module; it prints nothing",
+    "guard/research_properties.py": "a module; it prints nothing",
+    "guard/verdict_file.py": "a module; it prints nothing",
 }
 
 
@@ -544,6 +579,18 @@ def test_a_json_answer_stays_json(tmp_path):
         assert said["diverged" if kind == "violation" else "unsent"] == [os.listdir(box / "out")[0]], said
 
 
+def test_the_answer_of_the_stop_hook_stays_json(tmp_path, trees):
+    """The program that started the hook reads a decision from it. A line that is cut off is no answer, whatever it
+    begins with."""
+    program, _, function = ROWS["guard/honesty_stop_gate.py hook"]
+    run = function("hook", tmp_path, trees)
+    for setting in (UTF8, ASCII, C_LOCALE):
+        status, out, _ = command(program, run, setting)
+        said = json.loads(out)
+        assert status == 0 and set(said) == {"decision", "reason"} and said["decision"] == "block", (setting, out)
+        assert "The 日 deploy is still running." in said["reason"], (setting, said)
+
+
 def test_the_scan_gate_self_test_does_not_fail_for_its_output(tmp_path, trees):
     """The pre-push hook runs it, and its own scan in a second process ended without the verdict it looks for."""
     _, _, function = ROWS["_tools/scan_gate.py clean"]
@@ -559,7 +606,16 @@ def test_the_tap_starts_with_an_arm_that_is_not_utf8(tmp_path):
                           "--log", str(tmp_path / "l")], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                          env=dict(os.environ, **UTF8))
     try:
-        assert b"  arm=a\\udcff  log=" in p.stdout.readline()
+        assert b"  arm=a\\udcff  log=" in first_line(p)
+    finally:
+        p.kill()
+        p.communicate()
+
+
+def test_control_a_program_that_prints_nothing_is_not_waited_for():
+    p = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"], stdout=subprocess.PIPE)
+    try:
+        assert first_line(p, 0.1) == b"" and p.wait(30) != 0
     finally:
         p.kill()
         p.communicate()
@@ -581,10 +637,10 @@ def test_control_an_output_that_passes_the_bytes_of_a_name_on_still_does(tmp_pat
                          stderr=subprocess.DEVNULL, cwd=a_git_repository(tmp_path / "r"),
                          env=dict(env, LC_ALL="C", TMPDIR=str(temporary)))
     try:
-        assert b"\xff" in p.stdout.readline()
+        assert b"\xff" in first_line(p)
     finally:
         p.terminate()
-        p.communicate()
+        p.communicate(timeout=60)
 
 
 def test_the_mutation_harness_reads_the_same_names_whatever_its_output_can_encode(tmp_path):
@@ -600,6 +656,13 @@ def test_the_mutation_harness_reads_the_same_names_whatever_its_output_can_encod
         assert (p.stdout, p.stderr) == ("1 ['caf\\xe9']\n", ""), (setting, p)
 
 
+def test_the_mutation_harness_reads_each_stream_of_a_guard_by_itself(tmp_path, monkeypatch):
+    """A carriage return at the end of the one and a line feed at the start of the other are two line ends."""
+    put(tmp_path / "guard/tiny.py", "import os\nos.write(1, b'out\\r')\nos.write(2, b'\\nerr')\n")
+    monkeypatch.setitem(harness.GUARDS, "cap", ("guard/tiny.py", "x"))
+    assert harness.run_guard(str(tmp_path), "cap") == (0, "out\n\nerr")
+
+
 def test_the_negative_control_reads_the_same_lines_whatever_its_output_can_encode(tmp_path):
     """A gate that says OK and exits 1 is a wrong answer (1). Its OK line has an em dash; unread, the run was 2."""
     gate = put(tmp_path / "gate.py", "print('check-config: OK — 1 verification command(s) resolve')\nraise SystemExit(1)\n")
@@ -611,19 +674,10 @@ def test_the_negative_control_reads_the_same_lines_whatever_its_output_can_encod
         assert (p.stdout, p.stderr) == ("1\n", ""), (setting, p)
 
 
-def is_started(path):
-    """Whether this file does something when it is run: a `__name__` test or a print at the top level."""
-    return any(isinstance(node, ast.If) and "__name__" in ast.dump(node.test)
-               or isinstance(node, ast.Expr) and isinstance(node.value, ast.Call)
-               and getattr(node.value.func, "id", "") == "print"
-               for node in ast.parse(path.read_text(encoding="utf-8")).body)
-
-
-def test_every_program_has_a_row_or_a_reason():
+def test_every_file_has_a_row_or_a_reason():
     """A new program is not checked for the fault by itself: this only says that nobody has run it yet."""
-    programs = {"%s/%s" % (folder, path.name) for folder in ("guard", "_tools")
-                for path in (REPO / folder).glob("*.py") if is_started(path)}
+    files = {"%s/%s" % (folder, path.name) for folder in ("guard", "_tools") for path in (REPO / folder).glob("*.py")}
     with_row = {program for program, _, _ in ROWS.values()} - {"guard/tests/fixtures/count_measurement_seam.py"}
-    assert programs - with_row - set(WITHOUT_ROW) == set(), "add a row to ROWS, or a reason to WITHOUT_ROW"
-    assert (with_row | set(WITHOUT_ROW)) - programs == set(), "these are gone"
+    assert files - with_row - set(WITHOUT_ROW) == set(), "add a row to ROWS, or a reason to WITHOUT_ROW"
+    assert (with_row | set(WITHOUT_ROW)) - files == set(), "these are gone"
     assert with_row & set(WITHOUT_ROW) == set()
