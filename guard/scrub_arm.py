@@ -59,6 +59,7 @@ ENCODED SPELLINGS: each line and each path is matched as written, and again afte
   and again as this scanner first ran them, because an overlay rule may be written for the text
   that gave. A finding still names the original line and prints it as written, never the decoded
   text; only `##[` is printed as `##\x5b`, because a CI log reads it as the start of a command. Overlay rules read the same decoded text.
+  Byte order marks in front of a line or a path do not keep the `^` of a rule from matching behind them.
   What this does NOT read:
     - what two passes leave encoded. One pass undoes a JSON layer and the percent layer inside it,
       so mixed layers can go deeper than two, but three layers of percent encoding are not read;
@@ -162,6 +163,10 @@ _FIRST_DASHED_ADDRESS = re.compile(
     r"(?P<quad>" + _FIRST_QUAD + r")", re.IGNORECASE)
 
 
+# Byte order marks before a text, as UTF-8 or UTF-16 gives them and as latin-1 does.
+_MARKS = re.compile("(?:\ufeff|\u00ef\u00bb\u00bf)+")
+
+
 def _unescape(m):
     return chr(int(m[1], 16)) if m[1] else _JSON_CONTROL.get(m[2], m[2])
 
@@ -196,7 +201,8 @@ def _readings(text):
     """The text as written, then what each decoder made of it.
 
     Every result is kept, not only the last of a pass: a value one decoder uncovers may not
-    survive the next.
+    survive the next. A reading that begins with byte order marks is given without them as well: a
+    `^` in an overlay rule would not match behind one.
     """
     out = [text]
     for escape, undash in ((_JSON_ESCAPE_NOT_CONTROL, _undash), (_JSON_ESCAPE, _undash),
@@ -214,7 +220,7 @@ def _readings(text):
             for reading in (unescaped, dashes_first, unquoted, decoded):
                 if reading not in out:
                     out.append(reading)
-    return out
+    return out + [_MARKS.sub("", r, count=1) for r in out if _MARKS.match(r)]
 
 
 def _flags(cre, readings):
