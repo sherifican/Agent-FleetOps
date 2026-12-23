@@ -29,7 +29,7 @@ the inbox the names of failed automations and of an outside project. What was re
 [![fleet-tui v5.71 on December 23, 2026: six cloud runs in flight and gemma4:12b loaded on the second box](../fleet_tui_screenshot.png)](../fleet_tui_screenshot.png)
 
 **What it shows.** Six cloud runs in flight: one codex run on GPT-6.1 Terra and five Claude agents, each with its
-task and its running time. The third agent, `Unit AZ: monitor screenshots`, is the one that took this picture. The
+task and its running time. The third agent, on monitor screenshots, is the one that took this picture. The
 second box has `gemma4:12b` loaded. The [README](../../README.md#fleet-tui-running) goes through it panel by panel.
 
 **What changed since v5.58.**
@@ -104,7 +104,7 @@ the four failed automations and the project in the GitHub alert; the version of 
 **What changed since v5.31.**
 
 - Cloud rows say what each run is working on and for how long. Before, most said only `fleet dispatch` or `dispatch`.
-- In the lane table, runs from the second box are written as `+2`. Before, the same column had `+1jb`.
+- In the lane table, runs from the second box are written as a plain number, `+2`. Before, the name of the box was shortened after it.
 
 **Replaced:** the address; in POSTURE a line about the backup, the number of dependencies behind and the two lines that
 name one; the version of ollama on the second box. The title bar of the terminal window, which showed a path, is cut off. The pop-up in the

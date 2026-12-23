@@ -98,7 +98,7 @@ another machine). The commit history tells that story.
 >*Captured live from my personal box, shows active models, session state, and more. critical for monitoring your fleet and verifying that what your model asserts about the current state is true.*
 
 **December 9, 2026, 4:10 pm, version 5.58: a local Qwen4 beside six cloud runs.** The MODELS panel counts seven in
-flight. The local one is `qwen4-iq4xs` on the main box, served on port 8344 and holding 14.1 GB of video memory; `gpu0`
+flight. The local one is `qwen4-iq4xs` on the main box, holding 14.1 GB of video memory; `gpu0`
 has 15.0 of its 15.9 GB in use. The second box, on the right, has no model loaded. Each cloud row names the provider,
 the task and the running time, and the model where it is known: a grok session (1 minute), codex on GPT-6.2 Sol
 (25 seconds), agy on Gemini 4 Carbon (3 minutes), a Claude agent that builds tasks and scorers (57 minutes), and two
