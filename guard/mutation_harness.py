@@ -941,8 +941,8 @@ MUTATIONS = [
     M("PT1", "pseudo", "guard/pseudo_test_check.py",
       "a test that runs the program is listed too - every test that reads a log becomes a false alarm",
       "'a test that runs something is not listed'",
-      "        if self.runs(function, scope):\n            return False",
-      "        if False:\n            return False",
+      "        return not self.runs(function, scope) and ",
+      "        return ",
       expect="test_a_test_that_runs_something_is_not_listed"),
     M("PT2", "pseudo", "guard/pseudo_test_check.py",
       "a marker without a reason counts as a pin - the exemption costs nothing",
@@ -971,8 +971,8 @@ MUTATIONS = [
     M("PT6", "pseudo", "guard/pseudo_test_check.py",
       "text that a helper of the same file returns is no longer followed",
       "'a helper, a fixture and a constant of the same file are followed'",
-      "                found |= given\n        return found",
-      "        return found",
+      "                found |= self._by_caller(self.giving.get(self._callee(c), set()), c, scope)\n",
+      "",
       expect="test_a_test_that_only_reads_text_is_listed"),
 ]
 
