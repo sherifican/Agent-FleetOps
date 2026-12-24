@@ -816,8 +816,7 @@ def _selftest():
                        GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t")
 
         def git(*a):
-            return subprocess.run(["git", "-C", d] + list(a), capture_output=True,
-                                  text=True, env=env)
+            return subprocess.run(["git", "-C", d] + list(a), capture_output=True, env=env)
         git("init", "-q", "--template=")    # the user's template can carry an ignore rule
         with open(os.path.join(d, "a.txt"), "w", encoding="utf-8") as fh:
             fh.write("committed\n")

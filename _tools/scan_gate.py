@@ -3900,7 +3900,7 @@ def self_test():
 
         def _m4_scan():
             return subprocess.run([sys.executable, m4_driver, os.path.join(m4, "staging")],
-                                  capture_output=True, text=True)
+                                  capture_output=True, text=True, errors="surrogateescape")
 
         _hit = _m4_scan()
         _hit_out = _hit.stdout + _hit.stderr

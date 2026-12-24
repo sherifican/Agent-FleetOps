@@ -330,7 +330,7 @@ def banned_objects(repo):
 
     checks = git_bytes(["cat-file", "--batch-check=%(objectname) %(objecttype)"], repo,
                        input=("\n".join(ids) + "\n").encode())
-    lines = checks.decode().split("\n")
+    lines = checks.decode("utf-8", "surrogateescape").split("\n")
     if lines[-1] == "":
         lines.pop()
     if len(lines) != len(ids):
@@ -357,7 +357,7 @@ def banned_objects(repo):
             header_end = body.find(b"\n", pos)
             if header_end == -1:
                 raise RuntimeError("tree batch truncated")
-            header = body[pos:header_end].decode().split(" ")
+            header = body[pos:header_end].decode("utf-8", "surrogateescape").split(" ")
             if len(header) != 3 or header[:2] != [tree, "tree"]:
                 raise RuntimeError(f"unexpected batch header {header!r}")
             try:

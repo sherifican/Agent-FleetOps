@@ -18,7 +18,8 @@ So the verdict requires all four, together:
 
 A crash, an import error, a missing interpreter, an environment problem: each is non-zero, none
 of them produces those four. That failure is UNMEASURED (2) — the control did not run — and is
-reported as such rather than being counted as proof of teeth.
+reported as such rather than being counted as proof of teeth. Output that holds a byte that is not
+UTF-8 is UNMEASURED too, whatever its other lines say: they are printed and not judged.
 
 Exit codes: 0 the control behaved · 1 it did not (the runner has lost the ability to fail)
 · 2 the control itself could not be run.
@@ -48,6 +49,8 @@ def classify(rc, out):
     rejected = any(line == MARKER for line in lines)
     clean = any(line == "check-config: OK" or line.startswith("check-config: OK — ")
                 for line in lines)
+    if re.search("[\udc80-\udcff]", out):         # run() gives one of these for a byte that is not UTF-8
+        return 2, "exit %s, and the output holds bytes that are not UTF-8, so its lines were not judged" % rc
     # `out` is both streams. The runner looks for a crash on stderr only, because a guard may quote one.
     # This gate quotes none, so the sentence anywhere means that it crashed, also when it caught the
     # crash and printed it on stdout: such a run proves nothing, whatever verdict stands beside it.
@@ -79,7 +82,7 @@ def run(config, gate=GATE):
     env = dict(os.environ, HONESTY_GATE_CONFIG=config, PYTHONIOENCODING="utf-8")
     try:
         proc = subprocess.run([sys.executable, gate, "--check-config"], env=env,
-                              capture_output=True, encoding="utf-8")
+                              capture_output=True, encoding="utf-8", errors="surrogateescape")
     except OSError as exc:
         return None, str(exc)
     return proc.returncode, proc.stdout + proc.stderr
@@ -102,6 +105,11 @@ class Parser(argparse.ArgumentParser):
         super().error(no_command(message if message.isprintable() else repr(message)))
 
 
+def shown(text):
+    """`text` as printed, with the number of each byte that is not UTF-8."""
+    return no_command(text.encode("utf-8", "surrogateescape").decode("utf-8", "backslashreplace"))
+
+
 def main(argv=None):
     ap = Parser(description="the runner's standing negative control")
     ap.add_argument("--config", default=FIXTURE, help="the deliberately broken config")
@@ -112,7 +120,7 @@ def main(argv=None):
     if state == 2:
         print("2 UNMEASURED — the control could not be run: %s" % why)
         for line in out.splitlines():
-            print("   | %s" % no_command(line))
+            print("   | %s" % shown(line))
         return 2
     if state == 0:
         print("   broken fixture detected for its own named reason (%s) — the runner can fail" % why)

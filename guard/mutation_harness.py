@@ -1037,10 +1037,11 @@ REPO_LOCAL_ENV = (
 
 def sh(cmd, cwd=None):
     """Run a git command that reads no configuration but the repository's own. git reads an ignore file
-    under XDG_CONFIG_HOME even with no configuration at all, so that name is set as well."""
+    under XDG_CONFIG_HOME even with no configuration at all, so that name is set as well. A message of git can
+    quote a path with a byte that is not UTF-8. It is kept, so two outputs that differ in one stay two."""
     env = {k: v for k, v in os.environ.items() if k not in REPO_LOCAL_ENV}
     env.update(dict.fromkeys(("GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM", "XDG_CONFIG_HOME"), os.devnull))
-    return subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, env=env)
+    return subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, errors="surrogateescape", env=env)
 
 
 # population_arm.py and passback_send_check.py carry the same lines from here to CleanupFailed, because
