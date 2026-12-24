@@ -56,11 +56,11 @@ def end(*a, **k):
     return attached(text_of_end(*a, **k))
 
 
-def read_output(status, code, output="3 passed", tool="TaskOutput", key="task_id", task="b1"):
+def read_output(status, code, output="3 passed", tool="TaskOutput", key="task_id", task="b1", head=None):
     use = U("o", "")
     use["message"]["content"][0].update(name=tool, input={key: task})
     code = f"<exit_code>{code}</exit_code>\n\n" if code is not None else ""
-    head = "" if tool == "BashOutput" else f"<retrieval_status>success</retrieval_status>\n\n<task_id>{task}</task_id>\n\n"
+    head = head if head is not None else "" if tool == "BashOutput" else f"<retrieval_status>success</retrieval_status>\n\n<task_id>{task}</task_id>\n\n"
     return [use, R("o", body=f"{head}<status>{status}</status>\n\n{code}<output>\n{output}\n</output>")]
 
 
@@ -124,6 +124,26 @@ def test_what_does_not_show_the_end(gate, record):
 ], ids=["still running", "the words in the output", "another task", "another tool"])
 def test_an_output_that_does_not_show_the_end(gate, records):
     blocked(stop(gate, *start(), *records), NOTE.format("suite"))
+
+
+ID, FETCHED = "<task_id>{}</task_id>\n\n", "<retrieval_status>{}</retrieval_status>\n\n"
+
+
+@pytest.mark.parametrize("head", [
+    FETCHED.format("success") + ID.format("b2"), ID.format("b2"), FETCHED.format("timeout") + ID.format("b1"),
+    FETCHED.format("not_ready") + ID.format("b1"), FETCHED.format("timeout"), ID.format("b2") + ID.format("b1"),
+], ids=["another task", "another task, no more said", "timeout", "not ready", "timeout, no id", "two ids"])
+def test_an_answer_that_is_not_the_end_of_the_task_asked_for(gate, head):
+    """The call asks for b1. What the answer says about another task, or without having fetched one, is no end of b1."""
+    blocked(stop(gate, *start(), *read_output("completed", 0, head=head)), NOTE.format("suite"))
+    passed = [U("p", "pytest suite"), R("p", body="3 passed")]
+    assert_verdict(stop(gate, *passed, *start(), *read_output("failed", 1, "1 failed", head=head)), "P")
+
+
+@pytest.mark.parametrize("head", ["", ID.format("b1"), FETCHED.format("success"), "<task_type>local_bash</task_type>\n\n"],
+                         ids=["neither", "the id", "fetched", "the type"])
+def test_control_an_answer_that_leaves_something_out(gate, head):
+    assert_verdict(stop(gate, *start(), *read_output("completed", 0, head=head)), "P")
 
 
 def test_one_id_for_two_calls_in_the_background_is_no_evidence(gate):

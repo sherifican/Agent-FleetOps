@@ -2109,8 +2109,19 @@ _LAUNCHED = re.compile(r"^Command (?:running in background with ID: |was manuall
 _TASK_END = re.compile(r"<task-notification>\n<task-id>[^<\n]*</task-id>\n<tool-use-id>([^<\n]+)</tool-use-id>\n"
                        r"(?:<(?:task-type|output-file)>[^<\n]*</[\w-]+>\n)*<status>(?:completed|failed)</status>\n"
                        r"<summary>Background command [^<]* (?:completed \(exit code|failed with exit code) (\d+)\b[^<]*</summary>")
-_OUTPUT_END = re.compile(r"\s*(?:<(?:retrieval_status|task_id|task_type)>[^<\n]*</\w+>\s*)*"
+_OUTPUT_END = re.compile(r"\s*((?:<(?:retrieval_status|task_id|task_type)>[^<\n]*</\w+>\s*)*)"
                          r"<status>(?:completed|failed)</status>\s*<exit_code>(\d+)</exit_code>")
+
+
+def _read_end(task, content):
+    """The result of TASK if CONTENT, the answer to a question for its output, reports its end, else None. An answer that
+    names another task, or says that it could not be fetched (`timeout`), reports nothing about this one."""
+    text = _result_text(content) or ""
+    end = _OUTPUT_END.match(text)
+    if end is None or any(value != {"task_id": task, "retrieval_status": "success"}.get(tag, value)
+                          for tag, value in re.findall(r"<(\w+)>([^<\n]*)<", end[1])):
+        return None
+    return _ended(end[2], text[end.end():])
 
 
 def _launched(use, content):
@@ -2229,11 +2240,9 @@ def select_records(records, payload):
                         if task is not None:
                             launched.append((ui, tool_id, task, use))
                         elif use.get("name") in ("TaskOutput", "BashOutput") and isinstance(use.get("input"), dict):
-                            text = _result_text(c.get("content")) or ""
-                            end = _OUTPUT_END.match(text)
                             task = use["input"].get("task_id") or use["input"].get("bash_id")
-                            if end and _identifier(task):
-                                ends.append((2, task, _ended(end[1], text[end.end():])))
+                            if _identifier(task) and (end := _read_end(task, c.get("content"))):
+                                ends.append((2, task, end))
         for key, name, result in ends if eligible[i] and (not prompt_mode or d.get("promptId", prompt) == prompt) else ():
             of = [x for x in launched if x[0] > barrier and x[key] == name]
             if len(of) == 1:
