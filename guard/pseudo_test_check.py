@@ -336,7 +336,8 @@ class _Script:
                 inner = self.judging.get(self._callee(n), set())
                 found |= self._by_caller(inner - {"argument"}, n, scope)
                 if "argument" in inner or getattr(n.func, "attr", "").startswith("assert"):
-                    for a in n.args + [k.value for k in n.keywords if inner]:
+                    # `msg=` of an assert... call is what a failure prints. A helper of this file may judge its own `msg`.
+                    for a in n.args + [k.value for k in n.keywords if inner or k.arg != "msg"]:
                         found |= self.text_in(a, scope, texts)
         return found
 

@@ -48,6 +48,13 @@ LISTED = {
     "raise": "def test_x():\n    if 'retry' not in (HERE / 'prog.py').read_text():\n        raise AssertionError('no')\n",
     "unittest": "import unittest\nclass T(unittest.TestCase):\n    def test_x(self):\n"
                 "        self.assertIn('retry', (HERE / 'prog.py').read_text())\n",
+    "unittest-by-keyword": "class T:\n    def test_x(self):\n        t = (HERE / 'prog.py').read_text()\n"
+                           "        self.assertIn(member='retry', container=t)\n",
+    "unittest-by-keywords-in-a-dict": "class T:\n    def test_x(self):\n"
+                                      "        self.assertIn(**{'member': 'retry', 'container': (HERE / 'prog.py').read_text()})\n",
+    "unittest-by-keyword-with-a-message": "class T:\n    def test_x(self):\n        t = (HERE / 'prog.py').read_text()\n"
+                                          "        self.assertIn(member='retry', container=t, msg='no retry')\n",
+    "helper-that-judges-its-msg": "def look(msg):\n    assert 'retry' in msg\ndef test_x():\n    look(msg=(HERE / 'prog.py').read_text())\n",
     "in-an-else": "if os.name == 'nt':\n    pass\nelse:\n    def test_x():\n        assert 'retry' in (HERE / 'prog.py').read_text()\n",
     "in-an-except": "try:\n    pass\nexcept OSError:\n    def test_x():\n        assert 'retry' in (HERE / 'prog.py').read_text()\n",
     "helper-that-asserts": "def look():\n    assert 'retry' in (HERE / 'prog.py').read_text()\ndef again():\n    look()\n"
@@ -126,6 +133,12 @@ NOT_LISTED = {
                                                  "    (tmp_path / 'a').write_text('x')\n    look(path=tmp_path / 'a')\n",
     "helper-that-asserts-on-something-else": "def look(rc):\n    assert rc == 0\ndef test_x():\n    text = (HERE / 'prog.py').read_text()\n"
                                              "    look(0)\n",
+    "text-only-in-the-message": "class T:\n    def test_x(self):\n        t = (HERE / 'prog.py').read_text()\n"
+                                "        self.assertEqual(first=1 + 1, second=2, msg=t)\n",
+    "file-of-the-test-by-keyword": "class T:\n    def test_x(self, tmp_path):\n        (tmp_path / 'a').write_text('x')\n"
+                                   "        self.assertEqual(first='x', second=(tmp_path / 'a').read_text())\n",
+    "module-called-in-a-keyword": "class T:\n    def test_x(self):\n        t = (HERE / 'log').read_text()\n"
+                                  "        self.assertEqual(first=prog.main(), second=t)\n",
     "another-attribute": "class T:\n    def test_x(self):\n        self.n = (HERE / 'prog.py').read_text()\n        assert self.ready\n",
     "key-of-the-entry": "def test_x():\n    box, i = {}, 0\n    box[i] = (HERE / 'prog.py').read_text()\n    assert i == 0\n",
     "reads-and-asserts-nothing-on-it": "def test_x():\n    text = (HERE / 'prog.py').read_text()\n    assert 1 + 1 == 2\n",
