@@ -30,8 +30,8 @@
       <rect x="202" width="178" height="28" rx="14" fill="#150f22" stroke="#b388ff" stroke-opacity="0.55" stroke-width="1"/>
       <text x="291" y="18" text-anchor="middle" font-family="Consolas, monospace" font-size="9.5" font-weight="bold" fill="#b388ff" letter-spacing="0.05em">FAIL-STOP CONCURRENCY</text>
 
-      <rect x="392" width="188" height="28" rx="14" fill="#0b1a12" stroke="#39d36f" stroke-opacity="0.55" stroke-width="1"/>
-      <text x="486" y="18" text-anchor="middle" font-family="Consolas, monospace" font-size="9.5" font-weight="bold" fill="#39d36f" letter-spacing="0.05em">HASH-VERIFIED PASSBACK</text>
+      <rect x="392" width="184" height="28" rx="14" fill="#0b1a12" stroke="#39d36f" stroke-opacity="0.55" stroke-width="1"/>
+      <text x="484" y="18" text-anchor="middle" font-family="Consolas, monospace" font-size="9.5" font-weight="bold" fill="#39d36f" letter-spacing="0.05em">HASH-VERIFIED PASSBACK</text>
     </g>
   </g>
 
@@ -46,25 +46,25 @@
     <g font-family="Consolas, monospace">
       <text x="62" y="70" text-anchor="end" font-size="15" font-weight="bold" fill="#22d3ee">7</text>
       <text x="76" y="70" font-size="11" fill="#e2e8f0">protocol specs</text>
-      <text x="386" y="70" text-anchor="end" font-size="11" fill="#9aa4ba">lock · curation · map · +4 more</text>
-      <text x="62" y="100" text-anchor="end" font-size="15" font-weight="bold" fill="#b388ff">28</text>
-      <text x="76" y="100" font-size="11" fill="#e2e8f0">guards</text>
-      <text x="386" y="100" text-anchor="end" font-size="11" fill="#9aa4ba">mutation proofs are scoped</text>
-      <text x="62" y="130" text-anchor="end" font-size="15" font-weight="bold" fill="#39d36f">30</text>
-      <text x="76" y="130" font-size="11" fill="#e2e8f0">skills</text>
-      <text x="386" y="130" text-anchor="end" font-size="11" fill="#9aa4ba">generalized agent procedures</text>
-      <text x="62" y="160" text-anchor="end" font-size="15" font-weight="bold" fill="#22d3ee">16925</text>
-      <text x="76" y="160" font-size="11" fill="#e2e8f0">tests</text>
-      <text x="386" y="160" text-anchor="end" font-size="11" fill="#9aa4ba">13315 guard + 3610 TUI · no live fleet</text>
-      <text x="62" y="190" text-anchor="end" font-size="15" font-weight="bold" fill="#b388ff">116</text>
-      <text x="76" y="190" font-size="11" fill="#e2e8f0">measured rows</text>
-      <text x="386" y="190" text-anchor="end" font-size="11" fill="#9aa4ba">throughput, limits stated</text>
-      <text x="62" y="220" text-anchor="end" font-size="15" font-weight="bold" fill="#39d36f">6</text>
-      <text x="76" y="220" font-size="11" fill="#e2e8f0">adoption steps</text>
-      <text x="386" y="220" text-anchor="end" font-size="11" fill="#9aa4ba">user-gated, diffs reviewed</text>
+      <text x="386" y="70" text-anchor="end" font-size="11" fill="#9aa4ba">lock, curation, map, +4 more</text>
+      <text x="62" y="98" text-anchor="end" font-size="15" font-weight="bold" fill="#b388ff">28</text>
+      <text x="76" y="98" font-size="11" fill="#e2e8f0">guards</text>
+      <text x="386" y="98" text-anchor="end" font-size="11" fill="#9aa4ba">mutation proofs are scoped</text>
+      <text x="62" y="126" text-anchor="end" font-size="15" font-weight="bold" fill="#39d36f">30</text>
+      <text x="76" y="126" font-size="11" fill="#e2e8f0">skills</text>
+      <text x="386" y="126" text-anchor="end" font-size="11" fill="#9aa4ba">generalized agent procedures</text>
+      <text x="62" y="154" text-anchor="end" font-size="15" font-weight="bold" fill="#22d3ee">16925</text>
+      <text x="76" y="154" font-size="11" fill="#e2e8f0">tests</text>
+      <text x="386" y="154" text-anchor="end" font-size="11" fill="#9aa4ba">13315 guard + 3610 TUI · no live fleet</text>
+      <text x="62" y="182" text-anchor="end" font-size="15" font-weight="bold" fill="#b388ff">116</text>
+      <text x="76" y="182" font-size="11" fill="#e2e8f0">measured rows</text>
+      <text x="386" y="182" text-anchor="end" font-size="11" fill="#9aa4ba">throughput, limits stated</text>
+      <text x="62" y="210" text-anchor="end" font-size="15" font-weight="bold" fill="#39d36f">6</text>
+      <text x="76" y="210" font-size="11" fill="#e2e8f0">adoption steps</text>
+      <text x="386" y="210" text-anchor="end" font-size="11" fill="#9aa4ba">user-gated, diffs reviewed</text>
     </g>
 
-    <path d="M18,238 L386,238" stroke="#232a3b" stroke-width="1" stroke-dasharray="3,4"/>
-    <text x="18" y="254" font-family="Consolas, monospace" font-size="10.5" fill="#ffc266">no pattern becomes automation without a reviewed diff</text>
+    <path d="M18,223 L386,223" stroke="#232a3b" stroke-width="1" stroke-dasharray="3,4"/>
+    <text x="18" y="242" font-family="Consolas, monospace" font-size="10.5" fill="#ffc266">no pattern becomes automation without a reviewed diff</text>
   </g>
 </svg>
