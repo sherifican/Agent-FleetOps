@@ -199,7 +199,8 @@ def _card_value(text):
 def gpu_cards(text: str, status: int = 0) -> Rows:
     """PURE: what nvidia-smi printed, one dict per card with the keys of _CARD; None is a value that was not read. The place in the
     list is the number of the card: the one that its row names, or else its place among the rows. A card whose row is an error
-    message, has fewer than three values or is not there although one with a higher number is, has nothing but None.
+    message, has fewer than three values or is not there although one with a higher number is, has nothing but None. A line with
+    neither a number nor a value takes the first free place, as it can be the card that is missing between those with a number.
     `unread` is set if there may be more cards: none is listed, nvidia-smi ended with an error, or a line is no row."""
     rows, unread = [], status != 0
     for line in filter(str.strip, text.splitlines()):
@@ -223,6 +224,9 @@ def gpu_cards(text: str, status: int = 0) -> Rows:
     for number, card in rows:
         if cards.get(number) is card:
             place = number
+            continue
+        if number is None and not any(value is not None for value in card.values()):
+            cards[next(free for free in range(len(cards) + 1) if free not in cards)] = card
             continue
         place += 1
         while place in cards:

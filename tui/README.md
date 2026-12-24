@@ -34,7 +34,8 @@ The size, `gb`, is `null` for a sidecar whose memory could not be read, and `?GB
 
 `gpu` has one object for each card, with `used` and `total` (MiB), `temp` (°C) and `util` (the load in percent). Each is a number, or
 `null` if `nvidia-smi` gave none for this card, so a card that has fallen off the bus is an object with four `null`. The place in the list is the
-number of the card: the one that `nvidia-smi` gives in its row, or else the place of the row. An empty `gpu` says that `nvidia-smi` named no card
+number of the card: the one that `nvidia-smi` gives in its row, or else the place of the row. An error message or an empty row that has no
+number stands for the first number that no row has. An empty `gpu` says that `nvidia-smi` named no card
 or could not be asked, not that there is none. If `nvidia-smi` ended with an error, cards can be missing in the list; the text form of both
 commands says so, the JSON does not.
 

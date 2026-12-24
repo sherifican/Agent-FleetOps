@@ -432,6 +432,10 @@ SMI = {   # what `nvidia-smi` prints and its exit status, the cards, and whether
     "a-warning-under-the-rows": (ROW_COOL + ROW_HOT + "WARNING: infoROM is corrupted at gpu 0000:XX:00.0\n", 14, [COOL, HOT], 1),
     "a-line-that-is-no-row": ("something else, and more, and more\n" + ROW_HOT, 0, [HOT], 1),
     "its-own-number": ("200, 16000, 95, 2, 1\n", 0, [NOTHING, HOT], 0), "its-own-number-after-the-error-of-the-other": (GONE + "200, 16000, 95, 2, 0\n", 15, [HOT, NOTHING], 1),
+    "card-0-gone-named-last": ("200, 16000, 95, 2, 1\n" + GONE, 15, [NOTHING, HOT], 1), "card-1-gone-named-last": ("100, 16000, 40, 1, 0\n200, 16000, 95, 2, 2\n" + GONE, 15, [COOL, NOTHING, HOT], 1),
+    "card-0-without-a-value-named-last": ("200, 16000, 95, 2, 1\n" + NO_ROW, 0, [NOTHING, HOT], 0), "two-gone-and-one-place-free": ("200, 16000, 95, 2, 1\n" + GONE * 2, 15, [NOTHING, HOT, NOTHING], 1),
+    "control-the-last-gone-after-a-number": ("200, 16000, 95, 2, 0\n" + GONE, 15, [HOT, NOTHING], 1), "control-gone-named-first": (GONE + "200, 16000, 95, 2, 1\n", 15, [NOTHING, HOT], 1),
+    "control-gone-in-the-middle": (ROW_COOL + GONE + ROW_HOT, 15, [COOL, NOTHING, HOT], 1),
     "a-number-that-is-none": ("100, 16000, 40, 1, [N/A]\n200, 16000, 95, 2, 999999999\n", 0, [COOL, HOT], 0), "the-same-number-twice": ("100, 16000, 40, 1, 0\n200, 16000, 95, 2, 0\n", 0, [COOL, HOT], 0),
     "fails": (FAILED, 9, [], 1), "no-card": ("No devices were found\n", 6, [], 1), "silent": ("", 0, [], 1), "blank": ("\n \n", 0, [], 1),
     "control-both": (ROW_COOL + ROW_HOT, 0, [COOL, HOT], 0), "control-numbered": ("100, 16000, 40, 1, 0\n\n200, 16000, 95, 2, 1\n", 0, [COOL, HOT], 0), "control-below-zero": ("0, 1, -5, 0\n", 0, [dict(used=0, total=1, temp=-5, util=0)], 0)}
