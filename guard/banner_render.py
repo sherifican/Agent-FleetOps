@@ -645,5 +645,5 @@ if __name__ == "__main__":
         raise SystemExit(_selftest())
     code, report = check()
     for ln in ["banner render — " + report[0]] + report[1:]:
-        print(ln.replace("##[", "##\\x5b"))       # an error text can quote the file
+        print(re.sub(r"(?i)(##(?:vso)?)\[", r"\1\\x5b", ln))       # an error text can quote the file
     raise SystemExit(code)

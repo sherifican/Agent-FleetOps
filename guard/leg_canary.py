@@ -295,9 +295,9 @@ def main(argv=None) -> int:
     results = probe_all(selected, runner=runner)
 
     for result in results:
-        # What a leg said can have several lines. Each further one gets a bar in front, and `##[` is not
-        # shown as such: a CI log reads a line that begins with `::error::`, or holds `##[error]`, as a command.
-        evidence = "\n           | ".join(result.evidence.replace("##[", "##\\x5b").splitlines())
+        # What a leg said can have several lines. Each further one gets a bar in front, and `##[` and
+        # `##vso[` are not shown as such: a CI log reads a line that begins with `::error::`, or holds one of them, as a command.
+        evidence = "\n           | ".join(re.sub(r"(?i)(##(?:vso)?)\[", r"\1\\x5b", result.evidence).splitlines())
         print(f"{result.outcome:<10} {result.leg}  rc={result.rc}  {evidence}")
         if result.outcome == "ALIVE":
             state[result.leg] = {"last_alive_seq": now}

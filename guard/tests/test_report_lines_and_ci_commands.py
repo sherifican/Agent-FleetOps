@@ -23,6 +23,7 @@ import comms_filing  # noqa: E402
 import contract_agreement  # noqa: E402
 import doc_count_drift  # noqa: E402
 import fd_ownership_check  # noqa: E402
+import negative_control  # noqa: E402
 import org_lint  # noqa: E402
 import scrub_arm  # noqa: E402
 import voice_check  # noqa: E402
@@ -535,6 +536,121 @@ def test_a_file_name_with_a_command_of_azure_pipelines(tmp_path):
     rc, out = run(REPO / "guard/scrub_arm.py", "--root", tmp_path / "t")
     assert rc == 1
     assert_no_command(out, "%s ##vso\\x5btask.x]y.txt:0 " % ADDRESS, "'%s z\\n##VSO\\x5btask.x]y.txt':0 " % ADDRESS)
+
+
+# ---- the text that a guard quotes, and the rule written once -------------------------------------
+RULE = r"(?i)(##(?:vso)?)\["                          # the pattern of display_value
+
+
+def other_spellings(source):
+    """The lines of a program with a text, docstrings and comments left out, that holds a prefix or a pattern for one
+    and is not RULE. A pattern that finds the prefix without naming it, `#{2}\\[` for example, is not seen."""
+    tree = ast.parse(source)
+    docs = {id(n.value) for n in ast.walk(tree) if isinstance(n, ast.Expr)}
+    texts = [n for n in ast.walk(tree) if isinstance(n, ast.Constant) and isinstance(n.value, (str, bytes)) and id(n) not in docs]
+    return sorted({n.lineno for n in texts if n.value != RULE and re.search(r"##\[|vso", str(n.value).replace("\\", ""), re.I)})
+
+
+@pytest.mark.parametrize("line, found", [
+    ('print(x.replace("##[", "##\\\\x5b"))', [2]), ("y = f'{x}'.replace('##[', '')", [2]), ('re.sub(r"##\\[", "", x)', [2]),
+    ('x.replace("##vso[", "")', [2]), ('re.sub(r"(##(?:vso)?)\\[", "", x)', [2]), ('x.replace(b"##[", b"")', [2]),
+    ("re.sub(%r, '', x)" % RULE, []), ("x.replace('## [', '')", []), ("pass  # ##[error]", []), ("'a docstring: ##[error]'", [])])
+def test_control_the_old_rule_is_seen_and_a_comment_is_not(line, found):
+    assert other_spellings("import re\n%s\n" % line) == found
+
+
+def test_no_program_writes_the_rule_in_a_way_of_its_own():
+    """REPAIRED: 34 places in 18 files replaced `##[` by themselves, and each of them printed `##vso[`."""
+    listed = subprocess.run(["git", "-C", str(REPO), "ls-files", "-z", "--cached", "--others", "--exclude-standard", "*.py"],
+                            capture_output=True, text=True)
+    if listed.returncode:
+        pytest.skip("this tree is no git repository, so its programs are not known")
+    sources = {n: (REPO / n).read_text(encoding="utf-8") for n in listed.stdout.split("\0")
+               if n and "tests" not in n.split("/") and (REPO / n).is_file()}
+    assert {n: lines for n, source in sources.items() if (lines := other_spellings(source))} == {}
+    assert set(COPIES) < {n for n, source in sources.items() if RULE in source}                      # CONTROL
+
+
+AZURE, HARMLESS = "##VsO[task.x]y", "##VsO\\x5btask.x]y"
+
+
+def test_a_quoted_line_with_a_command_of_azure_pipelines(tmp_path):
+    page = tmp_path / "t/page.md"
+    page.parent.mkdir()
+    page.write_text("We believe\t%s %s\nRELEVANCE: Memory = %s\n" % (ADDRESS, AZURE, AZURE))
+    rc, lines = voice_check.check(str(page.parent))
+    assert rc == 1
+    assert_no_command("\n".join(lines), " 1: We believe\t%s %s" % (ADDRESS, HARMLESS))                 # the tab stays a tab
+    for script, args, shown in (
+            ("guard/brief_scan.py", [page], "[dispatcher-belief] We believe\t%s %s\n" % (ADDRESS, HARMLESS)),
+            ("guard/scrub_arm.py", ["--root", page.parent], "We believe\t%s %s\n" % (ADDRESS, HARMLESS)),
+            ("check_leg_contract.py", [page], "RELEVANCE Memory: '##VSO\\x5bTASK.X]Y' is not")):      # it shows capitals
+        rc, out = run(REPO / script, *args)
+        assert rc == 1, out
+        assert_no_command(out, shown)
+
+
+@pytest.mark.parametrize("script,args,status,shown", [
+    ("guard/reader_record.py", [AZURE], 1, HARMLESS), ("guard/pytest_receipt.py", [AZURE], 2, HARMLESS),
+    ("guard/one_writer_gate.py", ["--repo", AZURE], 2, HARMLESS),
+    ("guard/population_arm.py", ["--corpus", AZURE, "--checker", "true"], 2, HARMLESS),
+    ("guard/fetch_gate.py", ["--file", AZURE], 2, "unreadable page '##VsO%5Btask.x]y'")])
+def test_a_missing_path_with_a_command_of_azure_pipelines(tmp_path, monkeypatch, script, args, status, shown):
+    monkeypatch.chdir(tmp_path)
+    rc, out = run(REPO / script, *args)
+    assert rc == status, out
+    assert_no_command(out, shown)
+
+
+def test_the_places_that_quote_a_message_with_a_command_of_azure_pipelines(tmp_path, monkeypatch, capsys, scanner):
+    """git's message, a configuration, an anchor, a verb, a leg's answer, a row of the scanner, an SVG."""
+    tree = tmp_path / AZURE
+    for name in ("guard/mutation_harness.py", "guard/verdict_file.py", "guard/banner_render.py", "docs/banner.svg", "docs/banner.png"):
+        (tree / name).parent.mkdir(parents=True, exist_ok=True)
+        (tree / name).write_bytes((REPO / name).read_bytes())
+    (tree / ".git").write_text("gitdir: %s\n" % AZURE)
+    svg = tree / "docs/banner.svg"
+    svg.write_text(re.sub(r'viewBox="[^"]*"', 'viewBox="0 0 %s 5"' % AZURE, svg.read_text(encoding="utf-8"), count=1), encoding="utf-8")
+    config = tmp_path / "gate.json"
+    config.write_text(json.dumps({AZURE: 1, "subjects": []}))
+    (tmp_path / "o/guard").mkdir(parents=True)
+    (tmp_path / "o/README.md").write_text("x\n")
+    (tmp_path / "o/guard/org_anchors.txt").write_text("gone %s: a reason\n" % AZURE)
+    (tmp_path / "s/_tools").mkdir(parents=True)
+    (tmp_path / "s/_tools/scan_allow.tsv").write_text("gone %s.txt\taws-key\tcontent\n" % AZURE)
+    leg = tmp_path / "home/.local/bin/kimi-cli"
+    leg.parent.mkdir(parents=True)
+    leg.write_text("#!/bin/sh\necho 'limit %s' >&2\nexit 1\n" % AZURE)
+    leg.chmod(0o755)
+    home = dict(HOME=str(tmp_path / "home"), PATH="/usr/bin:/bin")
+    for script, args, env, status, shown in (
+            (tree / "guard/mutation_harness.py", ["--verify-anchors"], {}, 2, HARMLESS),
+            (tree / "guard/mutation_harness.py", [], {}, 2, HARMLESS), (tree / "guard/banner_render.py", [], {}, 2, HARMLESS),
+            (REPO / "guard/honesty_stop_gate.py", ["--check-config"], dict(HONESTY_GATE_CONFIG=str(config)), 1, "key '%s'" % HARMLESS),
+            (REPO / "guard/org_lint.py", ["--root", tmp_path / "o"], {}, 1, "declaration 'gone %s' names" % HARMLESS),
+            (scanner, [tmp_path / "s"], {}, 0, "'gone %s.txt'" % HARMLESS),
+            (REPO / "guard/leg_canary.py", ["--legs", "kimi", "--state", tmp_path / "state"], home, 1, "limit " + HARMLESS)):
+        rc, out = run(script, *args, **env)
+        assert rc == status, out
+        assert_no_command(out, shown)
+    monkeypatch.setattr(contract_agreement, "compare", lambda _readings: ["banned verb '%s'" % AZURE])
+    assert contract_agreement.main() == 1
+    assert_no_command(capsys.readouterr().out, "banned verb '%s'\n" % HARMLESS)
+    monkeypatch.setattr(negative_control, "run", lambda _config: (0, "x " + AZURE))
+    assert negative_control.main([]) != 0
+    assert_no_command(capsys.readouterr().out, "   | x %s\n" % HARMLESS)
+
+
+def test_the_send_check_with_a_command_of_azure_pipelines(tmp_path, outbox):
+    name = "2026-09-01 %s.txt" % AZURE
+    (Path(outbox["PASSBACK_OUTBOX"]) / name).write_text("x")
+    rc, out = run(REPO / "guard/passback_send_check.py", **outbox)
+    assert rc == 1
+    assert_no_command(out, "2026-09-01 %s.txt\n" % HARMLESS)
+    rc, out = run(REPO / "guard/passback_send_check.py", "--json", **outbox)
+    assert rc == 1
+    assert_no_command(out, "##VsO\\u005btask.x]y.txt")
+    assert name in json.loads(out)["unsent"]
 
 
 @pytest.mark.parametrize("value", ["a.txt", "dir/a b.md", "é ü 漢.md", "a::error::b", "x ## [y]", "'quoted'", "a\\nb"])

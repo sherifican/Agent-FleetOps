@@ -85,6 +85,11 @@ def run(config, gate=GATE):
     return proc.returncode, proc.stdout + proc.stderr
 
 
+def no_command(text):
+    """`text` as printed: a CI log reads `##[error]` or `##vso[...]` as a command, wherever it stands."""
+    return re.sub(r"(?i)(##(?:vso)?)\[", r"\1\\x5b", text)
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description="the runner's standing negative control")
     ap.add_argument("--config", default=FIXTURE, help="the deliberately broken config")
@@ -95,7 +100,7 @@ def main(argv=None):
     if state == 2:
         print("2 UNMEASURED — the control could not be run: %s" % why)
         for line in out.splitlines():
-            print("   | %s" % line.replace("##[", "##\\x5b"))
+            print("   | %s" % no_command(line))
         return 2
     if state == 0:
         print("   broken fixture detected for its own named reason (%s) — the runner can fail" % why)
@@ -103,7 +108,7 @@ def main(argv=None):
     print("   ⛔ the broken fixture was NOT detected for its OWN reason: %s" % why)
     print("   The runner has lost the ability to fail; every green above it means nothing.")
     for line in out.splitlines():
-        print("   | %s" % line.replace("##[", "##\\x5b"))
+        print("   | %s" % no_command(line))
     return 1
 
 

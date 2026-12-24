@@ -457,7 +457,7 @@ if __name__ == "__main__":
         try:
             data = open(path, encoding="utf-8", errors="replace").read()
         except OSError as exc:
-            shown = _source_label(path).replace("##[", "##%5B")     # a CI log reads `##[error]` as a command
+            shown = re.sub(r"(?i)(##(?:vso)?)\[", r"\1%5B", _source_label(path))     # a CI log reads these as a command
             sys.stderr.write(f"fetch-gate: CANNOT CHECK — unreadable page '{shown}': {exc.strerror}\n")
             sys.exit(2)
         src = path

@@ -2383,6 +2383,11 @@ def config_notices(cfg):
     return out
 
 
+def no_command(text):
+    """`text` as printed: a CI log reads `##[error]` or `##vso[...]` as a command, wherever it stands."""
+    return re.sub(r"(?i)(##(?:vso)?)\[", r"\1\\x5b", text)
+
+
 def check_config():
     """Check effective patterns, rejected overrides and verification-command binaries.
 
@@ -2403,14 +2408,14 @@ def check_config():
                             f"(stair to nowhere — it would read as coverage and verify nothing)")
     problems += cfg.get("_refused", [])
     for note in config_notices(cfg):
-        print(f"check-config: NOTICE — {note}".replace("##[", "##\\x5b"))
-    print(f"check-config: file scan — tools {sorted(cfg['write_tools'])} (path keys {cfg['write_path_keys']}), "
+        print(no_command(f"check-config: NOTICE — {note}"))
+    print(no_command(f"check-config: file scan — tools {sorted(cfg['write_tools'])} (path keys {cfg['write_path_keys']}), "
           f"sinks {cfg['heredoc_sinks']} + {cfg['arg_sinks']}, {len(cfg['write_skip_paths'])} skip path(s), "
-          f"{len(cfg['write_skip_suffixes'])} skip suffix(es), cap {cfg['write_max_bytes']} B/body".replace("##[", "##\\x5b"))
+          f"{len(cfg['write_skip_suffixes'])} skip suffix(es), cap {cfg['write_max_bytes']} B/body"))
     if problems:
         print("check-config: PROBLEMS")
         for p in problems:
-            print(f"  ✗ {p}".replace("##[", "##\\x5b"))
+            print(no_command(f"  ✗ {p}"))
         print("Fix these before trusting the gate: drop unresolved commands, fill empty lists.")
         return 1
     print(f"check-config: OK — {len(cfg['verification_commands'])} verification command(s) resolve, "

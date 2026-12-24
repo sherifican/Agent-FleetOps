@@ -257,7 +257,7 @@ def main():
               "cannot be established" % display_value(args.root))
         return 2
     for s in strays:
-        print("STRAY: %s" % s.replace("##[", "##\\x5b"))      # an anchor declaration is quoted too
+        print("STRAY: %s" % re.sub(r"(?i)(##(?:vso)?)\[", r"\1\\x5b", s))      # an anchor declaration is quoted too
     print("org lint: %d root file(s) checked, %d stray(s)" % (scanned, len(strays)))
     return rc
 

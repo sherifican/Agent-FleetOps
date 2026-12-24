@@ -226,7 +226,7 @@ def main(argv=None) -> int:
     for surface, error in errors.items():
         print(f"UNMEASURED: {surface} — {display_value(error)}")
     for message in disagreements:
-        print(message.replace("##[", "##\\x5b"))       # a banned verb is quoted in it
+        print(re.sub(r"(?i)(##(?:vso)?)\[", r"\1\\x5b", message))       # a banned verb is quoted in it
 
     for vocab in VOCABS:
         if any(message.startswith(vocab + ":") or message.startswith("PROJECTS/BUCKETS:") and vocab in {"PROJECTS", "BUCKETS"}

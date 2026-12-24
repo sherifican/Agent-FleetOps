@@ -213,6 +213,11 @@ def names_written_in(source):
     return lambda name: name in whole or any(re.fullmatch(form, name) for form in made)
 
 
+def no_command(text):
+    """`text` as printed: a CI log reads `##[error]` or `##vso[...]` as a command, wherever it stands."""
+    return re.sub(r"(?i)(##(?:vso)?)\[", r"\1\\x5b", text)
+
+
 def verify_anchors():
     """--verify-anchors: does every mutation's needle still bind EXACTLY ONCE in its file?
     And is every check that a mutation names in `expect` still written in the guard's script? A renamed
@@ -266,7 +271,7 @@ def verify_anchors():
     for mid, why in missing:
         print(f"  ⛔ {mid:6} {why}")
     for f, e in unreadable:
-        print(f"  ? {f}: UNREADABLE — {e}".replace("##[", "##\\x5b"))
+        print(no_command(f"  ? {f}: UNREADABLE — {e}"))
     if unreadable:
         print("2 UNMEASURED — a file could not be read, so some anchors were never checked")
         return 2
@@ -1174,14 +1179,13 @@ def main():
     try:
         observation = sh(GIT_STATUS, cwd=REPO)
     except OSError as exc:
-        print(f"UNMEASURED: initial Git status observation unavailable ({type(exc).__name__}: {exc})"
-              .replace("##[", "##\\x5b"))
+        print(no_command(f"UNMEASURED: initial Git status observation unavailable ({type(exc).__name__}: {exc})"))
         return 2
     if observation.returncode:
         print(f"UNMEASURED: initial Git status observation unavailable (exit {observation.returncode})")
         err = (observation.stderr or "").rstrip()
         if err:
-            print(err.replace("##[", "##\\x5b"))
+            print(no_command(err))
         return 2
     tree_before = observation.stdout
 
@@ -1217,7 +1221,7 @@ def main():
             print(f"  {'ok  ' if ok else 'FAIL'}  {key} (rc={rc})")
             if not ok:
                 # The cut can leave `::` at the start of a line, which a CI log reads as a command.
-                print(re.sub(r"(?m)^(\s*)::", r"\1\\x3a:", out[-2000:]).replace("##[", "##\\x5b"))
+                print(no_command(re.sub(r"(?m)^(\s*)::", r"\1\\x3a:", out[-2000:])))
                 print("BASELINE FAILED — the sandbox does not reproduce the clean tree. Aborting.")
                 return 2
 
@@ -1292,20 +1296,19 @@ def main():
         observation = sh(GIT_STATUS, cwd=REPO)
     except OSError as exc:
         final_unavailable = True
-        print(f"UNMEASURED: final Git status observation unavailable ({type(exc).__name__}: {exc})"
-              .replace("##[", "##\\x5b"))
+        print(no_command(f"UNMEASURED: final Git status observation unavailable ({type(exc).__name__}: {exc})"))
     else:
         if observation.returncode:
             final_unavailable = True
             print(f"UNMEASURED: final Git status observation unavailable (exit {observation.returncode})")
             err = (observation.stderr or "").rstrip()
             if err:
-                print(err.replace("##[", "##\\x5b"))
+                print(no_command(err))
         else:
             tree_after = observation.stdout
     if not final_unavailable and tree_after != tree_before:
         print("\n✗✗ WORKING TREE CHANGED during the run — this must never happen:")
-        print(tree_after.replace("##[", "##\\x5b"))
+        print(no_command(tree_after))
         print_integrity_errors(integrity_errors)
         return 3
 

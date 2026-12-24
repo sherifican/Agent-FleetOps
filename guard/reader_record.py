@@ -34,6 +34,7 @@ Gate: guard/tests/test_reader_record.py — the non-ok states must stay distingu
 from each other and from a valid empty read. Red demo: mutation RR1 collapses the
 permission state into empty and the gate must go red.
 """
+import re
 import sys
 
 ENCODING = "utf-8"
@@ -137,5 +138,5 @@ if __name__ == "__main__":
         print("usage: reader_record.py <path> | --selftest")
         sys.exit(2)
     rec = read_state(sys.argv[1])
-    print("%s: %s" % (rec["status"], rec["detail"].replace("##[", "##\\x5b") or "%d char(s)" % len(rec["value"] or "")))
+    print("%s: %s" % (rec["status"], re.sub(r"(?i)(##(?:vso)?)\[", r"\1\\x5b", rec["detail"]) or "%d char(s)" % len(rec["value"] or "")))
     sys.exit(0 if rec["status"] in OBSERVED else 1)

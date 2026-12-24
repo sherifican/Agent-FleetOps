@@ -60,7 +60,7 @@ ENCODED SPELLINGS: each line and each path is matched as written, and again afte
   form feed left alone, because in a Windows path the same characters are a separator and a letter;
   and again as this scanner first ran them, because an overlay rule may be written for the text
   that gave. A finding still names the original line and prints it as written, never the decoded
-  text; only `##[` is printed as `##\x5b`, because a CI log reads it as the start of a command. Overlay rules read the same decoded text.
+  text; only the bracket of `##[` and `##vso[` is printed as `\x5b`, because a CI log reads them as the start of a command. Overlay rules read the same decoded text.
   Byte order marks in front of a line or a path do not keep the `^` of a rule from matching behind them.
   What this does NOT read:
     - what two passes leave encoded. One pass undoes a JSON layer and the percent layer inside it,
@@ -425,6 +425,11 @@ def _views(data):
     return views
 
 
+def no_command(text):
+    """`text` as printed: a CI log reads `##[error]` or `##vso[...]` as a command, wherever it stands."""
+    return re.sub(r"(?i)(##(?:vso)?)\[", r"\1\\x5b", text)
+
+
 def display_value(value):
     """`value` as part of one report line. A name can hold a line break, and a CI log reads a line that
     begins with `::error::` as a command, and `##[error]` or `##vso[...]` wherever it stands. So a value with
@@ -502,10 +507,10 @@ def selftest(plant_path):
         m = re.match(r"PLANT: \[([^\]]*)\] (.*)", l)
         if not m or m[1] not in rules:
             print("  FAIL  plant line %d is not `PLANT: [class/rule] text` with a baseline rule: %s"
-                  % (n, l[:80].replace("##[", "##\\x5b")))
+                  % (n, no_command(l[:80])))
             failures += 1
         elif not _flags(rules[m[1]], _readings(m[2])):
-            print("  FAIL  [%s] did not flag its own plant, line %d: %s" % (m[1], n, l[:80].replace("##[", "##\\x5b")))
+            print("  FAIL  [%s] did not flag its own plant, line %d: %s" % (m[1], n, no_command(l[:80])))
             failures += 1
         else:
             caught[m[1]] += 1
@@ -519,7 +524,7 @@ def selftest(plant_path):
         readings = _readings(l)
         wrong = [tag for tag, cre in rules.items() if _flags(cre, readings)]
         if wrong:
-            print("  FAIL  clean control flagged by %s — too wide: %s" % (wrong, l[:80].replace("##[", "##\\x5b")))
+            print("  FAIL  clean control flagged by %s — too wide: %s" % (wrong, no_command(l[:80])))
             failures += 1
     failures += _selftest_name_arm()
     if failures:
@@ -622,7 +627,7 @@ def main(argv=None):
             print("  ⛔ %s:%d [%s/%s] NAME-ARM: the PATH carries it — %s"
                   % (display_value(rel), n, cls, name, display_value(frag)))
         else:
-            print("  ⛔ %s:%d [%s/%s] %s" % (display_value(rel), n, cls, name, frag.replace("##[", "##\\x5b")))
+            print("  ⛔ %s:%d [%s/%s] %s" % (display_value(rel), n, cls, name, no_command(frag)))
     for rel, err in unreadable:
         print("  ? %s: UNREADABLE — %s" % (display_value(rel), display_value(err)))
     for rel, why in sorted(unlisted.items()):

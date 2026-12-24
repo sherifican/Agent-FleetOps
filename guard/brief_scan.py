@@ -239,7 +239,7 @@ def scan_text(text, source="<brief>"):
             if _quoted(line, m.start(), m.end()):
                 continue
             reported.add(name)
-            hits.append("%s:%d: [%s] %s" % (shown, i, name, line.strip().replace("##[", "##\\x5b")))
+            hits.append("%s:%d: [%s] %s" % (shown, i, name, re.sub(r"(?i)(##(?:vso)?)\[", r"\1\\x5b", line.strip())))
     return hits
 
 

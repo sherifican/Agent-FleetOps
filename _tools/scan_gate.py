@@ -2044,6 +2044,11 @@ def _stage_report(dirfd, body, evidence=False):
     raise OSError(errno.EEXIST, "report-staging-name-unavailable") from last
 
 
+def no_command(text):
+    """`text` as printed: a CI log reads `##[error]` or `##vso[...]` as a command, wherever it stands."""
+    return re.sub(r"(?i)(##(?:vso)?)\[", r"\1\\x5b", text)
+
+
 def display_value(value):
     """`value` as part of one report line. A name can hold a line break, and a CI log reads a line that
     begins with `::error::` as a command, and `##[error]` or `##vso[...]` wherever it stands. So a value with
@@ -3971,7 +3976,7 @@ def main():
     # for every commit of a push, and a row in an older commit cannot be edited away: a status of 1
     # would block that history for good.
     for note in row_notes:
-        print(note.replace("##[", "##\\x5b"))
+        print(no_command(note))
     if hits:
         for rel, i, cls, name, surface in hits[:40]:
             print(f"{cls}\t{name}\t{surface}\t{display_value(rel)}:{i}")
@@ -3987,9 +3992,9 @@ if __name__ == "__main__":
     try:
         sys.exit(main())
     except ScanRefused as error:
-        sys.stderr.write(f"scan_gate: REFUSED {error}\n".replace("##[", "##\\x5b"))
+        sys.stderr.write(no_command(f"scan_gate: REFUSED {error}\n"))
         sys.exit(2)
     except (OSError, UnicodeError) as error:
         # Policy I/O failures are also non-clean; never echo input bytes from exception text.
-        sys.stderr.write(f"scan_gate: REFUSED input-error {getattr(error, 'filename', None)!r}\n".replace("##[", "##\\x5b"))
+        sys.stderr.write(no_command(f"scan_gate: REFUSED input-error {getattr(error, 'filename', None)!r}\n"))
         sys.exit(2)

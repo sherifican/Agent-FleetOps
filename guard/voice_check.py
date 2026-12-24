@@ -308,7 +308,7 @@ def check(root=ROOT):
     for p, v in sorted(offenders.items()):
         lines.append(f"   PLURAL  {display_value(p)}")
         for no, txt in v[:6]:
-            shown = txt.strip()[:96].replace("##[", "##\\x5b")       # as in display_value
+            shown = re.sub(r"(?i)(##(?:vso)?)\[", r"\1\\x5b", txt.strip()[:96])       # as in display_value
             lines.append(f"             {no}: {shown}")
         if len(v) > 6:
             lines.append(f"             ... and {len(v) - 6} more")

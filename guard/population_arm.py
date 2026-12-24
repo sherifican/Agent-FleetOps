@@ -78,6 +78,7 @@ import argparse
 import errno
 import math
 import os
+import re
 import shlex
 import signal
 import subprocess
@@ -796,8 +797,8 @@ def selftest():
 
 def _no_log_command(line):
     """`line` as printed. A corpus path can begin with `::error::`, which a CI log reads as a command, and
-    it reads `##[error]` wherever it stands."""
-    line = line.replace("##[", "##\\x5b")
+    it reads `##[error]` and `##vso[...]` wherever they stand."""
+    line = re.sub(r"(?i)(##(?:vso)?)\[", r"\1\\x5b", line)
     head = line.lstrip()
     return line[:len(line) - len(head)] + "\\x3a" + head[1:] if head.startswith("::") else line
 

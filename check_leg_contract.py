@@ -324,6 +324,11 @@ def display_value(value):
     return re.sub(r"(?i)(##(?:vso)?)\[", r"\1\\x5b", value if value.isprintable() else repr(value))
 
 
+def no_command(text):
+    """`text` as printed: a CI log reads `##[error]` or `##vso[...]` as a command, wherever it stands."""
+    return re.sub(r"(?i)(##(?:vso)?)\[", r"\1\\x5b", text)
+
+
 def main():
     if len(sys.argv) < 2:
         sys.exit(__doc__)
@@ -333,12 +338,12 @@ def main():
         name = display_value(os.path.basename(p))
         if rows is None:
             bad = bad or 2
-            print(f"? {name}  — NOT CHECKED, {v[0]}".replace("##[", "##\\x5b"))
+            print(no_command(f"? {name}  — NOT CHECKED, {v[0]}"))
         elif v:
             bad = 1
             print(f"⚠ {name}  ({rows} §5 rows) — {len(v)} violation(s)")
             for x in v:
-                print(f"    · {x}".replace("##[", "##\\x5b"))
+                print(no_command(f"    · {x}"))
         else:
             print(f"✓ {name}  ({rows} §5 rows) — contract clean")
     sys.exit(bad)

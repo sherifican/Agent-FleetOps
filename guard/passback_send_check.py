@@ -43,7 +43,7 @@ TWO CASES THE COMPARISON CANNOT DECIDE, and both exit 2 with the path named:
 Local files are keyed and printed by their path relative to the outbox. The remote key is still the bare name.
 The text report shows control characters in a path escaped, so one row is one line, and also the bytes of a
 name that is not valid text, which cannot be printed. --json keeps the exact path,
-and writes the `[` of `##[` as \\u005b, which is the same text in JSON: a CI log reads `##[error]` as a command.
+and writes the `[` of `##[` and `##vso[` as \\u005b, which is the same text in JSON: a CI log reads both as a command.
 
 THE COMMAND THAT ASKS THE RECIPIENT runs in a session of its own. SIGTERM, SIGHUP and SIGQUIT stop it before this
 check ends, with exit status 143, 129 or 131. SIGKILL cannot be caught: the command then runs on. It has no
@@ -73,7 +73,7 @@ judge reports a cleanliness it did not measure.
 
 Usage:  passback_send_check.py [--json] [--quiet]
 """
-import base64, hashlib, json, os, signal, subprocess, sys, tempfile, time, unicodedata
+import base64, hashlib, json, os, re, signal, subprocess, sys, tempfile, time, unicodedata
 
 # NO DEFAULT. A fallback here would ship one machine's directory layout to every adopter, and
 # a check pointed at a path that does not exist on this box reads "outbox empty" — a clean-
@@ -232,9 +232,10 @@ def _shown(path):
     """The path with control characters and Unicode line separators escaped, so its row is one line.
 
     Also lone surrogates: Python's stand-in for a byte that is not valid text, which print() refuses. And `##[`
-    is never shown as such: a CI log reads `##[error]` as a command, wherever it stands."""
-    return "".join(c.encode("unicode_escape").decode() if unicodedata.category(c) in ("Cc", "Cs", "Zl", "Zp")
-                   else c for c in path).replace("##[", "##\\x5b")
+    and `##vso[` are never shown as such: a CI log reads them as a command, wherever they stand."""
+    return re.sub(r"(?i)(##(?:vso)?)\[", r"\1\\x5b",
+                  "".join(c.encode("unicode_escape").decode() if unicodedata.category(c) in ("Cc", "Cs", "Zl", "Zp")
+                          else c for c in path))
 
 
 def _print_unread(unread, stream=None):
@@ -312,10 +313,10 @@ def main():
     worst = _roll(VIOLATION if diverged else CLEAN, UNMEASURED if unread or ambiguous else CLEAN)
 
     if as_json:
-        print(json.dumps({"sent": sent, "unsent": unsent, "diverged": diverged,
-                          "ambiguous": list(ambiguous), "unreadable": unread,
-                          "unverifiable_pre_convention": unverifiable, "exit": worst},
-                         indent=2).replace("##[", "##\\u005b"))                # the same text in JSON
+        text = json.dumps({"sent": sent, "unsent": unsent, "diverged": diverged,
+                           "ambiguous": list(ambiguous), "unreadable": unread,
+                           "unverifiable_pre_convention": unverifiable, "exit": worst}, indent=2)
+        print(re.sub(r"(?i)(##(?:vso)?)\[", r"\1\\u005b", text))                # the same text in JSON
         return worst
 
     if not quiet:
