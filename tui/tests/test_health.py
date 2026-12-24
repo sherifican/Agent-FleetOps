@@ -372,7 +372,7 @@ def test_the_new_field_stands_behind_the_published_ones():
     published = """
         services loaded vram_note critical_caps reliability_tail gpu cpu_temp cpu_util ssd_temp ssd_ext_temp uptime
         xid disk_free_gb disk_total_gb ram_used_gb ram_total_gb ram_pct swap_used_gb swap_total_gb swap_pct""".split()
-    assert [field.name for field in dataclasses.fields(HealthSnapshot)] == published + ["caps_unread", "no_doctor", "loaded_unusable"]
+    assert [field.name for field in dataclasses.fields(HealthSnapshot)] == published + ["caps_unread", "no_doctor", "loaded_unusable", "loaded_unread"]
 
 
 @pytest.mark.parametrize("answer,lines", [
@@ -419,8 +419,8 @@ GOOD = '{"name": "big", "size": 9000000000}'
 
 @pytest.mark.parametrize("answer,models,count", [
     *((f'{{"models": [{row}, {GOOD}]}}', ["big"], 1) for row in ('{"size": 5}', '{"name": []}', '{"name": null}', '{"name": " "}', "5", "null", "[]")),
-    ('{"models": [5, {}]}', [], 2), ('{"models": null}', [], 0), ('{"models": 5}', [], 0), ("[]", [], 0), (f'{{"models": [{GOOD}]}}', ["big"], 0), ('{"models": []}', [], 0)],
-    ids=["no-name", "a-list", "null", "blank", "a-number", "no-row", "an-empty-list", "two", "models-null", "models-a-number", "control-no-object", "control-good", "control-none"])
+    ('{"models": [5, {}]}', [], 2), (f'{{"models": [{GOOD}]}}', ["big"], 0), ('{"models": []}', [], 0)],
+    ids=["no-name", "a-list", "null", "blank", "a-number", "no-row", "an-empty-list", "two", "control-good", "control-none"])   # no list of models at all: tests/test_ollama_unread.py
 def test_a_row_of_ollama_without_a_name_is_counted_and_not_shown(monkeypatch, capsys, answer, models, count):
     """HEALTH and the command line showed it as `?` or `[]`, and one that is no object stopped the refresh and both commands."""
     import io

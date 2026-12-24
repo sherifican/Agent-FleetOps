@@ -225,6 +225,8 @@ def fleet_status(args) -> None:
             say("Loaded models:")
             for m in health_snapshot.loaded:
                 say(f"  {m.name} ({'memory could not be read' if m.gb is None else f'{m.gb} GB'})")
+            if health_snapshot.loaded_unread:
+                say(f"  {health.OLLAMA_UNREAD}")
             if loaded_unusable(health_snapshot):
                 say(f"  {loaded_unusable(health_snapshot)}")
             say("GPU usage:")
@@ -527,8 +529,10 @@ def fleet_context(args) -> None:
             if health_snapshot.loaded:
                 for m in health_snapshot.loaded:
                     say(f"- {m.name} ({'memory could not be read' if m.gb is None else f'{m.gb} GB'})")
-            else:
+            elif not health_snapshot.loaded_unread:
                 say("- None")
+            if health_snapshot.loaded_unread:
+                say(f"- {health.OLLAMA_UNREAD}")
             if loaded_unusable(health_snapshot):
                 say(f"- {loaded_unusable(health_snapshot)}")
                 

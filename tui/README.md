@@ -41,7 +41,7 @@ that run now, always a number. `jobs_file_unread` is `true` if `jobs.json` is th
 jobs; the count then leaves out every job of that file, so 0 does not say that none runs. Otherwise it is `false`, also without
 that file. `jobs_rows_unused` is there only if entries of that file could not be used, such as a number in the place of a job, and is how many;
 the counts leave them out. `digest --json` has the same keys in `counts`, for its `jobs_ok`, `jobs_fail` and `jobs_running`. `loaded_models` gives
-the name and size of each loaded model, not whether it is at work. The MODELS panel does, and marks a sidecar with `?` if `ss`,
+the name and size of each loaded model, not whether it is at work, and is empty also if ollama did not answer; only the text form says which. The MODELS panel does, and marks a sidecar with `?` if `ss`,
 which it asks for open connections, gave no answer. A connection that `ss` lists counts as work, also if `ss` ended with an error.
 The size, `gb`, is `null` for a sidecar whose memory could not be read, and `?GB` in the panels.
 
@@ -87,7 +87,9 @@ command was sent, not that the model is unloaded; the MODELS panel shows that. I
 A row of `/api/ps` whose `name` is missing, empty or no text is no model to MODELS and `u`. It is left out, both say how many there are, and
 nothing is stopped for it. HEALTH and the text of `fleet status` and `fleet context` leave it out and count it too; their JSON leaves it out without a
 count. A row of `/api/tags`, the models on disk, is treated the same way in MODELS and in the window of `m`. If ollama does not answer, MODELS says that
-its models are not known, also on a machine without ollama; `(no models)` stands there only if ollama answered that it has none. HEALTH says `loaded: none` in both cases.
+its models are not known, also on a machine without ollama; `(no models)` stands there only if ollama answered that it has none. HEALTH and the text of `fleet status` and `fleet context` then say
+`ollama did not answer: its loaded models are not known`, under the sidecars if there are any, and `loaded: none` or `None` only if ollama answered
+that it has none. Their JSON has no key for it: an empty `loaded_models` stands for both.
 
 ## Boxes configuration
 

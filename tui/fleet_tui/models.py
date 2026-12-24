@@ -87,6 +87,7 @@ class HealthSnapshot:
     caps_unread: bool = False                                    # fleet-doctor gave no answer, or one with a part missing
     no_doctor: bool = False                                      # fleet-doctor is not installed, so no capability was checked
     loaded_unusable: int = 0                                     # rows of ollama's /api/ps that name no model; `loaded` leaves them out
+    loaded_unread: bool = False                                  # ollama did not answer with its loaded models; `loaded` then holds the sidecars only
 
 
 @dataclass

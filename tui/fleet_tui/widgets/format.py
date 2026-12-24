@@ -13,7 +13,7 @@ from fleet_tui.models import (Job, InboxItem, HealthSnapshot, LoadedModel, Focus
 from fleet_tui.widgets import anim
 from fleet_tui.sources import codex_link
 from fleet_tui.sources.dispatch import CLOCK_TOLERANCE
-from fleet_tui.sources.health import cards_unread, gpu_gaps
+from fleet_tui.sources.health import OLLAMA_UNREAD, cards_unread, gpu_gaps
 from fleet_tui.sources.jobs import UNREAD as JOBS_UNREAD
 from fleet_tui.sources.ops import UNREAD_NOTE, item_at, job_outcome, job_state
 from fleet_tui.sources.receipts import screen_text
@@ -476,8 +476,10 @@ def format_health(snap: HealthSnapshot, frame=None, hist=None, net=None) -> str:
         mcol = _model_slot("magenta")   # 'model' color slot; default magenta (owner's earlier pick)
         loaded_lines = [f"[{mcol}]{_line(_clean_model_name(m.name))}[/] {_gb(m.gb)}" for m in snap.loaded]
         lines.append("loaded: " + ", ".join(loaded_lines))
-    else:
+    elif not snap.loaded_unread:
         lines.append("loaded: none")
+    if snap.loaded_unread:   # dim, as in MODELS: a machine can do without ollama
+        lines.append(f"[dim]{OLLAMA_UNREAD}[/]")
     if snap.loaded_unusable:
         lines.append(format_unusable(snap.loaded_unusable, "loaded-model ", "ollama"))
 

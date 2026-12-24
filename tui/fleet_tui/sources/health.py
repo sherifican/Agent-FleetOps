@@ -140,15 +140,23 @@ def read_fleet_doctor() -> dict:
     return _cached("fleet_doctor", FLEET_DOCTOR_TTL, _do)
 
 
+# What HEALTH, `fleet status` and `fleet context` say if `unread` of read_ollama_ps() is set. MODELS says it of the loaded models in
+# these words too, and of those on disk in its own.
+OLLAMA_UNREAD = "ollama did not answer: its loaded models are not known"
+
+
 def read_ollama_ps() -> list:
-    """Read ollama ps output as JSON, return empty list on any error. Cached ~5s."""
+    """Read ollama ps output as JSON. Never raises: an empty Rows with `unread` set if ollama does not answer with a list of
+    models, so that nobody takes it for one that has none loaded. Cached ~5s."""
     def _do():
         try:
             response = urllib.request.urlopen("http://localhost:11434/api/ps", timeout=5)
             data = load_json(response.read().decode())
-            return data["models"] if isinstance(data["models"], list) else []
+            if isinstance(data["models"], list):
+                return data["models"]
         except Exception:
-            return []
+            pass
+        return Rows(unread=1)
     return _cached("ollama_ps", OLLAMA_PS_TTL, _do)
 
 
@@ -433,7 +441,9 @@ def build_snapshot(doctor: dict, ps: list, services: dict, reliability_tail: str
     (modelstate.read_sidecars) — they're loaded local models too, so HEALTH's `loaded:` must
     count them. Without this, HEALTH shows 'loaded: none' while a resident sidecar (gemma4-vision
     :8336 / GLM :8090) is holding VRAM — the HEALTH↔MODELS discrepancy the owner spotted.
-    A row of `ps` that names no model is left out, and `loaded_unusable` counts it."""
+    A row of `ps` that names no model is left out, and `loaded_unusable` counts it. `loaded_unread` is set if `unread` of `ps` is,
+    as read_ollama_ps() sets it."""
+    loaded_unread = bool(getattr(ps, "unread", 0))
     ps, rows = [m for m in ps if is_model(m)], len(ps)
     loaded_unusable = rows - len(ps)
     loaded = [LoadedModel(name=m["name"], gb=round(amount(m.get("size")) / 1e9, 1)) for m in ps]
@@ -486,6 +496,7 @@ def build_snapshot(doctor: dict, ps: list, services: dict, reliability_tail: str
                                        or not all(has(c, "capability") and has(c, "kind") for c in listed)),
         no_doctor=no_doctor,
         loaded_unusable=loaded_unusable,
+        loaded_unread=loaded_unread,
     )
 
 

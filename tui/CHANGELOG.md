@@ -1,5 +1,8 @@
 ## Unreleased
 
+- HEALTH, `fleet status` and `fleet context` say `ollama did not answer: its loaded models are not known` if so, as MODELS does. Before, HEALTH
+  said `loaded: none`, `fleet status` listed nothing and `fleet context` said `None`, as for an ollama that has none loaded. A sidecar is still
+  listed, with that line under it. The JSON of both commands is as before: an empty `loaded_models` stands for both.
 - `true` and `false` are no longer taken for the numbers 1 and 0. A download row with such a `ts` is left out and counted, as one with a text
   there; a job whose `minutes` are `true` is shown as `every Truem` and not as `every 1m`; a rating with such a `speed_s` keeps its vote and
   adds nothing to the average speed.
