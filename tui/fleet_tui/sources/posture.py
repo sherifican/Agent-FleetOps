@@ -10,10 +10,16 @@ UPSTREAM     = resolve("curation_dir", "UPSTREAM_UPDATES.md")
 BACKUP_ALERT = resolve("curation_dir", ".backup_alert")
 SUPPLY_ALERT = resolve("curation_dir", ".supply_chain_alert")
 
-# An error in the place of a version: it starts with "err", or has the word "error" in it, also at the end of a name such as
-# HTTPError. "1-ERR" and "thiserror-2.0" are versions.
-ERROR_TEXT = re.compile(r"^err|(^|[a-z ])error(?![\w-])", re.IGNORECASE)
+# A single word that starts like a version number is a version, whatever follows: "1-ERR", "1.2.3+fixerror". Any other text is an
+# error if it starts with "err" or has a word in it that ends in "error": "(error: timeout)", "HTTPError 429", not "thiserror-2.0".
+VERSION = re.compile(r"v?\d\S*", re.IGNORECASE)
+ERROR_TEXT = re.compile(r"^err|(?<![\d+.-])error(?![\w-])", re.IGNORECASE)
 ERROR_STATUS = re.compile(r"\W*err(or)?\b", re.IGNORECASE)   # the status behind the versions: "— ERR"
+
+
+def _is_error(version):
+    """Whether an error text stands in the place of a version."""
+    return not VERSION.fullmatch(version) and bool(ERROR_TEXT.search(version))
 
 
 def _read(path):
@@ -197,7 +203,7 @@ def _parse_upstream(text):
         # Check if it's critical
         is_critical = 'CRITICAL' in line
         
-        failed = ERROR_STATUS.match(line, name_match.end()) or any(ERROR_TEXT.search(version) for version in (local, latest))
+        failed = ERROR_STATUS.match(line, name_match.end()) or _is_error(local) or _is_error(latest)
         behind_count += is_behind
         unchecked += bool(failed or not (is_behind or (local and latest)))
             

@@ -63,8 +63,9 @@ FUNCTIONS:
                   ": local", "/ latest" or "⬆ BEHIND". Any other item below the rows is a note. If rows is 0, the count of all
                   lines in the block that are not blank. If unusable is not 0, the panel does not say "all current"
       unchecked -> count of matching item lines in that block whose check failed: the local or latest value starts with "ERR" or
-                  has the word "error" in it (as in "HTTPError 429", but not in "thiserror-2.0"), or the status behind the
-                  values is ERR or ERROR, all in any case. An empty value counts too, unless the line is BEHIND. A line can
+                  has a word in it that ends in "error" (as in "HTTPError 429" or "[error]", but not in "thiserror-2.0"), or the
+                  status behind the values is ERR or ERROR, all in any case. A single word that starts like a version number
+                  ("1-ERR", "v1.2.3+fixerror") is a version. An empty value counts too, unless the line is BEHIND. A line can
                   count in both behind and unchecked. If unchecked is not 0, the panel says "upstream: N rows could not be
                   checked" and not "all current". `?` as a value is no failed check
 
