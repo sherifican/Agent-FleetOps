@@ -281,7 +281,10 @@ def test_limit_what_the_string_of_a_shell_can_hide(gate, command):
     "bash -c 'test -d x; echo \"a; pytest suite; b\"'", "bash -c 'echo \"pytest suite\"'", "bash -c 'cd a && printf \"pytest suite\"'",
     "bash -c 'if test -z x; then echo \"no pytest suite\"; fi'", "bash -c '{ test -z x; echo \"a; pytest suite\"; }'",
     "bash -c \"test -z x; bash -c 'echo pytest suite'\"", "bash -c 'test -z x # pytest suite'",
-    "timeout 5 bash -c 'test -z x && echo \"a; pytest suite\"'"])
+    "timeout 5 bash -c 'test -z x && echo \"a; pytest suite\"'", "bash -c 'export MESSAGE=\"pytest suite\"'", "bash -c 'set -- suite'",
+    "bash -c \"cd 'x; pytest suite'\"", "bash -c \"export A='x; pytest suite'\"", "bash -c 'set -- \"x; pytest suite\"'",
+    "bash -c 'echo \"literal \\$(pytest suite)\"'", "bash -c 'echo \\`pytest suite\\`'", "bash -c \"echo '\\$(pytest suite)'\"",
+    "bash -c 'echo \"a <(pytest suite)\"'"])
 def test_text_in_the_string_of_a_shell_is_no_command(gate, command):
     """Nothing runs in it but the shell's own test and what only says something, so it checked no suite."""
     result = run(gate, ran(cmd=command), final="The suite is passing.", config=SHELLS)
@@ -294,7 +297,8 @@ def test_text_in_the_string_of_a_shell_is_no_command(gate, command):
     "bash -c 'test -d v && pytest suite | tee log'", "bash -c 'test -d v; (cd a && pytest suite)'", "bash -c 'x=$(pytest suite)'",
     "bash -c 'test -d v && echo \"got $(pytest suite)\"'", "bash -c 'test -d v && `pytest suite`'", "bash -c 'if test -d v; then pytest suite; fi'",
     "bash -c 'test -d v && { pytest \"suite\"; }'", "bash -c \"test -d v && bash -c 'pytest suite'\"", "bash -c 'pytest \"$1\"' _ suite",
-    "bash -c './verify && echo \"suite ok\"'", "bash -c \"bash -c './verify'; echo suite ok\"", "bash -c 'test -d v && echo \"pytest suite\" | sh'", "bash -c 'test -d v && ssh h \"cd a; pytest suite\"'"])
+    "bash -c 'export A=\"$(pytest suite)\"'", "bash -c \"echo '$(pytest suite)'\"", "bash -c 'echo \"it is \\\" $(pytest suite)\"'",
+    "bash -c 'export A=1; pytest suite'", "bash -c './verify && echo \"suite ok\"'", "bash -c \"bash -c './verify'; echo suite ok\"", "bash -c 'test -d v && echo \"pytest suite\" | sh'", "bash -c 'test -d v && ssh h \"cd a; pytest suite\"'"])
 def test_control_a_runner_in_the_string_of_a_shell_keeps_its_credit(gate, command):
     """Green before and after: it is a check, and it is a test run that a write makes old."""
     assert_verdict(run(gate, ran(cmd=command), final="The suite is passing.", config=SHELLS), "P")
@@ -302,7 +306,7 @@ def test_control_a_runner_in_the_string_of_a_shell_keeps_its_credit(gate, comman
 
 
 @pytest.mark.parametrize("command", ["bash -c 'test -f suite.pid'", "bash -c 'test -f suite.pid && echo yes'", "bash -c \"test -f 'my suite'\"",
-                                     "bash -c \"test -d v; bash -c 'test -f suite.pid'\"", "bash -c 'cd suite && test -f x.pid'",
+                                     "bash -c \"test -d v; bash -c 'test -f suite.pid'\"", "bash -c 'cd suite && test -f x.pid'", "bash -c 'cd suite'",
                                      "bash -c 'test -f \"$1\"' _ suite.pid"])
 def test_control_a_file_that_a_string_tests_is_looked_at(gate, command):
     assert_verdict(run(gate, ran(cmd=command), final="The suite is running.", config=SHELLS), "P")

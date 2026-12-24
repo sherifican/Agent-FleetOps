@@ -1217,8 +1217,11 @@ def _shell_string(stage):
 
 
 _LEADING = re.compile(r"^(?:[\s!{}]|(?:if|then|elif|else|while|until|do|time)\s|(?:fi|done)(?=\s|$))+")
-_SAYS = re.compile(r"(?:echo|printf|true|false|:)(?=\s|$)")
-_RUNS_INSIDE = re.compile(r"\$\(|`|[<>]\(")
+# What stands behind these is text: they print it, keep it or drop it, and look at nothing.
+_SAYS = re.compile(r"(?:echo|printf|export|set|true|false|:)(?=\s|$)")
+# A substitution, or what has to be read as one first so that none is seen in it: an escape, a quoted text.
+_SUBSTITUTION = re.compile(r"""\\.|\$'(?:\\.|[^'\\])*'|'[^']*'|"((?:\\.|[^"\\])*)"|(\$\(|`|[<>]\()""", re.S)
+_IN_QUOTES = re.compile(r"\\.|(\$\(|`)", re.S)
 
 
 def _pieces(string):
@@ -1227,26 +1230,35 @@ def _pieces(string):
     return [piece for piece in pieces if piece.strip()]
 
 
-def _only_says(string):
-    """Whether nothing runs in the string of a shell but the shell's own test, `cd` and the like, and what only says
+def _runs_inside(command):
+    """Whether a substitution runs in it. An escaped one does not, nor one in single quotes."""
+    return any(found[2] or found[1] and any(inner[1] for inner in _IN_QUOTES.finditer(found[1]))
+               for found in _SUBSTITUTION.finditer(command))
+
+
+def _only_says(stage):
+    """Whether STAGE gives a shell a string in which nothing runs but the shell's own test, `cd` and what only says
     something. Any other command may be a check or may run what it is given, so the answer is no if there is one."""
-    for piece in _pieces(string):
-        inner = _shell_string(piece)
-        if _RUNS_INSIDE.search(piece) or not (_only_says(inner) if inner is not None else
-                                              _is_shell_test(piece) or _SAYS.match(piece) or _BESIDE.match(piece)):
-            return False
-    return True
+    string = _shell_string(stage)
+    return string is not None and not _runs_inside(stage) and all(
+        _only_says(piece) or not _runs_inside(piece) and (_looks(piece) or _SAYS.match(piece) is not None)
+        for piece in _pieces(string))
+
+
+def _looks(command):
+    """Whether it looks at a file or a folder: the shell's own test, or `cd`."""
+    return _is_shell_test(command) or re.match(r"cd(?=\s|$)", command) is not None
 
 
 def _names(stage, subj_re):
-    """The subjects that a stage names. If the string of a shell only says something, its text names none, nor does a
-    quoted word with a `;` or the like in its test: `test -z x && echo "pytest suite"`, `test -f 'x; pytest suite'`."""
-    word = _shell_word(stage)
-    if word is None or not _only_says(_shell_string(stage)):
+    """The subjects that a stage names. If the string of a shell only says something, only the files and folders that it
+    looks at name one (`test -f suite.pid`, `cd suite`), and of these no quoted word that holds a `;` or the like:
+    not `test -z x && echo "pytest suite"`, `export A="pytest suite"` or `test -f 'x; pytest suite'`."""
+    if not _only_says(stage):
         return subjects(stage, subj_re)
-    named = subjects(stage.replace(word, " ", 1), subj_re)
+    named = subjects(stage.replace(_shell_word(stage), " ", 1), subj_re)
     for piece in _pieces(_shell_string(stage)):
-        if _is_shell_test(piece):
+        if _looks(piece):
             piece = " ".join(w for w in _WORD_RE.findall(piece) if not (re.search("['\"]", w) and re.search(r"[;&|\n]", w)))
         if not _SAYS.match(piece):
             named |= _names(piece, subj_re)
@@ -1260,7 +1272,7 @@ def _commands(stage):
     string = _shell_string(stage)
     if string is None or not _is_shell_test(string.lstrip(" \t\n({!")):
         return [stage]
-    pieces = ([piece for piece in _pieces(string) if not _SAYS.match(piece)] if _only_says(string) else
+    pieces = ([piece for piece in _pieces(string) if not _SAYS.match(piece)] if _only_says(stage) else
               (_LEADING.sub("", part) for part in re.split(r"[;&|\n(){}`]", string)))
     return [command for piece in pieces if piece for command in _commands(piece)]
 
