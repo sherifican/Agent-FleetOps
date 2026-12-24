@@ -291,6 +291,20 @@ def _from_sizes(*, rc: int, stdout_bytes: int, stderr_bytes: int,
     )
 
 
+def display_value(value):
+    """`value` as part of one report line. A name can hold a line break, and a CI log reads a line that
+    begins with `::error::` as a command, and `##[error]` or `##vso[...]` wherever it stands. So a value with
+    a character that does not print is shown by repr(), and `##[` and `##vso[`, in any letter case, never as such."""
+    return re.sub(r"(?ai)(##(?:vso)?)\[", r"\1\\x5b", value if value.isprintable() else repr(value))
+
+
+class Parser(argparse.ArgumentParser):
+    """Its error quotes what was typed, which can hold a command for a CI log."""
+
+    def error(self, message):
+        super().error(display_value(message))
+
+
 def main(argv: Optional[list[str]] = None) -> int:
     """The CLI. A failure inside it says CRASHED, a word no verdict uses, and exits 1.
 
@@ -299,7 +313,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     try:
         return _main(argv)
     except Exception as exc:
-        print(f"CRASHED {type(exc).__name__} {ascii(str(exc))} - no verdict was reached; exit 1 keeps the retry")
+        print(display_value(f"CRASHED {type(exc).__name__} {ascii(str(exc))} - no verdict was reached; exit 1 keeps the retry"))
         return 1
 
 
@@ -314,7 +328,7 @@ def _read_text(path: str) -> dict:
 
 
 def _main(argv: Optional[list[str]]) -> int:
-    parser = argparse.ArgumentParser()
+    parser = Parser()
     parser.add_argument("--rc", type=int, required=True)
     parser.add_argument("--stdout-bytes", type=int, required=True)
     parser.add_argument("--stderr-bytes", type=int, required=True)
@@ -344,7 +358,7 @@ def _main(argv: Optional[list[str]]) -> int:
         **({} if args.leg_text_file is None or _names_a_refusal(args.stop_reason) else _read_text(args.leg_text_file))
     )
 
-    print(f"{verdict.outcome} {verdict.signature} {verdict.reason}")
+    print(display_value(f"{verdict.outcome} {verdict.signature} {verdict.reason}"))
     return {OK: 0, RETRYABLE: 1, STOP: 3}.get(verdict.outcome, 2)
 
 

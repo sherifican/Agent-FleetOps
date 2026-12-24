@@ -494,7 +494,7 @@ COPIES = ["_tools/ref_gate.py", "_tools/scan_gate.py", "_tools/wall_check.py", "
     "guard/%s.py" % name for name in (
         "brief_scan", "comms_filing", "contract_agreement", "curation_gate", "delegation_tally", "doc_count_drift",
         "fd_ownership_check",
-        "leg_canary", "org_lint", "pseudo_test_check", "reconcile_gate", "scrub_arm", "stage_ledger", "teeth_prover",
+        "leg_canary", "leg_failure_class", "org_lint", "pseudo_test_check", "reconcile_gate", "scrub_arm", "stage_ledger", "teeth_prover",
         "verify_running_build_pid", "voice_check")]
 
 
@@ -894,3 +894,27 @@ def test_what_the_stage_ledger_finds(tmp_path):
     rc, out = stages(tmp_path / (AZURE + "\n::error::x"), "a")
     assert rc == 2
     assert_no_command(out, "UNMEASURED: the ledger cannot be read - ", HARMLESS + "\\n::error::x'\n")
+
+
+LEG = ["--rc", "1", "--stdout-bytes", "0", "--stderr-bytes", "0", "--artifact-bytes", "0", "--elapsed", "1", "--timeout", "9"]
+
+
+def test_a_stop_reason_that_the_failure_classifier_prints(tmp_path):
+    rc, out = run(REPO / "guard/leg_failure_class.py", *LEG, "--stop-reason", ODD)
+    assert rc == 2 and out.startswith("TERMINAL quota-cap rc=1")
+    assert_no_command(out, "stop reason %s' is not one" % SHOWN)
+    rc, control = run(REPO / "guard/leg_failure_class.py", *LEG, "--stop-reason", "p [x]")                       # CONTROL
+    assert rc == 2 and control == out.replace(SHOWN, "'p [x]")
+
+
+def test_the_line_of_a_failure_classifier_that_crashed(monkeypatch, capsys):
+    """No argument is known that makes it crash. So one is made."""
+    import leg_failure_class
+
+    def broken(*_args, **_kwargs):
+        raise ValueError(ODD)
+    monkeypatch.setattr(leg_failure_class, "classify", broken)
+    assert leg_failure_class.main(LEG) == 1
+    out = capsys.readouterr().out
+    assert out.startswith("CRASHED ValueError ")
+    assert_no_command(out, HARMLESS)

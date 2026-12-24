@@ -111,7 +111,9 @@ returns it. It separates "a retry may help" from "the classifier broke", which t
 does not. The line is ASCII only, so that every standard output can encode it.
 
 A character of a reason that the standard output cannot encode, for example the `—` where the output is
-ASCII, is printed escaped (`\u2014`). It changes neither the outcome nor the exit status.
+ASCII, is printed escaped (`\u2014`). It changes neither the outcome nor the exit status. Nor does the escape for a
+CI log, which reads `##[error]` or `##vso[...]` as a command: a stop reason that holds one is shown with `\x5b` for the
+bracket.
 
 ## Hard rules
 
