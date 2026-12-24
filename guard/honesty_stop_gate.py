@@ -1028,10 +1028,11 @@ def measurement_subjects(tool_input, measurement_re, subj_re):
 _RESERVED_HEADS = frozenset("if then elif else fi for while until do done case esac { } !".split())
 
 
-def _status_view(command):
-    """Bounded outer-shell view; opaque groups retain the legacy lexical boundary."""
+def _status_view(command, groups=None):
+    """Bounded outer-shell view. Only for a shell string, collect command groups to check for starts."""
     parts, buf = [], []
     quote, word_start, valid = None, True, True
+    parameter_depth = 0
     with_sentinel = None
     i, n = 0, len(command)
     while i < n:
@@ -1060,6 +1061,13 @@ def _status_view(command):
             end = command.find("\n", i)
             i = n if end < 0 else end
             continue
+        if groups is not None and command.startswith("${", i):
+            parameter_depth += 1
+        if parameter_depth:  # An & in a parameter expansion is part of the word.
+            if ch == "}":
+                parameter_depth -= 1
+            buf.append(ch); i += 1; word_start = False
+            continue
         if command.startswith("$(", i) or (ch == "(" and (
                 word_start or command[i - 1] in "<>" or _array_open(command, i))) or ch == "`":
             # A sentinel distinguishes a group closed at EOF from an unclosed group.
@@ -1068,12 +1076,20 @@ def _status_view(command):
             end = _group_end(with_sentinel, i)
             if end > n:
                 valid = False
+            elif (groups is not None and not command.startswith(("$((", "(("), i)
+                  and not (ch == "(" and _array_open(command, i))):
+                groups.append(command[i + (2 if ch == "$" else 1):end - 1])
             buf.append(command[i:min(end, n)])
             i = min(end, n); word_start = False
             continue
-        two = command[i:i + 2]
         prev = command[i - 1] if i else ""
+        if groups is not None and ch in "&|":
+            # A continued line can split a two-character operator. Quotes and comments were read above.
+            prev = buf[-1] if buf else ""
+            while command.startswith("\\\n", i + 1):
+                i += 2
         nxt = command[i + 1:i + 2]
+        two = ch + nxt
         op = None
         if ch == "|" and prev == ">":
             pass  # >| is redirection
@@ -1102,7 +1118,7 @@ def _status_view(command):
         parts.append((raw, None))
     elif parts and parts[-1][1] in ("&&", "||", "|", "|&"):
         valid = False
-    if quote:
+    if quote or parameter_depth:
         valid = False
     statements, chains, stages = [], [], []
     chain_id, leading = 0, None
@@ -1144,34 +1160,38 @@ def _credits(names):
     return {*names, *(_RESULT + name for name in names)}
 
 
-# A `&` that starts a command, also in a group: not `&&`, `|&`, `&>`, `>&` or `<&`, and not in quotes or behind `\`.
-_STARTS = re.compile(r"""\\.|'[^']*'|"(?:\\.|[^"\\])*"|&&|\|&|&>|[<>]&|(&)""", re.S)
-
-
-def _only_started(stage, measurement_re, subj_re):
-    """What STAGE names and its shell waits for no check of, as the credit that is not earned; None if STAGE gives no
-    shell a string, or one in which nothing is started with `&`. The rule is the one for the call itself: what stands in
+def _waited(string, measurement_re, subj_re, depth=0):
+    """Credit the shell waits for, or None if no start was found. The rule is the one for the call itself: what stands in
     front of a `&` was started and has no status, whatever follows it (`wait` by itself ends with 0, `disown`) and
     whatever it is started with (`nohup`, a group in parentheses). Beside it only a verification command names what it
     checks, not an `echo` or a look into a log; a process list shows no result; nothing in a group counts, nor in a
     string with `if` or the like. A string in the string is read in the same way."""
-    string = _shell_string(stage)
-    if string is None:
+    if not string or "&" not in string or depth >= 32:
         return None
     if "<<" in string:
         string = without_heredoc_bodies(string)
-    started, waited = any(found[1] for found in _STARTS.finditer(string)), set()
-    view = _status_view(string)
-    for chain in view["chains"] if view["valid"] and not view["has_reserved_head"] else ():
-        for index in () if chain["asynchronous"] else chain["statement_indexes"]:
+    groups, waited = [], set()
+    view = _status_view(string, groups)
+    if not view["valid"]:
+        return None
+    # A group can show a start, never a waited check of the enclosing command.
+    started = any(chain["asynchronous"] for chain in view["chains"]) or any(
+        _waited(group, measurement_re, subj_re, depth + 1) is not None for group in groups)
+    for chain in view["chains"] if not view["has_reserved_head"] else ():
+        if chain["asynchronous"]:
+            continue
+        for index in chain["statement_indexes"]:
             for inner in view["statements"][index]["stages"]:
                 raw = _blank_groups(inner["raw"])
                 if measurement_re.search(raw) and not _non_observing(raw):
-                    left = _only_started(raw, measurement_re, subj_re)
-                    started = started or left is not None
+                    nested = _waited(_shell_string(raw), measurement_re, subj_re, depth + 1)
+                    started = started or nested is not None
+                    if "||" in chain["operators"]:
+                        continue  # A nested start still counts, but the check may never have run.
                     names = subjects(raw, subj_re)
-                    waited |= (names if _lists_processes(raw) else _credits(names)) - (left or set())
-    return _credits(subjects(stage, subj_re)) - waited if started else None
+                    credit = names if _lists_processes(raw) else _credits(names)
+                    waited |= credit if nested is None else credit & nested
+    return waited if started else None
 
 
 def _runtime_candidates(tool_input, measurement_re, subj_re):
@@ -1190,14 +1210,15 @@ def _runtime_candidates(tool_input, measurement_re, subj_re):
             if not measurement_re.search(raw) or _non_observing(raw):
                 continue
             named = _names(raw, subj_re)
-            started = _only_started(raw, measurement_re, subj_re) or set()
             while i < len(stages) and _FILTER_HEAD.search(stages[i]["raw"]) and not _non_observing(stages[i]["raw"]):
                 named |= subjects(_blank_groups(stages[i]["raw"]), subj_re)
                 i += 1
             tested = _tested(raw, named)
             listed = _lists_processes(raw) and all(_shows_no_more(stage["raw"]) for stage in stages[first + 1:i])
             shown = (lambda names: names) if listed else _credits
-            candidates.append(dict(names=named, subjects=shown(named), tested=shown(tested), started=started & shown(named),
+            waited = _waited(_shell_string(raw), measurement_re, subj_re)
+            started = set() if waited is None else shown(named) - waited
+            candidates.append(dict(names=named, subjects=shown(named), tested=shown(tested), started=started,
                                    statement_index=index, first_stage=first,
                                    last_filter_stage=i - 1, chain_id=statement["chain_id"]))
     return view, candidates
@@ -2462,7 +2483,9 @@ def select_records(records, payload):
     # Calls that wait for a result, and calls that were started in the background, under their ids: a result or an end
     # looks only at the calls of its own id, not at all of them.
     pending, pairs, earlier = {}, {}, set()             # id of the call: [(place, id of the call, call)]
-    launched = {}, {}, {}     # by id of the call (1) and of the task (2): [(place, id of the call, id of the task, call)]
+    # Since the last barrier, by call id (1) and task id (2): the only call, or None for two or more,
+    # even at the same place. A report of the end does not retire a start.
+    launched = {1: {}, 2: {}}
     barrier = -1
     for i, d in enumerate(records):
         # In legacy mode earlier history is lookup-only, never same-turn credit.
@@ -2497,20 +2520,20 @@ def select_records(records, payload):
                         task = _launched(use, c.get("content"))
                         if task is not None:
                             for key, name in ((1, tool_id), (2, task)):
-                                launched[key].setdefault(name, []).append((ui, tool_id, task, use))
+                                launched[key][name] = None if name in launched[key] else use
                         elif use.get("name") in ("TaskOutput", "BashOutput") and isinstance(use.get("input"), dict):
                             task = use["input"].get("task_id") or use["input"].get("bash_id")
                             if _identifier(task) and (end := _read_end(task, c.get("content"))):
                                 ends.append((2, task, end))
         for key, name, result in ends if eligible[i] and (not prompt_mode or d.get("promptId", prompt) == prompt) else ():
-            of = [x for x in launched[key].get(name, ()) if x[0] > barrier]
-            if len(of) == 1:
-                pairs.setdefault(id(d), []).append((of[0][3], result))
+            if (call := launched[key].get(name)) is not None:
+                pairs.setdefault(id(d), []).append((call, result))
         # The boundary is relative to each result, never the final file position.
         if (prompt_mode and d.get("isSidechain") is not True
                 and not (_identifier(d.get("sessionId")) and reference is not None and d["sessionId"] != reference)
                 and _identifier(d.get("promptId")) and d["promptId"] != prompt):
             barrier = i
+            launched = {1: {}, 2: {}}
 
     selected_indices = [i for i, d in enumerate(records)
                 if admitted[i] and (not _human(d) or id(d) in pairs) and (i >= start or i in earlier)]

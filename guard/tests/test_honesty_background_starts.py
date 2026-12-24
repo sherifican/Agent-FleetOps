@@ -181,6 +181,23 @@ def test_another_prompt_between_start_and_end(gate):
     assert_verdict(stop(gate, *start(), H(), end()), "P")
 
 
+def test_control_each_answer_finds_the_only_start_since_the_other_prompt(gate):
+    first, second, third = start("a"), start("b"), start("c")
+    # Two calls in one record have the same place. Both count, even with the results in reverse order.
+    first[0]["message"]["content"].extend(second[0]["message"]["content"])
+    reads = [read_output("completed", 0) for _ in range(6)]
+    records = [H(), first[0], second[1], *reads[0], first[1], *reads[1], *reads[2],
+               H(p="P0"), *reads[3], *third, *reads[4], *reads[5]]
+    pairs = gate.module().select_records(records, {"prompt_id": "P", "session_id": "S"})[1]
+    for (ask, answer), expected in zip(reads, [second, None, None, None, third, third], strict=True):
+        assert pairs[id(answer["message"]["content"][0])] is ask["message"]["content"][0]
+        if expected is None:
+            assert id(answer) not in pairs
+        else:
+            (use, result), = pairs[id(answer)]
+            assert use is expected[0]["message"]["content"][0] and result["is_error"] is False
+
+
 def test_the_end_comes_after_the_claim(gate):
     blocked(stop(gate, *start(), A(SUITE), end(), final=Q), NOTE.format("suite"))
     result = stop(gate, *start(), W(SUITE), end(), final=Q)
@@ -392,3 +409,35 @@ def test_control_the_same_at_the_top_of_the_call(gate):
         blocked(shell(gate, cmd), NOTE.format("suite"))
     assert_verdict(shell(gate, "bash -c 'pytest suite &'", U("p", "pytest suite"), R("p", body="3 passed"), body=""), "P")
     assert_verdict(shell(gate, "bash -c 'pytest suite &'", U("p", "pytest suite"), R("p", body="3 passed"), body=FAILED, err=True), "P")
+
+
+@pytest.mark.parametrize("cmd", [
+    """bash -c 'pytest "$0" # &' suite""", "bash -c 'cd a &\\\n& pytest suite'",
+    """bash -c 'pytest "$0"; echo ${x:-&}' suite""", """bash -c 'echo $(( 6 & 3 )); pytest "$0"' suite""",
+    """bash -c 'case a in a) true ;& b) pytest "$0";; esac' suite""",
+    """bash -c 'case a in a) true ;;& b) pytest "$0";; esac' suite""",
+    "bash -c 'pytest suite & &&'",
+], ids=["comment", "continued and", "parameter", "arithmetic", "fall through", "next pattern", "invalid list"])
+def test_no_start_or_an_unreadable_string_keeps_its_credit(gate, cmd):
+    assert_verdict(shell(gate, cmd), "P")
+
+
+@pytest.mark.parametrize("cmd", [
+    """bash -c 'true # "\npytest suite & # "\nwait'""",
+    "bash -c 'pytest &' | grep suite", "bash -c 'pytest suite & true || pytest suite; wait'",
+    """bash -c 'echo $(bash -c "pytest suite &")'""", """bash -c '( bash -c "pytest suite &" )'""",
+], ids=["quotes in comments", "filter alone", "or chain", "substitution", "subshell"])
+def test_a_start_without_a_waited_check(gate, cmd):
+    blocked(shell(gate, cmd), NOTE.format("suite"))
+
+
+def test_control_word_characters_filters_and_waited_checks(gate):
+    for cmd in ("bash -c 'echo a#b; pytest suite &'", "bash -c 'echo $#; pytest suite &'",
+                "bash -c 'pytest suite &' | grep suite", "bash -c 'echo $(pytest suite &)'",
+                """bash -c 'bash -c "pytest suite &" || true'""", "bash -c 'pytest suite & echo ${x:-${y:-&}}'"):
+        blocked(shell(gate, cmd), NOTE.format("suite"))
+    for cmd in ("bash -c 'pytest' | grep suite", "bash -c 'pytest suite & true && pytest suite; wait'",
+                "bash -c 'pytest suite & # trailing \\\npytest suite'", """bash -c 'echo $(bash -c "pytest suite")'"""):
+        assert_verdict(shell(gate, cmd), "P")
+    blocked(shell(gate, "bash -c 'pytest suite &' | tail"),
+            "  • Probe of suite: status masked by a later command; run the probe as its own call.")

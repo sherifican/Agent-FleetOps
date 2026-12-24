@@ -429,6 +429,15 @@ def _many_records(shape, size):
     """A turn of SIZE records. `ends`: each call is started in the background and the harness reports its end two calls
     later. `open`: a third of the records are calls that never got a result, and ordinary calls with results follow."""
     records = [H()]
+    if shape == "shared":
+        # All starts name one task. Every read reports its end, but none can pick a unique call.
+        for i in range(size // 4):
+            records += [U(f"t{i}"), R(f"t{i}", body="Command running in background with ID: shared.")]
+        for i in range(size // 4):
+            read = U(f"r{i}")
+            read["message"]["content"][0].update(name="TaskOutput", input={"task_id": "shared"})
+            records += [read, R(f"r{i}", body="<status>completed</status><exit_code>0</exit_code>")]
+        return records
     if shape == "open":
         records += [U(f"x{i}", "pgrep -af deploy") for i in range(size // 3)]
     for i in itertools.count():
@@ -447,7 +456,8 @@ def _many_records(shape, size):
                             "attachment": {"type": "queued_command", "prompt": text, "commandMode": "task-notification"}})
 
 
-@pytest.mark.parametrize("shape", ["ends", "open"], ids=["ends of runs in the background", "calls without a result"])
+@pytest.mark.parametrize("shape", ["ends", "open", "shared"],
+                         ids=["ends of runs in the background", "calls without a result", "one task id"])
 def test_the_time_to_pair_results_grows_with_the_records(shape):
     """Growth, not speed: each result and each end looked through all calls that were open, so eight times the records took
     about 64 times as long. Under its id a call is found at once."""
@@ -460,8 +470,13 @@ def test_the_time_to_pair_results_grows_with_the_records(shape):
         if shape == "ends":      # every end but the last two, with the call that it ends
             ends = [pairs[id(d)] for d in records if d["type"] == "attachment"]
             assert len(ends) > size // 4 and all(len(end) == 1 and end[0][1]["is_error"] is False for end in ends)
-            first = next(d for d in records if d["type"] == "attachment")
-            assert pairs[id(first)][0][0] is records[1]["message"]["content"][0]
+            calls = [d["message"]["content"][0] for d in records if d["type"] == "assistant"]
+            assert all(end[0][0] is calls[i] for i, end in enumerate(ends))
+        if shape == "shared":
+            assert len(pairs) == size // 2
+            for call, answer in zip(records[1::2], records[2::2], strict=True):
+                assert pairs[id(answer["message"]["content"][0])] is call["message"]["content"][0]
+                assert id(answer) not in pairs
         return min(times)
     assert best(32000) / best(4000) < 25
 
