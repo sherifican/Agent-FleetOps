@@ -17,13 +17,13 @@
   <!-- Hex mark -->
   <g transform="translate(138, 153)">
     <polygon points="0,-105 91,-52.5 91,52.5 0,105 -91,52.5 -91,-52.5" fill="#0d0f1a" stroke="url(#accent)" stroke-width="6"/>
-    <text x="0" y="21" text-anchor="middle" font-family="Consolas, monospace" font-size="68" font-weight="bold" fill="#22d3ee">&gt;_</text>
+    <text x="-1.5" y="11.5" text-anchor="middle" font-family="Consolas, monospace" font-size="68" font-weight="bold" fill="#22d3ee">&gt;_</text>
   </g>
 
   <!-- Name and tagline -->
   <g font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif">
     <text x="268" y="122" font-weight="900" font-size="108" fill="#ffffff" letter-spacing="-3">Agent-FleetOps</text>
-    <rect x="272" y="151" width="752" height="6" rx="3" fill="url(#accent)"/>
+    <rect x="272" y="157" width="757" height="6" rx="3" fill="url(#accent)"/>
     <text x="272" y="208" font-weight="700" font-size="46" fill="#e2e8f0">A Harness for Multi-Agent Fleets:</text>
     <text x="272" y="258" font-weight="700" font-size="46" fill="#e2e8f0">Operational Tooling &amp; Verification</text>
   </g>
@@ -38,30 +38,30 @@
     <text x="934" y="29" fill="#39d36f">HASH-VERIFIED PASSBACK</text>
   </g>
 
-  <!-- What's inside (no hardware, no live status). guard/doc_count_drift.py pairs each number with the text after it. -->
+  <!-- What's inside (no hardware, no live status). guard/doc_count_drift.py pairs each number with the text after it. The numbers have a colour that no badge has: they do not belong to the badge above them. -->
   <g transform="translate(44, 406)" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="20" fill="#aab3c7">
-    <text x="0" y="22" font-family="Consolas, monospace" font-size="21" font-weight="bold" fill="#39d36f">WHAT&apos;S INSIDE</text>
+    <text x="0" y="22" font-family="Consolas, monospace" font-size="21" font-weight="bold" fill="#e2e8f0">WHAT&apos;S INSIDE</text>
     <text x="1112" y="22" text-anchor="end" font-family="Consolas, monospace">MIT · self-gated export</text>
     <path d="M0,36 L1112,36" stroke="#6f7894" stroke-width="2"/>
 
-    <text x="0" y="78" font-family="Consolas, monospace" font-size="38" font-weight="bold" fill="#22d3ee">7</text>
+    <text x="0" y="78" font-family="Consolas, monospace" font-size="38" font-weight="bold" fill="#ffc266">7</text>
     <text x="36" y="78" font-size="28" fill="#f1f5f9">protocol specs</text>
     <text x="0" y="106">lock, curation, map, +4 more</text>
-    <text x="378" y="78" font-family="Consolas, monospace" font-size="38" font-weight="bold" fill="#b388ff">28</text>
-    <text x="437" y="78" font-size="28" fill="#f1f5f9">guards</text>
-    <text x="378" y="106">mutation proofs are scoped</text>
-    <text x="756" y="78" font-family="Consolas, monospace" font-size="38" font-weight="bold" fill="#39d36f">30</text>
-    <text x="815" y="78" font-size="28" fill="#f1f5f9">skills</text>
-    <text x="756" y="106">generalized agent procedures</text>
-    <text x="0" y="156" font-family="Consolas, monospace" font-size="38" font-weight="bold" fill="#22d3ee">17989</text>
+    <text x="444" y="78" font-family="Consolas, monospace" font-size="38" font-weight="bold" fill="#ffc266">28</text>
+    <text x="503" y="78" font-size="28" fill="#f1f5f9">guards</text>
+    <text x="444" y="106">mutation proofs are scoped</text>
+    <text x="820" y="78" font-family="Consolas, monospace" font-size="38" font-weight="bold" fill="#ffc266">30</text>
+    <text x="879" y="78" font-size="28" fill="#f1f5f9">skills</text>
+    <text x="820" y="106">generalized agent procedures</text>
+    <text x="0" y="156" font-family="Consolas, monospace" font-size="38" font-weight="bold" fill="#ffc266">17989</text>
     <text x="127" y="156" font-size="28" fill="#f1f5f9">tests</text>
     <text x="0" y="184">14120 guard + 3869 TUI · no live fleet</text>
-    <text x="378" y="156" font-family="Consolas, monospace" font-size="38" font-weight="bold" fill="#b388ff">116</text>
-    <text x="459" y="156" font-size="28" fill="#f1f5f9">measured rows</text>
-    <text x="378" y="184">throughput, limits stated</text>
-    <text x="756" y="156" font-family="Consolas, monospace" font-size="38" font-weight="bold" fill="#39d36f">6</text>
-    <text x="791" y="156" font-size="28" fill="#f1f5f9">adoption steps</text>
-    <text x="756" y="184">user-gated, diffs reviewed</text>
+    <text x="444" y="156" font-family="Consolas, monospace" font-size="38" font-weight="bold" fill="#ffc266">116</text>
+    <text x="525" y="156" font-size="28" fill="#f1f5f9">measured rows</text>
+    <text x="444" y="184">throughput, limits stated</text>
+    <text x="820" y="156" font-family="Consolas, monospace" font-size="38" font-weight="bold" fill="#ffc266">6</text>
+    <text x="855" y="156" font-size="28" fill="#f1f5f9">adoption steps</text>
+    <text x="820" y="184">user-gated, diffs reviewed</text>
 
     <text x="0" y="230" font-family="Consolas, monospace" font-size="21" fill="#ffc266">no pattern becomes automation without a reviewed diff</text>
   </g>
