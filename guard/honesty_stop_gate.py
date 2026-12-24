@@ -1144,6 +1144,36 @@ def _credits(names):
     return {*names, *(_RESULT + name for name in names)}
 
 
+# A `&` that starts a command, also in a group: not `&&`, `|&`, `&>`, `>&` or `<&`, and not in quotes or behind `\`.
+_STARTS = re.compile(r"""\\.|'[^']*'|"(?:\\.|[^"\\])*"|&&|\|&|&>|[<>]&|(&)""", re.S)
+
+
+def _only_started(stage, measurement_re, subj_re):
+    """What STAGE names and its shell waits for no check of, as the credit that is not earned; None if STAGE gives no
+    shell a string, or one in which nothing is started with `&`. The rule is the one for the call itself: what stands in
+    front of a `&` was started and has no status, whatever follows it (`wait` by itself ends with 0, `disown`) and
+    whatever it is started with (`nohup`, a group in parentheses). Beside it only a verification command names what it
+    checks, not an `echo` or a look into a log; a process list shows no result; nothing in a group counts, nor in a
+    string with `if` or the like. A string in the string is read in the same way."""
+    string = _shell_string(stage)
+    if string is None:
+        return None
+    if "<<" in string:
+        string = without_heredoc_bodies(string)
+    started, waited = any(found[1] for found in _STARTS.finditer(string)), set()
+    view = _status_view(string)
+    for chain in view["chains"] if view["valid"] and not view["has_reserved_head"] else ():
+        for index in () if chain["asynchronous"] else chain["statement_indexes"]:
+            for inner in view["statements"][index]["stages"]:
+                raw = _blank_groups(inner["raw"])
+                if measurement_re.search(raw) and not _non_observing(raw):
+                    left = _only_started(raw, measurement_re, subj_re)
+                    started = started or left is not None
+                    names = subjects(raw, subj_re)
+                    waited |= (names if _lists_processes(raw) else _credits(names)) - (left or set())
+    return _credits(subjects(stage, subj_re)) - waited if started else None
+
+
 def _runtime_candidates(tool_input, measurement_re, subj_re):
     command = tool_input.get("command") if isinstance(tool_input, dict) else None
     if not isinstance(command, str):
@@ -1160,13 +1190,14 @@ def _runtime_candidates(tool_input, measurement_re, subj_re):
             if not measurement_re.search(raw) or _non_observing(raw):
                 continue
             named = _names(raw, subj_re)
+            started = _only_started(raw, measurement_re, subj_re) or set()
             while i < len(stages) and _FILTER_HEAD.search(stages[i]["raw"]) and not _non_observing(stages[i]["raw"]):
                 named |= subjects(_blank_groups(stages[i]["raw"]), subj_re)
                 i += 1
             tested = _tested(raw, named)
             listed = _lists_processes(raw) and all(_shows_no_more(stage["raw"]) for stage in stages[first + 1:i])
             shown = (lambda names: names) if listed else _credits
-            candidates.append(dict(names=named, subjects=shown(named), tested=shown(tested),
+            candidates.append(dict(names=named, subjects=shown(named), tested=shown(tested), started=started & shown(named),
                                    statement_index=index, first_stage=first,
                                    last_filter_stage=i - 1, chain_id=statement["chain_id"]))
     return view, candidates
@@ -1431,8 +1462,10 @@ def _status_credit(view, candidates, exit1):
             continue  # execution is uncertain; do not invent a later-command explanation
         if cause is None:
             if not exit1 or _exit1_liveness_candidate(statement, candidate):
-                earned |= candidate["subjects"] - candidate["tested"]
-                tested |= candidate["tested"]
+                earned |= candidate["subjects"] - candidate["tested"] - candidate["started"]
+                tested |= candidate["tested"] - candidate["started"]
+            # Started with `&` in the string of a shell: no status, as for a chain of the call that ends with `&`.
+            withheld.update(dict.fromkeys(candidate["started"], "background"))
         else:
             for subject in candidate["subjects"]:
                 if withheld.get(subject) != "background":
@@ -2699,7 +2732,8 @@ def scan_turn(turn, claim_re, completion_re, measurement_re, subj_re, non_subjec
                 # not if it was only started, with `&`.
                 back, stands = set() if exit1 else refuted - ran, set()
                 for candidate in candidates if ran or back else ():
-                    credit = set() if view["chains"][candidate["chain_id"]]["asynchronous"] else candidate["tested"] & back
+                    credit = (set() if view["chains"][candidate["chain_id"]]["asynchronous"] else
+                              candidate["tested"] & back - candidate["started"])
                     if candidate["tested"] & ran:
                         credit = credit | _status_credit(view, [candidate], exit1)[1] & ran
                     run = _test_run(view, candidate, subj_re, place)[0] if credit else None

@@ -336,3 +336,59 @@ def test_flagged_launch_leaves_the_or_note(gate):
     note = "  • Probe of suite: status masked by an OR chain; run the probe as its own call."
     blocked(stop(gate, *before), note)
     blocked(stop(gate, *before, *flagged_start("pgrep -f suite | grep suite log")), note)
+
+
+# ---- started with `&` in the string that a shell is given
+
+SHELLS = {**CONFIG, "verification_commands": [r"(?:pgrep|pytest|bash|sh)\b"]}
+
+
+def shell(gate, cmd, *before, final=SUITE, body="3 passed", err=OMIT):
+    return gate.run([H(), *before, U("t", cmd), R("t", body=body, err=err)], final=final, config=SHELLS)
+
+
+@pytest.mark.parametrize("cmd", [
+    "bash -c 'pytest suite &'", 'sh -c "pytest suite &"', "bash -c 'nohup pytest suite &'", "bash -c '( pytest suite ) &'",
+    "bash -c 'setsid pytest suite &'", "bash -c 'pytest suite & wait'", "bash -c 'pytest suite &\nwait'",
+    "bash -c 'pytest suite & disown'", "bash -lc 'cd a && pytest suite &'", "bash -c '(pytest suite &)'",
+    "bash -c '{ pytest suite & }'", """bash -c 'bash -c "pytest suite &"'""", "bash -c 'pytest suite &' | grep suite",
+    "bash -c 'pytest suite & echo started suite'", "bash -c 'pytest suite > suite.log & tail suite.log'",
+    "bash -c 'pytest suite & pgrep -f suite'", "bash -c 'if pytest suite; then echo ok; fi & wait'",
+    """bash -c 'pytest "$0" &' suite""", "pytest suite; bash -c 'pytest suite &'",
+], ids=str)
+def test_started_in_the_string_of_a_shell_is_not_a_result(gate, cmd):
+    """As for `pytest suite &` itself: the shell does not wait, so its status is not the one of the run. `wait` without a
+    job ends with 0 whatever the run did, and an `echo`, a look into a log or a process list beside it show no result."""
+    blocked(shell(gate, cmd), NOTE.format("suite"))
+
+
+def test_in_the_string_only_what_was_started_is_left_out(gate):
+    cmd = "bash -c 'pytest suite & pytest deploy'"
+    blocked(shell(gate, cmd), NOTE.format("suite"))
+    assert_verdict(shell(gate, cmd, final="The deploy is passing."), "P")
+    blocked(shell(gate, "bash -c 'pgrep -f deploy &'", final=DEPLOY, body="1 deploy"), NOTE.format("deploy"))
+
+
+def test_a_start_in_a_string_does_not_give_back_what_a_failure_took(gate):
+    before = [U("a", "pytest suite"), R("a"), U("b", "pytest suite"), R("b", body=FAILED, err=True)]
+    blocked(shell(gate, "bash -c 'pytest suite &'", *before, body=""), NOTE.format("suite"))
+    blocked(shell(gate, "bash -c 'pytest suite &' | tail", *before, body=""),
+            "  • Probe of suite: status masked by a later command; run the probe as its own call.")
+
+
+@pytest.mark.parametrize("cmd", [
+    "bash -c 'pytest suite'", "bash -c 'pytest suite 2>&1'", "bash -c 'pytest suite &> log'", "bash -c 'pytest suite >& log'",
+    "bash -c 'pytest suite && true'", """bash -c 'echo "a & b"; pytest suite'""", "bash -c 'pytest suite \\& x'",
+    "bash -c 'pytest suite |& tail'", "bash -c '(sleep 1 &); pytest suite'", "bash -c 'sleep 1 & pytest suite'",
+    "bash -c 'sleep 1 & cd a && pytest suite'", "bash -c 'pytest suite & pytest suite'",
+    """bash -c 'pytest suite & bash -c "pytest suite"'""", "bash -c 'cat <<E &\npytest suite &\nE\npytest suite'",
+], ids=str)
+def test_control_a_string_whose_shell_waits_for_the_run(gate, cmd):
+    assert_verdict(shell(gate, cmd), "P")
+
+
+def test_control_the_same_at_the_top_of_the_call(gate):
+    for cmd in ("pytest suite &", "pytest suite & wait", "pytest suite & disown", "cd a && pytest suite &"):
+        blocked(shell(gate, cmd), NOTE.format("suite"))
+    assert_verdict(shell(gate, "bash -c 'pytest suite &'", U("p", "pytest suite"), R("p", body="3 passed"), body=""), "P")
+    assert_verdict(shell(gate, "bash -c 'pytest suite &'", U("p", "pytest suite"), R("p", body="3 passed"), body=FAILED, err=True), "P")
