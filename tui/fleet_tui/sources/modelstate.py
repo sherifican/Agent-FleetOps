@@ -199,9 +199,9 @@ def _idle_in(expires_at, now_epoch: float) -> str:
 
 def _on_cpu(model: dict) -> str:
     """How much of a model of /api/ps is not in the memory of a card: "all", "part" or "". `size_vram` is as much as `size` if ollama has
-    put the whole model there. Without the key nothing is known of it, and the model counts as one on a card."""
+    put the whole model there. Without the key it is not known: "untold"."""
     if "size_vram" not in model:
-        return ""
+        return "untold"
     on_card = amount(model["size_vram"])
     return "all" if not on_card else "part" if on_card < amount(model.get("size")) else ""
 
@@ -209,7 +209,7 @@ def _on_cpu(model: dict) -> str:
 def build_model_states(ps_models: list, tag_names: list, now_epoch: float, gpu_busy: bool | None = False, sidecars=None) -> list:
     """PURE composer: loaded models (from /api/ps) first, then the cold on-disk models.
     gpu_busy → loaded models are marked in-flight (busy) since the GPU is actively computing; None → so is their busy: not known.
-    Nor is that of a model with nothing on a card, whatever the load: the load is not its own. One that is partly there is busy with the
+    Nor is that of a model with nothing on a card, or of which that is not known, whatever the load: it need not be its own. One that is partly there is busy with the
     card, but an idle card does not make it idle: while it works the card waits for the CPU, so its load can stay below any limit.
     
     New: sidecars parameter accepts a list of sidecar records from read_sidecars() and appends them
@@ -225,7 +225,7 @@ def build_model_states(ps_models: list, tag_names: list, now_epoch: float, gpu_b
             loaded=True,
             gb=round(amount(m.get("size")) / 1e9, 1),
             idle_in=_idle_in(m.get("expires_at", ""), now_epoch),
-            busy=None if on_cpu == "all" or on_cpu and not gpu_busy else gpu_busy,
+            busy=None if on_cpu in ("all", "untold") or on_cpu and not gpu_busy else gpu_busy,
             on_cpu=on_cpu,
         ))
     

@@ -54,7 +54,7 @@ def test_reader_safety():
 
 
 def test_busy_when_gpu_active():
-    ps = [{"name": "m", "size": 1_000_000_000, "expires_at": ""}]
+    ps = [{"name": "m", "size": 1_000_000_000, "size_vram": 1_000_000_000, "expires_at": ""}]
     busy = build_model_states(ps, ["m"], 1000.0, gpu_busy=True)
     assert busy[0].loaded is True and busy[0].busy is True
     idle = build_model_states(ps, ["m"], 1000.0, gpu_busy=False)
@@ -111,7 +111,7 @@ def smi(monkeypatch):
 
         def web(url, **kw):
             if str(url).endswith(("/api/ps", "/api/tags")):
-                return io.BytesIO(b'{"models": [{"name": "[b] big", "size": 5000000000}]}')
+                return io.BytesIO(b'{"models": [{"name": "[b] big", "size": 5000000000, "size_vram": 5000000000}]}')
             raise OSError("nobody")
         monkeypatch.setattr(modelstate, "_util_cache", {})
         monkeypatch.setattr(modelstate.subprocess, "run", run)
@@ -188,7 +188,7 @@ def test_a_request_that_starts_while_the_models_are_listed_is_seen(monkeypatch, 
         if not str(url).endswith(("/api/ps", "/api/tags")):
             raise OSError("nobody")
         done.append(str(url).rsplit("/", 1)[1])
-        return io.BytesIO(b'{"models": [{"name": "big", "size": 5000000000}]}')
+        return io.BytesIO(b'{"models": [{"name": "big", "size": 5000000000, "size_vram": 5000000000}]}')
 
     def run(args, **kw):
         load = 80 if starts_after in done else 0
@@ -208,7 +208,7 @@ def test_a_request_that_starts_while_the_models_are_listed_is_seen(monkeypatch, 
 def test_the_unload_key_names_each_reason(monkeypatch):
     app_module = pytest.importorskip("fleet_tui.app")
     said, sent = [], []
-    rows = modelstate.build_model_states([{"name": "a"}, {"name": "b"}], [], 0, None, [{"name": "a", "port": 1, "busy": busy} for busy in (None, False, True)])
+    rows = modelstate.build_model_states([{"name": "a", "size_vram": 9}, {"name": "b", "size_vram": 9}], [], 0, None, [{"name": "a", "port": 1, "busy": busy} for busy in (None, False, True)])
     monkeypatch.setattr(modelstate, "list_models", lambda: rows)
     monkeypatch.setattr(subprocess, "Popen", lambda args, **kw: sent.append(args))
     app_module.FleetTUI.action_unload_idle_models(SimpleNamespace(notify=lambda message, **kw: said.append(message)))
@@ -218,7 +218,7 @@ def test_the_unload_key_names_each_reason(monkeypatch):
 
 def test_the_table_has_a_line_for_each_program_that_gave_no_answer():
     from fleet_tui.widgets.format import format_models
-    rows = modelstate.build_model_states([{"name": "a"}, {"name": "b"}], [], 0, None, [{"name": "c", "port": 1, "busy": None}])
+    rows = modelstate.build_model_states([{"name": "a", "size_vram": 9}, {"name": "b", "size_vram": 9}], [], 0, None, [{"name": "c", "port": 1, "busy": None}])
     lines = format_models(rows).split("\n")
     assert lines[-2:] == ["[yellow]⚠ 1 loaded model (?) could not be checked for requests[/] (ss)", "[dim]2 loaded models (?) could not be checked for GPU load[/] (nvidia-smi)"]
     assert ["[dim]?[/]" in line for line in lines[1:4]] == [True, True, False] and "[yellow]?[/]" in lines[3]
@@ -270,7 +270,8 @@ ON_CPU = {   # `size_vram` of a model of 5 GB, the load of the card, what is kno
     "part-idle": (2 * GB, 0, None, "? big not known, runs partly on the CPU"), "part-below-the-limit": (5 * GB - 1, 19, None, "? big not known, runs partly on the CPU"),
     "part-busy": (2 * GB, 20, True, "▶ big busy"), "part-unread": (2 * GB, None, None, "? big not known, runs partly on the CPU"),
     "control-all-idle": (5 * GB, 0, False, "◍ big idle"), "control-all-busy": (5 * GB, 95, True, "▶ big busy"), "control-all-unread": (5 * GB, None, None, "? big could not be checked (nvidia-smi)"),
-    "control-not-told-idle": ("", 0, False, "◍ big idle"), "control-not-told-busy": ("", 95, True, "▶ big busy")}
+    "not-told-idle": ("", 0, None, "? big not known, may run on the CPU"), "not-told-busy": ("", 95, None, "? big not known, may run on the CPU"),
+    "not-told-unread": ("", None, None, "? big not known, may run on the CPU")}
 CPU_WHY = "runs at least partly on the CPU, so the GPU load does not say if it is idle"
 
 
@@ -312,10 +313,11 @@ async def test_an_idle_card_does_not_make_a_model_on_the_cpu_idle(monkeypatch, h
         await pilot.pause()
     on_cpu = "on the CPU" in row
     assert lines[lines.index("local MODELS") + 1] == row
-    assert (f"1 loaded model (?) {CPU_WHY}" in lines) is on_cpu and ("could not be checked for GPU load" in "\n".join(lines)) is ("nvidia-smi" in row)
+    why = CPU_WHY if on_card != "" else "may run on the CPU, as ollama does not say how much of it is on a card"
+    assert (f"1 loaded model (?) {why}" in lines) is on_cpu and ("could not be checked for GPU load" in "\n".join(lines)) is ("nvidia-smi" in row)
     assert sent == [["ollama", "stop", "big"]] * (busy is False) and len(notes) == 1
-    assert notes[0].endswith(f" 1 left loaded: {CPU_WHY}") is on_cpu
-    assert on_cpu is ("? not known, runs" in app_module.fmt.format_coding([], rows, load))
+    assert notes[0].endswith(f" 1 left loaded: {why}") is on_cpu
+    assert on_cpu is (f"[dim]{row.replace('big ', '')}[/]" in app_module.fmt.format_coding([], rows, load))
 
 
 def test_the_reasons_of_several_models_are_counted_apart(monkeypatch):
@@ -328,12 +330,14 @@ def test_the_reasons_of_several_models_are_counted_apart(monkeypatch):
     many = "run at least partly on the CPU, so the GPU load does not say if they are idle"
     assert (said, sent) == ([f"No idle models to unload. 1 left loaded: could not be checked for GPU load (nvidia-smi) · 2 left loaded: {many}"], [])
     assert app_module.fmt.format_models(rows).split("\n")[-2:] == ["[dim]1 loaded model (?) could not be checked for GPU load[/] (nvidia-smi)", f"[dim]2 loaded models (?) {many}[/]"]
+    rows = modelstate.build_model_states([{"name": "a", "size_vram": 0}, {"name": "b"}, {"name": "c", "size": 9}, {"name": "d", "size_vram": 9}], [], 0, True)
+    assert app_module.fmt.cpu_reasons(rows) == [(1, CPU_WHY), (2, "may run on the CPU, as ollama does not say how much of them is on a card")]
 
 
 # ---- what `u` says if ollama does not answer, or cannot be told ----
 
 PS = {"silent": (None, 1), "no-json": ("<html>", 1), "no-object": ("[]", 1), "no-models": ('{"error": "x"}', 1), "null": ('{"models": null}', 1), "no-list": ('{"models": {}}', 1),
-      "not-only-models": ('{"models": [{"name": "a"}, 5]}', 1), "control-none": ('{"models": []}', 0), "control-one": ('{"models": [{"name": "a"}]}', 0)}
+      "not-only-models": ('{"models": [{"name": "a"}, 5]}', 1), "control-none": ('{"models": []}', 0), "control-one": ('{"models": [{"name": "a", "size_vram": 9}]}', 0)}
 UNREAD = "⚠ ollama did not answer with its loaded models, so none is unloaded."
 
 
@@ -363,7 +367,7 @@ def key_u(monkeypatch):
 def test_the_unload_key_says_that_ollama_did_not_answer(key_u, answer, unread):
     """It said `No idle models to unload.`, which nobody knew."""
     said, sent = key_u(answer)
-    models = [{"name": "a"}] * (answer == PS["control-one"][0])
+    models = [{"name": "a", "size_vram": 9}] * (answer == PS["control-one"][0])
     assert (modelstate.read_ps(), getattr(modelstate.read_ps(), "unread", 0)) == (models, unread) and getattr(modelstate.list_models(), "unread", 0) == unread
     assert sent == ["a"] * len(models)
     assert said == [(UNREAD, "warning") if unread else ("▶ Sent `ollama stop` for idle models: a", "information") if models else ("No idle models to unload.", "warning")]
@@ -381,7 +385,7 @@ def test_the_unload_key_says_which_stop_could_not_be_started(key_u):
     def not_b(args):
         if args[-1] == "[b]":
             raise OSError(7, "Argument list too long")
-    two = '{"models": [{"name": "a"}, {"name": "[b]"}]}'
+    two = '{"models": [{"name": "a", "size_vram": 9}, {"name": "[b]", "size_vram": 9}]}'
     assert key_u(two, start=none) == ([("⚠ `ollama stop` could not be started for: a, \\[b]", "warning")], [])
     assert key_u(two, [None], start=not_b) == ([("▶ Sent `ollama stop` for idle models: a · ⚠ `ollama stop` could not be started for: \\[b]"
                                                 " · 1 left loaded: could not be checked for requests (ss)", "warning")], ["a"])

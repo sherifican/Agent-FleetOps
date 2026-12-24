@@ -209,7 +209,7 @@ def test_the_unload_key_stops_the_ollama_model_and_not_the_sidecar_of_the_same_n
     """It sent `ollama stop "vision (:1)"` too, a name that ollama does not know, and said that the sidecar had been unloaded."""
     app_module = pytest.importorskip("fleet_tui.app")
     said, sent = [], []
-    rows = modelstate.build_model_states([{"name": "vision"}], ["vision"], 0, sidecars=[{"name": "vision", "port": 1 + at, "busy": busy} for at, busy in enumerate(sidecars)])
+    rows = modelstate.build_model_states([{"name": "vision", "size_vram": 9}], ["vision"], 0, sidecars=[{"name": "vision", "port": 1 + at, "busy": busy} for at, busy in enumerate(sidecars)])
     monkeypatch.setattr(modelstate, "list_models", lambda: rows)
     monkeypatch.setattr(subprocess, "Popen", lambda args, **kw: sent.append(args))
     app_module.FleetTUI.action_unload_idle_models(SimpleNamespace(notify=lambda message, **kw: said.append(message)))

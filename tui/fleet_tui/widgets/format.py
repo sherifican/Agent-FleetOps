@@ -736,12 +736,17 @@ def _unchecked(model) -> tuple:
     return ("[yellow]", "requests", "ss") if model.sidecar else ("[dim]", "GPU load", "nvidia-smi")
 
 
-_ON_CPU = {"all": "runs on the CPU", "part": "runs partly on the CPU"}   # by ModelState.on_cpu
+_ON_CPU = {"all": "runs on the CPU", "part": "runs partly on the CPU", "untold": "may run on the CPU"}   # by ModelState.on_cpu
 
 
-def cpu_reason(count: int) -> str:
-    """Why nobody knows whether `count` models that ollama runs on the CPU, all or in part, are at work."""
-    return f"run{'s' * (count == 1)} at least partly on the CPU, so the GPU load does not say if {'it is' if count == 1 else 'they are'} idle"
+def cpu_reasons(models) -> list:
+    """Why the GPU load does not say whether some of these loaded models are at work: how many for each reason, and the reason."""
+    held = [m.on_cpu for m in models if m.loaded and m.busy is None and m.on_cpu]
+    untold = held.count("untold")
+    on_cpu = len(held) - untold
+    return [(count, why) for count, why in (
+        (on_cpu, f"run{'s' * (on_cpu == 1)} at least partly on the CPU, so the GPU load does not say if {'it is' if on_cpu == 1 else 'they are'} idle"),
+        (untold, f"may run on the CPU, as ollama does not say how much of {'it' if untold == 1 else 'them'} is on a card")) if count]
 
 
 def format_models(states: list, frame=None) -> str:
@@ -786,9 +791,8 @@ def format_models(states: list, frame=None) -> str:
         if unknown:
             colour, what, program = _unchecked(unknown[0])
             out.append(f"{colour}{'⚠ ' * sidecar}{len(unknown)} loaded model{'s' * (len(unknown) > 1)} (?) could not be checked for {what}[/] ({program})")
-    on_cpu = sum(s.busy is None and bool(s.on_cpu) for s in loaded)
-    if on_cpu:
-        out.append(f"[dim]{on_cpu} loaded model{'s' * (on_cpu > 1)} (?) {cpu_reason(on_cpu)}[/]")
+    for count, why in cpu_reasons(loaded):
+        out.append(f"[dim]{count} loaded model{'s' * (count > 1)} (?) {why}[/]")
     return "\n".join(out)
 
 

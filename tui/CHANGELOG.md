@@ -12,7 +12,8 @@
 - A model of a relay file with `"busy": null` and no `state` is shown as `not known (relay file)`. Before, it was shown as `idle`.
 - A model that ollama runs on the CPU, all or in part, is no longer `idle` because the GPU is, and `u` no longer stops it at work: the
   MODELS panel marks it with `?` and says `runs on the CPU` or `runs partly on the CPU`. A model that is partly on a card is still at
-  work if the load is 20% or more; one with nothing there is `?` then too. A model that is wholly on a card is shown as before.
+  work if the load is 20% or more; one with nothing there is `?` then too. A model that is wholly on a card is shown as before. One for
+  which ollama gives no `size_vram` is `?` as well and `may run on the CPU`, so `u` leaves it loaded.
 - The command `fleet` no longer prints an argument, a path, a name or a line of an output in a form that a CI log reads as a command:
   `##[` is printed as `##\x5b`, in JSON as `##\u005b`, and `::` at the start of a line as `\x3a:`. Other text is printed as before.
 - `fleet status`, `fleet context` and `fleet digest` say how many entries of `jobs.json` could not be used, as the monitor does. Their

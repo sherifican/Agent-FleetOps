@@ -1674,13 +1674,12 @@ class FleetTUI(App):
         models = modelstate.list_models()
         asked, failed = [], []
         idle = [m for m in models if m.loaded and m.busy is not None and not m.busy]
-        on_cpu = sum(m.loaded and m.busy is None and bool(m.on_cpu) for m in models)
         unknown = [m.sidecar for m in models if m.loaded and m.busy is None and not m.on_cpu]
         sidecars = sum(m.sidecar for m in idle)
         left = " ·".join(f" {count} left loaded: {why}" for count, why in (
             (sum(unknown), "could not be checked for requests (ss)"),
             (len(unknown) - sum(unknown), "could not be checked for GPU load (nvidia-smi)"),
-            (on_cpu, fmt.cpu_reason(on_cpu)),
+            *fmt.cpu_reasons(models),
             (sidecars, "sidecars, which ollama does not run" if sidecars > 1 else "a sidecar, which ollama does not run")) if count)
         for m in idle:
             if not m.sidecar:

@@ -715,7 +715,7 @@ async def test_the_gpu_load_goes_from_the_real_gather_to_the_panel_and_the_anima
 
     def web(url, **kw):
         if str(url).endswith("/api/ps"):
-            return io.BytesIO(b'{"models": [{"name": "big", "size": 5000000000}]}')
+            return io.BytesIO(b'{"models": [{"name": "big", "size": 5000000000, "size_vram": 5000000000}]}')
         raise OSError("nobody")
     files["boxes.json"].unlink()   # one box, `local`, with the models of this machine
     monkeypatch.setattr(modelstate, "_util_cache", {})

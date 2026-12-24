@@ -52,7 +52,8 @@ leaves such a model loaded and says so, as the model may be at work. It does so 
 The load of a card says nothing of a model that ollama runs on the CPU. So a model of which ollama has put nothing on a card (`size_vram` of
 its `/api/ps` is 0) is marked with `?` whatever the load is, and `u` leaves it loaded and says why. One that is partly on a card counts as at work
 from a load of 20%, and is marked with `?` below it, not `idle`: while it works, the card waits for the CPU most of the time, so its load
-can stay low. `ollama stop <model>` unloads either.
+can stay low. If ollama gives no `size_vram`, it is not known where the model runs: it is marked with `?` and stays loaded in the same way.
+`ollama stop <model>` unloads any of them.
 
 `u` asks ollama for the loaded models when it is pressed, but the GPU load it acts on can be older. A load is used for up to two
 seconds, and the panels, which are refreshed every second, have usually read one shortly before. Only if there is none that recent
