@@ -140,7 +140,7 @@ health, and a fresh state file must not read as a clean bill of health.
 A stamp later than `now` is no age. Compared as one it is negative, so the leg would count as fresh
 until the clock caught up, however long it had been dead. `unmeasured_stamps()` returns each enabled
 leg whose stamp lies more than one hour (`CLOCK_TOLERANCE_HOURS`) after `now`, and each whose entry
-holds something other than a whole number; `stale()` leaves both out, and `main` prints
+holds something other than a whole number (`true` and `false` are none); `stale()` leaves both out, and `main` prints
 `UNMEASURED: the last-alive stamp of <leg> ...` and exits 2. The tolerance is the smallest step of
 the counter: a clock set back by seconds can cross an hour boundary, and a stamp written moments ago
 then reads one hour ahead. A stamp within it counts as fresh and is shown as `0h ago` at most, never

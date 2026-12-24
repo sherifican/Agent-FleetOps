@@ -164,7 +164,7 @@ def unmeasured_stamps(state, legs, *, now) -> list:
         last_alive = entry.get("last_alive_seq") if isinstance(entry, dict) else entry
         if isinstance(entry, dict) and last_alive is None:
             continue                                    # never seen alive: that is stale, not unreadable
-        if not isinstance(entry, dict) or not isinstance(last_alive, int):
+        if not isinstance(entry, dict) or type(last_alive) is not int:      # not isinstance: true is an int too
             found.append((leg.name, "is not a whole number of hours"))
         elif last_alive - now > CLOCK_TOLERANCE_HOURS:
             found.append((leg.name, f"lies {last_alive - now}h after now"))
@@ -183,7 +183,7 @@ def stale(state, legs, *, now, max_age_hours=26) -> list:
         except (KeyError, TypeError):
             stale_legs.append(leg.name)
             continue
-        if not isinstance(last_alive, int) or now - last_alive > max_age_hours:
+        if type(last_alive) is not int or now - last_alive > max_age_hours:
             stale_legs.append(leg.name)
     return sorted(stale_legs)
 
@@ -295,7 +295,7 @@ def main(argv=None) -> int:
         record, record_status = read_state(record_path)
         if record_status == "bootstrap":
             print(f"BOOTSTRAP: no state file at {state_name} — first run")
-        elif isinstance(record.get("last_run_seq"), int):
+        elif type(record.get("last_run_seq")) is int:
             print(f"NOT THE FIRST RUN: no state file at {state_name}, but {record_name} records an "
                   "earlier run — no leg has been alive yet, or the state file was removed")
         else:

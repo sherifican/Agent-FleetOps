@@ -77,12 +77,21 @@ def test_stale_leaves_out_a_stamp_after_now_and_unmeasured_stamps_names_it():
 
 
 @pytest.mark.parametrize("entry", [{"last_alive_seq": "490000"}, {"last_alive_seq": NOW + 5000.5},
-                                   {"last_alive_seq": [1]}, 5, None, "x"], ids=repr)
+                                   {"last_alive_seq": [1]}, {"last_alive_seq": True}, {"last_alive_seq": False}, 5, None, "x"], ids=repr)
 def test_a_stamp_that_is_no_whole_number_is_not_measured_and_does_not_crash(run, entry):
     """One of these printed an age of -5000.5h, and four ended in a traceback."""
     rc, out, _path = run({"testleg": entry})
     assert rc == 2 and "UNMEASURED: the last-alive stamp of testleg is not a whole number of hours" in out, out
     assert "STALE" not in out, out
+
+
+@pytest.mark.parametrize("stamp", [True, False])
+def test_a_truth_value_is_no_hour_near_the_hour_it_would_equal(stamp):
+    """`true` is 1 to Python: at hour 5 such a leg counted as alive four hours ago, and later as stale with an age."""
+    state = {"testleg": {"last_alive_seq": stamp}}
+    for now in (5, NOW):
+        assert leg_canary.unmeasured_stamps(state, [LEG], now=now) == [("testleg", "is not a whole number of hours")]
+        assert stale(state, [LEG], now=now) == []
 
 
 def test_a_stamp_within_the_tolerance_never_shows_a_negative_age(run):
@@ -205,7 +214,7 @@ def test_a_dry_run_leaves_an_earlier_record_alone(run, tmp_path):
     assert "NOT THE FIRST RUN" in out, out
 
 
-@pytest.mark.parametrize("content", ["{not json", "[]", "{}", '{"last_run_seq": "x"}'])
+@pytest.mark.parametrize("content", ["{not json", "[]", "{}", '{"last_run_seq": true}', '{"last_run_seq": "x"}'])
 def test_a_run_record_that_cannot_be_read_is_not_a_first_run(run, tmp_path, content):
     record = tmp_path / "canary" / "state.json.last-run"
     record.write_text(content, encoding="utf-8")
