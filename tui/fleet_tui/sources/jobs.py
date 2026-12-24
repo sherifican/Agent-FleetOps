@@ -97,8 +97,11 @@ def read_crontab() -> str:
 
 def _human_interval(minutes) -> str:
     """Humanize an interval: <60m stays minutes; 60m–1439m → hours; ≥1440m → hours + (days).
-    e.g. 60→'every 1hr', 180→'every 3hrs', 1440→'every 24hrs (1 Day)', 10080→'every 168hrs (7 Days)'."""
+    e.g. 60→'every 1hr', 180→'every 3hrs', 1440→'every 24hrs (1 Day)', 10080→'every 168hrs (7 Days)'.
+    What is no number, also `true` and `false`, is printed as it is: 'every Truem'."""
     try:
+        if isinstance(minutes, bool):   # int(True) is 1, and `true` is no number of minutes
+            raise TypeError(minutes)
         m = int(minutes)
         hrs = m / 60
     except (TypeError, ValueError, OverflowError):

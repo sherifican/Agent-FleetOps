@@ -1,5 +1,8 @@
 ## Unreleased
 
+- `true` and `false` are no longer taken for the numbers 1 and 0. A download row with such a `ts` is left out and counted, as one with a text
+  there; a job whose `minutes` are `true` is shown as `every Truem` and not as `every 1m`; a rating with such a `speed_s` keeps its vote and
+  adds nothing to the average speed.
 - The help window (`?`) names only what the monitor has. Before, it listed four tabs where there is one, and keys of an Ops tab (`F`, `/`, `j`/`k`, `Enter`)
   that do nothing. It now also says that `Ctrl+Q` asks first, that a click on POSTURE opens the pending items and one on a playlist asks for
   its check, and gives the address `./serve.sh` listens on unless `FLEET_TUI_SERVE_HOST` is set.

@@ -53,8 +53,9 @@ def summary(path: str = RATINGS_PATH) -> dict:
             a["up"] += 1
         else:
             a["down"] += 1
-        if isinstance(r.get("speed_s"), (int, float)) and abs(r["speed_s"]) < 10 ** 19:   # an average must stay finite
-            a["_speeds"].append(r["speed_s"])
+        speed = r.get("speed_s")   # `true` is an int for Python and no speed
+        if isinstance(speed, (int, float)) and not isinstance(speed, bool) and abs(speed) < 10 ** 19:   # an average must stay finite
+            a["_speeds"].append(speed)
         if r.get("note"):
             a["last_note"] = r["note"]
     for a in agg.values():

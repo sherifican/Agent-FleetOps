@@ -668,8 +668,7 @@ def test_a_number_where_a_file_should_hold_text_costs_no_panel(tmp_path, monkeyp
     path = tmp_path / "jobs.json"
     path.write_text('{"jobs":[{"name":%s,"schedule":{"kind":"interval","minutes":%s}},{"name":"next"}]}' % (number, number))
     first, second = jobs.build_jobs(jobs.read_hermes_jobs(path), "")
-    minutes = "1" if number == "true" else shown
-    assert _shown(format_jobs([first, second])) == f"   {shown}  every {minutes}m\n   next  "
+    assert _shown(format_jobs([first, second])) == f"   {shown}  every {shown}m\n   next  "   # also `true`, which is no 1
     odd = json.loads(number)
     assert inbox.dep_item({"pending": True, "updates": [{"name": odd}, {"name": "k"}]}).detail == f"{shown}, k"
     assert inbox.curation_item({"pending": True, "reasons": [odd, "k"]}).detail == f"{shown}; k"

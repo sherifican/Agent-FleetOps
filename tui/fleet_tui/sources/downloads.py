@@ -5,7 +5,8 @@ from fleet_tui.sources.receipts import Rows, json_rows, screen_text
 
 
 def read_downloads(path, default_box="local", limit=8):
-    """Read JSONL downloads newest-first; bad rows are skipped and counted, unavailable paths are empty."""
+    """Read JSONL downloads newest-first; bad rows are skipped and counted, unavailable paths are empty. A row whose `ts` is `true`
+    or `false` is a bad one, as one with a text that is no number: neither is a time."""
     try:
         rows, unusable = [], 0
         with open(path, "rb", opener=regular) as f:
@@ -14,6 +15,8 @@ def read_downloads(path, default_box="local", limit=8):
             try:
                 if not raw.get("file"):
                     raise ValueError("no file name")
+                if isinstance(raw.get("ts"), bool):   # int(True) is 1
+                    raise ValueError("no time")
                 rows.append(DownloadRow(screen_text(raw["file"]), screen_text(raw.get("box") or default_box),
                                         screen_text(raw.get("source") or ""), screen_text(raw.get("agent") or ""),
                                         screen_text(raw.get("kind") or ""), int(raw.get("ts", 0) or 0)))
