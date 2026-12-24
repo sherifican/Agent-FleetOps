@@ -258,7 +258,9 @@ def list_models() -> list:
     """Convenience: current fleet-model states (loaded + cold), with in-flight detection. `unread` is set as by read_ps(), and
     `unusable` as by build_model_states()."""
     ps, tags, now = read_ps(), read_tags(), time.time()
-    util = read_gpu_util()   # after the lists, which can take seconds: a request that starts meanwhile is still seen, unless the load comes from the cache
+    # After the lists, which can take seconds: a request that starts meanwhile is still seen, unless the load comes from the cache.
+    # The sidecars are asked after it, so for `u` the load is older by what they take.
+    util = read_gpu_util()
     states = build_model_states(ps, tags, now, gpu_busy=None if util is None else util >= BUSY_UTIL, sidecars=read_sidecars())
     states.unread = getattr(ps, "unread", 0)
     return states

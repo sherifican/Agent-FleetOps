@@ -75,8 +75,10 @@ can stay low. If ollama gives no `size_vram`, it is not known where the model ru
 
 `u` asks ollama for the loaded models when it is pressed, but the GPU load it acts on can be older. A load is used for up to two
 seconds, and the panels, which are refreshed every second, have usually read one shortly before. Only if there is none that recent
-does `u` read the load itself, after the list of models. It then asks the sidecars, which adds to the age if one of them is slow to
-answer, and so does a clock that is set back. `u` starts `ollama stop` for each idle model and does not wait for it, so it says that the
+does `u` read the load itself, after the list of models. In both cases it asks the three sidecar ports after that, one by one, and only then starts
+`ollama stop`. So two seconds are not the limit: the load is as old as it was in the cache, and older by what the sidecars take. A port where
+nothing runs costs next to nothing. A sidecar that is slow can take about 15 s: 2 for its answer, 10 for its memory and 3 for its connections.
+With a load that was 1.9 s old and three sidecars that took 1.5 s each, I measured 6.4 s. A clock that is set back adds to it too. `u` starts `ollama stop` for each idle model and does not wait for it, so it says that the
 command was sent, not that the model is unloaded; the MODELS panel shows that. If ollama does not answer, `u` says so and unloads nothing. A request that starts after the load was read is not seen, and `u` can cut it off.
 
 A row of `/api/ps` whose `name` is missing, empty or no text is no model to MODELS and `u`. It is left out, both say how many there are, and
