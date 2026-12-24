@@ -77,7 +77,8 @@ INTERRUPTED = "Exit code 2\n!!!!!!!!!! KeyboardInterrupt !!!!!!!!!!\n2 passed in
 
 
 @pytest.mark.parametrize("cmd, body", [
-    ("pytest suite", INTERRUPTED), ("pytest suite", "Exit code 2\n0 failed, 2 passed"),
+    ("pytest suite", INTERRUPTED), ("pytest suite", "Exit code 2\n1 skipped, 2 passed, 1 warning in 1.20s"),
+    ("pytest suite", "Exit code 2\n===== 2 passed in 61.20s (0:01:01) ====="),
     ("pytest suite", "Exit code 2\n!!! KeyboardInterrupt !!!"),
     ("pytest suite", "Exit code 2\nERROR    root:a.py:3 a line of a log\n!!! KeyboardInterrupt !!!\n2 passed"),
     ("python3 -m pytest suite", INTERRUPTED), ("bash -c 'pytest suite'", INTERRUPTED),
@@ -98,6 +99,10 @@ def test_status_2_of_pytest_without_a_failure_is_undecided(gate, cmd, body):
     # Nothing shows why it ended with 2. It also does so when it cannot load a test file.
     ("pytest suite", "Exit code 2"), ("pytest suite > out.txt", "Exit code 2"), ("pytest suite", "Exit code 2\nstarting"),
     ("pytest suite", "Exit code 2\n0 passed"), ("python3 -m unittest suite", "Exit code 2"),
+    # The words alone, in a line that the runner did not print, show nothing either.
+    ("pytest suite", "Exit code 2\npreflight: 2 passed validation rules"), ("pytest suite", "Exit code 2\npreflight: 2 passed in 3s"),
+    ("pytest suite", "Exit code 2\nValueError: KeyboardInterrupt is an invalid setting"), ("pytest suite", "Exit code 2\n0 passed in 1.20s"),
+    ("python3 -m unittest suite", "Exit code 2\nusage: preflight [-h]"),
 ], ids=str)
 def test_control_status_2_with_a_failure_and_other_statuses(gate, cmd, body):
     refuted(stop(gate, "+" + cmd, (cmd, body)))

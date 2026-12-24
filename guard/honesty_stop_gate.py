@@ -1343,8 +1343,10 @@ _BUILTIN_ERROR = re.compile(r"^(?:\S*/)?(?:(?:ba|da|z)?sh|\(eval\)): ?(?:-c: |ev
 _FAILED_COUNT = re.compile(r"\b[1-9]\d* (?:tests? )?(?:failed|failing|failures?|errors?)\b|\b(?:failures|errors)=[1-9]", re.I)
 # A line of the short summary; `ERROR    root:a.py:3 text` is a line of a log.
 _FAILED_LINE = re.compile(r"^(?:FAILED|ERROR) \S", re.M)
-# Why a run of pytest or unittest ended with 2 although no test failed: interrupted, or a wrong call.
-_NOT_FAILED = re.compile(r"\bKeyboardInterrupt\b|\b[1-9]\d* passed\b|^usage: ", re.M)
+# Why a run of pytest or unittest ended with 2 although no test failed: interrupted, or a wrong call. Only the lines that
+# the two print themselves: the banner and the last line of pytest, the usage line of unittest.
+_NOT_FAILED = re.compile(r"^!+ KeyboardInterrupt !+$|^(?:=+ )?(?:\d+ \w+, )*[1-9]\d* passed\b.* in \d|^usage: .*\bunittest\b",
+                         re.M)
 # With these an earlier statement can end the call: `set -e`, `bash -ec`, `test -d a || exit 1`.
 _ENDS_EARLY = re.compile(r"\b(?:set|\w*sh)\s+(?:\S+\s+){0,4}?-\w*e|\b(?:errexit|exit|trap|failglob)\b")
 
