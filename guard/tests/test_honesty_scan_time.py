@@ -2,8 +2,10 @@
 
 Five patterns read a run of characters again from every place in it: a word of many parts, a line of opening quotes
 that nothing closes, a run of blank lines (in the claim scan and in the background scan) and a run of blanks before
-the end of a background clause. A sixth case is a loop: each `echo` of a pipeline read all stages behind it. A Stop
-hook that is too slow is stopped by its host, and then it says nothing.
+the end of a background clause. Two more cases are loops: each `echo` of a pipeline read all stages behind it, and its
+text was scanned again for every file that a `tee` behind it writes. The last one is a line of a tool result that names
+a sandbox many times and no refusal, or the other way round. A Stop hook that is too slow is stopped by its host, and
+then it says nothing.
 """
 import random
 import re
@@ -47,11 +49,14 @@ def test_the_time_of_a_scan_grows_with_the_text(unit):
 
 
 @pytest.mark.parametrize("unit, end", [("echo x | ", "cat"), ("echo x |& ", "cat"), ("echo x ; ", "cat"),
-                                       ("pytest suite && ", "pytest suite")],
-                         ids=["pipe", "pipe of both", "control list", "test runs"])
+                                       ("pytest suite && ", "pytest suite"), ("echo x | tee f | ", "cat"),
+                                       ("cat <<< x | sudo tee f g | ", "cat"), ("echo a widget is done | tee f | ", "cat")],
+                         ids=["pipe", "pipe of both", "control list", "test runs", "echo and tee", "here-string and tee",
+                              "echo of a claim and tee"])
 def test_the_work_on_a_command_grows_with_its_stages(unit, end):
     """Calls of functions, not time. For eight times the stages there were nearly 60 times as many: every `echo` asked every
-    stage behind it for a file. Each test run of a call is told from the others by the folder that the call is in."""
+    stage behind it for a file, and its text was scanned for each of these files. Each test run of a call is told from the
+    others by the folder that the call is in."""
     config = {**gate.DEFAULT_CONFIG, "verification_commands": [r"pytest\b"], "subjects": ["suite"]}
 
     def calls(stages):
@@ -67,7 +72,7 @@ def test_the_work_on_a_command_grows_with_its_stages(unit, end):
         before = sys.getprofile()
         sys.setprofile(count_call)
         try:
-            assert gate.scan_turn([use, result], *compiled, config) == []
+            assert bool(gate.scan_turn([use, result], *compiled, config)) == ("widget" in unit)
         finally:
             sys.setprofile(before)
         return count
@@ -82,6 +87,86 @@ def test_control_the_files_behind_an_echo_are_the_same():
     command = "cat <<EOF | tee f1 | tee f2 > f3\na\nEOF\n"
     assert [row[:2] for row in gate.file_bodies("Bash", {"command": command}, gate.DEFAULT_CONFIG)] == [
         ("f1", "a"), ("f2", "a"), ("f3", "a")]
+
+
+def _turn(command):
+    return [{"type": "assistant", "message": {"content": [
+        {"type": "tool_use", "id": "t", "name": "Bash", "input": {"command": command}}]}}]
+
+
+def _findings(command, **more):
+    """(findings, contradictions) for a call, while a task is still running."""
+    contradictions = []
+    found = gate.scan_turn(_turn(command), *gate.compile_config(gate.DEFAULT_CONFIG), gate.DEFAULT_CONFIG,
+                           background=RUNNING, contradictions_out=contradictions, **more)
+    return found, contradictions
+
+
+def test_control_one_text_in_many_files_is_one_finding_for_each():
+    """The text is read once, and what it says holds for every file, in the order of the files."""
+    found, contradictions = _findings(
+        "echo the widget is running. abc123 is done | tee f1 > f2 | tee x.py /dev/null f3 | echo hello | tee f4; echo b > f5")
+    assert [(claim, missing, where) for claim, missing, _, where in found] == [
+        row for i in (1, 2, 3, 4)
+        for row in (("is running", ["widget"], f"f{i} (via echo)"), ("is done", [], f"f{i} (via echo)"))]
+    assert contradictions == [("abc123", "running", f"f{i} (via echo)") for i in (1, 2, 3, 4)]
+
+
+def test_control_the_cap_of_a_turn_counts_every_file():
+    """Four files of 60,000 bytes have room in 256 KiB, the fifth has none, and then nothing has."""
+    found, _ = _findings("echo " + "x" * 60000 + " | tee f1 f2 f3 f4 f5 f6; echo > f7; echo widget is running > f8")
+    assert [(claim, where) for claim, _, _, where in found] == [
+        ("CANNOT CHECK", f"f{i} (via echo)") for i in (5, 6, 7, 8)]
+    assert ["turn total 300000 of 262144" in found[0][2], "turn total 360000 of 262144" in found[1][2]] == [True, True]
+
+
+def test_a_text_in_very_many_files_is_counted_for_all_and_listed_for_some():
+    """2,000 files: the count is exact, the list ends, and a text that comes after it is still in it."""
+    unlisted = [0, 0]
+    found, contradictions = _findings(
+        "echo the widget is running. abc123 is done | tee" + "".join(f" f{i}" for i in range(2000))
+        + "; echo gadget is running | tee a b; echo " + "x" * 70000 + " | tee c d", unlisted=unlisted)
+    assert len(found) + unlisted[0] == 2 * 2000 + 2 + 2 and len(contradictions) + unlisted[1] == 2000
+    assert unlisted == [2 * 999 + 2, 999]         # of the texts behind it, b and d: the first file is always listed
+    assert [where for *_, where in found[:4]] == [f"f{i} (via echo)" for i in (0, 0, 1, 1)]
+    assert [(claim, missing, where) for claim, missing, _, where in found[-2:]] == [
+        ("is running", ["gadget"], "a (via echo)"), ("CANNOT CHECK", [], "c (via echo)")]
+
+
+@pytest.mark.parametrize("word", ["sandbox ", "deni ", "hook ", "refus ", "block "], ids=str.strip)
+def test_the_time_to_read_an_exit_code_grows_with_the_result(word):
+    """Growth, not speed, as above: 8 times the text took about 60 times as long."""
+    def best(size):
+        times, text = [], "Exit code 1\n" + word * (size // len(word))
+        for _ in range(5):
+            started = time.perf_counter()
+            assert gate._exit_code(text) == "1"
+            times.append(time.perf_counter() - started)
+        return min(times)
+    assert best(64000) / best(8000) < 25
+
+
+def _old_refusal(text):
+    return re.search(r"permission\s+denied|unknown[ -]tool|tool\s+(?:not\s+found|unknown)|"
+                     r"(?:sandbox|hook)[^\n]*(?:block|deni|refus)|"
+                     r"(?:block|deni|refus)[^\n]*(?:sandbox|hook)", text, re.I) is not None
+
+
+def test_control_every_refusal_is_read_as_before():
+    """`refusandbox` holds both words and no refusal of a sandbox: they share a letter."""
+    def refusal(text):
+        return gate._exit_code("Exit code 1\n" + text) is None
+    assert [refusal(text) for text in ("refusandbox", "refusandbox deni", "sandbox\ndenied", "a hook refused it")] == [
+        False, True, False, True]
+    parts = ["sandbox", "hook", "block", "deni", "refus", "refusandbox", "Hooks", "BLOCKED", "\u017fandbox", "bloc\u212a", "refu",
+             "x", " ", " ", " ", "\n", "\n", "\r", "\u2028", "permission", " denied", "tool", " not found", "unknown", "-tool"]
+    rng = random.Random(2)
+    said = []
+    for _ in range(20000):
+        text = "".join(rng.choices(parts, k=rng.randint(1, 9)))
+        said.append(refusal(text))
+        assert said[-1] == _old_refusal(text), ascii(text)
+    assert 2000 < sum(said) < 18000
 
 
 def _old_strip(text, blank):

@@ -1611,21 +1611,34 @@ def _stage_head(stage):
     return head, args, targets, heres
 
 
-def _downstream(stages):
-    """behind(k): where the `| tee f` / `| sudo tee f` stages behind stage k write. Each stage is read once, however
-    many ask: a command can have thousands of `echo x |`."""
+class _Files:
+    """The files that one body lands in: its OWN, then those of SHARED from START on. The bodies of a pipeline have
+    SHARED in common, so thousands of `echo x | tee f |` need no list of files each."""
+    def __init__(self, own, shared=(), start=0):
+        self.own, self.shared, self.start = own, shared, start
+
+    def __len__(self):
+        return len(self.own) + len(self.shared) - self.start
+
+    def __getitem__(self, i):
+        return self.own[i] if i < len(self.own) else self.shared[self.start + i - len(self.own)]
+
+
+def _downstream(stages, wanted):
+    """(paths, first): where the `| tee f` / `| sudo tee f` stages write, without the files that are not WANTED;
+    paths[first[k]:] are those behind stage k. Each stage is read once, however many ask."""
     paths, first = [], []
     for stage in stages:
         head, args, targets, _ = _stage_head(stage)
         if head == "tee":
-            paths += [a for a in args if not a.startswith("-")] + targets
+            paths += filter(wanted, [a for a in args if not a.startswith("-")] + targets)
         first.append(len(paths))
-    return lambda k: paths[first[k]:]
+    return paths, first
 
 
-def _sink_paths(head, args, targets, behind):
-    """Where a body handed to this stage lands: its own `>` targets, the sink's file argument
-    (`tee f`, `dd of=f`, `sponge f`), and what the stages behind it write (`behind`, from _downstream)."""
+def _sink_paths(head, args, targets):
+    """Where this stage itself puts a body handed to it: its `>` targets and the sink's file argument
+    (`tee f`, `dd of=f`, `sponge f`). What the stages behind it write comes from _downstream."""
     paths = list(targets)
     if head == "tee":
         paths += [a for a in args if not a.startswith("-")]
@@ -1633,11 +1646,11 @@ def _sink_paths(head, args, targets, behind):
         paths += [a[3:] for a in args if a.startswith("of=")]
     elif head == "sponge":
         paths += [a for a in args if not a.startswith("-")]
-    return paths + behind
+    return paths
 
 
-def _heredoc_bodies(command, sinks):
-    """[(path, body, continued)] for every heredoc whose own pipeline stage is a sink that lands in a file:
+def _heredoc_bodies(command, sinks, wanted):
+    """[(files, body, continued)] for every heredoc whose own pipeline stage is a sink that lands in a file:
     `cat > f <<EOF`, `> f cat <<EOF`, `if …; then cat > f <<EOF`, `tee f <<EOF > /dev/null`,
     `sudo tee f <<EOF`, `cat <<EOF | tee f`, `dd of=f <<EOF`, in any statement position.
     Redirects belong to their own stage, so `cat <<EOF | git commit -F - > log.txt` writes a
@@ -1662,8 +1675,8 @@ def _heredoc_bodies(command, sinks):
             continue
         text = "\n".join(body)
         continued = _continued(lines[start:start + len(body)], *_heredoc_openers(opener)[ordinal])
-        for path in _sink_paths(head, args, targets, _downstream(stages)(k)):
-            out.append((path, text, continued))
+        shared, first = _downstream(stages, wanted)
+        out.append((_Files([*filter(wanted, _sink_paths(head, args, targets))], shared, first[k]), text, continued))
     return out
 
 
@@ -1681,29 +1694,28 @@ def _continued(lines, strip_tabs, _tag, quoted):
     return "\n".join(line.lstrip("\t") if strip_tabs and not after else line for line, after in zip(lines, joined))
 
 
-def _arg_bodies(command, sinks, arg_sinks):
-    """[(path, body, via)] for the non-heredoc write forms: `echo 'claim' > f`, `printf … >> f`,
+def _arg_bodies(command, sinks, arg_sinks, wanted):
+    """[(files, body, via)] for the non-heredoc write forms: `echo 'claim' > f`, `printf … >> f`,
     `echo 'claim' | tee f`, and a here-string into a sink (`cat <<< 'claim' > f`). The body is
     the command's unquoted arguments — what the file receives."""
     out = []
     for stmt in split_shell(without_heredoc_bodies(command), statements=True):
         stages = split_shell(stmt, statements=False)
-        behind = _downstream(stages)
+        shared, first = _downstream(stages, wanted)
         for k, st in enumerate(stages):
             head, args, targets, heres = _stage_head(st)
             if head in arg_sinks:
-                paths = _sink_paths(head, [], targets, behind(k))
-                if not paths:
+                files = _Files([*filter(wanted, _sink_paths(head, [], targets))], shared, first[k])
+                if not files:
                     continue
                 words = args
                 if head == "echo":
                     while words and re.fullmatch(r"-[neE]+", words[0]):
                         words = words[1:]
-                text = " ".join(words)
-                out += [(p, text, head) for p in paths]
+                out.append((files, " ".join(words), head))
             elif head in sinks and heres:
-                paths = _sink_paths(head, args, targets, behind(k))
-                out += [(p, "\n".join(heres), "here-string") for p in paths]
+                own = [*filter(wanted, _sink_paths(head, args, targets))]
+                out.append((_Files(own, shared, first[k]), "\n".join(heres), "here-string"))
     return out
 
 
@@ -1721,8 +1733,15 @@ def without_heredoc_bodies(command):
 
 
 def file_bodies(name, tool_input, cfg):
-    """[(path, body, via, continued)] — every file body this tool call writes that the gate must read as a
+    """[(path, body, via, continued)] — _written_bodies with a row for each file."""
+    return [(path, *row) for files, *row in _written_bodies(name, tool_input, cfg) for path in files]
+
+
+def _written_bodies(name, tool_input, cfg):
+    """[(files, body, via, continued)] — every body this tool call writes to files that the gate must read as a
     report; `continued` as in _heredoc_bodies. Total: never raises (a raising Stop hook is fail-open)."""
+    def wanted(path):
+        return not _file_skipped(path, cfg, shell=True)
     try:
         if not isinstance(tool_input, dict):
             return []
@@ -1730,19 +1749,19 @@ def file_bodies(name, tool_input, cfg):
         fields = (cfg.get("write_tools") or {}).get(name)
         if fields:
             path = next((tool_input.get(k) for k in cfg.get("write_path_keys") or [] if isinstance(tool_input.get(k), str)), None)
-            if path:
+            if path and not _file_skipped(path, cfg):
                 for f in fields:
                     body = tool_input.get(f)
                     if isinstance(body, str):
-                        out.append((path, body, name, None))
+                        out.append((_Files([path]), body, name, None))
         command = tool_input.get("command")
         if isinstance(command, str) and any(x in command for x in ("<<", ">", "|")):
             sinks = cfg.get("heredoc_sinks") or []
             if "<<" in command:
-                for path, body, continued in _heredoc_bodies(command, sinks):
-                    out.append((path, body, "heredoc", continued))
-            out += [(*row, None) for row in _arg_bodies(command, sinks, cfg.get("arg_sinks") or [])]
-        return [row for row in out if not _file_skipped(row[0], cfg, shell=row[2] != name)]
+                for files, body, continued in _heredoc_bodies(command, sinks, wanted):
+                    out.append((files, body, "heredoc", continued))
+            out += [(*row, None) for row in _arg_bodies(command, sinks, cfg.get("arg_sinks") or [], wanted)]
+        return [row for row in out if row[0]]
     except Exception:
         return []
 
@@ -1752,6 +1771,7 @@ def file_bodies(name, tool_input, cfg):
 _MAX_FINDINGS = 8   # per body; measured then: 64 KiB of "is running " took 102 s unbounded
 _MAX_CLAIMS = 64    # claim phrases examined per FILE body (prose is not capped); measured then: 64 KiB of
                     # backed padding around 7 unbacked claims took 64 s with only the finding bound
+_MAX_LISTED = 1000  # so many findings a turn may list for further files of one body; its first file is always listed
 
 
 def scan_body(text, verified, claim_re, completion_re, subj_re, non_subjects, where=None, fold=False, continued=None,
@@ -2141,17 +2161,24 @@ def _result_text(content):
     return None
 
 
+_REFUSER, _REFUSED = re.compile(r"sandbox|hook", re.I), re.compile(r"block|deni|refus", re.I)
+
+
+def _refusal(text):
+    """Whether a tool was refused, not run: `permission denied`, or a line that names a sandbox or a hook and, before
+    or behind it, a refusal. From the first of the one word on, a line is searched once for the other."""
+    return re.search(r"permission\s+denied|unknown[ -]tool|tool\s+(?:not\s+found|unknown)", text, re.I) is not None or any(
+        (m := one.search(line)) is not None and other.search(line, m.end()) is not None
+        for line in text.split("\n") for one, other in ((_REFUSER, _REFUSED), (_REFUSED, _REFUSER)))
+
+
 def _exit_code(content):
     """The digits on the first line, `Exit code N`, of a flagged result; None without that line or for a refusal."""
     text = _result_text(content)
     if text is None:
         return None
     first = re.fullmatch(r"Exit code ([0-9]+)", (text.splitlines() or [""])[0])
-    refusal = re.search(
-        r"permission\s+denied|unknown[ -]tool|tool\s+(?:not\s+found|unknown)|"
-        r"(?:sandbox|hook)[^\n]*(?:block|deni|refus)|"
-        r"(?:block|deni|refus)[^\n]*(?:sandbox|hook)", text, re.I)
-    return first[1] if first and not refusal else None
+    return first[1] if first and not _refusal(text) else None
 
 
 def _error_result_credit(content):
@@ -2160,11 +2187,13 @@ def _error_result_credit(content):
 
 
 def scan_turn(turn, claim_re, completion_re, measurement_re, subj_re, non_subjects, cfg=None, status_notes=None, pairs=None,
-              background=None, contradictions_out=None):
+              background=None, contradictions_out=None, unlisted=None):
     """Return the list of unbacked claims (empty = clean). Each is
     (claim, missing_subjects, context, where) — `where` names the file a claim was written to,
     or None for prose. A "CANNOT CHECK" entry means a file body was in scope but too large to
-    scan; that is a block, never a prefix scan that reads as coverage."""
+    scan; that is a block, never a prefix scan that reads as coverage.
+
+    unlisted: a list of two numbers, to which the findings and the contradictions beyond _MAX_LISTED are added."""
     contradictions = contradictions_out if contradictions_out is not None else []
     cfg = cfg if cfg is not None else DEFAULT_CONFIG
     def _cap(key):
@@ -2208,33 +2237,46 @@ def scan_turn(turn, claim_re, completion_re, measurement_re, subj_re, non_subjec
                         pending.append((c.get("id"), (view, candidates, c)))
                     # A file body is scanned against what was verified BEFORE this call: a
                     # probe in the same call has not returned yet, so it cannot vouch (arm H4).
-                    for path, body, via, continued in file_bodies(c.get("name"), tool_input, cfg):
-                        where = f"{path} (via {via})"
+                    for files, body, via, continued in _written_bodies(c.get("name"), tool_input, cfg):
                         size = len(body.encode("utf8", "replace"))
-                        total += size
-                        if size > cap or total > total_cap:
-                            bad.append(("CANNOT CHECK", [],
-                                        f"file body {size} bytes (cap {cap}; turn total {total} of {total_cap}) — "
-                                        f"too large to scan; split the write or move claims into prose", where))
-                            continue
-                        bad.extend(scan_background(body, background, contradictions, where))
+                        room = total_cap - total
+                        # The body is read once, for the first FIT files; for the others there is no room left.
+                        fit = 0 if size > cap or room < 0 else min(len(files), room // size) if size else len(files)
+                        said = []
+                        found = scan_background(body, background, said, "") if fit else []
                         try:
-                            known = verified, claim_re, completion_re, subj_re, non_subjects
-                            if fold and continued is not None:
-                                found = scan_joined_body(body, continued, *known, where=where, refuted=refuted)
-                            else:
-                                found = scan_body(body, *known, where=where, fold=fold, refuted=refuted)
-                            if measured:
+                            if fit:
+                                known = verified, claim_re, completion_re, subj_re, non_subjects
+                                if fold and continued is not None:
+                                    claims = scan_joined_body(body, continued, *known, where="", refuted=refuted)
+                                else:
+                                    claims = scan_body(body, *known, where="", fold=fold, refuted=refuted)
                                 # A probe in this same call has not returned when the file is written.
-                                found = [(c, m, ctx + " ‖ a probe of " + ", ".join(sorted(measured)) +
-                                          " in this same call had not returned yet — write the file AFTER its result", w)
-                                         if set(m) & measured else (c, m, ctx, w) for c, m, ctx, w in found]
-                            append_findings(found)
+                                found += [(c, m, ctx + " ‖ a probe of " + ", ".join(sorted(measured)) +
+                                           " in this same call had not returned yet — write the file AFTER its result", w)
+                                          if set(m) & measured else (c, m, ctx, w) for c, m, ctx, w in claims]
                         except Exception as e:
                             # never let a body take the hook down (that is fail-open) — but an
                             # unscanned body is not a clean one either
-                            bad.append(("CANNOT CHECK", [], f"the body scan raised {type(e).__name__} — "
-                                        "unscanned, not clean", where))
+                            found.append(("CANNOT CHECK", [], f"the body scan raised {type(e).__name__} — "
+                                          "unscanned, not clean", ""))
+                        spare = max(0, _MAX_LISTED - len(bad) - len(contradictions))
+                        for first, last in ((0, fit if found or said else 0), (fit, len(files))):
+                            shown = min(last, first + 1 + spare)
+                            for i in range(first, shown):
+                                where = f"{files[i]} (via {via})"
+                                if i < fit:
+                                    contradictions.extend((ref, status, where) for ref, status, _ in said)
+                                    append_findings([(*finding[:3], where) for finding in found])
+                                else:
+                                    bad.append(("CANNOT CHECK", [],
+                                                f"file body {size} bytes (cap {cap}; turn total {total + (i + 1) * size} of "
+                                                f"{total_cap}) — too large to scan; split the write or move claims into prose",
+                                                where))
+                            if unlisted is not None and last > shown:
+                                unlisted[0] += (last - shown) * (len(found) if last == fit else 1)
+                                unlisted[1] += (last - shown) * (len(said) if last == fit else 0)
+                        total += size * len(files)
                     if isinstance(c.get("name"), str) and c["name"] in (cfg.get("write_tools") or {}):
                         # Any write, whatever the file and also if it failed: the error flag says that the call
                         # failed, not that the file is as it was. Its own body still had the credit from before.
@@ -2870,12 +2912,12 @@ def _scan_stop(inp, record):
         _background_diagnostic(bg_coverage)
         contradictions = []
         record.update(stage="IDENTITY" if final_only else "SCAN", records_inspected=_count(count))
-        notes = {}
+        notes, unlisted = {}, [0, 0]
         bad = scan_turn(turn, *compiled, cfg=cfg, status_notes=notes, pairs=pairs,
-                        background=background, contradictions_out=contradictions)
+                        background=background, contradictions_out=contradictions, unlisted=unlisted)
         record.update(coverage="final-only" if final_only else "transcript+optional-final",
-                      findings_count=_count(len(bad) + len(contradictions)),
-                      background_contradictions=_count(len(contradictions)) if background is not None else None)
+                      findings_count=_count(len(bad) + len(contradictions) + sum(unlisted)),
+                      background_contradictions=_count(len(contradictions) + unlisted[1]) if background is not None else None)
         if invalid_identity or (final_only and (bad or contradictions)):
             if identity_reason is None:
                 identity_reason = ("CANNOT CHECK — the Stop prompt was not observed in the admitted transcript records; "
