@@ -1,0 +1,14 @@
+{
+  "label": "REAL CLIENT, MADE SERVER",
+  "fixture": "real-client-ends.json",
+  "producer": "Claude Code CLI, headless print mode, JSON output",
+  "builds": [
+    "2.1.346",
+    "2.1.357"
+  ],
+  "captured": "2026-12-23, 13 modes with each build, 26 captures",
+  "server": "A local model server made for this, without a network. It said each stop reason and HTTP error on purpose, so this shows what the client writes of them, not what the real service sends.",
+  "reduction": "Only the fields that a test reads are kept, with the exit status of the client. Dropped, among others: session_id, uuid, origin.runId, usage, times and costs, and the field api_error, which says max_output_tokens for a cut answer. The text of a message about an error is shortened to its first words; the refusal of the two builds differs only there.",
+  "rows": "One row for a mode whose kept fields and exit status are equal in both builds. Only background has two: 2.1.346 writes no earlier_results.",
+  "sha256": "20f80e995d0148d20056105c13a89e4b8f6cfe699bd887dbb3a923792d5b1a6d"
+}

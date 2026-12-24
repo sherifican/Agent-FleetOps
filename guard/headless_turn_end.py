@@ -26,11 +26,13 @@ finally:
 
 # How a turn ended, in the words of the capture, and the reason code for it. None: it ended as a turn should. The lists are
 # those of the Claude Code documentation (code.claude.com/docs/en/headless and .../agent-sdk/typescript, read 2026-12-23).
-# Only end_turn, completed and an api_error_status of null were ever seen in a real capture.
+# What the real client writes was measured on the same day, 2.1.346 and 2.1.357, against a made server: README.md. The real
+# service was not asked, so a run of it that ends with pause_turn or compaction may not exist. Neither is a finished turn.
 STOP_REASONS = {
     'end_turn': None, 'stop_sequence': None, 'refusal': 'TURN_REFUSED',
     'max_tokens': 'ANSWER_CUT', 'model_context_window_exceeded': 'ANSWER_CUT',
-    **dict.fromkeys(('tool_use', 'pause_turn', 'tool_deferred', 'tool_deferred_unavailable'), 'TURN_NOT_COMPLETED')}
+    **dict.fromkeys(('tool_use', 'pause_turn', 'compaction', 'tool_deferred', 'tool_deferred_unavailable'),
+                    'TURN_NOT_COMPLETED')}
 TERMINAL_REASONS = {'completed': None, **dict.fromkeys((
     'max_turns', 'tool_deferred', 'aborted_streaming', 'aborted_tools', 'hook_stopped', 'stop_hook_prevented',
     'background_requested', 'blocking_limit', 'rapid_refill_breaker', 'prompt_too_long', 'image_error', 'model_error',
@@ -105,6 +107,8 @@ def reported_end(obj):
 def end_code(obj):
     """The reason code of a turn that did not end as it should, or None. An absent field and null say nothing."""
     codes = set() if obj.get('api_error_status') is None else {'API_ERROR'}
+    if (obj.get('stop_reason'), obj.get('terminal_reason')) == ('tool_use', 'completed') and obj.get('structured_output') is not None:
+        obj = dict(obj, stop_reason=None)       # so ends a run with --json-schema that succeeded: the answer is given by a tool
     for name, known in (('stop_reason', STOP_REASONS), ('terminal_reason', TERMINAL_REASONS)):
         value = obj.get(name)
         if value is not None:
@@ -123,6 +127,23 @@ def answers(obj):
                           % (len(others), len(earlier), others[0]) if others else '')
 
 
+def read_object(data):
+    """(the object of the capture, "") or (None, the reason code)."""
+    if data is None:
+        return None, 'CAPTURE_UNREADABLE'
+    if not data:
+        return None, 'CAPTURE_EMPTY'
+    try:
+        text = data.decode('utf-8', errors='strict')
+    except UnicodeError:
+        return None, 'CAPTURE_ENCODING'
+    try:
+        obj = json.loads(text, object_pairs_hook=unique_object, parse_constant=reject_constant)
+    except (ValueError, RecursionError):
+        return None, 'CAPTURE_JSON_INVALID'
+    return (obj, '') if isinstance(obj, dict) else (None, 'CAPTURE_JSON_INVALID')
+
+
 def evaluate(args, receipt):
     """Account for the raw capture once, then apply the ordered rejection table."""
     data = None
@@ -135,23 +156,13 @@ def evaluate(args, receipt):
         receipt['sha256'] = hashlib.sha256(data).hexdigest()
     if args.format != 'json':
         return 'FORMAT_UNSUPPORTED'
+    obj, unread = read_object(data)
+    if obj is not None:                 # also of a worker that failed: the client exits 1 for a refusal, and here is why
+        receipt['turn_end']['reported_end'] = reported_end(obj)
     if args.worker_exit_code != 0:
         return 'WORKER_FAILED'
-    if data is None:
-        return 'CAPTURE_UNREADABLE'
-    if not data:
-        return 'CAPTURE_EMPTY'
-    try:
-        text = data.decode('utf-8', errors='strict')
-    except UnicodeError:
-        return 'CAPTURE_ENCODING'
-    try:
-        obj = json.loads(text, object_pairs_hook=unique_object, parse_constant=reject_constant)
-    except (ValueError, RecursionError):
-        return 'CAPTURE_JSON_INVALID'
-    if not isinstance(obj, dict):
-        return 'CAPTURE_JSON_INVALID'
-    receipt['turn_end']['reported_end'] = reported_end(obj)
+    if unread:
+        return unread
     if obj.get('type') != 'result':
         return 'TERMINAL_RESULT_REQUIRED'
     if obj.get('is_error') is not False:

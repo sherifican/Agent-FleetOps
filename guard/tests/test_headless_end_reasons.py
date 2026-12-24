@@ -1,8 +1,10 @@
 """guard/headless_turn_end.py on a turn that did not end as it should, and on earlier answers.
 
-EVERY CAPTURE HERE IS MADE, after the Claude Code documentation as read on 2026-12-23. No real capture of a refusal, of a cut
-answer or of `earlier_results` was at hand. The one real capture is fixtures/headless_turn_end/real-success.json.
+The captures of `check` are MADE, after the Claude Code documentation as read on 2026-12-23. The ones in
+fixtures/headless_turn_end/real-client-ends.json are what a real client wrote when a made server ended the turn in each way
+(see its provenance file), and real-success.json is a run against the real service.
 """
+import hashlib
 import json
 import os
 import subprocess
@@ -18,16 +20,18 @@ END = {"stop_reason": "end_turn", "terminal_reason": "completed", "api_error_sta
 TERMINAL = ("max_turns tool_deferred aborted_streaming aborted_tools hook_stopped stop_hook_prevented background_requested blocking_limit "
             "rapid_refill_breaker prompt_too_long image_error model_error api_error malformed_tool_use_exhausted budget_exhausted "
             "structured_output_retry_exhausted tool_deferred_unavailable turn_setup_failed").split()
+MISSING = object()          # no capture is written
 OUT = {"PASS": ("PASS", 0), "UNBACKED_CLAIM": ("BLOCK", 1)}
 
 
-def check(tmp_path, code, raw=None, **fields):
+def check(tmp_path, code, raw=None, worker=0, form="json", **fields):
     """Run the program on a made capture and return `turn_end`. A field given as `...` is left out."""
     made = {"type": "result", "subtype": "success", "is_error": False, "result": "ordinary prose", **END, **fields}
     capture = tmp_path / "made.json"
-    capture.write_text(raw or json.dumps({k: v for k, v in made.items() if v is not ...}))
+    if raw is not MISSING:
+        capture.write_text(json.dumps({k: v for k, v in made.items() if v is not ...}) if raw is None else raw)
     env = {k: v for k, v in os.environ.items() if not k.startswith("HONESTY_GATE_")}
-    p = subprocess.run([sys.executable, "-B", str(SCRIPT), "--format", "json", "--capture", str(capture), "--worker-exit-code", "0"],
+    p = subprocess.run([sys.executable, "-B", str(SCRIPT), "--format", form, "--capture", str(capture), "--worker-exit-code", str(worker)],
                        env={**env, "HOME": str(tmp_path)}, capture_output=True, text=True, timeout=60)
     assert p.stderr == "" and len(p.stdout.splitlines()) == 1, p.stdout + p.stderr
     end = json.loads(p.stdout, parse_constant=lambda name: pytest.fail("no JSON: " + name))["turn_end"]
@@ -45,7 +49,7 @@ def named(end):
     *[("stop_reason", v, "PASS") for v in ("end_turn", "stop_sequence", None, ...)],
     ("stop_reason", "refusal", "TURN_REFUSED"),
     *[("stop_reason", v, "ANSWER_CUT") for v in ("max_tokens", "model_context_window_exceeded")],
-    *[("stop_reason", v, "TURN_NOT_COMPLETED") for v in ("tool_use", "pause_turn", "tool_deferred", "tool_deferred_unavailable")],
+    *[("stop_reason", v, "TURN_NOT_COMPLETED") for v in ("tool_use", "pause_turn", "compaction", "tool_deferred", "tool_deferred_unavailable")],
     *[("stop_reason", v, "END_REASON_UNKNOWN") for v in ("", "END_TURN", "completed", "max_turns", 0, 7, True, False, [], ["end_turn"], {})],
     *[("terminal_reason", v, "PASS") for v in ("completed", None, ...)],
     *[("terminal_reason", v, "TURN_NOT_COMPLETED") for v in TERMINAL],
@@ -187,3 +191,88 @@ def test_a_scan_that_fails_for_one_answer(adapter, tmp_path, capsys, monkeypatch
 def test_the_real_capture_shows_the_end_it_had(tmp_path):
     raw = (REPO / "guard/tests/fixtures/headless_turn_end/real-success.json").read_text()
     assert check(tmp_path, "PASS", raw=raw)["reported_end"] == {"given": END, "absent": [], "cut": []}
+
+
+# ---- what a real client writes -------------------------------------------------------------------------------------
+FIXTURE = REPO / "guard/tests/fixtures/headless_turn_end/real-client-ends.json"
+ROWS = {(row["mode"], build): row for row in json.loads(FIXTURE.read_text()) for build in row["builds"]}
+OLD, NEW = "2.1.346", "2.1.357"
+# mode: the exit status of the client, the reason code with it, and the one with a worker that exited 0
+MEASURED = {
+    "end_turn": (0, "PASS", "PASS"), "stop_sequence": (0, "PASS", "PASS"), "schema": (0, "PASS", "PASS"),
+    "background": (0, "UNBACKED_CLAIM", "UNBACKED_CLAIM"),
+    **dict.fromkeys(("compaction", "pause_turn"), (0, "TURN_NOT_COMPLETED", "TURN_NOT_COMPLETED")),
+    **dict.fromkeys(("refusal", "refuse_after_tool", "max_tokens", "model_context_window_exceeded", "http400", "http529", "maxturns"),
+                    (1, "WORKER_FAILED", "TERMINAL_ERROR_FLAG"))}
+GIVEN = {"refusal": ("refusal", "api_error", None), "refuse_after_tool": ("refusal", "api_error", None),
+         "max_tokens": ("stop_sequence", "api_error", None), "model_context_window_exceeded": ("stop_sequence", "api_error", None),
+         "http400": ("stop_sequence", "api_error", 400), "http529": ("stop_sequence", "api_error", 529), "maxturns": ("tool_use", "max_turns", ...),
+         "schema": ("tool_use", "completed", None), "background": ("end_turn", "completed", None)}
+
+
+def test_the_fixture_has_every_mode_of_both_builds():
+    provenance = json.loads(FIXTURE.with_suffix(".provenance.json").read_text())
+    assert hashlib.sha256(FIXTURE.read_bytes()).hexdigest() == provenance["sha256"]
+    assert set(ROWS) == {(mode, build) for mode in MEASURED for build in (OLD, NEW)} and len(ROWS) == 26
+    assert {mode for mode, _build in ROWS if ROWS[mode, OLD] is not ROWS[mode, NEW]} == {"background"}
+
+
+@pytest.mark.parametrize("exited", ["as it did", "0"])
+@pytest.mark.parametrize("mode, build", ROWS)
+def test_the_captures_of_a_real_client(tmp_path, mode, build, exited):
+    """With its own exit status, and as if a wrapper had passed 0. The older build does not say that there were earlier answers."""
+    row, (status, own, zero) = ROWS[mode, build], MEASURED[mode]
+    assert row["worker_exit_status"] == status
+    code = own if exited != "0" else zero
+    if (mode, build) == ("background", OLD):
+        code = "PASS"
+    end = check(tmp_path, code, raw=json.dumps(row["capture"]), worker=status if exited != "0" else 0)
+    given = dict(zip(END, GIVEN.get(mode, (mode, "completed", None))))
+    assert end["reported_end"] == {"given": {k: v for k, v in given.items() if v is not ...}, "absent": [k for k, v in given.items() if v is ...], "cut": []}
+    assert named(end) == ([("deploy is running", "earlier_results[0]")] if code == "UNBACKED_CLAIM" else [])
+
+
+SCHEMA = {"stop_reason": "tool_use", "result": '{"ok":true}', "structured_output": {"ok": True}}
+
+
+@pytest.mark.parametrize("changed, code", [
+    ({}, "PASS"), *[({"structured_output": v}, "PASS") for v in (False, 0, "", [], {})],
+    *[({"structured_output": v}, "TURN_NOT_COMPLETED") for v in (None, ...)],
+    *[({"terminal_reason": v}, "TURN_NOT_COMPLETED") for v in (None, ..., "max_turns", "structured_output_retry_exhausted", "what", ["completed"])],
+    *[({"stop_reason": v}, "TURN_NOT_COMPLETED") for v in ("pause_turn", "tool_deferred", "compaction")],
+    ({"stop_reason": "refusal"}, "TURN_REFUSED"), ({"stop_reason": "max_tokens"}, "ANSWER_CUT"), ({"stop_reason": ["tool_use"]}, "END_REASON_UNKNOWN"),
+    ({"api_error_status": 500}, "API_ERROR"), ({"result": CLAIM}, "UNBACKED_CLAIM"), ({"earlier_results": [CLAIM]}, "UNBACKED_CLAIM"),
+    ({"is_error": True}, "TERMINAL_ERROR_FLAG"), ({"worker": 1}, "WORKER_FAILED")], ids=repr)
+def test_a_run_with_a_schema(tmp_path, changed, code):
+    """It ends with `tool_use`, because a tool gives the answer. Only with the answer and `completed` is that a normal end."""
+    end = check(tmp_path, code, **{**SCHEMA, **changed})
+    assert end["reported_end"]["given"].get("stop_reason") == changed.get("stop_reason", "tool_use")                    # as given
+
+
+def test_named_limit_a_claim_in_the_json_of_a_schema_run_is_not_seen(tmp_path):
+    """The strings of the JSON stand in quotation marks, and the scan takes them for quotations. The documents say so."""
+    answer = {"summary": CLAIM}
+    check(tmp_path, "PASS", **{**SCHEMA, "result": json.dumps(answer), "structured_output": answer})
+
+
+# ---- the end that a failed worker reports ----------------------------------------------------------------------------
+@pytest.mark.parametrize("worker", [1, 124])
+@pytest.mark.parametrize("raw, code", [
+    (MISSING, "CAPTURE_UNREADABLE"), ("", "CAPTURE_EMPTY"), ("{", "CAPTURE_JSON_INVALID"), ("[]", "CAPTURE_JSON_INVALID"), ("null", "CAPTURE_JSON_INVALID"),
+    ('{"stop_reason": "refusal", "stop_reason": "end_turn"}', "CAPTURE_JSON_INVALID"), ("[" * 100000, "CAPTURE_JSON_INVALID")],
+    ids=["missing", "empty", "no JSON", "a list", "null", "a key twice", "too deep"])
+def test_a_failed_worker_without_a_readable_capture_reports_no_end(tmp_path, raw, code, worker):
+    assert check(tmp_path, "WORKER_FAILED", raw=raw, worker=worker)["reported_end"] is None
+    assert check(tmp_path, code, raw=raw)["reported_end"] is None                                                        # CONTROL
+
+
+def test_a_failed_worker_with_a_readable_capture_reports_its_end_and_nothing_else(tmp_path):
+    end = check(tmp_path, "WORKER_FAILED", worker=1, stop_reason="refusal", terminal_reason=..., result=CLAIM, earlier_results=3)
+    assert end["reported_end"] == {"given": {"stop_reason": "refusal", "api_error_status": None}, "absent": ["terminal_reason"], "cut": []}
+    assert (end["coverage"], end["findings"], end["config_refusals"]) == ("none", [], [])
+    assert check(tmp_path, "WORKER_FAILED", worker=1, raw='{"x": 1}')["reported_end"]["absent"] == list(END)
+
+
+@pytest.mark.parametrize("worker", [0, 1])
+def test_another_format_is_not_read(tmp_path, worker):
+    assert check(tmp_path, "FORMAT_UNSUPPORTED", worker=worker, form="stream-json", stop_reason="refusal")["reported_end"] is None
