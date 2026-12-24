@@ -1,5 +1,7 @@
 ## Unreleased
 
+- The JSON of `fleet status` and `fleet context` has one more key, `gpu_unread`: `true` if the list `gpu` is perhaps not complete, or a number in it not
+  sure. Before, `"gpu": []` stood for a machine without a card and for cards that could not be read.
 - If `nvidia-smi` gives two cards the same number, or a card none, HEALTH, `fleet status`, `fleet context` and the window of the alerts say so, and the header
   says `gpu numbers not sure` in the place of `✓clear`. Before, the second card got the next free number without a word. All cards are still shown
   and raise their alerts.

@@ -555,10 +555,11 @@ async def test_the_monitor_shows_the_card_that_could_not_be_read(monkeypatch, tm
         assert (app._trend[f"gpu{number}"][-1], app._trend[f"gpu{number}_t"][-1]) == (card["util"], card["temp"])
 
 
-def test_the_command_line_says_null_and_names_what_was_not_read(monkeypatch, capsys):
+def test_the_command_line_says_null_and_names_what_was_not_read(monkeypatch, capsys, tmp_path):
     """It said nothing of any card."""
     import sys
     from fleet_tui.fleet_cli import __main__ as cli
+    monkeypatch.setenv("PATH", str(tmp_path))
     monkeypatch.setattr(cli.jobs, "list_jobs", lambda: [])
     monkeypatch.setattr(cli.dispatch, "recent", lambda: [])
     monkeypatch.setattr(cli.cloud_legs, "cloud_snapshot", lambda rows: [])
@@ -568,19 +569,27 @@ def test_the_command_line_says_null_and_names_what_was_not_read(monkeypatch, cap
             ("[N/A], [N/A], [N/A], 2\n[N/A], 16000, 95, 2\n", 0, [{**NOTHING, "util": 2}, {**HOT, "used": None}],
              ["memory could not be checked, temperature could not be checked, 2%", "?/16000 MiB, 95°C, 2%"], ""),
             ("100, 16000, 40, 1, 0\n200, 16000, 95, 2, 0\n", 0, [COOL, HOT], ["100/16000 MiB, 40°C, 1%", whole], "two cards have the same number, or one has none (nvidia-smi)"),
-            (FAILED, 9, [], [], unread), (ROW_HOT, 0, [HOT], [whole], "")):
-        snap = build_snapshot({}, [], {}, gpu=_smi(monkeypatch, text, status))
+            (FAILED, 9, [], [], unread), (ROW_HOT, 0, [HOT], [whole], ""), (None, 0, [], [], "")):
+        gpu = _smi(monkeypatch, FileNotFoundError(2, "No such file or directory") if text is None else text, status)
+        snap = build_snapshot({}, [], {}, gpu=gpu)
         monkeypatch.setattr(health, "snapshot", lambda: snap)
         for verb, mark in (("status", "  "), ("context", "- ")):
             capsys.readouterr()
             monkeypatch.setattr(sys, "argv", ["fleet", verb, "--json"])
             cli.main()
-            found = json.loads(capsys.readouterr().out)["gpu"]
+            answer = json.loads(capsys.readouterr().out)
+            assert answer.pop("gpu_unread") is bool(under)   # `"gpu": []` was the answer for no card and for none that was read
+            assert list(answer) == ["services", "loaded_models", "gpu", "cpu_temp", "ssd_temp", "uptime", "disk_free_gb", "disk_total_gb",
+                                    "running_jobs_count", "jobs_file_unread", "active_cloud_legs_count"]   # CONTROL: the others are as before
+            found = answer["gpu"]
             assert found == cards and all(list(card) == ["used", "total", "temp", "util"] for card in found)
             monkeypatch.setattr(sys, "argv", ["fleet", verb])
             cli.main()
             out = capsys.readouterr().out
             block = out.split("GPU usage:\n" if verb == "status" else "### GPU usage\n")[1].split("CPU Temp")[0].split("\n")[:len(lines) + bool(under)]
+            if text is None:   # no program: nothing is said of cards, or that there is none
+                assert "Card 0" not in out and "nvidia-smi" not in out
+                continue
             assert block == [f"{mark}Card {number}: {line}" for number, line in enumerate(lines)] + [mark + under] * bool(under)
             assert out.count("nvidia-smi") == "".join([*lines, under]).count("nvidia-smi")
 

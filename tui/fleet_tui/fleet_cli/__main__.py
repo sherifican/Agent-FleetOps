@@ -198,6 +198,7 @@ def fleet_status(args) -> None:
                     "util": g.get("util")   # None, here as in the others: nvidia-smi did not give it for this card
                 } for g in health_snapshot.gpu
             ],
+            "gpu_unread": bool(cards_unread(health_snapshot.gpu)),   # without it `[]` would be both: no card, and none that was read
             "cpu_temp": health_snapshot.cpu_temp,
             "ssd_temp": health_snapshot.ssd_temp,
             "uptime": health_snapshot.uptime,
@@ -488,6 +489,7 @@ def fleet_context(args) -> None:
                     "util": g.get("util")   # None, here as in the others: nvidia-smi did not give it for this card
                 } for g in health_snapshot.gpu
             ],
+            "gpu_unread": bool(cards_unread(health_snapshot.gpu)),   # without it `[]` would be both: no card, and none that was read
             "cpu_temp": health_snapshot.cpu_temp,
             "ssd_temp": health_snapshot.ssd_temp,
             "uptime": health_snapshot.uptime,

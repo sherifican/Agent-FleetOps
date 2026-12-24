@@ -47,9 +47,10 @@ The size, `gb`, is `null` for a sidecar whose memory could not be read, and `?GB
 `gpu` has one object for each card, with `used` and `total` (MiB), `temp` (°C) and `util` (the load in percent). Each is a number, or
 `null` if `nvidia-smi` gave none for this card, so a card that has fallen off the bus is an object with four `null`. The place in the list is the
 number of the card: the one that `nvidia-smi` gives in its row, or else the place of the row. An error message or an empty row that has no
-number stands for the first number that no row has. An empty `gpu` says that `nvidia-smi` named no card
-or could not be asked, not that there is none. If `nvidia-smi` ended with an error, cards can be missing in the list; the text form of both
-commands says so, the JSON does not.
+number stands for the first number that no row has. `gpu_unread` is `false` if this list can be relied on: every
+card is in it under its own number, or there is no `nvidia-smi` on `PATH` and it is empty. It is `true` if `nvidia-smi` gave no list, so that an empty `gpu`
+does not say that there is no card, if it ended with an error or printed a line that is no row, so that a card can be missing, and if a number is
+there twice or missing. The text form of both commands says which. A card that is in the list with four `null` does not make it `true`.
 
 The same holds in the monitor. HEALTH shows such a card as `could not be read (nvidia-smi)`, a single value as `?`, and an answer of
 `nvidia-smi` that is no list of cards, or ended with an error, in a row of its own. A card whose temperature is not known raises no heat alert, and
