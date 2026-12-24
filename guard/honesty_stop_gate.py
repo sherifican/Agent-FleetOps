@@ -17,7 +17,8 @@ output — a lightweight Stop hook cannot adjudicate whether `pgrep` returned a 
 Restating the fact honestly from what the probe returned remains the agent's job; this
 gate removes the case where no probe was run at all, which is the common failure. Of a call
 that the harness flags as an error it reads the exit status: a test run that failed takes back
-what an earlier run of the same check had earned.
+what an earlier run of the same check had earned. That a command was started in the background
+is no result; the report of the harness that it has ended is one.
 
 WHY CONDITIONAL. It inspects ONLY the current turn under the declared prompt-bound or legacy last-human envelope, including the optional final message; an unobserved supplied prompt uses final-only coverage. When a valid session_id is supplied, at least one transcript record names a foreign session, no record names the supplied session, and the turn the gate would scan holds no assistant record without a sessionId, the session is treated as unobserved: the gate scans only a supplied final string, returning PASS when it is clean and CANNOT CHECK with SESSION_NOT_OBSERVED when it has findings or a background contradiction, and returns CANNOT CHECK with SESSION_NOT_OBSERVED when no final string is supplied. The gate checks recorded probe credit within the declared identity and claim-scan envelope; it does not establish claim truth. A malformed or empty Stop payload, a non-object payload, or an unavailable transcript selects one `decision: "block"` response with an entry-point reason beginning `CANNOT CHECK — ` and process status 0. Only JSON boolean `stop_hook_active: true` is never blocked: the scan runs for the stage record alone, with empty stdout and status 0. The terminal stage record distinguishes PASS, re-entry, inability to check, identity coverage and local protocol delivery; neither exit 0 nor a selected block proves the harness received or honored the response; diagnostic modes do not log.
 
@@ -2043,10 +2044,53 @@ def _identifier(value):
     return isinstance(value, str) and bool(value.strip())
 
 
+# The words in which the harness says that a command goes on in the background, also one that it moved there itself.
+_LAUNCHED = re.compile(r"^Command (?:running in background with ID: |was manually backgrounded by user with ID: "
+                       r"|(?:did not complete within its \S+ timeout and )?was moved to the background \(ID: )([\w-]+)", re.M)
+# And those in which it says that such a command has ended, with its status: a notification, or the answer of the tool
+# that reads the output of a task. A task that was stopped, or whose status is not known, has no result.
+_TASK_END = re.compile(r"<task-notification>\n<task-id>[^<\n]*</task-id>\n<tool-use-id>([^<\n]+)</tool-use-id>\n"
+                       r"(?:<(?:task-type|output-file)>[^<\n]*</[\w-]+>\n)*<status>(?:completed|failed)</status>\n"
+                       r"<summary>Background command [^<]* (?:completed \(exit code|failed with exit code) (\d+)\b[^<]*</summary>")
+_OUTPUT_END = re.compile(r"\s*(?:<(?:retrieval_status|task_id|task_type)>[^<\n]*</\w+>\s*)*"
+                         r"<status>(?:completed|failed)</status>\s*<exit_code>(\d+)</exit_code>")
+
+
+def _launched(use, content):
+    """The id of the task if this result only says that the command was started ("" if it names none), else None."""
+    text = _result_text(content) or ""
+    found = _LAUNCHED.search(text) if "background" in text else None
+    tool_input = use.get("input")
+    asked = isinstance(tool_input, dict) and tool_input.get("run_in_background") in (True, "true")
+    return found[1] if found else "" if asked else None
+
+
+def _ended(code, output):
+    """The result that a call would have had in the foreground."""
+    failed = bool(code.strip("0"))
+    return {"type": "tool_result", "is_error": failed, "content": f"Exit code {code}\n{output}" if failed else output}
+
+
+def _notified_ends(record):
+    """[(id of the call, its result)] of the commands that this record of the harness reports as ended."""
+    note = record.get("attachment") if record.get("type") == "attachment" else record
+    if record.get("type") not in ("attachment", "user") or not isinstance(note, dict):
+        return []
+    origin = note.get("origin")
+    if note.get("commandMode") != "task-notification" and not (
+            isinstance(origin, dict) and origin.get("kind") == "task-notification"):
+        return []                             # a person can paste the same words
+    text = note.get("prompt") if note is not record else (record.get("message") or {}).get("content")
+    # There is no output here, so an error line of the shell is not ruled out: it may have failed before the tests ran.
+    return [(end[1], _ended(end[2], "bash: line 1:" if end[2].strip("0") else ""))
+            for end in _TASK_END.finditer(_result_text(text) or "")]
+
+
 def select_records(records, payload):
     """Select claims and result-position credit without modifying transcript records.
 
-    Pair keys are block object identities within this invocation, never telemetry.
+    Pair keys are block object identities within this invocation, never telemetry. The value is the call; for a whole
+    record it is [(call, result)], the calls that were started in the background and end there.
     The lookup pass consumes candidates but does not grant verification credit.
     """
     prompt, session = payload.get("prompt_id"), payload.get("session_id")
@@ -2092,11 +2136,13 @@ def select_records(records, payload):
         start = humans[-1] + 1 if humans else 0
 
     pending, pairs, earlier = [], {}, set()
+    launched = []             # (place, id of the call, id of the task, call): started in the background
     barrier = -1
     for i, d in enumerate(records):
         # In legacy mode earlier history is lookup-only, never same-turn credit.
         if not prompt_mode and i < start:
             continue
+        ends = [(1, *end) for end in _notified_ends(d)]
         for c in _blocks(d):
             kind = c.get("type")
             if d.get("type") == "assistant" and kind == "tool_use":
@@ -2122,6 +2168,19 @@ def select_records(records, payload):
                     if (eligible[i] and not conflict and (not prompt_mode or d.get("promptId") == prompt)):
                         pairs[id(c)] = use
                         if ui < start: earlier.add(ui)
+                        task = _launched(use, c.get("content"))
+                        if task is not None:
+                            launched.append((ui, tool_id, task, use))
+                        elif use.get("name") in ("TaskOutput", "BashOutput") and isinstance(use.get("input"), dict):
+                            text = _result_text(c.get("content")) or ""
+                            end = _OUTPUT_END.match(text)
+                            task = use["input"].get("task_id") or use["input"].get("bash_id")
+                            if end and _identifier(task):
+                                ends.append((2, task, _ended(end[1], text[end.end():])))
+        for key, name, result in ends if eligible[i] and (not prompt_mode or d.get("promptId", prompt) == prompt) else ():
+            of = [x for x in launched if x[0] > barrier and x[key] == name]
+            if len(of) == 1:
+                pairs.setdefault(id(d), []).append((of[0][3], result))
         # The boundary is relative to each result, never the final file position.
         if (prompt_mode and d.get("isSidechain") is not True
                 and not (_identifier(d.get("sessionId")) and reference is not None and d["sessionId"] != reference)
@@ -2129,7 +2188,7 @@ def select_records(records, payload):
             barrier = i
 
     selected_indices = [i for i, d in enumerate(records)
-                if admitted[i] and not _human(d) and (i >= start or i in earlier)]
+                if admitted[i] and (not _human(d) or id(d) in pairs) and (i >= start or i in earlier)]
     selected = [records[i] for i in selected_indices]
     # Only selected records require a session; missing result prompts retain file scope.
     # Pairing has already assigned invalid categories, which take precedence.
@@ -2193,6 +2252,8 @@ def scan_turn(turn, claim_re, completion_re, measurement_re, subj_re, non_subjec
     or None for prose. A "CANNOT CHECK" entry means a file body was in scope but too large to
     scan; that is a block, never a prefix scan that reads as coverage.
 
+    pairs: from select_records. Without it a result belongs to the call that has its id, and no later record can show
+    that a command in the background has ended.
     unlisted: a list of two numbers, to which the findings and the contradictions beyond _MAX_LISTED are added."""
     contradictions = contradictions_out if contradictions_out is not None else []
     cfg = cfg if cfg is not None else DEFAULT_CONFIG
@@ -2290,11 +2351,12 @@ def scan_turn(turn, claim_re, completion_re, measurement_re, subj_re, non_subjec
                     bad.extend(scan_background(c.get("text", ""), background, contradictions))
                     append_findings(scan_body(c.get("text", ""), verified, claim_re, completion_re,
                                          subj_re, non_subjects, fold=fold, refuted=refuted))
-        elif d.get("type") == "user":
-            for c in content if isinstance(content, list) else []:
-                if c.get("type") != "tool_result":
-                    continue
-                if pairs is not None:
+        elif d.get("type") in ("user", "attachment"):
+            for use, c in [*((None, c) for c in content if c.get("type") == "tool_result"), *(pairs or {}).get(id(d), ())]:
+                ended = use is not None
+                if ended:
+                    view, candidates = _runtime_candidates(use.get("input", {}), measurement_re, subj_re)
+                elif pairs is not None:
                     use = pairs.get(id(c))
                     if use is None:
                         continue
@@ -2307,6 +2369,15 @@ def scan_turn(turn, claim_re, completion_re, measurement_re, subj_re, non_subjec
                         continue
                     _, (view, candidates, use) = pending.pop(index)
                 exit1 = c.get("is_error") is True
+                if ended:                     # its status is known now
+                    for subject in set().union(*(candidate["subjects"] for candidate in candidates)):
+                        if withheld.get(subject) == "background":
+                            del withheld[subject]
+                elif not exit1 and _launched(use, c.get("content")) is not None:
+                    # Started is no result, as with a trailing `&`; what was known before stays as it is.
+                    withheld.update((subject, "background") for part in _status_credit(view, candidates, False)
+                                    for subject in part if subject not in verified)
+                    continue
                 if (exit1 and issued.get(id(use), writes) == writes
                         and (_exit_code(c.get("content")) or "").strip("0")):
                     # Started after the write, and ended with a status other than 0. For the reason only.
