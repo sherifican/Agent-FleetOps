@@ -157,7 +157,7 @@ def display_value(value):
     """`value` as part of one report line. A name can hold a line break, and a CI log reads a line that
     begins with `::error::` as a command, and `##[error]` or `##vso[...]` wherever it stands. So a value with
     a character that does not print is shown by repr(), and `##[` and `##vso[`, in any letter case, never as such."""
-    return re.sub(r"(?i)(##(?:vso)?)\[", r"\1\\x5b", value if value.isprintable() else repr(value))
+    return re.sub(r"(?ai)(##(?:vso)?)\[", r"\1\\x5b", value if value.isprintable() else repr(value))
 
 
 def _pair_differences(vocab: str, left: Reading, right: Reading) -> list[str]:
@@ -226,7 +226,7 @@ def main(argv=None) -> int:
     for surface, error in errors.items():
         print(f"UNMEASURED: {surface} — {display_value(error)}")
     for message in disagreements:
-        print(re.sub(r"(?i)(##(?:vso)?)\[", r"\1\\x5b", message))       # a banned verb is quoted in it
+        print(re.sub(r"(?ai)(##(?:vso)?)\[", r"\1\\x5b", message))       # a banned verb is quoted in it
 
     for vocab in VOCABS:
         if any(message.startswith(vocab + ":") or message.startswith("PROJECTS/BUCKETS:") and vocab in {"PROJECTS", "BUCKETS"}

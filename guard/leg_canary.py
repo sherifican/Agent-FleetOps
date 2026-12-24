@@ -231,7 +231,7 @@ def display_value(value):
     """`value` as part of one report line. A name can hold a line break, and a CI log reads a line that
     begins with `::error::` as a command, and `##[error]` or `##vso[...]` wherever it stands. So a value with
     a character that does not print is shown by repr(), and `##[` and `##vso[`, in any letter case, never as such."""
-    return re.sub(r"(?i)(##(?:vso)?)\[", r"\1\\x5b", value if value.isprintable() else repr(value))
+    return re.sub(r"(?ai)(##(?:vso)?)\[", r"\1\\x5b", value if value.isprintable() else repr(value))
 
 
 def main(argv=None) -> int:
@@ -297,7 +297,7 @@ def main(argv=None) -> int:
     for result in results:
         # What a leg said can have several lines. Each further one gets a bar in front, and `##[` and
         # `##vso[` are not shown as such: a CI log reads a line that begins with `::error::`, or holds one of them, as a command.
-        evidence = "\n           | ".join(re.sub(r"(?i)(##(?:vso)?)\[", r"\1\\x5b", result.evidence).splitlines())
+        evidence = "\n           | ".join(re.sub(r"(?ai)(##(?:vso)?)\[", r"\1\\x5b", result.evidence).splitlines())
         print(f"{result.outcome:<10} {result.leg}  rc={result.rc}  {evidence}")
         if result.outcome == "ALIVE":
             state[result.leg] = {"last_alive_seq": now}

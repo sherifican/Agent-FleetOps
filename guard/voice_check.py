@@ -230,7 +230,7 @@ def display_value(value):
     """`value` as part of one report line. A name can hold a line break, and a CI log reads a line that
     begins with `::error::` as a command, and `##[error]` or `##vso[...]` wherever it stands. So a value with
     a character that does not print is shown by repr(), and `##[` and `##vso[`, in any letter case, never as such."""
-    return re.sub(r"(?i)(##(?:vso)?)\[", r"\1\\x5b", value if value.isprintable() else repr(value))
+    return re.sub(r"(?ai)(##(?:vso)?)\[", r"\1\\x5b", value if value.isprintable() else repr(value))
 
 
 def _unread_lines(unread):
@@ -308,7 +308,7 @@ def check(root=ROOT):
     for p, v in sorted(offenders.items()):
         lines.append(f"   PLURAL  {display_value(p)}")
         for no, txt in v[:6]:
-            shown = re.sub(r"(?i)(##(?:vso)?)\[", r"\1\\x5b", txt.strip()[:96])       # as in display_value
+            shown = re.sub(r"(?ai)(##(?:vso)?)\[", r"\1\\x5b", txt.strip()[:96])       # as in display_value
             lines.append(f"             {no}: {shown}")
         if len(v) > 6:
             lines.append(f"             ... and {len(v) - 6} more")

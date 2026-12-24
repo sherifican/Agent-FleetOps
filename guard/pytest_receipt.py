@@ -126,7 +126,7 @@ def main(argv):
         print("usage: guard/pytest_receipt.py <junitxml file> | --selftest", file=sys.stderr)
         return 2
     code, line = check(argv[0])
-    print("pytest receipt: " + re.sub(r"(?i)(##(?:vso)?)\[", r"\1\\x5b", line))      # an error text can quote the report
+    print("pytest receipt: " + re.sub(r"(?ai)(##(?:vso)?)\[", r"\1\\x5b", line))      # an error text can quote the report
     return code
 
 

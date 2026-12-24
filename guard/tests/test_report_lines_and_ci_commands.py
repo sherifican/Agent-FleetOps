@@ -24,6 +24,7 @@ import contract_agreement  # noqa: E402
 import doc_count_drift  # noqa: E402
 import fd_ownership_check  # noqa: E402
 import negative_control  # noqa: E402
+import one_writer_gate  # noqa: E402
 import org_lint  # noqa: E402
 import scrub_arm  # noqa: E402
 import voice_check  # noqa: E402
@@ -32,7 +33,7 @@ import scan_gate  # noqa: E402
 sys.path.insert(0, str(REPO))
 import check_leg_contract  # noqa: E402
 
-COMMAND = re.compile(r"(?i)^\s*::|##(?:vso)?\[")     # any command, not only `error`
+COMMAND = re.compile(r"^\s*::|(?ai:##(?:vso)?\[)")   # any command, not only `error`
 ADDRESS = ".".join(["10", "20", "30", "40"])         # assembled, so this file does not trip the scrub arm
 STEMS = ["a\n::error::x", "b\r::error::x", "c\n##[error]x", "d ##[error]x"]
 
@@ -525,7 +526,8 @@ def test_every_copy_escapes_both_prefixes_in_any_letter_case(copy):
     assert copy("a ##vso[task.debug]b") == "a ##vso\\x5btask.debug]b"
     assert copy("##VSO[x ##Vso[y ##[z") == "##VSO\\x5bx ##Vso\\x5by ##\\x5bz"           # the letters stay
     assert copy("a\n##vso[b\\1") == "'a\\n##vso\\x5bb\\\\1'"
-    for value in ("vso[x", "#vso[x", "##vso", "##vso x[y", "##vs[x", "## vso[x"):          # CONTROL: no command
+    # CONTROL: no command. The last two hold U+017F, which is an s to a pattern that ignores case outside ASCII too.
+    for value in ("vso[x", "#vso[x", "##vso", "##vso x[y", "##vs[x", "## vso[x", "##v\u017fo[x", "##V\u017fO[x"):
         assert copy(value) == value
 
 
@@ -539,28 +541,32 @@ def test_a_file_name_with_a_command_of_azure_pipelines(tmp_path):
 
 
 # ---- the text that a guard quotes, and the rule written once -------------------------------------
-RULE = r"(?i)(##(?:vso)?)\["                          # the pattern of display_value
+RULE = r"(?ai)(##(?:vso)?)\["                          # the pattern of display_value
 
 
 def other_spellings(source):
-    """The lines of a program with a text, docstrings and comments left out, that holds a prefix or a pattern for one
-    and is not RULE. A pattern that finds the prefix without naming it, `#{2}\\[` for example, is not seen."""
+    """The lines of a program with a text, docstrings and comments left out, that holds `##[`, or both `##` and `vso`, and
+    is not RULE. A backslash does not count. Not seen: a prefix that is put together while the program runs, `"##" + "vso["`
+    for example, and a pattern that finds it without naming it, `#{2}\\[` for example."""
     tree = ast.parse(source)
     docs = {id(n.value) for n in ast.walk(tree) if isinstance(n, ast.Expr)}
     texts = [n for n in ast.walk(tree) if isinstance(n, ast.Constant) and isinstance(n.value, (str, bytes)) and id(n) not in docs]
-    return sorted({n.lineno for n in texts if n.value != RULE and re.search(r"##\[|vso", str(n.value).replace("\\", ""), re.I)})
+    return sorted({n.lineno for n in texts if n.value != RULE
+                   and re.search(r"(?ais)##\[|##.*vso|vso.*##", str(n.value).replace("\\", ""))})
 
 
 @pytest.mark.parametrize("line, found", [
     ('print(x.replace("##[", "##\\\\x5b"))', [2]), ("y = f'{x}'.replace('##[', '')", [2]), ('re.sub(r"##\\[", "", x)', [2]),
     ('x.replace("##vso[", "")', [2]), ('re.sub(r"(##(?:vso)?)\\[", "", x)', [2]), ('x.replace(b"##[", b"")', [2]),
-    ("re.sub(%r, '', x)" % RULE, []), ("x.replace('## [', '')", []), ("pass  # ##[error]", []), ("'a docstring: ##[error]'", [])])
+    ('x.replace("##VSO[", "")', [2]), ('x.replace("##" "vso[", "")', [2]), ('re.sub(r"(?i)(##(?:vso)?)\\[", "", x)', [2]),
+    ("re.sub(%r, '', x)" % RULE, []), ('x = "DevSouth"', []), ('x = "# DevSouth, vso[1]"', []), ('x = "##" + "vso["', []), ("x.replace('## [', '')", []), ("pass  # ##[error]", []), ("'a docstring: ##[error]'", [])])
 def test_control_the_old_rule_is_seen_and_a_comment_is_not(line, found):
     assert other_spellings("import re\n%s\n" % line) == found
 
 
 def test_no_program_writes_the_rule_in_a_way_of_its_own():
-    """REPAIRED: 34 places in 18 files replaced `##[` by themselves, and each of them printed `##vso[`."""
+    """REPAIRED: 34 places in 18 files replaced `##[` by themselves, and each of them printed `##vso[`. Files that git does
+    not track yet are read too, on purpose: a new program is to be seen before it is committed."""
     listed = subprocess.run(["git", "-C", str(REPO), "ls-files", "-z", "--cached", "--others", "--exclude-standard", "*.py"],
                             capture_output=True, text=True)
     if listed.returncode:
@@ -651,6 +657,87 @@ def test_the_send_check_with_a_command_of_azure_pipelines(tmp_path, outbox):
     assert rc == 1
     assert_no_command(out, "##VsO\\u005btask.x]y.txt")
     assert name in json.loads(out)["unsent"]
+
+
+# ---- each place by itself: one test goes red when the escape is taken away there ------------------
+def test_the_scanner_when_it_refuses_a_name(tmp_path, scanner):
+    (tmp_path / "t").mkdir()
+    (tmp_path / "t" / AZURE).symlink_to("nowhere")
+    rc, out = run(scanner, tmp_path / "t")
+    assert rc == 2
+    assert_no_command(out, "scan_gate: REFUSED unreadable-input '%s'\n" % HARMLESS)
+
+
+def test_the_scanner_when_the_system_refuses_a_name(tmp_path, scanner):
+    """No tree is known that ends here: the scan turns the errors it meets into refusals of its own. So one is made."""
+    (tmp_path / "t").mkdir()
+    code = ("import os, runpy, sys\n"
+            "def walk(*a, **k): raise PermissionError(13, 'Permission denied', %r)\n"
+            "os.walk = walk; sys.argv = sys.argv[1:]; runpy.run_path(sys.argv[0], run_name='__main__')\n" % AZURE)
+    p = subprocess.run([sys.executable, "-B", "-c", code, str(scanner), str(tmp_path / "t")], capture_output=True, text=True, timeout=60)
+    assert p.returncode == 2
+    assert_no_command(p.stderr, "scan_gate: REFUSED input-error '%s'\n" % HARMLESS)
+
+
+def test_a_report_that_the_leg_contract_check_cannot_read(tmp_path):
+    rc, out = run(REPO / "check_leg_contract.py", tmp_path / AZURE)
+    assert rc == 2
+    assert_no_command(out, "? %s  — NOT CHECKED, unreadable: " % HARMLESS, "/%s'\n" % HARMLESS)
+
+
+def test_a_tool_name_in_the_configuration_of_the_honesty_gate(tmp_path):
+    """The notice that the names differ from the default, and the line that lists them."""
+    config = tmp_path / "gate.json"
+    config.write_text(json.dumps({"write_tools": {AZURE: ["content"]}}))
+    _rc, out = run(REPO / "guard/honesty_stop_gate.py", "--check-config", HONESTY_GATE_CONFIG=str(config))
+    assert_no_command(out, "NOTICE — write_tools differs from the default (", "file scan — tools ['%s'] (" % HARMLESS)
+    assert out.count(HARMLESS) >= 2, out
+
+
+def test_the_selftest_of_the_scrub_arm_quotes_its_plant(tmp_path):
+    plant_file = tmp_path / "plant"
+    plant_file.write_text("no plant %s\nPLANT: [private-material/private-address-range] none %s\nCLEAN: %s %s\n"
+                          % (AZURE, AZURE, ADDRESS, AZURE))
+    rc, out = run(REPO / "guard/scrub_arm.py", "--selftest", "--plant", plant_file)
+    assert rc == 1
+    assert_no_command(out, "with a baseline rule: no plant %s\n" % HARMLESS, "line 2: PLANT: [private-material/private-address-range] "
+                      "none %s\n" % HARMLESS, "too wide: CLEAN: %s %s\n" % (ADDRESS, HARMLESS))
+
+
+@pytest.fixture
+def lock(tmp_path):
+    """The one-writer gate on a repository whose folder has such a name."""
+    tree = tmp_path / AZURE
+    subprocess.run(["git", "init", "-q", str(tree)], check=True)
+    return tree, lambda *args: run(REPO / "guard/one_writer_gate.py", "--repo", tree, *args)
+
+
+def test_the_lines_of_the_one_writer_gate_that_name_the_holder(lock):
+    """Taken, shown, not given to another, not broken while the holder runs."""
+    _tree, gate = lock
+    pid = str(os.getpid())
+    for args, status, shown in (
+            (["--acquire", "--owner", AZURE, "--pid", pid], 0, "proceed — lock held by '%s'; " % HARMLESS),
+            (["--status"], 1, "one-writer lock held by '%s' (pid %s" % (HARMLESS, pid)),
+            (["--release", "--owner", "x"], 1, "NOT released — the lock is held by '%s', not 'x'" % HARMLESS),
+            (["--break-stale"], 1, "NOT cleared — the holder (pid %s, owner '%s') is still running" % (pid, HARMLESS))):
+        rc, out = gate(*args)
+        assert rc == status, out
+        assert_no_command(out, shown)
+
+
+def test_a_lock_that_the_one_writer_gate_cannot_read(lock):
+    tree, gate = lock
+    (tree / ".git" / one_writer_gate.LOCK_NAME).mkdir()
+    rc, out = gate("--status")
+    assert rc == 2
+    assert_no_command(out, "CANNOT CHECK — the one-writer lock is there and could not be read: ", "/%s/.git/" % HARMLESS)
+
+
+def test_a_name_in_a_sentence_of_the_one_writer_gate():
+    """Asked directly: the program escapes the whole text once more when it prints it."""
+    assert one_writer_gate.quoted(AZURE) == "'%s'" % HARMLESS
+    assert one_writer_gate.quoted("a\n" + AZURE) == "b'a\\n%s'" % HARMLESS
 
 
 @pytest.mark.parametrize("value", ["a.txt", "dir/a b.md", "é ü 漢.md", "a::error::b", "x ## [y]", "'quoted'", "a\\nb"])

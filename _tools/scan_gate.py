@@ -2046,14 +2046,14 @@ def _stage_report(dirfd, body, evidence=False):
 
 def no_command(text):
     """`text` as printed: a CI log reads `##[error]` or `##vso[...]` as a command, wherever it stands."""
-    return re.sub(r"(?i)(##(?:vso)?)\[", r"\1\\x5b", text)
+    return re.sub(r"(?ai)(##(?:vso)?)\[", r"\1\\x5b", text)
 
 
 def display_value(value):
     """`value` as part of one report line. A name can hold a line break, and a CI log reads a line that
     begins with `::error::` as a command, and `##[error]` or `##vso[...]` wherever it stands. So a value with
     a character that does not print is shown by repr(), and `##[` and `##vso[`, in any letter case, never as such."""
-    return re.sub(r"(?i)(##(?:vso)?)\[", r"\1\\x5b", value if value.isprintable() else repr(value))
+    return re.sub(r"(?ai)(##(?:vso)?)\[", r"\1\\x5b", value if value.isprintable() else repr(value))
 
 
 def _report_name(rel):

@@ -218,7 +218,7 @@ def display_value(value):
     """`value` as part of one report line. A name can hold a line break, and a CI log reads a line that
     begins with `::error::` as a command, and `##[error]` or `##vso[...]` wherever it stands. So a value with
     a character that does not print is shown by repr(), and `##[` and `##vso[`, in any letter case, never as such."""
-    return re.sub(r"(?i)(##(?:vso)?)\[", r"\1\\x5b", value if value.isprintable() else repr(value))
+    return re.sub(r"(?ai)(##(?:vso)?)\[", r"\1\\x5b", value if value.isprintable() else repr(value))
 
 
 def scan_text(text, source="<brief>"):
@@ -239,7 +239,7 @@ def scan_text(text, source="<brief>"):
             if _quoted(line, m.start(), m.end()):
                 continue
             reported.add(name)
-            hits.append("%s:%d: [%s] %s" % (shown, i, name, re.sub(r"(?i)(##(?:vso)?)\[", r"\1\\x5b", line.strip())))
+            hits.append("%s:%d: [%s] %s" % (shown, i, name, re.sub(r"(?ai)(##(?:vso)?)\[", r"\1\\x5b", line.strip())))
     return hits
 
 

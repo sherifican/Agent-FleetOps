@@ -274,6 +274,22 @@ def test_na1_equal_status_message(tiny_main, stdout):
     assert "working tree clean:" not in out
 
 
+@pytest.mark.parametrize("results, status, shown", [
+    pytest.param([OSError("no git at ##VsO[x] ##[y]")], 2, "initial Git status observation unavailable (OSError: no git at %s)\n", id="first call"),
+    pytest.param([_observation(128, "", "fatal: no git at ##VsO[x] ##[y]\n")], 2, "(exit 128)\nfatal: no git at %s\n", id="first status"),
+    pytest.param([_observation(), OSError("no git at ##VsO[x] ##[y]")], 2,
+                 "final Git status observation unavailable (OSError: no git at %s)\n", id="last call"),
+    pytest.param([_observation(), _observation(128, "", "fatal: no git at ##VsO[x] ##[y]\n")], 2,
+                 "(exit 128)\nfatal: no git at %s\n", id="last status"),
+    pytest.param([_observation(), _observation(stdout="?? ##VsO[x] ##[y]\n")], 3, "must never happen:\n?? %s\n", id="changed tree"),
+])
+def test_what_git_says_is_no_ci_command(tiny_main, results, status, shown):
+    """git names files and folders, and a CI log reads `##[...]` and `##vso[...]` as commands."""
+    rc, out, _, _ = tiny_main(status_results=results, expect_initial_unavailable=len(results) == 1)
+    assert rc == status
+    assert shown % "##VsO\\x5bx] ##\\x5by]" in out and not re.search(r"(?i)##(vso)?\[", out), out
+
+
 # Controls: these behaviors are already green on the original source.
 @pytest.mark.parametrize("mutant_result,want", [((1, "FAIL"), 0), ((0, "TINY OK"), 1)],
                          ids=["killed", "survived"])

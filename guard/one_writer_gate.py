@@ -436,7 +436,7 @@ def _check(repo, claimed, names=None):
 
 def no_command(text):
     """`text` as printed: a CI log reads `##[error]` or `##vso[...]` as a command, wherever it stands."""
-    return re.sub(r"(?i)(##(?:vso)?)\[", r"\1\\x5b", text)
+    return re.sub(r"(?ai)(##(?:vso)?)\[", r"\1\\x5b", text)
 
 
 def shown(name):

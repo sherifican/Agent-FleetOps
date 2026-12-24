@@ -233,7 +233,7 @@ def _shown(path):
 
     Also lone surrogates: Python's stand-in for a byte that is not valid text, which print() refuses. And `##[`
     and `##vso[` are never shown as such: a CI log reads them as a command, wherever they stand."""
-    return re.sub(r"(?i)(##(?:vso)?)\[", r"\1\\x5b",
+    return re.sub(r"(?ai)(##(?:vso)?)\[", r"\1\\x5b",
                   "".join(c.encode("unicode_escape").decode() if unicodedata.category(c) in ("Cc", "Cs", "Zl", "Zp")
                           else c for c in path))
 
@@ -316,7 +316,7 @@ def main():
         text = json.dumps({"sent": sent, "unsent": unsent, "diverged": diverged,
                            "ambiguous": list(ambiguous), "unreadable": unread,
                            "unverifiable_pre_convention": unverifiable, "exit": worst}, indent=2)
-        print(re.sub(r"(?i)(##(?:vso)?)\[", r"\1\\u005b", text))                # the same text in JSON
+        print(re.sub(r"(?ai)(##(?:vso)?)\[", r"\1\\u005b", text))                # the same text in JSON
         return worst
 
     if not quiet:
