@@ -49,7 +49,7 @@ after every step.
 
 ## How the pieces fit
 
-![How the pieces fit: the driver lock gates writes into fleet activity. Three lanes hang off fleet activity. fleet-tui observes: its refresh loop is read-only, its controls are owner-triggered, nothing is autonomous. guard/ verifies: teeth_prover proves that each judging check can fail, and the verdict is 0 clean, 1 violation or 2 UNMEASURED, where 2 dominates 1. The curation loop evolves the rules: a review panel, a deterministic apply that exact-matches or refuses, a second-model diff audit, then git.](docs/anim/how-the-pieces-fit.gif)
+![How the pieces fit: the driver lock lets one writer at a time into fleet activity. Three lanes lead on from there. fleet-tui observes: its refresh loop is read-only, its controls are owner-triggered, nothing is autonomous. guard/ verifies: teeth_prover shows that each of the 10 judging checks in research_properties can fail, and the verdict is 0 clean, 1 violation or 2 UNMEASURED, where 2 dominates 1. The curation loop evolves the rules: a review panel with a verifier first and then a vote of independent models, a deterministic apply that matches exactly or refuses, a second-model diff audit, then a git commit that can be reverted.](docs/anim/how-the-pieces-fit.gif)
 
 *In this diagram, "teeth_prover" checks the 10 judging checks in `research_properties`, not every guard; see [guard/README.md](guard/README.md).*
 
@@ -971,7 +971,7 @@ and [`fleet-model-routing`](skills/fleet-model-routing/SKILL.md); use the [routi
 
 **Audit the test before trusting it** (from `skills/eval-integrity`):
 
-![Audit the test before trusting it: an eval says PASS, and three questions follow. If ground truth could leak into input or scoring, the result is inflated: fix the leak first. If the control was never seen failing, the check is decoration, not evidence. If the raw inputs and outputs were not eyeballed, the PASS is still a claim. Only a yes to the third question leads to trusting the result.](docs/anim/audit-the-test.gif)
+![Audit the test before trusting it: an eval says PASS, and three questions follow, one after the other. Could ground truth leak into input or scoring? If yes, the result counts as inflated: fix the leak first. If no, has a clean, current, reachable control been seen failing? If not, the check is decoration, not evidence. If yes, were the raw inputs and outputs eyeballed? If not, the PASS is still a claim: look at the raw data first. Trust the result only after all three.](docs/anim/audit-the-test.gif)
 
 <details><summary>diagram source (mermaid)</summary>
 
