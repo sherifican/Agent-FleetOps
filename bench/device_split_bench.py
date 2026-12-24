@@ -16,7 +16,7 @@ this whole benchmark exists to detect.
 Reported figure is decode (eval) rate only: eval_count / eval_duration. Prompt-processing is
 excluded because it is a different bottleneck and mixing them hides the decode difference.
 """
-import argparse, json, re, subprocess, sys, time, urllib.request
+import argparse, json, re, subprocess, sys, time, traceback, urllib.request
 
 API = "http://127.0.0.1:11434/api"
 DEVICES = {0: "dgpu-b", 1: "igpu"}
@@ -35,6 +35,22 @@ def no_command(text):
     """`text` as printed, with its line breaks: what a CI log reads as a command, as in display_value, is escaped in it."""
     text = re.sub(r"(?ai)(##(?:vso)?)\[", r"\1\\x5b", text)
     return re.sub(r"(?:^|(?<=[\r\n]))([^\S\r\n]*)::", r"\1\\x3a:", text)
+
+
+def show_crash(kind, error, trace):
+    """sys.excepthook: the traceback as Python prints it, but no line of it is a command for a CI log, as in
+    display_value. A message can quote a path, and a path can hold a line break. When this fails, Python would print both
+    errors as they are, so one line without a word of theirs says that there was one. run_guards.sh knows it by its start."""
+    try:
+        text = re.sub(r"(?ai)(##(?:vso)?)\[", r"\1\\x5b", "".join(traceback.format_exception(kind, error, trace)))
+        sys.stderr.write(re.sub(r"(?:^|(?<=[\r\n]))([^\S\r\n]*)::", r"\1\\x3a:", text))
+    except BaseException:
+        try:
+            name = kind.__name__
+            name = ": " + name if name.isascii() and name.isidentifier() else ""
+            sys.stderr.write("Traceback (most recent call last) could not be shown%s\n" % name)
+        except BaseException:
+            pass
 
 
 class Parser(argparse.ArgumentParser):
@@ -82,6 +98,8 @@ def main():
     ap.add_argument("--num-predict", type=int, default=200)
     ap.add_argument("--timeout", type=int, default=900)
     a = ap.parse_args()
+    if a.reps < 1:
+        ap.error("argument --reps: it must be 1 or more, not %d" % a.reps)        # no repetition has no mean
 
     out = {}
     for model in a.models:
@@ -108,4 +126,5 @@ def main():
 
 
 if __name__ == "__main__":
+    sys.excepthook = show_crash
     sys.exit(main())

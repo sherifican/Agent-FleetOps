@@ -1046,6 +1046,7 @@ def test_every_program_that_reads_arguments_with_argparse_is_in_the_two_tests_ab
 # ---- an error that no program catches: Python prints its text, and the paths in the traceback --------------------
 CRASHES = {
     "actionable_rollup.py": (["--out", "%s/x"], {"VIDEO_ROOT": "."}),
+    "bench/device_split_bench.py": (["m"], {"PATH": "empty"}),
     "bench/gpu_bench.py": ([*NEEDED["bench/gpu_bench.py"], "--prompt-file", "%s", "--dry"], {}),
     "guard/comms_filing.py": (["--root", "%s", "--fix"], {}),
     "guard/doc_count_drift.py": None,
@@ -1084,6 +1085,10 @@ def crash(tmp_path, script, name):
         code.write_bytes((REPO / script).read_bytes())
         (tmp_path / name / "specs").mkdir(mode=0)
         (tmp_path / name / "guard/verdict_file.py").write_bytes((REPO / "guard/verdict_file.py").read_bytes())
+    if script == "bench/device_split_bench.py":               # it stops at an ollama that is not there, before any request
+        code = tmp_path / name / "x.py"
+        code.parent.mkdir()
+        code.write_bytes((REPO / script).read_bytes())
     env = {"HOME": str(tmp_path / "empty"), "PATH": "%s:/usr/bin:/bin" % (tmp_path / "empty"), **{k: v.replace("%s", name) for k, v in env.items()}}
     try:
         p = subprocess.run([sys.executable, "-B", str(code), *(a.replace("%s", name) for a in args)], cwd=tmp_path, capture_output=True,
@@ -1390,9 +1395,18 @@ def test_the_lines_of_the_device_benchmark(monkeypatch, capsys, answer, says):
     monkeypatch.setattr(bench, "unload", lambda _model: None)
     monkeypatch.setattr(sys, "argv", ["x", ODD, "::error::m", "m:1b [x]"])
     bench.main()
-    out = capsys.readouterr().out
+    out, err = capsys.readouterr()
+    assert err == ""
     assert_no_command(out, "\\x3a:error::x %s@dgpu-b%s" % (HARMLESS, says), "\n\\x3a:error::m@igpu" + says, "\nm:1b [x]@igpu" + says)
     assert list(json.loads(out.split("\nJSON ")[1])) == [ODD, "::error::m", "m:1b [x]"], "the same text to a JSON reader"
+
+
+@pytest.mark.parametrize("reps", ["0", "-1"])
+def test_the_device_benchmark_without_a_repetition(tmp_path, reps):
+    """It began, and ended with a division by zero and 1. There is no ollama on this PATH, so nothing is asked of a server."""
+    p = subprocess.run([sys.executable, "-B", str(REPO / "bench/device_split_bench.py"), "m", "--reps", reps], capture_output=True,
+                       text=True, timeout=60, env={**os.environ, "PATH": str(tmp_path)})
+    assert (p.returncode, p.stdout) == (2, "") and p.stderr.endswith(": error: argument --reps: it must be 1 or more, not %s\n" % reps), p.stderr
 
 
 def test_the_folder_and_the_date_of_the_delegation_tally(tmp_path):
@@ -1693,6 +1707,8 @@ REVIEWED = {
         'action ; dict(bc) ; dict(pc) ; item ; kind.__name__ ; reason ; source ; video'),
     "check_leg_contract.py": (
         '__doc__ ; rows'),
+    "bench/device_split_bench.py": (
+        'kind.__name__'),
     "bench/gpu_bench.py": (
         'kind.__name__'),
     "guard/banner_render.py": (
