@@ -503,9 +503,9 @@ def test_the_name_of_a_page_does_not_start_a_line_or_a_command(tmp_path):
 
 
 @pytest.mark.parametrize("text, status, verdict", [("fine", 0, "CLEAN blocked=False"), ("EVIL", 3, "CERTAIN_POISON blocked=True")])
-def test_the_verdict_line_holds_no_command_and_the_envelope_names_the_page_as_it_is(tmp_path, text, status, verdict):
+def test_the_verdict_line_holds_no_command_and_the_envelope_of_a_delivered_page_names_it_as_it_is(tmp_path, text, status, verdict):
     name = "##[error]##VsO[x]y"
     put(tmp_path / name, text)
     rc, out, err = fetch(tmp_path, "--file", name)
     assert (rc, err) == (status, "fetch-gate: verdict=%s source=##%%5Berror]##VsO%%5Bx]y\n" % verdict)
-    assert out.count("source=" + name + " ") == 2
+    assert out.count("source=%s " % (name if status == 0 else "##%5Berror]##VsO%5Bx]y")) == 2

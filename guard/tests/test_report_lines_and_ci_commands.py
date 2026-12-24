@@ -937,3 +937,28 @@ def test_the_receipt_of_the_headless_check_keeps_its_values(tmp_path):
     assert rc == 2, out
     assert_no_command(out)
     assert AZURE in json.dumps(json.loads(out)["turn_end"]["config_refusals"])
+
+
+@pytest.mark.parametrize("label", ["--file", "source"])
+@pytest.mark.parametrize("detector, verdict", [("return {'verdict': 'CERTAIN_POISON'}", "CERTAIN_POISON"), ("raise OSError(title)", "scan-error:OSError")])
+@pytest.mark.parametrize("wrap", [[], ["--no-wrap"]], ids=["wrapped", "bare"])
+def test_what_the_fetch_gate_says_in_place_of_a_page(tmp_path, monkeypatch, label, detector, verdict, wrap):
+    (tmp_path / "detect_poison.py").write_text("def scan(text, title=''):\n    %s\n" % detector)
+    (tmp_path / AZURE).write_text("the page")
+    monkeypatch.chdir(tmp_path)
+    p = subprocess.run([sys.executable, "-B", str(REPO / "guard/fetch_gate.py"), *(["--file"] if label == "--file" else []), AZURE, *wrap],
+                       input="the page", capture_output=True, text=True, timeout=60)
+    assert p.returncode == 3, p.stderr
+    assert_no_command(p.stdout + p.stderr, "<<CONTENT WITHHELD: fetch-gate verdict=%s for ##VsO%%5Btask.x]y. " % verdict)
+    assert p.stdout.count("##VsO%5Btask.x]y") == (1 if wrap else 3) and "the page" not in p.stdout
+
+
+@pytest.mark.parametrize("wrap", [[], ["--no-wrap"]], ids=["wrapped", "bare"])
+def test_control_a_page_with_such_a_command_is_handed_on_as_it_is(tmp_path, monkeypatch, wrap):
+    """The page is what the program is for: its docstring says not to show stdout in a CI log."""
+    (tmp_path / "detect_poison.py").write_text("def scan(text, title=''):\n    return {'verdict': 'CLEAN'}\n")
+    page = "a ##[error]b\n::error::c\n%s\n" % AZURE
+    (tmp_path / "page").write_text(page)
+    monkeypatch.chdir(tmp_path)
+    rc, out = run(REPO / "guard/fetch_gate.py", "--file", "page", *wrap)
+    assert rc == 0 and page in out
