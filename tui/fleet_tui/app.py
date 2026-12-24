@@ -728,7 +728,8 @@ class Panel(Static, can_focus=True):
 
     Its text stands in a Static of its own, so Textual scrolls it if there is more than fits: by the wheel over the panel, or by the
     keys while the panel has the focus, which Tab gives it. A click does not: it is the panel's action, and the embedded terminal
-    keeps the keys. The bottom border says how many lines are out of sight."""
+    keeps the keys. The bottom border says how many lines are out of sight: `more lines: 3 above · 9 below`, `3 above · 9 below` in a
+    panel that is too narrow for that, and `↑3 ↓9` in one that is too narrow for the words."""
     FOCUS_ON_CLICK = False
     ALLOW_MAXIMIZE = False
     BINDINGS = [Binding(key, action, show=False) for key, action in (
@@ -763,9 +764,13 @@ class Panel(Static, can_focus=True):
         self._say_more()
 
     def _say_more(self) -> None:
+        """The longest form that the border has room for: in a narrow panel Textual would cut the text, and with it the lines below."""
         above = self.scroll_offset.y
-        parts = [f"{count} {where}" for count, where in ((above, "above"), (self.max_scroll_y - above, "below")) if count > 0]
-        self.border_subtitle = "more lines: " * bool(parts) + " · ".join(parts)
+        found = [(count, where) for count, where in ((above, "above"), (self.max_scroll_y - above, "below")) if count > 0]
+        words = " · ".join(f"{count} {where}" for count, where in found)
+        arrows = " ".join(f"{'↑' if where == 'above' else '↓'}{count}" for count, where in found)
+        room = self.outer_size.width - 6   # without the corners, and the line and the space on each side of the text
+        self.border_subtitle = next((form for form in ("more lines: " + words, words) if len(form) <= room), arrows) if found else ""
 
     def on_mouse_scroll_down(self, event) -> None:
         self._wheel(event, 1)

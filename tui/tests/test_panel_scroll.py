@@ -117,6 +117,62 @@ async def test_a_panel_says_how_much_is_out_of_sight(monkeypatch, size):
         assert f"more lines: {20 - fits} above " in _screen(app)[jobs.region.bottom - 1]
 
 
+def _border(app, jobs):
+    return _screen(app)[jobs.region.bottom - 1][jobs.region.x:jobs.region.right]
+
+
+@pytest.mark.parametrize("width", [15, 16, 20, 24, 26, 27, 28, 30, 34, 36, 37, 38])
+async def test_a_narrow_panel_still_says_above_and_below(monkeypatch, width):
+    """Textual cuts a text that is too long for the border: under 37 columns `more lines: 50 above · 77 below` lost its end, and
+    with it the lines below."""
+    app, data = _app(monkeypatch, _jobs(130))
+    async with app.run_test(size=(width, 30)) as pilot:
+        await pilot.pause()
+        await _draw(app, pilot, data)
+        jobs = app.query_one("#jobs")
+        assert jobs.region.width == width - 2
+        for above in (0, 50, jobs.max_scroll_y):
+            jobs.scroll_to(y=above, animate=False, immediate=True)
+            await pilot.pause()
+            below, border = jobs.max_scroll_y - above, _border(app, jobs)
+            words = " · ".join(f"{count} {where}" for count, where in ((above, "above"), (below, "below")) if count)
+            arrows = " ".join(f"{arrow}{count}" for arrow, count in (("↑", above), ("↓", below)) if count)
+            room = width - 8
+            said = "more lines: " + words if room >= len(words) + 12 else words if room >= len(words) else arrows
+            assert f" {said} " in border and "…" not in border, (above, border)
+
+
+@pytest.mark.parametrize("width", [39, 40, 42, 80])
+async def test_control_a_panel_with_room_says_it_in_full(monkeypatch, width):
+    app, data = _app(monkeypatch, _jobs(130))
+    async with app.run_test(size=(width, 30)) as pilot:
+        await pilot.pause()
+        await _draw(app, pilot, data)
+        jobs = app.query_one("#jobs")
+        jobs.scroll_to(y=50, animate=False, immediate=True)
+        await pilot.pause()
+        assert f" more lines: 50 above · {jobs.max_scroll_y - 50} below " in _border(app, jobs)
+
+
+@pytest.mark.parametrize("width", [39, 80])
+async def test_the_form_follows_the_width(monkeypatch, width):
+    app, data = _app(monkeypatch, _jobs(130))
+    async with app.run_test(size=(width, 30)) as pilot:
+        await pilot.pause()
+        await _draw(app, pilot, data)
+        jobs = app.query_one("#jobs")
+        jobs.scroll_to(y=50, animate=False, immediate=True)
+        await pilot.pause()
+        await pilot.resize_terminal(22, 30)
+        await pilot.pause()
+        await pilot.pause()
+        assert f" ↑{jobs.scroll_offset.y} ↓{jobs.max_scroll_y - jobs.scroll_offset.y} " in _border(app, jobs)
+        await pilot.resize_terminal(width, 30)
+        await pilot.pause()
+        await pilot.pause()
+        assert f" more lines: {jobs.scroll_offset.y} above · {jobs.max_scroll_y - jobs.scroll_offset.y} below " in _border(app, jobs)
+
+
 @pytest.mark.parametrize("size", SIZES)
 async def test_control_a_panel_that_fits_looks_as_before(monkeypatch, size):
     app, data = _app(monkeypatch, _jobs(1))

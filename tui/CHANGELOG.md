@@ -1,5 +1,7 @@
 ## Unreleased
 
+- The bottom border of a scrolled panel says how many lines are above and below also in a narrow panel: `3 above · 9 below` if
+  `more lines: 3 above · 9 below` does not fit, and `↑3 ↓9` if that does not either. Before, the text was cut under 37 columns or so, the lines below first.
 - HEALTH, `fleet status` and `fleet context` say `ollama did not answer: its loaded models are not known` if so, as MODELS does. Before, HEALTH
   said `loaded: none`, `fleet status` listed nothing and `fleet context` said `None`, as for an ollama that has none loaded. A sidecar is still
   listed, with that line under it. The JSON of both commands is as before: an empty `loaded_models` stands for both.

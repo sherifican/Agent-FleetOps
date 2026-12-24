@@ -24,7 +24,7 @@ usage error. In JSON the `[` is `\u005b`, which is the same text to a JSON reade
 ## Panels with more lines than fit
 
 A panel whose text is longer than its place has a bar on the right, and its bottom border says how many lines are out of sight, for example
-`more lines: 3 above · 9 below`. The wheel scrolls the panel under the pointer. For the keys a panel needs the focus: `Tab` and `Shift+Tab` go from
+`more lines: 3 above · 9 below`. A panel that is too narrow for that says `3 above · 9 below`, and one that is too narrow for the words `↑3 ↓9`. The wheel scrolls the panel under the pointer. For the keys a panel needs the focus: `Tab` and `Shift+Tab` go from
 one panel to the next, and the one that has it has a thick border. Then `↑`, `↓`, `PgUp`, `PgDn`, `Home` and `End` scroll it. All other keys do what they
 do without it. A click still does what it does in that panel and does not give it the focus. If it opens a window, the keys go to the window until that
 is closed; otherwise what is typed still goes to the embedded terminal if that is open.
