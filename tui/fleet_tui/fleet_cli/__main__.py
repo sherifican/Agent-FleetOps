@@ -6,19 +6,38 @@ Fleet control-plane CLI.
 from fleet_tui.paths import resolve
 
 import argparse
-import json
 import os
 import sys
 import traceback
 from typing import List, Dict, Any
 
+from fleet_tui.fleet_cli import no_command, say, say_json
 from fleet_tui.models import NO_SERVICES
 from fleet_tui.sources import jobs, health, dispatch, ops, cloud_legs, ratings, targets, network, modelstate
 
 
+class Parser(argparse.ArgumentParser):
+    """Its error quotes what was typed. With a character that does not print, such as a line break, it is shown by repr()."""
+
+    def error(self, message):
+        super().error(no_command(message if message.isprintable() else repr(message)))
+
+
+def show_crash(kind, error, trace) -> None:
+    """sys.excepthook: the traceback as Python prints it, but no line of it is a command for a CI log. If that fails, Python would
+    print both errors as they are, so one fixed line stands for it."""
+    try:
+        sys.stderr.write(no_command("".join(traceback.format_exception(kind, error, trace))))
+    except BaseException:
+        try:
+            sys.stderr.write("Traceback (most recent call last) could not be shown\n")
+        except BaseException:
+            pass
+
+
 def handle_error(message: str) -> None:
     """Print error message to stderr and exit with code 2."""
-    print(f"fleet: degraded — {message}", file=sys.stderr)
+    say(f"fleet: degraded — {message}", file=sys.stderr)
     sys.exit(2)
 
 
@@ -46,14 +65,14 @@ def fleet_presets(args) -> None:
         if args.action == "list" or args.action is None:
             presets_data = presets.load_presets()
             if args.json:
-                print(json.dumps(presets_data, default=str))
+                say_json(presets_data, default=str)
             else:
-                print("=== Fleet Presets ===")
+                say("=== Fleet Presets ===")
                 for name, preset in presets_data.items():
-                    print(f"{name}:")
-                    print(f"  cmd: {preset['cmd']}")
-                    print(f"  desc: {preset['desc']}")
-                    print("")
+                    say(f"{name}:")
+                    say(f"  cmd: {preset['cmd']}")
+                    say(f"  desc: {preset['desc']}")
+                    say("")
         elif args.action == "run":
             if not args.preset_name:
                 handle_error("preset name is required for 'fleet presets run'")
@@ -65,14 +84,14 @@ def fleet_presets(args) -> None:
             full_brief = preset["prefix"] + " ".join(args.brief)
             dispatched = dispatch.submit(preset["cmd"], full_brief, label=args.preset_name)
             if args.json:
-                print(json.dumps({
+                say_json({
                     "preset": args.preset_name,
                     "cmd": preset["cmd"],
                     "dispatch": dispatched
-                }, default=str))
+                }, default=str)
             else:
                 if dispatched:
-                    print(f"dispatched: {dispatched}")
+                    say(f"dispatched: {dispatched}")
                 else:
                     handle_error("dispatch submission failed")
     except Exception as e:
@@ -93,13 +112,13 @@ def fleet_research(args) -> None:
             result = research.launch_research(args.slug, " ".join(args.question))
             
             if args.json:
-                print(json.dumps(result, default=str))
+                say_json(result, default=str)
             else:
-                print(f"briefed → 2 legs launched (grok + codex)")
-                print(f"  brief path: {result['brief_path']}")
-                print(f"  grok dispatch: {result['grok_dispatch']}")
-                print(f"  codex dispatch: {result['codex_dispatch']}")
-                print("next: reconcile-dispatch once both legs return")
+                say(f"briefed → 2 legs launched (grok + codex)")
+                say(f"  brief path: {result['brief_path']}")
+                say(f"  grok dispatch: {result['grok_dispatch']}")
+                say(f"  codex dispatch: {result['codex_dispatch']}")
+                say("next: reconcile-dispatch once both legs return")
     except Exception as e:
         handle_error(f"Failed to handle research command: {str(e)}")
 
@@ -111,13 +130,13 @@ def fleet_feedback(args) -> None:
             # List open feedback debts
             debts = dispatch.open_feedback_debts()
             if args.json:
-                print(json.dumps(debts, default=str))
+                say_json(debts, default=str)
             else:
-                print(f"{len(debts)} feedback due:")
+                say(f"{len(debts)} feedback due:")
                 for debt in debts:
                     status = "ready" if debt["output_ready"] else "running"
                     brief_snippet = debt["brief"][:117] + "..." if len(debt["brief"]) > 120 else debt["brief"]
-                    print(f"  {debt['base']}  {debt['leg']}  [{status}]  {brief_snippet}")
+                    say(f"  {debt['base']}  {debt['leg']}  [{status}]  {brief_snippet}")
         elif args.action == "close":
             # Close a feedback debt
             if not args.note:
@@ -153,7 +172,7 @@ def fleet_feedback(args) -> None:
                 # Never fails - logging must not break feedback
                 pass
                 
-            print(f"feedback closed: {args.id}")
+            say(f"feedback closed: {args.id}")
     except Exception as e:
         handle_error(f"Failed to handle feedback command: {str(e)}")
 
@@ -198,28 +217,28 @@ def fleet_status(args) -> None:
         }
         
         if args.json:
-            print(json.dumps(result, default=str))
+            say_json(result, default=str)
         else:
             # Print human-readable status
-            print("=== Fleet Status ===")
-            print(f"Services: {', '.join([f'{k}: {v}' for k, v in health_snapshot.services.items()]) or NO_SERVICES}")
-            print("Loaded models:")
+            say("=== Fleet Status ===")
+            say(f"Services: {', '.join([f'{k}: {v}' for k, v in health_snapshot.services.items()]) or NO_SERVICES}")
+            say("Loaded models:")
             for m in health_snapshot.loaded:
-                print(f"  {m.name} ({'memory could not be read' if m.gb is None else f'{m.gb} GB'})")
-            print("GPU usage:")
+                say(f"  {m.name} ({'memory could not be read' if m.gb is None else f'{m.gb} GB'})")
+            say("GPU usage:")
             for i, g in enumerate(health_snapshot.gpu):
-                print(f"  Card {i}: {card_text(g)}")
+                say(f"  Card {i}: {card_text(g)}")
             if cards_unread(health_snapshot.gpu):
-                print(f"  {cards_unread(health_snapshot.gpu)}")
-            print(f"CPU Temp: {health_snapshot.cpu_temp}°C")
-            print(f"SSD Temp: {health_snapshot.ssd_temp}°C")
-            print(f"Uptime: {health_snapshot.uptime}")
-            print(f"Disk: {health_snapshot.disk_free_gb:.1f}/{health_snapshot.disk_total_gb:.1f} GB free")
-            print(f"Running jobs: {len(running_jobs)}" + f" ({jobs.left_out(all_jobs)})" * bool(jobs.left_out(all_jobs)))
-            print(f"Active cloud legs: {len(active_cloud_legs)}")
+                say(f"  {cards_unread(health_snapshot.gpu)}")
+            say(f"CPU Temp: {health_snapshot.cpu_temp}°C")
+            say(f"SSD Temp: {health_snapshot.ssd_temp}°C")
+            say(f"Uptime: {health_snapshot.uptime}")
+            say(f"Disk: {health_snapshot.disk_free_gb:.1f}/{health_snapshot.disk_total_gb:.1f} GB free")
+            say(f"Running jobs: {len(running_jobs)}" + f" ({jobs.left_out(all_jobs)})" * bool(jobs.left_out(all_jobs)))
+            say(f"Active cloud legs: {len(active_cloud_legs)}")
             from fleet_tui.fleet_cli import digest
             for line in digest.unread_settings():
-                print(line)
+                say(line)
             
     except Exception as e:
         handle_error(f"Failed to get status: {str(e)}")
@@ -263,13 +282,13 @@ def fleet_targets(args) -> None:
             }
         
         if args.json:
-            print(json.dumps(result, default=str))
+            say_json(result, default=str)
         else:
             # Print human-readable targets
-            print("=== Fleet Targets ===")
+            say("=== Fleet Targets ===")
             for group in groups:
                 gname = group.get('name', '?') if isinstance(group, dict) else str(group)
-                print(f"\n{gname}")
+                say(f"\n{gname}")
                 tgls = group.get('targets', []) if isinstance(group, dict) else []
                 for tgt in tgls:
                     tid = tgt['id'] if isinstance(tgt, dict) else str(tgt)
@@ -284,9 +303,9 @@ def fleet_targets(args) -> None:
                     
                     if args.ranked:
                         win_rate = (wins / total) if total > 0 else 0
-                        print(f"  {tid}{cloud_marker} — {desc}   [👍{wins} 👎{losses}]")
+                        say(f"  {tid}{cloud_marker} — {desc}   [👍{wins} 👎{losses}]")
                     else:
-                        print(f"  {tid}{cloud_marker} — {desc}")
+                        say(f"  {tid}{cloud_marker} — {desc}")
             
     except Exception as e:
         handle_error(f"Failed to get targets: {str(e)}")
@@ -313,12 +332,12 @@ def fleet_tail(args) -> None:
         }
         
         if args.json:
-            print(json.dumps(result, default=str))
+            say_json(result, default=str)
         else:
             # Print human-readable tail
-            print(f"=== Tail of dispatch '{args.id}' (last {args.n} lines) ===")
+            say(f"=== Tail of dispatch '{args.id}' (last {args.n} lines) ===")
             for line in tail_lines:
-                print(line)
+                say(line)
             
     except Exception as e:
         handle_error(f"Failed to get tail: {str(e)}")
@@ -366,9 +385,9 @@ def fleet_route(args) -> None:
         }
         
         if args.json:
-            print(json.dumps(result, default=str))
+            say_json(result, default=str)
         else:
-            print(f"route: {target}  —  {rationale}")
+            say(f"route: {target}  —  {rationale}")
             
     except Exception as e:
         handle_error(f"Failed to get route: {str(e)}")
@@ -383,13 +402,13 @@ def fleet_digest(args):
         handle_error(f"Failed digest: {str(e)}")
         return
     if args.json:
-        print(json.dumps(result, indent=2))
+        say_json(result, indent=2)
         return
     if not result.get("ok"):
-        print(f"digest: {result.get('reason', 'failed')}")
+        say(f"digest: {result.get('reason', 'failed')}")
         return
-    print(result.get("text", ""))
-    print("(sent to telegram)" if result.get("sent") else "(dry-run — pass --send to push)")
+    say(result.get("text", ""))
+    say("(sent to telegram)" if result.get("sent") else "(dry-run — pass --send to push)")
 
 
 def fleet_summarize(args):
@@ -401,21 +420,21 @@ def fleet_summarize(args):
         handle_error(f"Failed summarize: {str(e)}")
         return
     if args.json:
-        print(json.dumps(result, indent=2))
+        say_json(result, indent=2)
         return
     if not result.get("ok"):
-        print(f"summarize: {result.get('reason', 'failed')}")
+        say(f"summarize: {result.get('reason', 'failed')}")
         return
     if result.get("skipped"):
-        print(f"skipped: {result['skipped']} (base={args.id})")
+        say(f"skipped: {result['skipped']} (base={args.id})")
         if "chars_total" in result:
-            print(f"  none of the {result['chars_total']:,} characters were read")
+            say(f"  none of the {result['chars_total']:,} characters were read")
         return
-    print(f"summarized {args.id} [{result.get('status', '')}]")
+    say(f"summarized {args.id} [{result.get('status', '')}]")
     if "chars_total" in result:
-        print(f"  only the first {result['chars_read']:,} of {result['chars_total']:,} characters were read")
-    print(f"  summary → {result.get('summary_path')}")
-    print(f"  actions → {result.get('actions_path')}")
+        say(f"  only the first {result['chars_read']:,} of {result['chars_total']:,} characters were read")
+    say(f"  summary → {result.get('summary_path')}")
+    say(f"  actions → {result.get('actions_path')}")
 
 
 def fleet_preflight(args):
@@ -432,18 +451,18 @@ def fleet_preflight(args):
     blocks = r.get("blocks") or []
     warnings = r.get("warnings") or []
     if args.json:
-        print(json.dumps(r, indent=2))
+        say_json(r, indent=2)
     else:
         if blocks:
-            print("✗ BLOCK:")
+            say("✗ BLOCK:")
             for b in blocks:
-                print(f"  - {b}")
+                say(f"  - {b}")
         if warnings:
-            print("⚠ warn:")
+            say("⚠ warn:")
             for w in warnings:
-                print(f"  - {w}")
+                say(f"  - {w}")
         if not blocks and not warnings:
-            print("✓ preflight clear")
+            say("✓ preflight clear")
     sys.exit(1 if blocks else 0)
 
 
@@ -488,50 +507,50 @@ def fleet_context(args) -> None:
         }
         
         if args.json:
-            print(json.dumps(result, default=str))
+            say_json(result, default=str)
         else:
             # Print human-readable context
-            print("## Fleet context")
-            print("")
-            print("### Services")
+            say("## Fleet context")
+            say("")
+            say("### Services")
             for service, is_active in health_snapshot.services.items():
                 status = "✅" if is_active else "❌"
-                print(f"- {status} {service}")
+                say(f"- {status} {service}")
             if not health_snapshot.services:
-                print(f"- {NO_SERVICES}")
+                say(f"- {NO_SERVICES}")
             
-            print("")
-            print("### Loaded models")
+            say("")
+            say("### Loaded models")
             if health_snapshot.loaded:
                 for m in health_snapshot.loaded:
-                    print(f"- {m.name} ({'memory could not be read' if m.gb is None else f'{m.gb} GB'})")
+                    say(f"- {m.name} ({'memory could not be read' if m.gb is None else f'{m.gb} GB'})")
             else:
-                print("- None")
+                say("- None")
                 
-            print("")
-            print("### GPU usage")
+            say("")
+            say("### GPU usage")
             if health_snapshot.gpu:
                 for i, g in enumerate(health_snapshot.gpu):
-                    print(f"- Card {i}: {card_text(g)}")
+                    say(f"- Card {i}: {card_text(g)}")
             if cards_unread(health_snapshot.gpu):
-                print(f"- {cards_unread(health_snapshot.gpu)}")
+                say(f"- {cards_unread(health_snapshot.gpu)}")
             elif not health_snapshot.gpu:
-                print("- None")
+                say("- None")
                 
-            print("")
-            print("### System info")
-            print(f"- CPU Temp: {health_snapshot.cpu_temp}°C")
-            print(f"- SSD Temp: {health_snapshot.ssd_temp}°C")
-            print(f"- Uptime: {health_snapshot.uptime}")
-            print(f"- Disk: {health_snapshot.disk_free_gb:.1f}/{health_snapshot.disk_total_gb:.1f} GB free")
+            say("")
+            say("### System info")
+            say(f"- CPU Temp: {health_snapshot.cpu_temp}°C")
+            say(f"- SSD Temp: {health_snapshot.ssd_temp}°C")
+            say(f"- Uptime: {health_snapshot.uptime}")
+            say(f"- Disk: {health_snapshot.disk_free_gb:.1f}/{health_snapshot.disk_total_gb:.1f} GB free")
             
-            print("")
-            print("### Jobs & Cloud")
-            print(f"- Running jobs: {len(running_jobs)}" + f" ({jobs.left_out(all_jobs)})" * bool(jobs.left_out(all_jobs)))
-            print(f"- Active cloud legs: {len(active_cloud_legs)}")
+            say("")
+            say("### Jobs & Cloud")
+            say(f"- Running jobs: {len(running_jobs)}" + f" ({jobs.left_out(all_jobs)})" * bool(jobs.left_out(all_jobs)))
+            say(f"- Active cloud legs: {len(active_cloud_legs)}")
             from fleet_tui.fleet_cli import digest
             for line in digest.unread_settings():
-                print(f"- {line}")
+                say(f"- {line}")
             
     except Exception as e:
         handle_error(f"Failed to get context: {str(e)}")
@@ -546,16 +565,16 @@ def fleet_mode(args) -> None:
             # Print current mode
             mode = get_mode()
             if args.json:
-                print(json.dumps({"mode": mode}, default=str))
+                say_json({"mode": mode}, default=str)
             else:
-                print(mode)
+                say(mode)
         else:
             # Set new mode
             if set_mode(args.name):
                 if args.json:
-                    print(json.dumps({"mode": args.name}, default=str))
+                    say_json({"mode": args.name}, default=str)
                 else:
-                    print(f"mode -> {args.name}")
+                    say(f"mode -> {args.name}")
             else:
                 handle_error(f"Invalid mode: {args.name}")
     except Exception as e:
@@ -570,14 +589,14 @@ def fleet_log(args) -> None:
         event_list = events.read_events(limit=args.n, kind=args.kind)
         
         if args.json:
-            print(json.dumps(event_list, default=str))
+            say_json(event_list, default=str)
             return
             
         if not event_list:
-            print("0 events:")
+            say("0 events:")
             return
             
-        print(f"{len(event_list)} events:")
+        say(f"{len(event_list)} events:")
         for event in event_list:
             ts = event.get("ts", 0)
             kind = event.get("kind", "unknown")
@@ -597,7 +616,7 @@ def fleet_log(args) -> None:
                 # Generic summary for any other event type
                 summary = ", ".join(f"{k}={v}" for k, v in data.items())[:80] + "..." if len(str(data)) > 80 else str(data)
                 
-            print(f"  {iso_time}  [{kind}]  {summary}")
+            say(f"  {iso_time}  [{kind}]  {summary}")
             
     except Exception as e:
         handle_error(f"Failed to read events: {str(e)}")
@@ -605,7 +624,7 @@ def fleet_log(args) -> None:
 
 def main() -> None:
     """Main CLI entry point."""
-    parser = argparse.ArgumentParser(
+    parser = Parser(
         prog="fleet",
         description="Fleet control-plane CLI"
     )
@@ -733,18 +752,18 @@ def main() -> None:
                 from fleet_tui.fleet_cli import postmortem
                 result = postmortem.postmortem(args.id)
                 if args.json:
-                    print(json.dumps(result, default=str))
+                    say_json(result, default=str)
                 else:
                     if not result.get("ok", True):
                         handle_error(result.get("reason", "Unknown error"))
                     else:
-                        print(f"=== Postmortem for {result['id']} ===")
-                        print(f"Running: {'Yes' if result['running'] else 'No'}")
-                        print(f"Class: {result['classification']['class']}")
-                        print(f"Reason: {result['classification']['reason']}")
-                        print(f"Suggested next: {result['classification']['suggested_next']}")
-                        print("\nOutput tail:")
-                        print(result['output_tail'])
+                        say(f"=== Postmortem for {result['id']} ===")
+                        say(f"Running: {'Yes' if result['running'] else 'No'}")
+                        say(f"Class: {result['classification']['class']}")
+                        say(f"Reason: {result['classification']['reason']}")
+                        say(f"Suggested next: {result['classification']['suggested_next']}")
+                        say("\nOutput tail:")
+                        say(result['output_tail'])
             except Exception as e:
                 handle_error(f"Failed to run postmortem: {str(e)}")
     except Exception as e:
@@ -752,4 +771,5 @@ def main() -> None:
 
 
 if __name__ == "__main__":
+    sys.excepthook = show_crash
     main()

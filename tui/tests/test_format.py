@@ -698,3 +698,109 @@ def test_no_text_is_escaped_for_another_parser():
     sources = sorted(Path(fmt.__file__).parents[1].rglob("*.py"))
     assert len(sources) > 30
     assert [path.name for path in sources if "rich.markup" in path.read_text(encoding="utf-8")] == []
+
+
+# ---- what the command `fleet` prints is no command for a CI log ----
+
+HASH = "##["   # apart from the words, so that no line of this file is such a command
+MARKED = {   # a text, as say() prints it, and as say_json() does between the quotes
+    "error": (f"a {HASH}error]b", r"a ##\x5berror]b", r"a ##\u005berror]b"), "any-case": ("x##VsO" + "[task.x]y", r"x##VsO\x5btask.x]y", r"x##VsO\u005btask.x]y"),
+    "third-hash": (f"#{HASH}group]", r"###\x5bgroup]", r"###\u005bgroup]"), "twice": (HASH * 2, r"##\x5b##\x5b", r"##\u005b##\u005b"),
+    "start": ("::error::a", r"\x3a:error::a", "::error::a"), "after-blanks": ("a\n \t::warning::b", "a\n \t\\x3a:warning::b", r"a\n \t::warning::b"),
+    "after-a-return": ("a\r::x", "a\r\\x3a:x", r"a\r::x"), "after-two-breaks": ("a\n\n::x", "a\n\n\\x3a:x", r"a\n\n::x")}
+MARKED.update({"control-" + name: (text, text, json_text) for name, text, json_text in (
+    ("no-start", "a ::error:: b", "a ::error:: b"), ("one-hash", "#[x] [b] ## [y] ##vs[z]", "#[x] [b] ## [y] ##vs[z]"), ("long-s", "##vſo" + "[x]", r"##v\u017fo[x]"),
+    ("other-text", "a\\b\t\"c\" — \n\nd", r'a\\b\t\"c\" ' + r"\u2014 \n\nd"), ("empty", "", ""))})
+
+
+@pytest.mark.parametrize("text,shown,in_json", MARKED.values(), ids=MARKED)
+def test_a_line_of_the_command_line_is_no_command_for_a_ci_log(capsys, text, shown, in_json):
+    import json
+    from fleet_tui.fleet_cli import say, say_json
+    say(text)
+    say_json({text: [text]})
+    say_json([1.5, None, text], indent=2, default=str)
+    first, second = f'{{"{in_json}": ["{in_json}"]}}\n', f'[\n  1.5,\n  null,\n  "{in_json}"\n]\n'
+    out = capsys.readouterr().out
+    assert out == shown + "\n" + first + second
+    assert (json.loads(first), json.loads(second)) == ({text: [text]}, [1.5, None, text])   # the same to a reader
+
+
+def test_the_command_line_prints_through_say_only():
+    """A print() of its own, or a parser that quotes what was typed, would go round it."""
+    import ast
+    import os
+    from fleet_tui import fleet_cli
+    folder, seen = os.path.dirname(fleet_cli.__file__), {}
+    for name in sorted(os.listdir(folder)):
+        if name.endswith(".py"):
+            tree = ast.parse(open(os.path.join(folder, name), encoding="utf-8").read())
+            used = [node.id if isinstance(node, ast.Name) else node.attr for node in ast.walk(tree) if isinstance(node, (ast.Name, ast.Attribute))]
+            seen[name] = {word: used.count(word) for word in ("print", "stdout", "stderr", "ArgumentParser", "say", "say_json") if word in used}
+    assert {name: words for name, words in seen.items() if "print" in words or "stdout" in words} == {"__init__.py": {"print": 2}}
+    assert seen["__main__.py"]["ArgumentParser"] == 1 and seen["__main__.py"]["stderr"] == 3   # class Parser; handle_error() and show_crash()
+    assert seen["__main__.py"]["say"] > 80 and seen["__main__.py"]["say_json"] > 10 and seen["modes.py"]["say"] == 4   # control
+    start = ast.parse(open(os.path.join(folder, "__main__.py"), encoding="utf-8").read()).body[-1]
+    assert [ast.unparse(line) for line in start.body] == ["sys.excepthook = show_crash", "main()"]   # in this order
+
+
+EVIL, PLAIN = f"q {HASH}error]w", "q (1) [error]w —"
+ASKED = {   # what is typed around the name, the exit status, and whether the name is shown
+    "verb": (["{}"], 2, True), "option": (["status", "{}"], 2, True), "number": (["tail", "x", "-n", "{}"], 2, True), "tail": (["tail", "{}"], 2, True), "route-json": (["route", "{}", "--json"], 0, True),
+    "mode": (["mode", "{}"], 2, True), "preflight": (["preflight", "{}", "{}"], None, True), "preflight-json": (["preflight", "{}", "{}", "--json"], None, True),
+    "preset": (["presets", "run", "{}", "x"], 2, True), "feedback": (["feedback", "close", "{}"], None, False), "postmortem": (["postmortem", "{}"], None, True), "summarize": (["summarize", "{}"], None, False)}
+
+
+@pytest.mark.parametrize("asked", ASKED)
+def test_a_name_that_was_typed_is_printed_as_no_command(monkeypatch, capsys, asked):
+    """`fleet 'q ##[error]w'` repeated it as it is, and a job of a CI service would have shown an error of that name."""
+    import json
+    import re
+    import sys
+    from fleet_tui.fleet_cli import __main__ as cli
+    words, status, named = ASKED[asked]
+
+    def none(*args, **kw):
+        raise FileNotFoundError(2, "No such file or directory")
+    monkeypatch.setattr("subprocess.run", none)
+
+    def run(name):
+        capsys.readouterr()
+        monkeypatch.setattr(sys, "argv", ["fleet", *(name if word == "{}" else word for word in words)])
+        try:
+            code = cli.main() or 0
+        except SystemExit as end:
+            code = end.code
+        out, err = capsys.readouterr()
+        return code, out + err
+    code, text = run(EVIL)
+    assert not re.search(r"(?i)##(vso)?\[", text) and code == (code if status is None else status)
+    as_json = "--json" in words
+    assert (EVIL.replace("[", r"\u005b" if as_json else r"\x5b") in text) is named, text
+    if as_json:
+        assert EVIL in str(json.loads(text))
+    plain_code, plain = run(PLAIN)   # CONTROL: a name with a bracket and a dash is shown as it was typed
+    assert plain_code == code and (PLAIN.replace("—", r"\u2014") if as_json else PLAIN) in plain or not named
+    for line_break in ("\n", "\r"):
+        assert not re.search(r"(?:^|[\r\n])[^\S\r\n]*::", run(f"x{line_break}::error::y")[1])
+
+
+def test_a_crash_of_the_command_line_is_no_command_for_a_ci_log(monkeypatch, capsys):
+    import traceback
+    from fleet_tui.fleet_cli.__main__ import show_crash
+
+    as_python = traceback.format_exception
+
+    def shown(error):
+        try:
+            raise error
+        except BaseException as caught:
+            show_crash(type(caught), caught, caught.__traceback__)
+            return capsys.readouterr().err, "".join(as_python(caught))
+    text, _ = shown(OSError(f"a {HASH}error]b\n::error::c"))
+    assert text.endswith("OSError: a ##\\x5berror]b\n\\x3a:error::c\n")
+    text, python = shown(ValueError("a [b] ::c"))
+    assert text == python   # CONTROL
+    monkeypatch.setattr(traceback, "format_exception", lambda *args: 1 / 0)
+    text, _ = shown(OSError(f"{HASH}error]"))
+    assert text == "Traceback (most recent call last) could not be shown\n"

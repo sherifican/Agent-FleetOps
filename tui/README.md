@@ -14,6 +14,13 @@ So a local model can own the data/format layer in bounded, test-gated tasks with
 
 Also: `fleet_tui/fleet_cli/` (control-plane runners), `tests/` + `tests/fixtures/` (hermetic), `specs/`, `AGENTS.md` (repo DOX root), `CHANGELOG.md`, `pyproject.toml`, `run.sh`, and `restart.sh`.
 
+## What the command line prints
+
+A CI service reads some lines of a log as commands: `##[...]` and `##vso[...]` anywhere in a line, and `::name::` at its start. The command
+`fleet` quotes names, paths, arguments and the output of dispatches, which can hold such text. So it prints `##[` as `##\x5b` and a `::` at the
+start of a line as `\x3a:`, in an error message and a traceback too. A name with a character that does not print is quoted as Python writes it if it is part of a
+usage error. In JSON the `[` is `\u005b`, which is the same text to a JSON reader. All other text is printed as it is.
+
 ## JSON answers of the command line
 
 `python -m fleet_tui.fleet_cli status --json` and `context --json` print one object. `running_jobs_count` is the number of jobs

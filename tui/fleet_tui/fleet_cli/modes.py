@@ -3,6 +3,8 @@ Fleet mode management helper functions.
 """
 import os
 
+from fleet_tui.fleet_cli import say
+
 MODE_FILE = os.path.expanduser("~/.fleet_tui/fleet_mode")
 
 
@@ -36,16 +38,16 @@ def main():
     """CLI interface for modes - called directly from __main__.py"""
     import sys
     if len(sys.argv) == 1:
-        print(get_mode())
+        say(get_mode())
     elif len(sys.argv) == 2:
         name = sys.argv[1]
         if set_mode(name):
-            print(f"mode -> {name}")
+            say(f"mode -> {name}")
         else:
-            print(f"Invalid mode: {name}", file=sys.stderr)
+            say(f"Invalid mode: {name}", file=sys.stderr)
             sys.exit(2)
     else:
-        print("Usage: fleet mode [<name>]", file=sys.stderr)
+        say("Usage: fleet mode [<name>]", file=sys.stderr)
         sys.exit(2)
 
 

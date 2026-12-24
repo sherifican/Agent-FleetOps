@@ -36,7 +36,8 @@ assuming presence is enough.
 - `fleet_tui/sources/`    — pure readers including `boxes.py`, `receipts.py`, `throughput.py`, `lanes.py`, `downloads.py`, and `bg_agents.py`
 - `fleet_tui/widgets/`    — Textual renderers (dumb; render records only)
 - `fleet_tui/app.py`      — the App: layout, refresh timer, key bindings, focus-toggle write
-- `fleet_tui/fleet_cli/`  — the `fleet` control-plane CLI (reuses `sources/*`; run via `~/.local/bin/fleet`).
+- `fleet_tui/fleet_cli/`  — the `fleet` control-plane CLI (reuses `sources/*`; run via `~/.local/bin/fleet`). Prints through `say()` and `say_json()` of its `__init__.py`
+  only, never `print()`: a quoted name must not be a command for a CI log.
   Verbs: status, targets, tail, route, feedback, preflight, summarize, digest, context, mode,
   presets, research, log, postmortem.
   Same HARD contract: never crash on bad state; every verb degrades to stderr + exit(2).
