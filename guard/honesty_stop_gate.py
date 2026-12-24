@@ -1218,7 +1218,7 @@ def _shell_string(stage):
 
 _LEADING = re.compile(r"^(?:[\s!{}]|(?:if|then|elif|else|while|until|do|time)\s|(?:fi|done)(?=\s|$))+")
 # What stands behind these is text: they print it, keep it or drop it, and look at nothing.
-_SAYS = re.compile(r"(?:echo|printf|export|set|true|false|:)(?=\s|$)")
+_SAYS = re.compile(r"(?:echo|printf|export|readonly|set|unset|true|false|:)(?=\s|$)")
 # A substitution, or what has to be read as one first so that none is seen in it: an escape, a quoted text.
 _SUBSTITUTION = re.compile(r"""\\.|\$'(?:\\.|[^'\\])*'|'[^']*'|"((?:\\.|[^"\\])*)"|(\$\(|`|[<>]\()""", re.S)
 _IN_QUOTES = re.compile(r"\\.|(\$\(|`)", re.S)

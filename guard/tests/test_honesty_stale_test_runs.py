@@ -293,6 +293,24 @@ def test_text_in_the_string_of_a_shell_is_no_command(gate, command):
 
 
 @pytest.mark.parametrize("command", [
+    "bash -c 'unset A; echo \"pytest suite\"'", "bash -c 'readonly A=1; echo \"pytest suite\"'", "bash -c 'readonly A=\"pytest suite\"'",
+    "bash -c 'unset suite'", "bash -c \"unset A; bash -c 'echo pytest suite'\"", "bash -c 'readonly A; printf \"pytest suite\"'"])
+def test_unset_and_readonly_look_at_nothing(gate, command):
+    """Like `export`: beside them the text of an `echo` is still only text."""
+    result = run(gate, ran(cmd=command), final="The suite is passing.", config=SHELLS)
+    assert_verdict(result, "UCB")
+    assert "[never checked: suite]" in result.reason
+
+
+@pytest.mark.parametrize("command", [
+    "bash -c 'unset A; pytest suite'", "bash -c 'readonly A=\"$(pytest suite)\"'", "bash -c 'unset A; echo \"pytest suite\" | sh'",
+    "bash -c 'declare -p suite'", "bash -c 'typeset -p suite'", "bash -c 'declare A=1; echo \"pytest suite\"'"])
+def test_control_what_runs_beside_them_keeps_its_credit(gate, command):
+    """Green before and after. `declare` and `typeset` are not on the list: with `-p` they do look at something."""
+    assert_verdict(run(gate, ran(cmd=command), final="The suite is passing.", config=SHELLS), "P")
+
+
+@pytest.mark.parametrize("command", [
     "bash -c 'pytest suite'", "bash -c 'test -d v && pytest suite'", "bash -c 'test -d v; pytest suite; echo done'",
     "bash -c 'test -d v && pytest suite | tee log'", "bash -c 'test -d v; (cd a && pytest suite)'", "bash -c 'x=$(pytest suite)'",
     "bash -c 'test -d v && echo \"got $(pytest suite)\"'", "bash -c 'test -d v && `pytest suite`'", "bash -c 'if test -d v; then pytest suite; fi'",
