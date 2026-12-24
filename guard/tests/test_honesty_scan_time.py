@@ -7,10 +7,13 @@ text was scanned again for every file that a `tee` behind it writes. The last on
 a sandbox many times and no refusal, or the other way round. A Stop hook that is too slow is stopped by its host, and
 then it says nothing.
 """
+import itertools
+import os
 import random
 import re
 import sys
 import time
+import tracemalloc
 from pathlib import Path
 
 import pytest
@@ -94,6 +97,33 @@ def test_the_time_for_the_string_of_a_shell_grows_with_it(unit):
             times.append(time.perf_counter() - started)
         return min(times)
     assert best(16000) / best(2000) < 25
+
+
+def test_what_many_cd_in_one_call_need_grows_with_their_number():
+    """Memory, not time. Every `cd suite;` kept the whole way again: 11,000 of them needed 470 MB, and half of the time."""
+    def peak(count):
+        view = gate._status_view("cd suite; " * count)
+        tracemalloc.start()
+        try:
+            gate._once(view)
+            return tracemalloc.get_traced_memory()[1]
+        finally:
+            tracemalloc.stop()
+    assert peak(4000) < 12 * peak(500)
+
+
+def test_control_the_folder_is_the_one_that_normpath_names():
+    """Green before and after, for every step of every chain: all of up to three paths, then random ones."""
+    paths = ["", ".", "..", "a", "/", "//", "///", "/a", "//a", "a//b/", "../a", "a/..", "../..", "~", "//.."]
+    chains = [chain for size in range(1, 4) for chain in itertools.product(paths, repeat=size)]
+    rng = random.Random(24)
+    chains += [rng.choices(paths, k=rng.randint(4, 40)) for _ in range(500)] + [("suite",) * 3000 + ("..",) * 3001]
+    for chain in chains:
+        folder, view = "", gate._status_view("; ".join(f"cd '{path}'" for path in chain))
+        for path, found in zip(chain, gate._once(view)[1][1:], strict=True):
+            path = path or "~"                                # `cd` alone, and `cd ''` is read like it
+            folder = os.path.normpath(os.path.join(folder, path))
+            assert str(found) == folder, chain
 
 
 def test_the_work_on_a_line_grows_with_the_heredocs_that_begin_on_it():

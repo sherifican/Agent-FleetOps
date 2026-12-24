@@ -1355,11 +1355,45 @@ _NOT_FAILED = re.compile(r"^!+ KeyboardInterrupt !+$|^(?:=+ )?(?:\d+ \w+, )*[1-9
 _ENDS_EARLY = re.compile(r"\b(?:set|\w*sh)\s+(?:\S+\s+){0,4}?-\w*e|\b(?:errexit|exit|trap|failglob)\b")
 
 
+class _Folder:
+    """A folder that `cd` leads to, kept as the folder above it and its name, so that one more `cd` costs its own path and
+    not the whole way again. A top has no folder above it; its name is "" before the first `cd`, else ".", "/" or "//"."""
+    __slots__ = "above", "name", "text"
+
+    def __init__(self, name="", above=None):
+        self.name, self.above, self.text = name, above, None if above else name
+
+    def __str__(self):
+        """What os.path.normpath makes of the whole way. The text is kept, so the next one goes on from here."""
+        names, folder = [], self
+        while folder.text is None:
+            names.append(folder.name)
+            folder = folder.above
+        if names:
+            start = "" if folder.text == "." else folder.text if folder.text.endswith("/") else folder.text + "/"
+            self.text = start + "/".join(reversed(names))
+        return self.text
+
+
+def _inside(folder, path):
+    """The folder that `cd PATH` leads to from FOLDER, as os.path.normpath(os.path.join(...)) names it."""
+    if path.startswith("/"):                  # just two slashes at the start stay two
+        folder = _Folder("//" if path.startswith("//") and not path.startswith("///") else "/")
+    elif path and not folder.name:
+        folder = _Folder(".")
+    for name in path.split("/"):
+        if name == ".." and folder.name != "..":
+            folder = folder.above or (_Folder("..", folder) if folder.name == "." else folder)
+        elif name and name != ".":
+            folder = _Folder(name, folder)
+    return folder
+
+
 def _once(view):
     """Read once for each call: its text, and the folder that its `cd` commands lead to, before each statement and at
-    the end ("" for none). When `cd a || exit 1` fails the shell says so, as after `cd a &&`."""
+    the end. When `cd a || exit 1` fails the shell says so, as after `cd a &&`."""
     if "once" not in view:
-        folders = [""]
+        folders = [_Folder()]
         for statement in view["statements"]:
             head = _stage_head(_blank_groups(statement["raw"]))[0] if len(statement["stages"]) == 1 else None
             folders.append(folders[-1] if head != "cd" else
@@ -1367,10 +1401,6 @@ def _once(view):
         text = " ; ".join(statement["raw"] for statement in view["statements"])
         view["once"] = re.sub(r"\bcd\s+\S+\s*(?:;|\|\|)\s*exit\b", "cd", text), folders
     return view["once"]
-
-
-def _inside(folder, path):
-    return os.path.normpath(os.path.join(folder, path)) if path else folder
 
 
 def _deciding(view, call):
@@ -1396,10 +1426,11 @@ def _test_run(view, candidate, subj_re, began):
     folder, its program if the gate takes it for a runner only because of the suite it names, and its place among the
     calls. whole: every word that names one names all of them, so if the run fails, each of them failed. stage: what
     gives the call its status, also inside the string of a shell; None if that cannot be said."""
-    call, views, folder = _once(view)[0], [view], ""
+    call, views, folder = _once(view)[0], [view], _Folder()
     index, number = candidate["statement_index"], candidate["first_stage"]
     while True:
-        folder = _inside(folder, _once(view)[1][index])
+        way = _once(view)[1][index]
+        folder = _inside(folder, str(way)) if folder.name else way
         stage = _blank_groups(view["statements"][index]["stages"][number]["raw"])
         string = _shell_string(stage)
         if string is None:
@@ -1408,14 +1439,14 @@ def _test_run(view, candidate, subj_re, began):
         views.append(view)
         index, number = _may_have_failed(view, call), -1
         if index is None:
-            folder = _inside(folder, _once(view)[1][-1])
+            folder = _inside(folder, str(_once(view)[1][-1]))
             break
     # The target of a redirect is no subject; `suite>out.txt` is taken apart first.
     head, args, _, _ = _stage_head(re.sub(r"(?<=[^\s&>\d])(\d*)(?=&?>)", r"\1 ", stage))
     words = [found for word in " ".join([head or "", *args]).split() if (found := subjects(word, subj_re))]
     named = frozenset().union(*words)
     known = _runs_tests(_commands(stage))
-    run = named or frozenset(candidate["subjects"]), folder, "" if known else (_started(stage) or [stage])[0], began
+    run = named or frozenset(candidate["subjects"]), str(folder), "" if known else (_started(stage) or [stage])[0], began
     decided = index is not None and (known or _tested(stage, named))
     return run, bool(words) and all(found == named for found in words), stage if decided else None, views
 
