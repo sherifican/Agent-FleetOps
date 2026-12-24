@@ -740,6 +740,110 @@ def test_a_name_in_a_sentence_of_the_one_writer_gate():
     assert one_writer_gate.quoted("a\n" + AZURE) == "b'a\\n%s'" % HARMLESS
 
 
+# ---- the same for the calls of display_value ------------------------------------------------------------------
+ODD, SHOWN = "p\n::error::x " + AZURE, "'p\\n::error::x " + HARMLESS               # a name, and how it begins when it is shown
+REF, REF_SHOWN = "refs/heads/x\u2028y", "'refs/heads/x\\u2028y'"                  # git takes no `[` in a ref
+
+
+def ref_tree(box, *config):
+    subprocess.run(["git", "init", "-q", "-b", "main", str(box / ODD)], check=True)
+    git(box / ODD, "commit", "-q", "--no-verify", "--allow-empty", "-m", "x")
+    if config:
+        git(box / ODD, "config", *config)
+    return box / ODD
+
+
+def shallow(box):
+    subprocess.run(["git", "clone", "-q", "--depth", "1", ref_tree(box / "source").as_uri(), str(box / ODD)], check=True)
+
+
+@pytest.mark.parametrize("make, status, shown", [
+    (ref_tree, 0, "ref_gate: %s'\n" % SHOWN),
+    (shallow, 2, "ref_gate: %s' is a shallow clone" % SHOWN),
+    (lambda box: ref_tree(box, "core.repositoryformatversion", AZURE), 2,
+     "whether %s' is shallow: fatal: bad numeric config value '%s' " % (SHOWN, HARMLESS)),
+    (lambda box: (ref_tree(box) / ".git/packed-refs").write_text(AZURE + "\n"), 2, "packed-refs: %s \u2014 refusing" % HARMLESS),
+    (lambda box: ref_tree(box, "fleetops.publishRef", "refs/heads/" + AZURE), 1, "check-ref-format 'refs/heads/%s'" % HARMLESS),
+    (lambda box: git(ref_tree(box, "fleetops.publishRef", REF), "tag", "v1"), 2, "publishing ref %s is absent (" % REF_SHOWN),
+    (lambda box: git(ref_tree(box, "fleetops.publishRef", REF), "update-ref", "refs/remotes/origin/x\u2028y", "HEAD"), 1,
+     "  anchor: 'refs/remotes/origin/x\\u2028y' (local %s absent" % REF_SHOWN)],
+    ids=["the tree", "a shallow clone", "shallow or not is unknown", "refs that git cannot read", "a ref that is refused",
+         "no such ref", "the anchor"])
+def test_the_names_and_messages_in_the_lines_of_the_ref_gate(tmp_path, monkeypatch, make, status, shown):
+    make(tmp_path)
+    monkeypatch.chdir(tmp_path)
+    rc, out = run(REPO / "_tools/ref_gate.py", ODD, GIT_TRACE=str(int("check-ref" in shown)))         # traced, git names a ref it refuses
+    assert rc == status, out
+    assert_no_command(out, shown)
+
+
+def test_a_folder_that_is_a_link_and_a_source_behind_the_wall(tmp_path):
+    tree = tmp_path / "t"
+    (tree / "_reports").mkdir(parents=True)
+    (tree / "_reports/provenance.tsv").write_text("README.md\t/x/memory/ %s\n" % AZURE)
+    (tree / "README.md").write_text("x\n")
+    (tree / ODD).symlink_to("_reports")
+    for script, args, status, shown in (
+            ("_tools/wall_check.py", [tree], 1, ["NOT READ  %s/'  ::  a link" % SHOWN, "(from /x/memory/ %s)\n" % HARMLESS]),
+            ("guard/scrub_arm.py", ["--root", tree], 2, ["  ? %s/': NOT READ \u2014 a link" % SHOWN])):
+        rc, out = run(REPO / script, *args)
+        assert rc == status, out
+        assert_no_command(out, *shown)
+    _rc, lines = doc_count_drift.check(str(tree), measured={doc_count_drift.CHECKS[0][0]: (8, "")})
+    assert_no_command("\n".join(lines), "UNMEASURED  directory %s/': a link" % SHOWN)
+
+
+def test_the_files_that_the_leg_canary_names(tmp_path, monkeypatch):
+    """No leg is there: HOME and PATH are an empty folder."""
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "empty").mkdir()
+    Path(ODD + ".last-run").write_text('{"last_run_seq": 1}')
+    _rc, out = run(REPO / "guard/leg_canary.py", "--dry-run", "--state", ODD)
+    assert_no_command(out, "no state file at %s', but %s.last-run' records an" % (SHOWN, SHOWN))
+    Path(ODD).write_text("{")
+    _rc, out = run(REPO / "guard/leg_canary.py", "--legs", "kimi", "--state", ODD, HOME=str(tmp_path / "empty"), PATH=str(tmp_path / "empty"))
+    assert_no_command(out, "bytes preserved at %s.corrupt-" % SHOWN)
+
+
+OVERLAY = ["--profile", "maintainer", "--overlay", ODD + "/o.txt", "--root"]
+
+
+@pytest.mark.parametrize("script, args, shown", [
+    ("guard/org_lint.py", ["--root", ODD], "CANNOT CHECK \u2014 at %s', README.md is not valid UTF-8" % SHOWN),
+    ("guard/scrub_arm.py", [*OVERLAY, ODD], "p\\n::error::x %s')\n" % HARMLESS),
+    ("guard/scrub_arm.py", [*OVERLAY, "other"], "the overlay at %s/o.txt' compiles to ZERO rules" % SHOWN)],
+    ids=["the tree of the org lint", "an overlay inside the tree", "an overlay without a rule"])
+def test_a_folder_that_a_refusal_names(tmp_path, monkeypatch, script, args, shown):
+    monkeypatch.chdir(tmp_path)
+    for name, body in ((ODD + "/README.md", b"\xff"), (ODD + "/o.txt", b"# no rule\n"), ("other/a.md", b"x\n")):
+        Path(name).parent.mkdir(exist_ok=True)
+        Path(name).write_bytes(body)
+    rc, out = run(REPO / script, *args)
+    assert rc == 2, out
+    assert_no_command(out, shown)
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root can read a file of mode 000")
+@pytest.mark.parametrize("script, args, name, shown", [
+    ("guard/comms_filing.py", ["--root", ODD], ODD + "/outbound/requests/", "UNMEASURED: %s/outbound/requests' \u2014 Permission" % SHOWN),
+    ("guard/scrub_arm.py", ["--root", "t"], "t/" + AZURE, "UNREADABLE \u2014 [Errno 13] Permission denied: 't/%s'\n" % HARMLESS),
+    ("guard/pseudo_test_check.py", ["t"], "t/test_%s.py" % AZURE,
+     "NOT MEASURED  t/test_{0}.py \u2014 PermissionError: [Errno 13] Permission denied: 't/test_{0}.py'\n".format(HARMLESS))],
+    ids=["comms_filing", "scrub_arm", "pseudo_test_check"])
+def test_a_message_of_the_system_that_repeats_the_name(tmp_path, monkeypatch, script, args, name, shown):
+    monkeypatch.chdir(tmp_path)
+    path = Path(name)
+    path.parent.mkdir(parents=True)
+    path.mkdir() if name.endswith("/") else path.write_text("x")
+    path.chmod(0)
+    try:
+        rc, out = run(REPO / script, *args)
+    finally:
+        path.chmod(0o700)
+    assert rc == 2, out
+    assert_no_command(out, shown)
+
+
 @pytest.mark.parametrize("value", ["a.txt", "dir/a b.md", "é ü 漢.md", "a::error::b", "x ## [y]", "'quoted'", "a\\nb"])
 def test_control_an_ordinary_name_is_shown_as_it_is(value):
     assert scrub_arm.display_value(value) == value
