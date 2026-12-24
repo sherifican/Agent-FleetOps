@@ -31,6 +31,11 @@ fails or gives none for one of the cards, and no other card has that much, the M
 leaves such a model loaded and says so, as the model may be at work. It does so on every machine without an NVIDIA card; there
 `ollama stop <model>` unloads one. `u` also leaves a sidecar loaded, as ollama does not run it.
 
+`u` asks ollama for the loaded models when it is pressed, but the GPU load it acts on can be older. A load is used for up to two
+seconds, and the panels, which are refreshed every second, have usually read one shortly before. Only if there is none that recent
+does `u` read the load itself, after the list of models. It then asks the sidecars, which adds to the age if one of them is slow to
+answer, and so does a clock that is set back. A request that starts after the load was read is not seen, and `u` can cut it off.
+
 ## Boxes configuration
 
 Optional `~/.fleet_tui/boxes.json` is a list (or `{ "boxes": [...] }`) of box objects. Each has `name`, `kind` (`local` or `remote`), optional relay paths (`receipts_path`, `models_path`, `ledger_path`, `downloads_path`, `throughput_path`), and `device_labels`. `health_path` is accepted too, but nothing reads it: the HEALTH panel shows only the machine the TUI runs on. A label maps a device key to `{ "badge", "color", "power_cap_w" }`. A `power_cap_w`, or a `gb`, `port`, `tok_s` or `admits` in a relay file, counts as missing if it is not a number of 0 or more with at most 19 digits before the point. With no file, the TUI uses one box named `local` and its existing local readers. So it does with a file that is there and could not be read, or whose boxes are no list; the MODELS panel then says so. An entry without a `name` or without one of the two kinds is left out, and the panel says how many there are. See [`docs/boxes.example.json`](docs/boxes.example.json).
