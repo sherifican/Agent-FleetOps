@@ -1027,13 +1027,26 @@ def test_the_name_of_a_program_in_its_usage(tmp_path, script, name, shown):
 
 
 def programs():
-    """Tracked or not yet, without the tests: a test prints for its reader what it checks."""
+    """Root, guard, _tools and bench .py files, tracked or not yet. Elsewhere too, check tracked
+    files without that suffix for a Python shebang. Tests print for their readers and stay out."""
     listed = subprocess.run(["git", "-C", str(REPO), "ls-files", "-z", "--cached", "--others", "--exclude-standard", "guard/*.py",
                              "_tools/*.py", ":(glob)*.py", "bench/*.py"], capture_output=True, text=True)
     if listed.returncode:
         pytest.skip("this tree is no git repository, so its programs are not known")
-    return {n: (REPO / n).read_text(encoding="utf-8") for n in sorted(set(listed.stdout.split("\0")))
-            if n and "tests" not in n.split("/") and not n.split("/")[-1].startswith("test_") and (REPO / n).is_file()}
+    tracked = subprocess.check_output(["git", "-C", str(REPO), "ls-files", "-z", "--", ":!*.py"])
+    sources = {}
+    for n in sorted(set(listed.stdout.split("\0")) | set(os.fsdecode(tracked).split("\0"))):
+        path = REPO / n
+        if not n or "tests" in n.split("/") or path.name.startswith("test_") or not path.is_file():
+            continue
+        if not n.endswith(".py"):
+            if path.is_symlink():
+                continue
+            with path.open("rb") as f:
+                if not re.match(rb"^#!\s*(?:\S*/)?(?:env\s+(?:-S\s+)?)?python(?:\d+(?:\.\d+)*)?(?:\s|$)", f.readline(256)):
+                    continue
+        sources[n] = path.read_text(encoding="utf-8")
+    return sources
 
 
 def test_every_program_that_reads_arguments_with_argparse_is_in_the_two_tests_above():
@@ -1121,6 +1134,7 @@ def test_control_an_ordinary_traceback_is_printed_as_python_prints_it(script):
 
 
 HOOKS = [*CRASHES, "guard/envelope_tap.py"]
+FRAME_HOOKS = ["bench/make_charts.py", "stage_video_research.py", "vision_semantic.py"]
 
 
 def crash_hook(script, body, limit=60):
@@ -1183,9 +1197,10 @@ def test_every_copy_of_the_traceback_rule_is_the_same():
         for node in ast.parse(source).body:
             if getattr(node, "name", "") == "show_crash":
                 copies[path.relative_to(REPO).as_posix()] = ast.get_source_segment(source, node).replace("no_command", "display_value")
-    # These three run at import or need an optional package. Their CLI tests exercise the hook.
-    assert set(copies) == {*HOOKS, "bench/make_charts.py", "stage_video_research.py", "vision_semantic.py"}
-    assert len(set(copies.values())) == 1
+    # The three CLI hooks also escape frame names before formatting.
+    assert set(copies) == {*HOOKS, *FRAME_HOOKS}
+    for group in (HOOKS, FRAME_HOOKS):
+        assert len({copies[name] for name in group}) == 1
 
 
 def test_a_warning_of_python_about_a_surface_of_the_contract(tmp_path):
@@ -1861,6 +1876,27 @@ def test_video_tracebacks(tmp_path, script, name, shown):
     assert_no_command(out, "Traceback (most recent call last):", "/%s'" % shown)
 
 
+@pytest.mark.parametrize("script", FRAME_HOOKS)
+@pytest.mark.parametrize("folder,shown,message,end", [
+    ("a [x]", "a [x]", "hello\n  a::b", "hello\n  a::b"),
+    ("a\n::error::b\rc ##[d] ##VsO[e]", r"a\n::error::b\rc ##\x5bd] ##VsO\x5be]", "hello", "hello"),
+    ("plain", "plain", "hello\n::error::x", "hello\n\\x3a:error::x")], ids=["control", "frame", "message"])
+def test_frame_and_message_in_traceback(tmp_path, script, folder, shown, message, end):
+    """Fail just after the script installs its hook, before rendering, staging or embedding."""
+    path = tmp_path / folder / Path(script).name
+    path.parent.mkdir()
+    path.symlink_to(REPO / script)
+    failure = "raise RuntimeError(%r)\n" % message
+    if script == "stage_video_research.py":
+        (tmp_path / "sitecustomize.py").write_text("import os\ndef fail(*a, **kw): " + failure + "os.makedirs = fail\n")
+    else:
+        (tmp_path / ("numpy.py" if script == "vision_semantic.py" else "vl_convert.py")).write_text(failure)
+    rc, out = run(path, PYTHONPATH=str(tmp_path), VIDEO_ROOT=str(tmp_path / "v"))
+    assert rc == 1 and out.startswith("Traceback (most recent call last):\n"), out
+    assert out.endswith("RuntimeError: %s\n" % end), out
+    assert_no_command(out, '  File "%s/%s/%s", line ' % (tmp_path, shown, path.name))
+
+
 @pytest.mark.parametrize("folder,statement,preview", [
     ("a [x]", "7\n", r"$'7\n'"), (ODD, "7\n", r"$'7\n'"), ("t", "##[x]##VsO[y]\n", r"$'##\x5bx]##VsO\x5by]\n'")],
     ids=["control", "capture", "verdict"])
@@ -1886,6 +1922,19 @@ def test_program_without_a_rule(tmp_path, monkeypatch, folder):
     path.write_text("import sys\nprint(sys.argv[1])\nsys.stderr.write(sys.argv[2])\nprint('ok', 1)\n")
     assert {name: printed_raw(source) for name, source in programs().items()} == {
         path.relative_to(tmp_path).as_posix(): {"sys.argv[1]", "sys.argv[2]"}}
+
+
+@pytest.mark.parametrize("name,first", [("tool", "#!/usr/bin/env python3"), ("tool.bin", "#!/usr/bin/python3.11 -B"),
+                                        ("other", "#!/bin/sh"), ("note", "# not a program")])
+def test_tracked_program_by_first_line(tmp_path, monkeypatch, name, first):
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    monkeypatch.setitem(globals(), "REPO", tmp_path)
+    path = tmp_path / "bin" / name
+    path.parent.mkdir()
+    path.write_text(first + "\n#!/usr/bin/env python3\nimport sys\nprint(sys.argv[1])\n")
+    git(tmp_path, "add", "bin")
+    expected = {"bin/" + name: {"sys.argv[1]"}} if name.startswith("tool") else {}
+    assert {n: printed_raw(source) for n, source in programs().items()} == expected
 
 
 # ---- calls of display_value that print other fields ------------------------------------------------
@@ -1975,6 +2024,28 @@ def test_runner_scratch_error(tmp_path, folder, command, collision, why):
         (directory / ("step" + collision)).mkdir()
         script += 'mktemp() { echo "$TMPDIR/step"; }\n'
     p = subprocess.run(["bash", "-c", script + command + "\n" + COUNTERS], capture_output=True, text=True,
-                       env=dict(os.environ, TMPDIR=str(directory)), timeout=20)
+                       env=dict(os.environ, TMPDIR=str(directory), LC_ALL="C"), timeout=20)
     assert p.returncode == 0 and "WRAP worst=2 ok=0 violations=0 unmeasured=1" in p.stdout
-    assert_no_command(p.stdout + p.stderr, "UNMEASURED — %s creation failed; child not run" % why)
+    summary = "UNMEASURED — %s creation failed; child not run" % why
+    reason = "File exists" if collision else "No such file or directory"
+    tool = "mkdir" if collision else "mktemp"
+    assert_no_command(p.stdout + p.stderr, summary)
+    assert p.stderr == "" and re.search(re.escape(summary) + ": " + tool + r":[^\r\n]*" + reason, p.stdout), p.stdout
+
+
+@pytest.mark.parametrize("command,tool,why", [
+    ("run_guard_step probe echo ran", "mktemp", "probe capture"),
+    ("run_pytest_step absent", "mktemp", "pytest guard/tests/ report directory"),
+    ("run_guard_step probe echo ran", "mkfifo", "probe capture"),
+    ("run_guard_step --verdict probe echo ran", "mkdir", "probe verdict directory")])
+def test_runner_multiline_scratch_error(tmp_path, command, tool, why):
+    from test_run_guards_runner import _prologue, COUNTERS
+    failure = r"() { printf 'tool refused\n::error::x\r##[y] ##VsO[z]\n' >&2; return 1; }"
+    script = "\n".join([_prologue(), tool + failure, command, COUNTERS])
+    p = subprocess.run(["bash", "-c", script], capture_output=True, text=True,
+                       env=dict(os.environ, TMPDIR=str(tmp_path)), timeout=20)
+    assert p.returncode == 0 and p.stderr == ""
+    assert_no_command(p.stdout)
+    assert p.stdout.splitlines()[int(tool == "mkdir"):] == [
+        "   UNMEASURED — %s creation failed; child not run: " % why + r"tool refused\n::error::x\r##\x5by] ##VsO\x5bz]",
+        "", "WRAP worst=2 ok=0 violations=0 unmeasured=1"]

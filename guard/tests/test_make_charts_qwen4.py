@@ -89,7 +89,8 @@ def only(rows, **cells):
     ("power_undervolt.csv", "box", "", "power CSV invalid: unknown box"),
     (VARIANTS, "box", "", "is no published device")])
 @pytest.mark.parametrize("value,shown", [
-    ("odd [x]", "odd [x]"), ("p\n::error::x ##[y] ##VsO[z]", r"p\n::error::x ##\x5by] ##VsO\x5bz]")], ids=["control", "commands"])
+    ("odd [x]", "odd [x]"),
+    ("p\n::error::x\r::error::y ##[y] ##VsO[z]", r"p\n::error::x\r::error::y ##\x5by] ##VsO\x5bz]")], ids=["control", "commands"])
 def test_chart_diagnostics_quote_cells(bench, name, field, prefix, reason, value, shown):
     edit(bench, name, lambda rows: rows[0].update({field: prefix + value}))
     result = run(bench)

@@ -27,7 +27,16 @@ def show_crash(kind, error, trace):
     display_value. A message can quote a path, and a path can hold a line break. When this fails, Python would print both
     errors as they are, so one line without a word of theirs says that there was one. run_guards.sh knows it by its start."""
     try:
-        text = re.sub(r"(?ai)(##(?:vso)?)\[", r"\1\\x5b", "".join(traceback.format_exception(kind, error, trace)))
+        # Escape frame names after source lookup, before formatting adds its own line breaks.
+        report = traceback.TracebackException(kind, error, trace, compact=True)
+        pending = [report]
+        while pending:
+            part = pending.pop()
+            for frame in part.stack:
+                frame.filename = in_line(frame.filename)
+            pending.extend(part.exceptions or ())
+            pending.extend(e for e in (part.__cause__, part.__context__) if e is not None)
+        text = re.sub(r"(?ai)(##(?:vso)?)\[", r"\1\\x5b", "".join(report.format()))
         sys.stderr.write(re.sub(r"(?:^|(?<=[\r\n]))([^\S\r\n]*)::", r"\1\\x3a:", text))
     except BaseException:
         try:

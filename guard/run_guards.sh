@@ -93,9 +93,18 @@ crash='^Traceback \(most recent call last\)|Traceback \(most recent call last\):
 # opened must be found here, where nothing waits. The clean-up does not decide the answer.
 stderr_pipe() {
   mkdir -m 700 "$1" || return 1
-  mkfifo -m 600 "$1/pipe" && [ -p "$1/pipe" ] && { true <>"$1/pipe"; } 2>/dev/null && return 0
+  mkfifo -m 600 "$1/pipe" && [ -p "$1/pipe" ] && true <>"$1/pipe" && return 0
   rm -f "$1/pipe"; rmdir "$1"
   return 1
+}
+# A utility's diagnostic can quote TMPDIR or span lines. Keep it on the summary line.
+scratch_failed() {
+  local reason=$3
+  reason=${reason//$'\r'/\\r}
+  reason=${reason//$'\n'/\\n}
+  reason=${reason//\[/\\x5b}
+  printf '   UNMEASURED — %s %s creation failed; child not run%s\n' "$1" "$2" "${reason:+: $reason}"
+  roll 2 "$1"
 }
 # run_guard_step [--verdict] <step> <command...>
 # --verdict: the command writes its exit status and a newline to the file named by
@@ -103,14 +112,16 @@ stderr_pipe() {
 run_guard_step() {
   local verdict='' stated=''
   if [ "$1" = --verdict ]; then verdict=1; shift; fi
-  local step=$1 capture errors rc tee_rc scan_rc quoted
+  local step=$1 capture errors rc tee_rc scan_rc quoted reason
   local -a statuses
   shift
-  # A utility's own error can quote TMPDIR. Report the failed operation here.
-  if ! capture=$(mktemp "${TMPDIR:-/tmp}/guard-step.XXXXXXXX" 2>/dev/null) ||
-     { errors=$capture.stderr; [ -z "$verdict" ] && ! stderr_pipe "$errors" 2>/dev/null; }; then
-    printf '   UNMEASURED — %s capture creation failed; child not run\n' "$step"
-    roll 2 "$step"
+  if ! capture=$(mktemp "${TMPDIR:-/tmp}/guard-step.XXXXXXXX" 2>&1); then
+    scratch_failed "$step" capture "$capture"
+    return
+  fi
+  errors=$capture.stderr
+  if [ -z "$verdict" ] && ! reason=$(stderr_pipe "$errors" 2>&1); then
+    scratch_failed "$step" capture "$reason"
     return
   fi
   # As for an unknown option, protect brackets in Bash's $'...' form only.
@@ -119,9 +130,8 @@ run_guard_step() {
   printf 'capture: step=%q path=%s\n' "$step" "$quoted"
   if [ -n "$verdict" ]; then
     case "$capture" in /*) verdict=$capture.verdict ;; *) verdict=$PWD/$capture.verdict ;; esac
-    if ! mkdir -m 700 "$verdict" 2>/dev/null; then
-      printf '   UNMEASURED — %s verdict directory creation failed; child not run\n' "$step"
-      roll 2 "$step"
+    if ! reason=$(mkdir -m 700 "$verdict" 2>&1); then
+      scratch_failed "$step" "verdict directory" "$reason"
       return
     fi
     verdict=$verdict/status
@@ -244,9 +254,8 @@ pytest_receipt() {
 # write to the same file.
 run_pytest_step() {
   local step="pytest guard/tests/" report rc
-  if ! report=$(mktemp -d "${TMPDIR:-/tmp}/guard-pytest.XXXXXXXX" 2>/dev/null); then
-    printf '   UNMEASURED — %s report directory creation failed; child not run\n' "$step"
-    roll 2 "$step"
+  if ! report=$(mktemp -d "${TMPDIR:-/tmp}/guard-pytest.XXXXXXXX" 2>&1); then
+    scratch_failed "$step" "report directory" "$report"
     return
   fi
   report=$report/report.xml
