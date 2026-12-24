@@ -1026,23 +1026,73 @@ def measurement_subjects(tool_input, measurement_re, subj_re):
 
 # The legacy splitter also serves file extraction. Keep status parsing separate.
 _RESERVED_HEADS = frozenset("if then elif else fi for while until do done case esac { } !".split())
+_INDEX_ASSIGNMENT = re.compile(r"[A-Za-z_]\w*\[(?=[^][\n]*\]\+?=)")
 
 
 def _status_view(command, groups=None):
-    """Bounded outer-shell view. Only for a shell string, collect command groups to check for starts."""
+    """Bounded outer-shell view. Only for a shell string, collect stages inside groups to check for starts."""
     parts, buf = [], []
     quote, word_start, valid = None, True, True
-    parameter_depth = 0
+    stack, closing, data, cases, quoted_parameter = [], None, False, 0, False
     with_sentinel = None
     i, n = 0, len(command)
     while i < n:
         ch = command[i]
+        if groups is not None and quote in (None, '"'):
+            # A substitution opens a fresh command even in double quotes or inside data.
+            # Keep only a placeholder in its parent, so no group earns credit there.
+            if not quote and closing and not cases and command.startswith(closing, i):
+                if closing == "}":
+                    buf.append(ch)
+                elif not data and buf:
+                    groups.append(("".join(buf).strip(), None))
+                i += len(closing)
+                buf, quote, closing, data, cases, quoted_parameter = stack.pop()
+                word_start = False
+                continue
+            end, literal, width = None, False, 1
+            if not quote and not quoted_parameter and command.startswith("$'", i):
+                quote = "$'"; buf.append(quote); i += 2; word_start = False
+                continue
+            if command.startswith("${", i):
+                end, literal, width = "}", True, 2
+            elif command.startswith("$[", i):
+                end, literal, width = "]", True, 2
+            elif not quote and not data and word_start and (index := _INDEX_ASSIGNMENT.match(command, i)):
+                end, literal, width = "]", True, len(index[0])
+            elif command.startswith("$((", i) or (not quote and word_start and command.startswith("((", i)):
+                end, literal, width = "))", True, 3 if ch == "$" else 2
+            elif command.startswith("$(", i) or (not quote and command.startswith(("<(", ">("), i)):
+                end, width = ")", 2
+            elif ch == "`":
+                end = "`"
+            elif not quote and ch == "(" and closing != "}":
+                literal = data or _array_open(command, i)
+                if word_start or literal:
+                    end = ")"
+            if end:
+                # A parameter can still name a subject of a waited check.
+                buf.append("${" if end == "}" else "_GROUP_")
+                stack.append((buf, quote, closing, data, cases, quoted_parameter))
+                quoted_parameter = end == "}" and (quote == '"' or quoted_parameter)
+                if end != "}":
+                    buf = []
+                quote, closing, data, cases = None, end, literal, 0
+                i += width
+                word_start = True
+                continue
+            if not quote and not data and closing == ")" and ch in "ce":
+                # As in _group_end, a case pattern's ')' does not end the group.
+                if command.startswith("case", i) and command[i + 4:i + 5].isspace() and _cmd_pos(command, i, 0):
+                    cases += 1
+                elif cases and command.startswith("esac", i) and command[i + 4:i + 5] in " \t\n;)&|" and _cmd_pos(command, i, 0):
+                    cases -= 1
         if quote:
-            if quote == '"' and ch == "\\" and i + 1 < n:
+            if quote != "'" and ch == "\\" and i + 1 < n:
                 buf.append(command[i:i + 2]); i += 2
                 continue
             buf.append(ch)
-            if ch == quote:
+            if ch == quote[-1]:
                 quote = None
             i += 1
             continue
@@ -1054,31 +1104,27 @@ def _status_view(command, groups=None):
                 continue
             buf.append(command[i:i + 2]); i += 2; word_start = False
             continue
-        if ch in "'\"":
+        if ch == '"' or ch == "'" and not quoted_parameter:
             quote = ch; buf.append(ch); i += 1; word_start = False
             continue
-        if ch == "#" and word_start:
+        if ch == "#" and word_start and closing not in ("}", "))", "]"):
             end = command.find("\n", i)
             i = n if end < 0 else end
             continue
-        if groups is not None and command.startswith("${", i):
-            parameter_depth += 1
-        if parameter_depth:  # An & in a parameter expansion is part of the word.
-            if ch == "}":
-                parameter_depth -= 1
-            buf.append(ch); i += 1; word_start = False
+        if data:
+            if closing == "}":
+                buf.append(ch)
+            word_start = ch.isspace()
+            i += 1
             continue
-        if command.startswith("$(", i) or (ch == "(" and (
-                word_start or command[i - 1] in "<>" or _array_open(command, i))) or ch == "`":
+        if groups is None and (command.startswith("$(", i) or (ch == "(" and (
+                word_start or command[i - 1] in "<>" or _array_open(command, i))) or ch == "`"):
             # A sentinel distinguishes a group closed at EOF from an unclosed group.
             if with_sentinel is None:
                 with_sentinel = command + "\n"
             end = _group_end(with_sentinel, i)
             if end > n:
                 valid = False
-            elif (groups is not None and not command.startswith(("$((", "(("), i)
-                  and not (ch == "(" and _array_open(command, i))):
-                groups.append(command[i + (2 if ch == "$" else 1):end - 1])
             buf.append(command[i:min(end, n)])
             i = min(end, n); word_start = False
             continue
@@ -1101,7 +1147,10 @@ def _status_view(command, groups=None):
             op = ch
         if op:
             raw = "".join(buf).strip()
-            if not raw:
+            if stack:
+                if raw:
+                    groups.append((raw, op))
+            elif not raw:
                 pending = parts[-1][1] if parts else None
                 if op == "\n" and pending in ("&&", "||", "|", "|&"):
                     buf = []; i += 1; word_start = True
@@ -1114,11 +1163,15 @@ def _status_view(command, groups=None):
             continue
         buf.append(ch); word_start = ch.isspace(); i += 1
     raw = "".join(buf).strip()
-    if raw:
+    if stack:
+        valid = False
+        if raw and not data:
+            groups.append((raw, None))
+    elif raw:
         parts.append((raw, None))
     elif parts and parts[-1][1] in ("&&", "||", "|", "|&"):
         valid = False
-    if quote or parameter_depth:
+    if quote:
         valid = False
     statements, chains, stages = [], [], []
     chain_id, leading = 0, None
@@ -1160,33 +1213,33 @@ def _credits(names):
     return {*names, *(_RESULT + name for name in names)}
 
 
-def _waited(string, measurement_re, subj_re, depth=0):
+def _waited(string, measurement_re, subj_re):
     """Credit the shell waits for, or None if no start was found. The rule is the one for the call itself: what stands in
     front of a `&` was started and has no status, whatever follows it (`wait` by itself ends with 0, `disown`) and
     whatever it is started with (`nohup`, a group in parentheses). Beside it only a verification command names what it
     checks, not an `echo` or a look into a log; a process list shows no result; nothing in a group counts, nor in a
     string with `if` or the like. A string in the string is read in the same way."""
-    if not string or "&" not in string or depth >= 32:
+    if not string or "&" not in string:
         return None
     if "<<" in string:
         string = without_heredoc_bodies(string)
     groups, waited = [], set()
     view = _status_view(string, groups)
-    if not view["valid"]:
-        return None
-    # A group can show a start, never a waited check of the enclosing command.
+    # Even an incomplete list can show a command ending in '&'. Only a readable
+    # list can establish which other checks the shell waited for.
     started = any(chain["asynchronous"] for chain in view["chains"]) or any(
-        _waited(group, measurement_re, subj_re, depth + 1) is not None for group in groups)
-    for chain in view["chains"] if not view["has_reserved_head"] else ():
+        op == "&" or "&" in raw and measurement_re.search(raw) and
+        _waited(_shell_string(raw), measurement_re, subj_re) is not None for raw, op in groups)
+    for chain in view["chains"]:
         if chain["asynchronous"]:
             continue
         for index in chain["statement_indexes"]:
             for inner in view["statements"][index]["stages"]:
-                raw = _blank_groups(inner["raw"])
+                raw = inner["raw"]
                 if measurement_re.search(raw) and not _non_observing(raw):
-                    nested = _waited(_shell_string(raw), measurement_re, subj_re, depth + 1)
+                    nested = _waited(_shell_string(raw), measurement_re, subj_re)
                     started = started or nested is not None
-                    if "||" in chain["operators"]:
+                    if not view["valid"] or view["has_reserved_head"] or "||" in chain["operators"]:
                         continue  # A nested start still counts, but the check may never have run.
                     names = subjects(raw, subj_re)
                     credit = names if _lists_processes(raw) else _credits(names)

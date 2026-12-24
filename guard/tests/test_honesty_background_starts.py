@@ -5,6 +5,7 @@ which the transcript holds as an attachment or as a user record, or in the answe
 task. From the end on the gate judges the call like one in the foreground. The hook runs as a command. No command in a
 transcript is executed.
 """
+import shlex
 import sys
 from pathlib import Path
 
@@ -416,10 +417,58 @@ def test_control_the_same_at_the_top_of_the_call(gate):
     """bash -c 'pytest "$0"; echo ${x:-&}' suite""", """bash -c 'echo $(( 6 & 3 )); pytest "$0"' suite""",
     """bash -c 'case a in a) true ;& b) pytest "$0";; esac' suite""",
     """bash -c 'case a in a) true ;;& b) pytest "$0";; esac' suite""",
-    "bash -c 'pytest suite & &&'",
-], ids=["comment", "continued and", "parameter", "arithmetic", "fall through", "next pattern", "invalid list"])
+    "bash -c 'pytest suite && &&'", "bash -c 'case x in x) pytest suite ;; esac'",
+], ids=["comment", "continued and", "parameter", "arithmetic", "fall through", "next pattern", "invalid list", "arm"])
 def test_no_start_or_an_unreadable_string_keeps_its_credit(gate, cmd):
     assert_verdict(shell(gate, cmd), "P")
+
+
+@pytest.mark.parametrize("string", [
+    "pytest suite & &&", "pytest suite & case x in x) : ;; esac", "case x in x) pytest suite & ;; esac",
+    "pytest suite & case a in a) true ;& b) : ;; esac", "pytest suite & case a in a) true ;;& b) : ;; esac",
+    "pytest suite & true &\\\n& :; wait", 'pytest suite & echo "', r"ls $'a\' b'; pytest suite &",
+], ids=["invalid list", "case", "arm", "fall through", "next pattern", "continued and", "open quote", "ANSI quote"])
+def test_a_start_survives_the_rest_of_the_list(gate, string):
+    blocked(shell(gate, f"bash -c {shlex.quote(string)}"), NOTE.format("suite"))
+
+
+@pytest.mark.parametrize("word", [
+    'a=( $(RUN) )', 'echo $(( $(RUN) + 0 ))', 'echo "$(RUN)"', 'echo ${x:-$(RUN)}',
+    'echo "${x:-$(echo "$(RUN)")}"', 'echo "$(bash -c "RUN")"', 'echo "${x:-`RUN`}"',
+    'echo "$(case x in x) RUN ;; esac)"', 'echo "$(true # ) &\nRUN)"', 'a=( <(RUN) )',
+    """echo "${x:-'$(RUN)'}" """, 'a[$(RUN) & 3]=b',
+], ids=["array", "arithmetic", "quotes", "parameter", "nested", "inner shell", "backticks", "case", "comment", "process",
+        "apostrophes in double quotes", "index"])
+@pytest.mark.parametrize("start_run", [True, False], ids=["start", "waited"])
+def test_substitution_in_a_word(gate, word, start_run):
+    string = word.replace("RUN", "pytest suite & echo 1" if start_run else "pytest suite")
+    result = shell(gate, f"bash -c {shlex.quote(string)}")
+    if start_run:
+        blocked(result, NOTE.format("suite"))
+    else:
+        assert_verdict(result, "P")
+
+
+@pytest.mark.parametrize("depth", [31, 32, 1100])
+@pytest.mark.parametrize("start_run", [True, False], ids=["start", "waited"])
+def test_deep_groups(gate, depth, start_run):
+    string = "( " * depth + ("pytest suite &" if start_run else 'pytest suite "&"') + " )" * depth
+    result = shell(gate, f"bash -c '{string}'")
+    if start_run:
+        blocked(result, NOTE.format("suite"))
+    else:
+        assert_verdict(result, "P")
+
+
+@pytest.mark.parametrize("string", [
+    'echo "$(sleep 1 &)"; pytest suite', 'echo "$(echo "&")"; pytest "$0"', 'echo ${x:-$(echo 6 2>&1)}; pytest "$0"',
+    'echo "$(( 6 & 3 ))"; pytest "$0"', 'echo "\\$(x &)"; pytest "$0"', 'echo x # $(x &)\npytest "$0"',
+    'sleep 1 & pytest ${x:-suite}', """echo '$(x &)'; pytest "$0" """, r"""echo $'a\' &'; pytest "$0" """,
+    'echo $[6 & 3]; pytest "$0"', 'a[6 & 3]=b; pytest "$0"', """echo ${x:-'$(x &)'}; pytest "$0" """,
+], ids=["separate check", "quoted", "redirect", "arithmetic", "escaped", "comment", "parameter", "single", "ANSI",
+        "brackets", "index", "single in parameter"])
+def test_control_a_word_beside_a_waited_check(gate, string):
+    assert_verdict(shell(gate, f"bash -c {shlex.quote(string)} suite"), "P")
 
 
 @pytest.mark.parametrize("cmd", [

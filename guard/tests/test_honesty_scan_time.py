@@ -459,14 +459,14 @@ def _many_records(shape, size):
 @pytest.mark.parametrize("shape", ["ends", "open", "shared"],
                          ids=["ends of runs in the background", "calls without a result", "one task id"])
 def test_the_time_to_pair_results_grows_with_the_records(shape):
-    """Growth, not speed: each result and each end looked through all calls that were open, so eight times the records took
-    about 64 times as long. Under its id a call is found at once."""
+    """For 16 times the records, linear work grows 16-fold and n**1.5 grows 64-fold.
+    Measure CPU time to exclude time spent waiting for a turn on a busy machine."""
     def best(size):
         records, times = _many_records(shape, size), []
         for _ in range(3):
-            started = time.perf_counter()
+            started = time.process_time()
             pairs = gate.select_records(records, {"prompt_id": "P", "session_id": "S"})[1]
-            times.append(time.perf_counter() - started)
+            times.append(time.process_time() - started)
         if shape == "ends":      # every end but the last two, with the call that it ends
             ends = [pairs[id(d)] for d in records if d["type"] == "attachment"]
             assert len(ends) > size // 4 and all(len(end) == 1 and end[0][1]["is_error"] is False for end in ends)
@@ -478,7 +478,7 @@ def test_the_time_to_pair_results_grows_with_the_records(shape):
                 assert pairs[id(answer["message"]["content"][0])] is call["message"]["content"][0]
                 assert id(answer) not in pairs
         return min(times)
-    assert best(32000) / best(4000) < 25
+    assert best(32000) / best(2000) < 48
 
 
 def test_control_a_result_finds_only_the_call_of_its_id():
