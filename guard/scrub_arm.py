@@ -268,7 +268,7 @@ _PATTERN_FAULTS = (
     "missing -, : or )", "missing :", "missing <", "missing >", "missing {", "missing flag", "unknown flag", "bad inline flags",
     "global flags not at the start of the expression", "ASCII and UNICODE flags are incompatible",
     "look-behind requires fixed-width pattern", "looks too much behind", "maximum recursion depth exceeded",
-    "Exceeds the limit (4300 digits) for integer string conversion")          # a repeat count that long, for example
+    "Exceeds the limit (")          # of digits in a number. The limit stands behind it, and it can be set
 
 
 def _pattern_fault(pattern):
@@ -278,6 +278,7 @@ def _pattern_fault(pattern):
         return ""
     except (re.error, ValueError, OverflowError, RecursionError) as err:
         said = next((": " + fault for fault in _PATTERN_FAULTS if str(err).startswith(fault)), "")
+        said = said.replace("limit (", "limit of digits in a number")
         pos = getattr(err, "pos", None)
         return "is not a valid pattern" + said + ("" if pos is None else " (character %d of the pattern)" % (pos + 1))
 

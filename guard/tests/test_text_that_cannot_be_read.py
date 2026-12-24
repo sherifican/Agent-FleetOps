@@ -186,7 +186,7 @@ FAULTS = {
     "(?quagga)": ("unknown extension", 2), "quagga(?i)": ("global flags not at the start of the expression", 7),
     "(?<=quagga+)b": ("look-behind requires fixed-width pattern", None), "(?a)(?u)quagga": ("ASCII and UNICODE flags are incompatible", None),
     "(" * 20000 + "quagga": ("maximum recursion depth exceeded", None),
-    "quagga{" + "9" * 5000 + "}": ("Exceeds the limit (4300 digits) for integer string conversion", None)}
+    "quagga{" + "9" * 5000 + "}": ("Exceeds the limit of digits in a number", None)}
 
 
 @pytest.mark.parametrize("prefix", ["", "quoted-speech: "], ids=["bare", "with a class"])
@@ -199,6 +199,21 @@ def test_a_rule_that_is_no_pattern_is_named_by_its_row_and_not_quoted(tmp_path, 
     assert (rc, err) == (2, ""), out + err[-300:]
     assert out == "CANNOT_CHECK — the overlay at %s could not be read: row 4 is not a valid pattern%s%s. exit 2.\n" % (
         overlay, ": " * bool(said) + said, " (character %d of the pattern)" % place if place else "")
+
+
+@pytest.mark.skipif(not hasattr(sys, "set_int_max_str_digits"), reason="this Python has no limit of digits")
+@pytest.mark.parametrize("limit, said", [(640, "Exceeds the limit of digits in a number"), (4300, "Exceeds the limit of digits in a number"),
+                                         (0, "the repetition number is too large")])
+def test_a_number_of_5000_digits_is_refused_with_a_reason_under_any_limit(monkeypatch, limit, said):
+    monkeypatch.syspath_prepend(str(REPO / "guard"))
+    import scrub_arm
+
+    before = sys.get_int_max_str_digits()
+    try:
+        sys.set_int_max_str_digits(limit)
+        assert scrub_arm._pattern_fault("quagga{" + "9" * 5000 + "}") == "is not a valid pattern: " + said
+    finally:
+        sys.set_int_max_str_digits(before)
 
 
 def test_a_reason_that_is_not_known_is_not_printed(monkeypatch):
