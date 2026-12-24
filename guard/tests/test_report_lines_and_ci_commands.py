@@ -1182,15 +1182,14 @@ def test_a_warning_of_python_about_a_surface_of_the_contract(tmp_path):
 
 # ---- the other lines that these programs print -----------------------------------------------------------------
 def test_a_profile_from_the_environment(tmp_path):
-    """argparse does not check a default against the choices."""
+    """It is refused like a wrong --profile, and named."""
     (tmp_path / "t").mkdir()
     (tmp_path / "t/a.txt").write_text(ADDRESS)
     (tmp_path / "c").mkdir()
-    for args, status, shown in ((["--root", tmp_path / "t"], 1, "profile %s' "), (["--root", tmp_path / "c"], None, "%s'"),
-                                (["--root", tmp_path / "c", "--overlay", "x"], 2, "but the profile is %s', and")):
+    for args in (["--root", tmp_path / "t"], ["--root", tmp_path / "c"], ["--root", tmp_path / "c", "--overlay", "x"]):
         rc, out = run(REPO / "guard/scrub_arm.py", *args, SCRUB_PROFILE=ODD)
-        assert status in (None, rc), out
-        assert_no_command(out, HARMLESS)
+        assert rc == 2, out
+        assert_no_command(out, "variable SCRUB_PROFILE: invalid choice: ", HARMLESS)
 
 
 def test_the_folder_and_the_date_of_the_delegation_tally(tmp_path):

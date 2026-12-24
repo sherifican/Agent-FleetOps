@@ -7,7 +7,8 @@ TWO PATTERN CLASSES, checked on every run:
   quoted-speech    : a quoted person. A rule name can be generalized; a quoted person cannot —
                      removal is the only fix, so this arm's job is to catch it BEFORE publish.
 
-TWO PROFILES (both documented here; pick with --profile or SCRUB_PROFILE):
+TWO PROFILES (both documented here; pick with --profile or SCRUB_PROFILE; --profile goes first, an empty
+SCRUB_PROFILE is as if it were not set, and any other name is refused, exit 2, wherever it stands):
   adopter    (default) — the SHIPPED generic baseline only. A fresh clone runs this with no
                extra material, and a clean result is meaningful for the baseline's classes.
   maintainer — baseline PLUS a private overlay: the phrases, names and quoted speech that must
@@ -600,13 +601,18 @@ def _selftest_name_arm():
 def main(argv=None):
     ap = Parser(description="no private material in public-bound bytes")
     ap.add_argument("--root", default=os.path.dirname(HERE), help="tree to scan (default: repo root)")
-    ap.add_argument("--profile", default=os.environ.get("SCRUB_PROFILE", "adopter"),
-                    choices=("adopter", "maintainer"))
+    profiles = ("adopter", "maintainer")
+    ap.add_argument("--profile", choices=profiles)
     ap.add_argument("--overlay", default=os.environ.get("SCRUB_OVERLAY"),
                     help="private pattern file OUTSIDE the repo (maintainer profile)")
     ap.add_argument("--selftest", action="store_true", help="prove the baseline rules have teeth")
     ap.add_argument("--plant", default=PLANT, help="plant fixture for --selftest")
     args = ap.parse_args(argv)
+    if args.profile is None:            # argparse compares an argument with `choices`, but not a default
+        args.profile = os.environ.get("SCRUB_PROFILE") or "adopter"
+        if args.profile not in profiles:
+            ap.error("environment variable SCRUB_PROFILE: invalid choice: %r (choose from %s)"
+                     % (args.profile, ", ".join(profiles)))
 
     if args.selftest:
         return selftest(args.plant)
