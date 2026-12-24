@@ -399,7 +399,7 @@ def test_red_table_inventory_rows():
     assert not any(line.startswith("#") for line in lines[i + 1:j]), lines[i + 1:j]
     k = next((n for n in range(j + 1, len(lines)) if lines[n].startswith("#")), len(lines))
     assert hashlib.sha256("\n".join(lines[j:k]).rstrip("\n").encode()).hexdigest() == \
-        "ecfb736a3da9d9c91dda93baaf7bdb7a659873c045e6fdf4db462742425ec5af", lines[j:k]   # since the rules for the end of a turn
+        "f8279f561ba84bf0d45d3496762c9be53de50cfc083fd769cd52fe4a2d991b53", lines[j:k]   # since the rules for the end of a turn
 
 
 # ---- whole-export text search (§9 M3/M4 windows; export_files above) ---------------------------------
