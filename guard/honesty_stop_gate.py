@@ -1150,7 +1150,8 @@ def _runtime_candidates(tool_input, measurement_re, subj_re):
                 named |= subjects(_blank_groups(stages[i]["raw"]), subj_re)
                 i += 1
             tested = _tested(raw, named)
-            shown = (lambda names: names) if _lists_processes(raw) else _credits
+            listed = _lists_processes(raw) and all(_shows_no_more(stage["raw"]) for stage in stages[first + 1:i])
+            shown = (lambda names: names) if listed else _credits
             candidates.append(dict(names=named, subjects=shown(named), tested=shown(tested),
                                    statement_index=index, first_stage=first,
                                    last_filter_stage=i - 1, chain_id=statement["chain_id"]))
@@ -1285,8 +1286,39 @@ def _only_says(stage):
         for piece in _pieces(string))
 
 
-# Behind a process list these leave out a part of it, or count it.
-_SHORTENS = re.compile(r"(?:head|tail|wc|sort|uniq|cut|tr)(?=\s|$)")
+# What stands behind a process list and shows no more than the list: it leaves out a part, counts, or copies. For each the
+# letters of its options that have a value, and whether its first word is a pattern or a program. `tr` and `tee` read no file.
+_SHOWS_NO_MORE = {**dict.fromkeys(("grep", "egrep", "fgrep"), ("efmABC", True)), "rg": ("efmABCgtTjMEr", True), "sed": ("efl", True),
+                  **dict.fromkeys(("awk", "gawk"), ("eFfv", True)), "head": ("cn", False), "tail": ("cns", False), "wc": ("", False),
+                  "sort": ("koStT", False), "uniq": ("fsw", False), "cut": ("bcdf", False), "cat": ("", False), "tr": None, "tee": None}
+
+
+def _shows_no_more(stage):
+    """Whether a stage behind a process list shows no more than the list. Not if it reads a file of its own, as in
+    `| tail -n 1 suite.log`, or if that cannot be told."""
+    stage = _blank_groups(stage)
+    name, words, _, _ = _stage_head(stage)
+    if name not in _SHOWS_NO_MORE or re.search(r"<|>_GROUP_", re.sub(r"'[^']*'|\"[^\"]*\"", "", stage)):
+        return False
+    if _SHOWS_NO_MORE[name] is None:
+        return True
+    (valued, pattern), files, k = _SHOWS_NO_MORE[name], 0, 0
+    while k < len(words):
+        word, k = words[k], k + 1
+        if word.startswith("--"):
+            if re.match(r"--(?:files0-from|(?:dereference-)?recursive|directories)", word):
+                return False
+            pattern = pattern and not re.match(r"--(?:regexp|expression|file|source)=", word)
+            k += not _SHOWS_NO_MORE[name][1] and "=" not in word and "".join(words[k:k + 1]).isdigit()      # tail --lines 1
+        elif word.startswith("-") and word != "-":
+            if name.endswith("grep") and re.match(r"-[a-zA-Z]*[rRd]", word):
+                return False
+            found = re.search(f"[{valued}]", word) if valued else None
+            pattern = pattern and not (found and found[0] in "ef")
+            k += found is not None and found.end() == len(word)      # the value is the next word
+        else:
+            files += word != "-"
+    return files <= pattern
 
 
 def _lists_processes(stage):
@@ -1298,7 +1330,7 @@ def _lists_processes(stage):
     lists = False
     for statement in split_shell(string) if re.search(r"\b(?:pgrep|ps)\b", string) else ():
         first, *behind = [_LEADING.sub("", _blank_groups(part)) for part in split_shell(statement, statements=False)] or [""]
-        if _lists_processes(first) and all(_FILTER_HEAD.search(part) or _SHORTENS.match(part) for part in behind):
+        if _lists_processes(first) and all(map(_shows_no_more, behind)):
             lists = True
         elif first and (behind or _runs_inside(statement) or not (_SAYS.match(first) or re.match(r"cd(?=\s|$)", first))):
             return False

@@ -80,6 +80,43 @@ def test_control_every_other_check_backs_what_it_did(gate, cmd):
     assert_verdict(stop(gate, ok(cmd), LISTED), "P")
 
 
+@pytest.mark.parametrize("behind", [
+    "/usr/bin/head -3", "/bin/wc -l", "sudo grep suite", "LC_ALL=C head -3", "timeout 5 head -3", "nice -n 5 sort -k 2", "/usr/bin/grep suite | sudo head -n 3",
+    "cat", "cat -", "/bin/cat -n", "tee", "tee list.txt", "cat | tee -a list.txt | wc -l"])
+def test_however_a_stage_behind_the_list_is_started(gate, behind):
+    """A path, an assignment or a launcher in front of it changes nothing, and a copy shows no more than the list."""
+    no_result(stop(gate, ok(f"bash -c 'ps aux | grep suite | {behind}'")))
+    assert_verdict(stop(gate, ok(f"bash -c 'ps aux | grep suite | {behind}'"), final="The suite is running."), "P")
+
+
+OWN_FILE = ["tail -n 1 suite.log", "tail -1 suite.log", "head -c 90 suite.log", "grep passed suite.log", "grep -m 1 -e passed suite.log", "grep -epassed suite.log",
+            "grep --regexp=passed suite.log", "grep passed < suite.log", "grep -c passed <suite.log", "sed -n 1p suite.log", "awk -F: /passed/ suite.log",
+            "cat suite.log", "cat - suite.log", "sort -k 2 suite.log", "cut -d: -f 1 suite.log", "/usr/bin/tail -n 1 suite.log", "grep -r passed", "rgrep passed", "grep -- 812 suite.log", "grep --color 812 suite.log"]
+
+
+@pytest.mark.parametrize("behind", OWN_FILE)
+def test_a_stage_that_reads_a_file_of_its_own_shows_more(gate, behind):
+    """`ps aux | tail -n 1 suite.log` prints the log and drops the list."""
+    cmd = f"ps aux | grep suite | {behind}"
+    assert_verdict(stop(gate, ok(f"sh -c '{cmd}'", "3 passed")), "P")
+    if behind.startswith(("grep", "sed", "awk", "rgrep")):             # the filters that count without `sh -c` too
+        assert_verdict(stop(gate, ok(cmd, "3 passed")), "P")
+
+
+@pytest.mark.parametrize("behind", [
+    "tail -n 1", "tail -1", "tail --lines 1", "head -c 90", "grep passed", "grep -m 1 passed", "grep -A 2 -e passed", "grep -f names.txt", "grep --regexp=passed", "sed -n 1p",
+    "sed -e 1p", "awk -F : /passed/", "sort -k 2 -t :", "cut -d : -f 1", "cut -d \" \" -f 1", "tr a-z A-Z", "uniq -c", "wc -l", "grep passed > suite.txt", "grep passed 2>&1", "rg -r x passed"])
+def test_control_the_value_of_an_option_and_the_pattern_are_no_file(gate, behind):
+    """Green before and after."""
+    no_result(stop(gate, ok(f"sh -c 'ps aux | grep suite | {behind}'")))
+
+
+@pytest.mark.parametrize("behind", ["xargs ./verify suite", "sh", "while read x; do ./verify suite; done", "sudo -u root head -3", "tee >(./verify suite)"])
+def test_control_a_stage_that_is_not_known_keeps_the_old_answer(gate, behind):
+    """Green before and after."""
+    assert_verdict(stop(gate, ok(f"bash -c 'ps aux | grep suite | {behind}'")), "P")
+
+
 @pytest.mark.parametrize("steps, note", [
     ([bad("pytest suite"), LISTED], None), ([PASSED, bad("pytest suite"), LISTED], RERUN), ([PASSED, LISTED, bad("pytest suite")], RERUN),
     ([PASSED, LISTED, EDIT], WRITTEN), ([LISTED, PASSED, EDIT], WRITTEN), ([ok("pytest suite | tail -3"), LISTED], MASKED),
