@@ -288,6 +288,12 @@ def _source_label(source):
     return label if len(label) <= _SOURCE_LIMIT else label[:_SOURCE_LIMIT] + "...[cut]"
 
 
+def no_command(label):
+    """A _source_label as printed in a line of this program's own: a CI log reads `##[error]` or `##vso[...]` as a
+    command, wherever it stands. The envelope keeps the label as it is: it is for a model, and the page in it may hold both."""
+    return re.sub(r"(?ai)(##(?:vso)?)\[", r"\1%5B", label)
+
+
 def _marker_pattern():
     """The envelope's opening or closing marker, in text where NUL stands for every ignorable character."""
     end, untrusted, fetched, data = (r"\0*".join(word) for word in ("END", "UNTRUSTED", "FETCHED", "DATA"))
@@ -457,14 +463,13 @@ if __name__ == "__main__":
         try:
             data = open(path, encoding="utf-8", errors="replace").read()
         except OSError as exc:
-            shown = re.sub(r"(?ai)(##(?:vso)?)\[", r"\1%5B", _source_label(path))     # a CI log reads these as a command
-            sys.stderr.write(f"fetch-gate: CANNOT CHECK — unreadable page '{shown}': {exc.strerror}\n")
+            sys.stderr.write(f"fetch-gate: CANNOT CHECK — unreadable page '{no_command(_source_label(path))}': {exc.strerror}\n")
             sys.exit(2)
         src = path
     else:
         data = sys.stdin.read()
         src = sys.argv[1] if len(sys.argv) > 1 and not sys.argv[1].startswith("-") else "<stdin>"
     out, verdict, blocked = gate(data, source=src, wrap="--no-wrap" not in sys.argv)
-    sys.stderr.write(f"fetch-gate: verdict={verdict} blocked={blocked} source={_source_label(src)}\n")
+    sys.stderr.write(f"fetch-gate: verdict={verdict} blocked={blocked} source={no_command(_source_label(src))}\n")
     sys.stdout.write(out)
     sys.exit(3 if blocked else 0)
