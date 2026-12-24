@@ -42,7 +42,11 @@ for arg in "$@"; do
   case "$arg" in
     --with-canary) WITH_CANARY=1 ;;
     --release) RELEASE=1 ;;
-    *) printf 'unknown option: %s\nusage: guard/run_guards.sh [--with-canary] [--release]\n' "$arg" >&2
+    *) # Quoted by Bash, so it is one line. Only its $'...' form leaves a `[` as it is, and a CI log reads `##[error]` as a
+       # command: there it is shown as \x5b, which means the same.
+       printf -v arg '%q' "$arg"
+       [[ $arg != "$'"* ]] || arg=${arg//\[/\\x5b}
+       printf 'unknown option: %s\nusage: guard/run_guards.sh [--with-canary] [--release]\n' "$arg" >&2
        exit 2 ;;
   esac
 done

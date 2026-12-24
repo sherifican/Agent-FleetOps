@@ -1370,6 +1370,16 @@ def test_an_argument_that_the_hook_installer_does_not_know():
     assert_no_command(out + "\n" + err, "usage: install.sh ", "p\\n::error::x " + HARMLESS)
 
 
+@pytest.mark.parametrize("value, shown", [
+    (ODD, "$'p\\n::error::x ##VsO\\x5btask.x]y'"), ("##[error]x", "\\##\\[error\\]x"), ("a##vso[t]\r::error::x", "$'a##vso\\x5bt]\\r::error::x'"),
+    ("--relaese", "--relaese"), ("--no=x", "--no=x")])                                            # the last two are CONTROLS
+def test_an_option_that_the_runner_does_not_know(value, shown):
+    rc, out, err = bash(REPO / "guard/run_guards.sh", value)
+    assert (rc, out, err) == (2, "", "unknown option: %s\nusage: guard/run_guards.sh [--with-canary] [--release]\n" % shown)
+    assert_no_command(err)
+    assert subprocess.run(["bash", "-c", "printf %s " + shown], capture_output=True).stdout == value.encode()
+
+
 @pytest.mark.parametrize("kit", ["k " + AZURE], indirect=True)
 def test_the_older_way_to_install_the_hooks(kit):
     tree, install = kit
