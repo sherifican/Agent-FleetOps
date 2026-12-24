@@ -3,7 +3,7 @@ from fleet_tui.paths import resolve
 
 from fleet_tui.models import HealthSnapshot, LoadedModel
 from fleet_tui.sources.inbox import regular
-from fleet_tui.sources.receipts import amount, load_json
+from fleet_tui.sources.receipts import Rows, amount, load_json
 import glob
 import json
 import os
@@ -109,6 +109,12 @@ def read_meminfo() -> dict:
     return _cached("meminfo", 4.0, _do)
 
 
+def _on_path(program) -> bool:
+    """Whether PATH has anything of that name. The system says "not found" also of a script whose interpreter is missing, and
+    "permission denied" also if only a folder of PATH may not be searched."""
+    return any(os.path.lexists(os.path.join(folder, program)) for folder in os.get_exec_path())
+
+
 class NoDoctor(dict):
     """The empty dict read_fleet_doctor() returns if there is no fleet-doctor on PATH: nothing was asked, so nothing failed."""
 
@@ -127,9 +133,8 @@ def read_fleet_doctor() -> dict:
             )
             answer = json.loads(result.stdout)
             return answer if isinstance(answer, dict) else {}
-        except FileNotFoundError:    # also said of a script whose interpreter is missing: that one is there and fails
-            there = any(os.path.lexists(os.path.join(folder, "fleet-doctor")) for folder in os.get_exec_path())
-            return {} if there else NoDoctor()
+        except FileNotFoundError:
+            return {} if _on_path("fleet-doctor") else NoDoctor()
         except Exception:
             return {}
     return _cached("fleet_doctor", FLEET_DOCTOR_TTL, _do)
@@ -182,28 +187,71 @@ def read_services(names=None) -> dict:
     return _cached("services:" + ",".join(names), SERVICES_TTL, _do)
 
 
+_CARD = ("used", "total", "temp", "util")   # the first values of the query, in its order
+_CARD_LOST = re.compile("device handle for gpu|gpu is lost", re.I)   # what stands in the place of the row of a card that is gone
+
+
+def _card_value(text):
+    """A value of a row as a number; None for `[N/A]`, `[GPU is lost]`, `ERR!` and whatever else is no whole number."""
+    return int(text) if re.fullmatch("-?[0-9]{1,9}", text) else None
+
+
+def gpu_cards(text: str, status: int = 0) -> Rows:
+    """PURE: what nvidia-smi printed, one dict per card with the keys of _CARD; None is a value that was not read. The place in the
+    list is the number of the card: the one that its row names, or else its place among the rows. A card whose row is an error
+    message, has fewer than three values or is not there although one with a higher number is, has nothing but None.
+    `unread` is set if there may be more cards: none is listed, nvidia-smi ended with an error, or a line is no row."""
+    rows, unread = [], status != 0
+    for line in filter(str.strip, text.splitlines()):
+        found = [value.strip() for value in line.split(",")]
+        number = None
+        if any(_card_value(value) is not None or value.startswith("[") or value in ("N/A", "ERR!") for value in found):
+            if len(found) > 4 and (_card_value(found[4]) or 0) in range(64):
+                number = _card_value(found[4])
+            if len(found) < 3:   # which of them are missing cannot be told
+                found = []
+        elif _CARD_LOST.search(line):
+            found = []
+        else:
+            unread = True
+            continue
+        rows.append((number, dict(zip(_CARD, [_card_value(value) for value in found[:4]] + [None] * 4))))
+    cards, place = {}, -1
+    for number, card in rows:   # these first: the place of the others is then what is left
+        if number is not None:
+            cards.setdefault(number, card)
+    for number, card in rows:
+        if cards.get(number) is card:
+            place = number
+            continue
+        place += 1
+        while place in cards:
+            place += 1
+        cards[place] = card
+    return Rows([cards.get(number) or dict.fromkeys(_CARD) for number in range(max(cards, default=-1) + 1)],
+                unread=int(unread or not cards))
+
+
+def gpu_gaps(gpu) -> list:
+    """The cards that raise no heat alert because it is not known how hot they are: their numbers, and None for cards that
+    read_gpu() perhaps does not list. [] on a machine without nvidia-smi, which has no such card to ask for."""
+    return [n for n, card in enumerate(gpu or []) if card.get("temp", 0) is None] + [None] * bool(getattr(gpu, "unread", 0))
+
+
 def read_gpu() -> list:
-    """Per-card VRAM + temp via nvidia-smi. Cached ~30s (a probe, not every-3s). Safe: [] on any error."""
+    """Per-card VRAM, temp and load via nvidia-smi, as gpu_cards() gives them. Cached ~2s. Never raises: [] without an
+    nvidia-smi on PATH, and an empty Rows with `unread` set if it is there and gives no answer."""
     def _do():
         try:
             r = subprocess.run(
-                ["nvidia-smi", "--query-gpu=memory.used,memory.total,temperature.gpu,utilization.gpu",
+                ["nvidia-smi", "--query-gpu=memory.used,memory.total,temperature.gpu,utilization.gpu,index",
                  "--format=csv,noheader,nounits"],
                 capture_output=True, text=True, timeout=8)
-            out = []
-            for line in r.stdout.strip().splitlines():
-                parts = [p.strip() for p in line.split(",")]
-                if len(parts) >= 3:
-                    card = {"used": int(parts[0]), "total": int(parts[1]), "temp": int(parts[2])}
-                    if len(parts) >= 4:
-                        try:
-                            card["util"] = int(parts[3])
-                        except (ValueError, IndexError):
-                            pass
-                    out.append(card)
-            return out
+            return gpu_cards(r.stdout, r.returncode)
+        except (FileNotFoundError, PermissionError):
+            return Rows(unread=1) if _on_path("nvidia-smi") else []
         except Exception:
-            return []
+            return Rows(unread=1)
     return _cached("gpu", GPU_TTL, _do)
 
 
@@ -396,7 +444,7 @@ def build_snapshot(doctor: dict, ps: list, services: dict, reliability_tail: str
         vram_note=vram_note,
         critical_caps=critical_caps,
         reliability_tail=reliability_tail,
-        gpu=gpu or [],
+        gpu=[] if gpu is None else gpu,   # an empty one can say that it was not read
         cpu_temp=sensors.get("cpu_temp", 0),
         cpu_util=cpu_util,
         ssd_temp=sensors.get("ssd_temp", 0),

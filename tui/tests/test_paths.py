@@ -198,6 +198,7 @@ def files(tmp_path, monkeypatch):
     monkeypatch.setattr(health, "read_sensors", lambda: {**sensors(), "cpu_temp": 40})   # a hot machine raised an alert of its own
 
     monkeypatch.setattr("subprocess.run", Mock(side_effect=FileNotFoundError("fixture")))
+    monkeypatch.setenv("PATH", str(tmp_path / "bin"))   # there is none: a real nvidia-smi there would count as one that does not answer
     monkeypatch.setattr("urllib.request.urlopen", Mock(side_effect=OSError("fixture")))
     monkeypatch.setattr(cloud_legs, "cloud_snapshot", lambda dispatches: [])
     monkeypatch.setattr(jobs, "_crontab_cache", {})
@@ -708,7 +709,7 @@ async def test_the_gpu_load_goes_from_the_real_gather_to_the_panel_and_the_anima
     app_module = pytest.importorskip("fleet_tui.app")
 
     def run(args, **kw):
-        if args[0] == "nvidia-smi" and load is not None:
+        if args[0] == "nvidia-smi" and load is not None and "memory" not in args[1]:   # HEALTH asks for its cards itself
             return SimpleNamespace(stdout=f"{load}\n", returncode=0)
         raise FileNotFoundError(args[0])
 

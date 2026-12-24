@@ -410,3 +410,161 @@ def test_the_gpu_error_that_is_shown_names_its_marker(tmp_path, monkeypatch, lin
     monkeypatch.setenv("FLEET_TUI_GPU_FORENSICS_LOG", str(log))
     found = health.read_stability()["xid"]
     assert found == shown and len(found) <= 48
+
+
+# ---- a card that nvidia-smi could not read ----
+
+NOTHING = dict.fromkeys(("used", "total", "temp", "util"))
+COOL, HOT = {"used": 100, "total": 16000, "temp": 40, "util": 1}, {"used": 200, "total": 16000, "temp": 95, "util": 2}
+ROW_COOL, ROW_HOT, NO_ROW = "100, 16000, 40, 1\n", "200, 16000, 95, 2\n", "[N/A], [N/A], [N/A], [N/A]\n"
+GONE = "Unable to determine the device handle for GPU0000:01:00.0: GPU is lost.  Reboot the system to recover this GPU\n"
+FAILED = "NVIDIA-SMI has failed because it couldn't communicate with the NVIDIA driver. Make sure that it is installed, loaded, and running.\n"
+SMI = {   # what `nvidia-smi` prints and its exit status, the cards, and whether there may be others
+    "first-card-unread": (NO_ROW + ROW_HOT, 0, [NOTHING, HOT], 0), "last-card-unread": (ROW_HOT + NO_ROW, 0, [HOT, NOTHING], 0),
+    "words-in-the-place-of-values": ("[GPU is lost], ERR!, [Unknown Error], N/A\n" + ROW_HOT, 0, [NOTHING, HOT], 0),
+    "no-used": ("[N/A], 16000, 95, 2\n", 0, [{**HOT, "used": None}], 0), "no-total": ("200, [N/A], 95, 2\n", 0, [{**HOT, "total": None}], 0),
+    "no-temperature": ("200, 16000, [N/A], 2\n" + ROW_COOL, 0, [{**HOT, "temp": None}, COOL], 0), "no-load": ("200, 16000, 95, [N/A]\n", 0, [{**HOT, "util": None}], 0),
+    "a-fraction-and-a-long-number": ("200, %s, 95, 2.5\n" % ("9" * 5000), 0, [{**HOT, "total": None, "util": None}], 0),
+    "three-fields": ("200, 16000, 95\n" + ROW_COOL, 0, [{**HOT, "util": None}, COOL], 0),
+    "two-fields": ("200, 16000\n" + ROW_HOT, 0, [NOTHING, HOT], 0), "one-field": ("200\n" + ROW_HOT, 0, [NOTHING, HOT], 0),
+    "first-card-gone": (GONE + ROW_HOT, 15, [NOTHING, HOT], 1), "last-card-gone": (ROW_HOT + GONE, 15, [HOT, NOTHING], 1),
+    "only-an-error": (GONE, 255, [NOTHING], 1), "fails-with-whole-rows": (ROW_COOL + ROW_HOT, 1, [COOL, HOT], 1),
+    "a-warning-under-the-rows": (ROW_COOL + ROW_HOT + "WARNING: infoROM is corrupted at gpu 0000:XX:00.0\n", 14, [COOL, HOT], 1),
+    "a-line-that-is-no-row": ("something else, and more, and more\n" + ROW_HOT, 0, [HOT], 1),
+    "its-own-number": ("200, 16000, 95, 2, 1\n", 0, [NOTHING, HOT], 0), "its-own-number-after-the-error-of-the-other": (GONE + "200, 16000, 95, 2, 0\n", 15, [HOT, NOTHING], 1),
+    "a-number-that-is-none": ("100, 16000, 40, 1, [N/A]\n200, 16000, 95, 2, 999999999\n", 0, [COOL, HOT], 0), "the-same-number-twice": ("100, 16000, 40, 1, 0\n200, 16000, 95, 2, 0\n", 0, [COOL, HOT], 0),
+    "fails": (FAILED, 9, [], 1), "no-card": ("No devices were found\n", 6, [], 1), "silent": ("", 0, [], 1), "blank": ("\n \n", 0, [], 1),
+    "control-both": (ROW_COOL + ROW_HOT, 0, [COOL, HOT], 0), "control-numbered": ("100, 16000, 40, 1, 0\n\n200, 16000, 95, 2, 1\n", 0, [COOL, HOT], 0), "control-below-zero": ("0, 1, -5, 0\n", 0, [dict(used=0, total=1, temp=-5, util=0)], 0)}
+
+
+def _smi(monkeypatch, answer, status=0):
+    """read_gpu() for what nvidia-smi does: print a text and end with a status, or raise."""
+    result = Mock(side_effect=answer) if isinstance(answer, Exception) else Mock(return_value=Mock(stdout=answer, returncode=status))
+    monkeypatch.setattr(health.subprocess, "run", result)
+    health._cache.clear()
+    gpu = health.read_gpu()
+    assert result.call_args.args[0][0] == "nvidia-smi"
+    return gpu
+
+
+@pytest.mark.parametrize("text,status,cards,unread", SMI.values(), ids=SMI)
+def test_a_card_that_could_not_be_read_keeps_its_place_and_takes_no_other_with_it(monkeypatch, text, status, cards, unread):
+    """One value that is no number cost every card, and a short row or an error message gave the next card a wrong number."""
+    gpu = _smi(monkeypatch, text, status)
+    assert gpu == cards and bool(getattr(gpu, "unread", 0)) is bool(unread)
+    assert health.read_gpu() is gpu   # from the cache
+    alerts = pytest.importorskip("fleet_tui.app")._compute_alerts([], build_snapshot({}, [], {}, gpu=gpu))
+    assert alerts == [f"🔥 gpu{number} 95°C" for number, card in enumerate(cards) if card["temp"] == 95]
+
+
+def test_nvidia_smi_is_asked_for_the_number_of_each_card(monkeypatch):
+    """Without it a card that is not listed at all gave its number to the next one."""
+    _smi(monkeypatch, ROW_COOL)
+    assert health.subprocess.run.call_args.args[0][1] == "--query-gpu=memory.used,memory.total,temperature.gpu,utilization.gpu,index"
+
+
+@pytest.mark.parametrize("how,unread", [("missing", 0), ("no-folder", 0), ("closed-folder", 0), ("no-permission", 1), ("link-to-nothing", 1), ("hangs", 1), ("no-text", 1)])
+def test_only_a_machine_without_the_program_has_nothing_to_read(tmp_path, monkeypatch, how, unread):
+    """A machine without an NVIDIA card must not be warned; one whose nvidia-smi gives no answer looked just like it."""
+    from fleet_tui.widgets import format as fmt
+    folder = tmp_path / "bin"
+    monkeypatch.setenv("PATH", f"{tmp_path / 'none'}:{folder}")
+    if how != "no-folder":
+        folder.mkdir()
+    if how == "link-to-nothing":
+        (folder / "nvidia-smi").symlink_to(tmp_path / "nothing")
+    elif how not in ("missing", "no-folder", "closed-folder"):
+        (folder / "nvidia-smi").write_text("")
+    answer = {"closed-folder": PermissionError(13, "Permission denied"), "no-permission": PermissionError(13, "Permission denied"), "hangs": subprocess.TimeoutExpired("nvidia-smi", 8),
+              "no-text": UnicodeDecodeError("utf-8", b"\xff", 0, 1, "x")}.get(how, FileNotFoundError(2, "No such file or directory"))
+    gpu = _smi(monkeypatch, answer)
+    lines = [line for line in fmt.format_health(build_snapshot({}, [], {}, gpu=gpu)).split("\n") if line.startswith("gpu")]
+    assert (gpu, lines) == ([], ["gpu: [yellow]could not be read[/] (nvidia-smi)"] * unread)
+    if unread:
+        assert (fmt.gpu_gap_chip(gpu), fmt.gpu_gap_lines(gpu)) == ("gpu not read", ["[yellow]⚠ the cards could not be read (nvidia-smi): they raise no heat alert[/]"])
+
+
+HOT_ROW, COOL_ROW, UNREAD_ROW = "0.2/15.6GB 95°C 2%", "0.1/15.6GB 40°C 1%", "could not be read (nvidia-smi)"
+NOT_ALL = "gpu: perhaps not every card is listed (nvidia-smi)"
+BLIND = "⚠ the temperature of gpu%d could not be read (nvidia-smi): it raises no heat alert"
+SHOWN = {   # what nvidia-smi says; the rows of HEALTH, the counters of the header, the colour of the dot, the lines of the window of the alerts
+    "one-card-gone": (NO_ROW + ROW_HOT, 0, [f"gpu0: {UNREAD_ROW}", f"gpu1: {HOT_ROW}"], "⚠1 gpu0 temp not read", "red", [BLIND % 0]),
+    "no-temperature": ("100, 16000, [N/A], 1\n" + ROW_COOL, 0, ["gpu0: 0.1/15.6GB ?°C 1%", f"gpu1: {COOL_ROW}"], "gpu0 temp not read", "yellow", [BLIND % 0]),
+    "both-gone": (NO_ROW * 2, 0, [f"gpu0: {UNREAD_ROW}", f"gpu1: {UNREAD_ROW}"], "2 gpu temps not read", "yellow", [BLIND % 0, BLIND % 1]),
+    "fails-with-a-row": (ROW_COOL, 1, [f"gpu0: {COOL_ROW}", NOT_ALL], "nvidia-smi failed", "yellow", ["⚠ perhaps nvidia-smi did not list every card: one that is missing raises no heat alert"]),
+    "fails": (FAILED, 9, [f"gpu: {UNREAD_ROW}"], "gpu not read", "yellow", ["⚠ the cards could not be read (nvidia-smi): they raise no heat alert"]),
+    "the-rest-unread": ("[N/A], [N/A], 40, [N/A]\n", 0, ["gpu0: ?/?GB 40°C ?%"], "✓clear", "gray", []),   # some cards never tell these: no alert depends on them
+    "control-both": (ROW_COOL + ROW_COOL, 0, [f"gpu0: {COOL_ROW}", f"gpu1: {COOL_ROW}"], "✓clear", "gray", []),
+    "control-none": (None, 0, [], "✓clear", "gray", [])}
+
+
+@pytest.mark.parametrize("width", [80, 120, 200])
+@pytest.mark.parametrize("how", SHOWN)
+async def test_the_monitor_shows_the_card_that_could_not_be_read(monkeypatch, tmp_path, how, width):
+    """HEALTH had no card at all, the header said ✓clear, and nothing was said of the hot one."""
+    app_module = pytest.importorskip("fleet_tui.app")
+    text, status, rows, chips, colour, window = SHOWN[how]
+    monkeypatch.setenv("PATH", str(tmp_path))
+    snap = build_snapshot(health.NoDoctor(), [], {}, gpu=_smi(monkeypatch, FileNotFoundError(2, "x") if text is None else text, status))
+    data = {**app_module.gather_data(), "health": snap, "inbox": [], "passback": [], "dispatches": [], "ops": [], "path_notices": {}, "alerts": app_module._compute_alerts([], snap)}
+    app = app_module.FleetTUI()
+    app.refresh_panels = lambda: None
+    async with app.run_test(size=(width, 60)) as pilot:
+        await pilot.pause()
+        app._apply(data)
+        app._cosmetic_tick()
+        await pilot.pause()
+        lines = [line for line in str(app.query_one("#health").render()).split("\n") if line.startswith("gpu")]
+        header = "".join(part.text for part in app.query_one("HeaderTitle").render_line(0)).strip()
+        dot = re.findall(r"\[(?:b |dim )?(\w+)\]●", str(app.query_one("#health").border_title))
+        app.action_alerts()
+        await pilot.pause()
+        said = [str(widget.render()) for widget in app.screen.query("#modalbody Static")]
+    assert (lines, dot) == (rows, [colour]) and header == f"Fleet TUI — v{app_module.VERSION}  {chips} · {app.theme}"
+    assert said == [*window, "no alerts this session" + ("." if window else " — all clear.")]
+    for number, card in enumerate(snap.gpu[:2]):   # what was not read is no 0 there either
+        assert (app._trend[f"gpu{number}"][-1], app._trend[f"gpu{number}_t"][-1]) == (card["util"], card["temp"])
+
+
+def test_the_command_line_says_null_and_names_what_was_not_read(monkeypatch, capsys):
+    """It said nothing of any card."""
+    import sys
+    from fleet_tui.fleet_cli import __main__ as cli
+    monkeypatch.setattr(cli.jobs, "list_jobs", lambda: [])
+    monkeypatch.setattr(cli.dispatch, "recent", lambda: [])
+    monkeypatch.setattr(cli.cloud_legs, "cloud_snapshot", lambda rows: [])
+    whole, unread = "200/16000 MiB, 95°C, 2%", "could not be read (nvidia-smi)"
+    for text, status, cards, lines, under in (
+            (NO_ROW + ROW_HOT, 0, [NOTHING, HOT], [unread, whole], ""), (ROW_HOT, 1, [HOT], [whole], "perhaps not every card is listed (nvidia-smi)"),
+            ("[N/A], [N/A], [N/A], 2\n[N/A], 16000, 95, 2\n", 0, [{**NOTHING, "util": 2}, {**HOT, "used": None}],
+             ["memory could not be checked, temperature could not be checked, 2%", "?/16000 MiB, 95°C, 2%"], ""),
+            (FAILED, 9, [], [], unread), (ROW_HOT, 0, [HOT], [whole], "")):
+        snap = build_snapshot({}, [], {}, gpu=_smi(monkeypatch, text, status))
+        monkeypatch.setattr(health, "snapshot", lambda: snap)
+        for verb, mark in (("status", "  "), ("context", "- ")):
+            capsys.readouterr()
+            monkeypatch.setattr(sys, "argv", ["fleet", verb, "--json"])
+            cli.main()
+            found = json.loads(capsys.readouterr().out)["gpu"]
+            assert found == cards and all(list(card) == ["used", "total", "temp", "util"] for card in found)
+            monkeypatch.setattr(sys, "argv", ["fleet", verb])
+            cli.main()
+            out = capsys.readouterr().out
+            block = out.split("GPU usage:\n" if verb == "status" else "### GPU usage\n")[1].split("CPU Temp")[0].split("\n")[:len(lines) + bool(under)]
+            assert block == [f"{mark}Card {number}: {line}" for number, line in enumerate(lines)] + [mark + under] * bool(under)
+            assert out.count("nvidia-smi") == "".join([*lines, under]).count("nvidia-smi")
+
+
+@pytest.mark.parametrize("text,status,warning", [
+    ("[N/A], [N/A], 40, 1\n", 0, "unread"), ("15900, 16000, 40, 1\n" + NO_ROW, 0, "unread"), ("15900, 16000, 40, 1\n", 1, "unread"), (FAILED, 9, "unread"),
+    ("100, 16000, 40, 1\n" + NO_ROW, 0, ""), ("15900, 16000, 40, 1\n", 0, "full"), (ROW_COOL, 0, ""), (None, 0, "")],
+    ids=["unread", "full-and-unread", "full-and-fails", "fails", "room-and-unread", "control-full", "control-room", "control-no-program"])
+def test_the_preflight_says_that_the_room_on_a_card_is_not_known(monkeypatch, tmp_path, text, status, warning):
+    """It said that all is clear. It says so still if another card has room."""
+    from fleet_tui.fleet_cli import preflight
+    monkeypatch.setenv("PATH", str(tmp_path))
+    gpu = _smi(monkeypatch, FileNotFoundError(2, "x") if text is None else text, status)
+    monkeypatch.setattr(preflight.health, "snapshot", lambda: build_snapshot({}, [], {}, gpu=gpu))
+    said = [line for line in preflight.preflight("x", "y")["warnings"] if "VRAM" in line]
+    assert said == {"unread": ["the VRAM of a GPU could not be read (nvidia-smi), and no other is known to have room"],
+                    "full": ["all GPUs are >90% VRAM used — low headroom for dispatch"], "": []}[warning]

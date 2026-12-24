@@ -59,12 +59,17 @@ def preflight(target: str, brief_path: str) -> Dict[str, Any]:
         if services.get("hermes-gateway", True) is not True:
             result["warnings"].append("hermes-gateway service is not up")
 
-        # 5. WARN — every GPU >90% VRAM used means low headroom for a new dispatch
+        # 5. WARN — every GPU >90% VRAM used means low headroom for a new dispatch. A card whose VRAM is not known may be one
+        #    with room or one without; that matters only if no other has room.
         try:
-            gpus = getattr(snap, "gpu", []) or []
-            if gpus and all(
-                (g.get("used", 0) / max(g.get("total", 1), 1)) > 0.9 for g in gpus
-            ):
+            gpus = getattr(snap, "gpu", [])
+            known = [g for g in gpus if g.get("used", 0) is not None and g.get("total", 1) is not None]
+            full = all((g.get("used", 0) / max(g.get("total", 1), 1)) > 0.9 for g in known)
+            if full and (len(known) < len(gpus) or getattr(gpus, "unread", 0)):
+                result["warnings"].append(
+                    "the VRAM of a GPU could not be read (nvidia-smi), and no other is known to have room"
+                )
+            elif full and gpus:
                 result["warnings"].append(
                     "all GPUs are >90% VRAM used — low headroom for dispatch"
                 )

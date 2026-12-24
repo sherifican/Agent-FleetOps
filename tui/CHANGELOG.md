@@ -1,5 +1,14 @@
 ## Unreleased
 
+- A card that `nvidia-smi` could not read no longer takes the other cards with it. With `[N/A]` in the place of one value of one card,
+  as after it fell off the bus, HEALTH, `fleet status`, `fleet context` and the heat alerts had no card at all, and said nothing of it.
+  Now every card that was read is shown and raises its alert. One that was not is `could not be read`, a single value is `?`, and
+  `null` in the JSON answers, where the keys are as before.
+- A card keeps its number if the one before it could not be read: `nvidia-smi` is asked for the number too. Before, a row that was too
+  short, or an error message in the place of a row, gave the next card a wrong number, also in its heat alert.
+- While the temperature of a card is not known, or `nvidia-smi` is there and fails, the header says so in the place of `✓clear`, for example
+  `gpu0 temp not read`, the dot of HEALTH is yellow unless an alert makes it red, and the window of the alerts does not say `all clear`.
+  Without an `nvidia-smi` nothing changes. `fleet preflight` warns if no card is known to have room and the memory of one could not be read.
 - The key `u` no longer unloads an ollama model whose GPU load is not known: `nvidia-smi` is missing, fails, or gives no load for one
   of the cards while no other has 20% or more. The model stays loaded, the message says `1 left loaded: could not be checked for GPU
   load (nvidia-smi)`, and the MODELS panel marks the model with `?`. Before, such a load counted as 0, so a model at work was shown as

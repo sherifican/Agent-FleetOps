@@ -13,6 +13,7 @@ from fleet_tui.models import (Job, InboxItem, HealthSnapshot, LoadedModel, Focus
 from fleet_tui.widgets import anim
 from fleet_tui.sources import codex_link
 from fleet_tui.sources.dispatch import CLOCK_TOLERANCE
+from fleet_tui.sources.health import gpu_gaps
 from fleet_tui.sources.jobs import UNREAD as JOBS_UNREAD
 from fleet_tui.sources.ops import UNREAD_NOTE, item_at, job_outcome, job_state
 from fleet_tui.sources.receipts import screen_text
@@ -118,6 +119,36 @@ def _temp(val: int, warn: int = TEMP_WARN, hot: int = TEMP_HOT) -> str:
     """A temperature reading colored green/yellow/red. Defaults to the uniform 59/85 thresholds."""
     color = "red" if val >= hot else ("yellow" if val >= warn else HEALTHY_GREEN)
     return f"[{color}]{val}°C[/]"
+
+
+def _card(c: dict) -> str:
+    """One card in HEALTH. What was not read is a `?`, yellow for the temperature, as a card without one raises no heat alert,
+    and dim for the rest, which some cards never tell."""
+    used, total, temp, util = c.get("used", 0), c.get("total", 0), c.get("temp", 0), c.get("util")
+    if used is total is temp is util is None:
+        return "[yellow]could not be read[/] (nvidia-smi)"
+    frac = used / total if used and total else 0
+    vcolor = "red" if frac >= 0.85 else ("yellow" if frac >= 0.6 else HEALTHY_GREEN)
+    used_s = "[dim]?[/]" if used is None else f"{used / 1024:.1f}" if total is None else f"[{vcolor}]{used / 1024:.1f}[/]"
+    total_s = "[dim]?[/]" if total is None else f"{total / 1024:.1f}"
+    util_s = f" [{_pct_color(util)}]{int(util)}%[/]" if util is not None else " [dim]?%[/]" if "util" in c else ""
+    return f"{used_s}/{total_s}GB {'[yellow]?°C[/]' if temp is None else _temp(temp)}{util_s}"
+
+
+def gpu_gap_lines(gpu) -> list:
+    """What the window of the alerts says of health.gpu_gaps()."""
+    return [f"[yellow]⚠ the temperature of gpu{gap} could not be read (nvidia-smi): it raises no heat alert[/]" if gap is not None
+            else "[yellow]⚠ perhaps nvidia-smi did not list every card: one that is missing raises no heat alert[/]" if gpu
+            else "[yellow]⚠ the cards could not be read (nvidia-smi): they raise no heat alert[/]" for gap in gpu_gaps(gpu)]
+
+
+def gpu_gap_chip(gpu) -> str:
+    """The same for the header, short and without markup; "" if there is nothing to say."""
+    gaps = gpu_gaps(gpu)
+    blind = [gap for gap in gaps if gap is not None]
+    if blind:
+        return f"gpu{blind[0]} temp not read" if len(blind) == 1 else f"{len(blind)} gpu temps not read"
+    return "" if not gaps else "nvidia-smi failed" if gpu else "gpu not read"
 
 
 def _pct_color(pct) -> str:
@@ -396,17 +427,10 @@ def format_health(snap: HealthSnapshot, frame=None, hist=None, net=None) -> str:
         if seg:
             lines.append("bridges: " + "  ·  ".join(seg))
     
-    # gpu (per-card VRAM + temp + utilization %)
-    if snap.gpu:
-        cards = []
-        for i, c in enumerate(snap.gpu):
-            used, total = c.get("used", 0) / 1024, c.get("total", 0) / 1024
-            frac = (c.get("used", 0) / c.get("total", 1)) if c.get("total") else 0
-            vcolor = "red" if frac >= 0.85 else ("yellow" if frac >= 0.6 else HEALTHY_GREEN)
-            util = c.get("util")
-            util_s = f" [{_pct_color(util)}]{int(util)}%[/]" if util is not None else ""
-            cards.append(f"gpu{i}: [{vcolor}]{used:.1f}[/]/{total:.1f}GB {_temp(c.get('temp', 0))}{util_s}")
-        lines.extend(cards)   # each GPU on its own row (easier to read than packed side-by-side)
+    # gpu (per-card VRAM + temp + utilization %), each on its own row (easier to read than packed side-by-side)
+    lines.extend(f"gpu{i}: {_card(c)}" for i, c in enumerate(snap.gpu))
+    if getattr(snap.gpu, "unread", 0):
+        lines.append(f"gpu: [yellow]{'perhaps not every card is listed' if snap.gpu else 'could not be read'}[/] (nvidia-smi)")
 
     # cpu + ssd temps on ONE row (uniform 59/85 thresholds; owner 2026-07-03) — combined 2026-07-07 so all
     # three sensors stay visible after the POSTURE panel shrank the HEALTH panel's vertical share (ssd2 was

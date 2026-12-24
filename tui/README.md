@@ -23,8 +23,17 @@ that file. `digest --json` has the same key in `counts`, for its `jobs_ok`, `job
 the name and size of each loaded model, not whether it is at work. The MODELS panel does, and marks a sidecar with `?` if `ss`,
 which it asks for open connections, gave no answer. A connection that `ss` lists counts as work, also if `ss` ended with an error.
 
-`gpu` has one object for each card, with `used`, `total`, `temp` and `util`. `util` is the load in percent, a number, or `null` if
-`nvidia-smi` gave none for this card. An empty `gpu` says that `nvidia-smi` named no card or could not be asked, not that there is none.
+`gpu` has one object for each card, with `used` and `total` (MiB), `temp` (°C) and `util` (the load in percent). Each is a number, or
+`null` if `nvidia-smi` gave none for this card, so a card that has fallen off the bus is an object with four `null`. The place in the list is the
+number of the card: the one that `nvidia-smi` gives in its row, or else the place of the row. An empty `gpu` says that `nvidia-smi` named no card
+or could not be asked, not that there is none. If `nvidia-smi` ended with an error, cards can be missing in the list; the text form of both
+commands says so, the JSON does not.
+
+The same holds in the monitor. HEALTH shows such a card as `could not be read (nvidia-smi)`, a single value as `?`, and an answer of
+`nvidia-smi` that is no list of cards, or ended with an error, in a row of its own. A card whose temperature is not known raises no heat alert, and
+nor does one that is not listed. So the header then says, for example, `gpu0 temp not read` and not `✓clear`, the dot of HEALTH is yellow
+unless an alert makes it red, and the window of the alerts names the card. The memory and the load, which some cards never tell, do not
+change the header. Without an `nvidia-smi` on `PATH` nothing is said of cards at all; if there is one and it cannot be started, it counts as one that fails.
 
 An ollama model counts as at work while a card has a load of 20% or more. If the load is not known, because `nvidia-smi` is missing,
 fails or gives none for one of the cards, and no other card has that much, the MODELS panel marks the model with `?`. The key `u`

@@ -69,7 +69,7 @@ class HealthSnapshot:
     vram_note: str = ""                                          # e.g. "1 big model spans both cards"
     critical_caps: List[Dict] = field(default_factory=list)      # [{"cap","ok","detail"}]; ok None = unknown
     reliability_tail: str = ""                                   # short tail of FLEET_HEALTH_latest.txt
-    gpu: List[Dict] = field(default_factory=list)                # per-card [{"used","total","temp"}] (MiB, °C)
+    gpu: List[Dict] = field(default_factory=list)                # per-card [{"used","total","temp","util"}] (MiB, °C, %); None = not read; `unread` of it as health.gpu_cards() says
     cpu_temp: int = 0                                            # CPU °C (k10temp Tctl); 0 = unknown
     cpu_util: int = None                                         # CPU busy % (from /proc/stat delta); None = unknown
     ssd_temp: int = 0                                            # internal NVMe SSD °C (hwmon Composite); 0 = unknown

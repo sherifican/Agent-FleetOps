@@ -22,6 +22,22 @@ def handle_error(message: str) -> None:
     sys.exit(2)
 
 
+def card_text(card: dict) -> str:
+    """One card for `status` and `context`. A value that is None was not read, and that is said."""
+    used, total, temp, util = card.get("used", 0), card.get("total", 0), card.get("temp", 0), card.get("util")
+    if used is total is temp is util is None:
+        return "could not be read (nvidia-smi)"
+    return ", ".join((
+        "memory could not be checked" if used is total is None else f"{'?' if used is None else used}/{'?' if total is None else total} MiB",
+        "temperature could not be checked" if temp is None else f"{temp}°C",
+        "load could not be checked" if util is None else f"{util}%"))
+
+
+def cards_unread(gpu) -> str:
+    """What stands under the cards if there may be more of them than nvidia-smi listed; "" if not."""
+    return ("perhaps not every card is listed (nvidia-smi)" if gpu else "could not be read (nvidia-smi)") * bool(getattr(gpu, "unread", 0))
+
+
 def fleet_presets(args) -> None:
     """Handle 'fleet presets' command."""
     try:
@@ -167,7 +183,7 @@ def fleet_status(args) -> None:
                     "used": g.get("used", 0),
                     "total": g.get("total", 0),
                     "temp": g.get("temp", 0),
-                    "util": g.get("util")   # None: nvidia-smi gave no load for this card
+                    "util": g.get("util")   # None, here as in the others: nvidia-smi did not give it for this card
                 } for g in health_snapshot.gpu
             ],
             "cpu_temp": health_snapshot.cpu_temp,
@@ -191,11 +207,9 @@ def fleet_status(args) -> None:
                 print(f"  {m.name} ({m.gb} GB)")
             print("GPU usage:")
             for i, g in enumerate(health_snapshot.gpu):
-                used = g.get("used", 0)
-                total = g.get("total", 0)
-                temp = g.get("temp", 0)
-                util = "load could not be checked" if g.get("util") is None else f"{g['util']}%"
-                print(f"  Card {i}: {used}/{total} MiB, {temp}°C, {util}")
+                print(f"  Card {i}: {card_text(g)}")
+            if cards_unread(health_snapshot.gpu):
+                print(f"  {cards_unread(health_snapshot.gpu)}")
             print(f"CPU Temp: {health_snapshot.cpu_temp}°C")
             print(f"SSD Temp: {health_snapshot.ssd_temp}°C")
             print(f"Uptime: {health_snapshot.uptime}")
@@ -458,7 +472,7 @@ def fleet_context(args) -> None:
                     "used": g.get("used", 0),
                     "total": g.get("total", 0),
                     "temp": g.get("temp", 0),
-                    "util": g.get("util")   # None: nvidia-smi gave no load for this card
+                    "util": g.get("util")   # None, here as in the others: nvidia-smi did not give it for this card
                 } for g in health_snapshot.gpu
             ],
             "cpu_temp": health_snapshot.cpu_temp,
@@ -496,12 +510,10 @@ def fleet_context(args) -> None:
             print("### GPU usage")
             if health_snapshot.gpu:
                 for i, g in enumerate(health_snapshot.gpu):
-                    used = g.get("used", 0)
-                    total = g.get("total", 0)
-                    temp = g.get("temp", 0)
-                    util = "load could not be checked" if g.get("util") is None else f"{g['util']}%"
-                    print(f"- Card {i}: {used}/{total} MiB, {temp}°C, {util}")
-            else:
+                    print(f"- Card {i}: {card_text(g)}")
+            if cards_unread(health_snapshot.gpu):
+                print(f"- {cards_unread(health_snapshot.gpu)}")
+            elif not health_snapshot.gpu:
                 print("- None")
                 
             print("")
