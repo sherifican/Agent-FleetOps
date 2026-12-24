@@ -37,7 +37,7 @@ def run():
 ok = True
 orig = sha(TARGET)
 shutil.copy2(TARGET, BACKUP)
-print(f"target: {TARGET.split('/')[-1]}  sha={orig[:12]}")
+print(f"target: {psc._shown(TARGET.split('/')[-1])}  sha={orig[:12]}")
 
 # --- M1: DIVERGED ---
 try:

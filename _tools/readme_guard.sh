@@ -11,7 +11,9 @@ REQUIRED=(
   "Box A" "Box B"
 )
 miss=0
+# What grep says is not passed on: it quotes the path, which can hold a command for a CI log.
+[ -r "$R" ] && [ ! -d "$R" ] || echo "readme_guard: the file to check cannot be read" >&2
 for k in "${REQUIRED[@]}"; do
-  grep -qF -- "$k" "$R" || { echo "readme_guard: MISSING required content: $k" >&2; miss=1; }
+  grep -qF -- "$k" "$R" 2>/dev/null || { echo "readme_guard: MISSING required content: $k" >&2; miss=1; }
 done
 [ $miss -eq 0 ] && echo "readme_guard: all ${#REQUIRED[@]} critical items present" || exit 1

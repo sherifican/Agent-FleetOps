@@ -18,7 +18,8 @@ cd "$root" || exit 1
 # otherwise drain Git's ref list, leaving this hook to conclude "empty push" and admit an
 # unscanned push. Measured 2026-09-05: a self-test that read stdin turned a real two-ref
 # push into "0 commits scanned: empty push input" with exit 0.
-push_input=$(mktemp) || block "cannot create push-input file."
+# What mktemp says is not passed on: it quotes TMPDIR, which can hold a command for a CI log.
+push_input=$(mktemp 2>/dev/null) || block "cannot create push-input file."
 trap 'rm -f -- "$push_input"' EXIT
 cat > "$push_input" || block "cannot read the push protocol input."
 
@@ -68,7 +69,7 @@ printf -v ZERO '%*s' "$width" ''
 ZERO=${ZERO// /0}
 valid_oid() { [[ "$1" =~ ^[0-9a-f]+$ ]] && [ "${#1}" -eq "$width" ]; }
 
-scratch=$(mktemp -d) || block "cannot create temporary workspace."
+scratch=$(mktemp -d 2>/dev/null) || block "cannot create temporary workspace."
 # Both temporaries, in one trap: bash EXIT traps REPLACE rather than stack, so the earlier
 # push_input trap is discarded the moment this one is set and that file would survive every run.
 trap 'rm -rf -- "$scratch"; rm -f -- "$push_input"' EXIT

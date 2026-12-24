@@ -1210,3 +1210,89 @@ def test_what_the_honesty_gate_says_to_its_harness(tmp_path):
     decision = json.loads(claim.stdout)
     assert decision["decision"] == "block" and "##[error]x" in decision["reason"]
     assert_no_command(refused.stdout + "\n" + refused.stderr, 'key="%s" class=UNKNOWN_KEY' % HARMLESS)
+
+
+# ---- the shell programs ------------------------------------------------------------------------------------------
+def bash(script, *args, cwd=None, **env):
+    p = subprocess.run(["bash", str(script), *map(str, args)], cwd=cwd, env={**os.environ, **env}, input="", capture_output=True, text=True,
+                       timeout=120)
+    return p.returncode, p.stdout, p.stderr
+
+
+def test_a_path_that_the_readme_guard_or_the_message_hook_cannot_read(tmp_path):
+    """grep and cat quoted it. What they say is replaced by a sentence without it."""
+    rc, out, err = bash(REPO / "_tools/readme_guard.sh", tmp_path / ODD)
+    assert rc == 1 and err.startswith("readme_guard: the file to check cannot be read\nreadme_guard: MISSING required content: ")
+    assert_no_command(out + "\n" + err)
+    rc, out, err = bash(REPO / "guard/hooks/commit-msg", tmp_path / ODD)
+    assert rc == 1 and err.startswith("commit-msg: the file with the message cannot be read\n"), err
+    assert_no_command(out + "\n" + err)
+    rc, out, err = bash(REPO / "_tools/readme_guard.sh", REPO / "README.md")                                      # CONTROL
+    assert (rc, err) == (0, "") and out.startswith("readme_guard: all ")
+
+
+def test_a_place_for_temporary_files_that_is_not_there(tmp_path):
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    rc, out, err = bash(REPO / "guard/hooks/pre-push", "o", "u", cwd=tmp_path, TMPDIR=str(tmp_path / ODD))
+    assert rc == 1 and "cannot create push-input file." in out + err
+    assert_no_command(out + "\n" + err)
+
+
+@pytest.fixture
+def kit(tmp_path, request):
+    """The hooks and what their installer asks for, in a repository of the given name."""
+    tree = tmp_path / request.param
+    for name in ("guard/hooks/install.sh", "guard/hooks/pre-push", "guard/hooks/commit-msg", "_tools/scan_gate.py", "_tools/owner_banned.hashes"):
+        (tree / name).parent.mkdir(parents=True, exist_ok=True)
+        (tree / name).write_bytes((REPO / name).read_bytes())
+        (tree / name).chmod(0o755)
+    (tree / "_tools/identity_terms.txt").write_text("synthetic" + "fixture\n")
+    subprocess.run(["git", "init", "-q", str(tree)], check=True)
+    git(tree, "config", "--local", "fleetops.approvedIdentity", "x@x.invalid")
+    git(tree, "config", "--local", "core.hooksPath", str(tree / ".git/hooks"))
+    env = {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+    return tree, lambda *args: bash(tree / "guard/hooks/install.sh", *args, cwd=tree, **env)
+
+
+@pytest.mark.parametrize("kit", ["k ##[error]a ' " + AZURE, "ordinary (1) [x]"], indirect=True)
+def test_the_lines_of_the_hook_installer(kit):
+    """Refused, installed, checked, replaced. The command that brings the old hook back
+    is one to copy, so it must still name the files: it is run here."""
+    tree, install = kit
+    odd = "##" in tree.name
+    hook, seen = tree / ".git/hooks/pre-push", str(tree).replace("##[", "##\\x5b").replace("##VsO[", "##VsO\\x5b")
+    for args, status, shown in ((["--check-pre-push-config"], 1, "refused: "),
+                                (["--pre-push-config"], 0, "installed %s/.git/hooks/pre-push (" % seen),
+                                (["--check-pre-push-config"], 0, "parity: OK — %s/.git/hooks/pre-push is" % seen)):
+        rc, out, err = install(*args)
+        assert rc == status, out + err
+        assert_no_command(out + "\n" + err, shown)
+    hook.write_text("#!/bin/sh\n# the old one\n")
+    hook.chmod(0o700)
+    rc, out, err = install("--check-pre-push-config")
+    assert rc == 1
+    assert_no_command(out + "\n" + err, "parity: sha256 of %s/.git/hooks/pre-push differs" % seen)
+    rc, out, err = install("--pre-push-config")
+    assert rc == 1
+    assert_no_command(out + "\n" + err)
+    rc, out, err = install("--pre-push-config", "--replace")
+    assert rc == 0, err
+    assert_no_command(out + "\n" + err, "backup: %s/" % seen)
+    (restore,) = [line.removeprefix("restore: ") for line in out.splitlines() if line.startswith("restore: ")]
+    assert odd or re.fullmatch(r"install -m 700 '%s/.*' '%s'" % (re.escape(str(tree)), re.escape(str(hook))), restore), restore
+    subprocess.run(["bash", "-c", restore], check=True)
+    assert hook.read_text() == "#!/bin/sh\n# the old one\n"
+
+
+def test_an_argument_that_the_hook_installer_does_not_know():
+    rc, out, err = bash(REPO / "guard/hooks/install.sh", ODD)
+    assert rc == 2
+    assert_no_command(out + "\n" + err, "usage: install.sh ", "p\\n::error::x " + HARMLESS)
+
+
+@pytest.mark.parametrize("kit", ["k " + AZURE], indirect=True)
+def test_the_older_way_to_install_the_hooks(kit):
+    tree, install = kit
+    rc, out, err = install()
+    assert rc in (0, 1), err
+    assert_no_command(out + "\n" + err, HARMLESS)

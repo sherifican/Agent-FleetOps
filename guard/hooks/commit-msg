@@ -36,7 +36,8 @@
 #
 # Install: guard/hooks/install.sh   ·   Read the results: guard/delegation_tally.py
 msg_file="$1"
-msg=$(cat "$msg_file")
+# What cat says is not passed on: it quotes the path, which can hold a command for a CI log.
+msg=$(cat "$msg_file" 2>/dev/null) || echo "commit-msg: the file with the message cannot be read" >&2
 
 case "$msg" in
   "fixup!"*|"squash!"*) exit 0 ;;

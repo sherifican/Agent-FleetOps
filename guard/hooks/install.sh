@@ -51,13 +51,31 @@ trap cleanup EXIT
 
 usage_line="usage: install.sh [--pre-push-config [--replace] | --check-pre-push-config]"
 
+# A path is somebody else's text: with a line break in it one message is two lines, and a CI log reads a line that begins
+# with `::error::`, or holds `##[error]` or `##vso[...]`, as a command. So a line break is shown as \n, and `[` as \x5b.
+no_command() {
+  local text=$* out="" command='(##([vV][sS][oO])?)\['
+  text=${text//$'\r'/\\r}
+  text=${text//$'\n'/\\n}
+  while [[ $text =~ $command ]]; do
+    out+=${text%%"${BASH_REMATCH[0]}"*}${BASH_REMATCH[1]}'\x5b'
+    text=${text#*"${BASH_REMATCH[0]}"}
+  done
+  printf '%s\n' "$out$text"
+}
+
+# A path in a command to copy: as before, or quoted by Bash when it cannot be shown as it is.
+quoted() {
+  if [ "$(no_command "$1")" = "$1" ]; then printf "'%s'" "$1"; else no_command "$(printf '%q' "$1")"; fi
+}
+
 usage_error() {
-  echo "$usage_line — $*" >&2
+  no_command "$usage_line — $*" >&2
   exit 2
 }
 
 refuse() {
-  echo "refused: $*" >&2
+  no_command "refused: $*" >&2
   exit 1
 }
 
@@ -78,19 +96,19 @@ mode_of() {
 verify_parity() {
   local f=$1 d
   if [ ! -f "$f" ]; then
-    echo "parity: no regular file at $f" >&2; return 1
+    no_command "parity: no regular file at $f" >&2; return 1
   fi
   if [ ! -x "$f" ]; then
-    echo "parity: $f is not executable" >&2; return 1
+    no_command "parity: $f is not executable" >&2; return 1
   fi
   if ! d=$(digest "$f"); then
-    echo "parity: cannot hash $f" >&2; return 1
+    no_command "parity: cannot hash $f" >&2; return 1
   fi
   if [ "$d" != "$tracked_digest" ]; then
-    echo "parity: sha256 of $f differs from guard/hooks/pre-push" >&2; return 1
+    no_command "parity: sha256 of $f differs from guard/hooks/pre-push" >&2; return 1
   fi
   if ! cmp -s "$tracked" "$f"; then
-    echo "parity: cmp reports $f differs from guard/hooks/pre-push" >&2; return 1
+    no_command "parity: cmp reports $f differs from guard/hooks/pre-push" >&2; return 1
   fi
   return 0
 }
@@ -196,7 +214,7 @@ PY
 
 report_selection() {
   echo "identity source: git-config (fleetops.approvedIdentity in this repository's local config, $n_local value(s); no file or environment shadow)"
-  echo "effective hook path: $dest_abs"
+  no_command "effective hook path: $dest_abs"
 }
 
 do_check() {
@@ -207,7 +225,7 @@ do_check() {
   if ! verify_parity "$dest_abs"; then
     refuse "parity check failed for $dest_abs (read-only; nothing repaired) — rerun: guard/hooks/install.sh --pre-push-config [--replace]"
   fi
-  echo "parity: OK — $dest_abs is executable and byte-identical to guard/hooks/pre-push"
+  no_command "parity: OK — $dest_abs is executable and byte-identical to guard/hooks/pre-push"
 }
 
 make_backup() {
@@ -228,8 +246,8 @@ make_backup() {
     rm -f "$backup_path"
     refuse "backup at $backup_path does not match the existing hook; nothing was replaced"
   fi
-  echo "backup: $backup_path"
-  echo "restore: install -m $old_mode '$backup_path' '$dest_abs'"
+  no_command "backup: $backup_path"
+  no_command "restore: install -m $old_mode $(quoted "$backup_path") $(quoted "$dest_abs")"
 }
 
 # Restore the pre-existing hook from the backup this run made (bytes + mode), verified by hash.
@@ -239,9 +257,9 @@ restore_backup() {
   cat "$backup_path" > "$dest_abs"
   chmod "$old_mode" "$dest_abs"
   if [ "$(digest "$dest_abs")" = "$(digest "$backup_path")" ]; then
-    echo "restored the previous hook at $dest_abs from $backup_path" >&2
+    no_command "restored the previous hook at $dest_abs from $backup_path" >&2
   else
-    echo "WARNING: restore of $dest_abs from $backup_path did not verify; restore by hand: install -m $old_mode '$backup_path' '$dest_abs'" >&2
+    no_command "WARNING: restore of $dest_abs from $backup_path did not verify; restore by hand: install -m $old_mode $(quoted "$backup_path") $(quoted "$dest_abs")" >&2
   fi
 }
 
@@ -292,7 +310,7 @@ do_install() {
     fi
     refuse "parity check failed after installing to $dest_abs; rolled back${backup_path:+ (backup kept: $backup_path)}"
   fi
-  echo "installed $dest_abs (guard/hooks/pre-push, mode 755, parity verified by sha256sum and cmp; identity route: git-config)"
+  no_command "installed $dest_abs (guard/hooks/pre-push, mode 755, parity verified by sha256sum and cmp; identity route: git-config)"
 }
 
 do_legacy() {
@@ -326,7 +344,7 @@ do_legacy() {
     if [ "$d" != "$(digest "$h")" ] || ! cmp -s "$h" "$hooks_abs/$n" || [ ! -x "$hooks_abs/$n" ]; then
       refuse "parity check failed for $hooks_abs/$n after copying $h"
     fi
-    echo "installed $hooks_abs/$n"
+    no_command "installed $hooks_abs/$n"
   done
   # The installed hooks need two inputs that live OUTSIDE the tree, and both fail CLOSED when absent:
   # _tools/identity_terms.txt (gitignored; see _tools/identity_terms.example.txt) for the scan gate,
