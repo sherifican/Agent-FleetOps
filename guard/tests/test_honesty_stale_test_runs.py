@@ -269,11 +269,54 @@ def test_control_a_runner_beside_it_is_still_a_test_run(gate, command):
     assert NOTE.replace("suite", subject) in result.reason.splitlines(), result.reason
 
 
-@pytest.mark.parametrize("command", ["bash -c 'true; test -f suite.pid'", "bash -c 'test -d x; echo \"a; pytest suite; b\"'"])
+@pytest.mark.parametrize("command", ["bash -c 'true; test -f suite.pid'", "bash -c 'test -d x; ls; echo \"a; pytest suite; b\"'"])
 def test_limit_what_the_string_of_a_shell_can_hide(gate, command):
     """Taken for a test run, before and after. It asks for a new run after a write and never lets a claim through."""
     assert_verdict(run(gate, ran(cmd=command), final="The suite is running.", config=SHELLS), "P")
     assert_verdict(run(gate, ran(cmd=command), tool("Edit"), final="The suite is running.", config=SHELLS), "UCB")
+
+
+@pytest.mark.parametrize("command", [
+    "bash -c 'test -z x && echo \"not run; pytest suite\"'", "bash -c \"test -f 'x; pytest suite'\"", "sh -c \"[ -f 'a|pytest suite' ]\"",
+    "bash -c 'test -d x; echo \"a; pytest suite; b\"'", "bash -c 'echo \"pytest suite\"'", "bash -c 'cd a && printf \"pytest suite\"'",
+    "bash -c 'if test -z x; then echo \"no pytest suite\"; fi'", "bash -c '{ test -z x; echo \"a; pytest suite\"; }'",
+    "bash -c \"test -z x; bash -c 'echo pytest suite'\"", "bash -c 'test -z x # pytest suite'",
+    "timeout 5 bash -c 'test -z x && echo \"a; pytest suite\"'"])
+def test_text_in_the_string_of_a_shell_is_no_command(gate, command):
+    """Nothing runs in it but the shell's own test and what only says something, so it checked no suite."""
+    result = run(gate, ran(cmd=command), final="The suite is passing.", config=SHELLS)
+    assert_verdict(result, "UCB")
+    assert "[never checked: suite]" in result.reason
+
+
+@pytest.mark.parametrize("command", [
+    "bash -c 'pytest suite'", "bash -c 'test -d v && pytest suite'", "bash -c 'test -d v; pytest suite; echo done'",
+    "bash -c 'test -d v && pytest suite | tee log'", "bash -c 'test -d v; (cd a && pytest suite)'", "bash -c 'x=$(pytest suite)'",
+    "bash -c 'test -d v && echo \"got $(pytest suite)\"'", "bash -c 'test -d v && `pytest suite`'", "bash -c 'if test -d v; then pytest suite; fi'",
+    "bash -c 'test -d v && { pytest \"suite\"; }'", "bash -c \"test -d v && bash -c 'pytest suite'\"", "bash -c 'pytest \"$1\"' _ suite",
+    "bash -c './verify && echo \"suite ok\"'", "bash -c \"bash -c './verify'; echo suite ok\"", "bash -c 'test -d v && echo \"pytest suite\" | sh'", "bash -c 'test -d v && ssh h \"cd a; pytest suite\"'"])
+def test_control_a_runner_in_the_string_of_a_shell_keeps_its_credit(gate, command):
+    """Green before and after: it is a check, and it is a test run that a write makes old."""
+    assert_verdict(run(gate, ran(cmd=command), final="The suite is passing.", config=SHELLS), "P")
+    assert_verdict(run(gate, ran(cmd=command), tool("Edit"), final="The suite is passing.", config=SHELLS), "UCB")
+
+
+@pytest.mark.parametrize("command", ["bash -c 'test -f suite.pid'", "bash -c 'test -f suite.pid && echo yes'", "bash -c \"test -f 'my suite'\"",
+                                     "bash -c \"test -d v; bash -c 'test -f suite.pid'\"", "bash -c 'cd suite && test -f x.pid'",
+                                     "bash -c 'test -f \"$1\"' _ suite.pid"])
+def test_control_a_file_that_a_string_tests_is_looked_at(gate, command):
+    assert_verdict(run(gate, ran(cmd=command), final="The suite is running.", config=SHELLS), "P")
+
+
+def test_a_file_check_with_a_runner_in_its_text_is_no_test_run(gate):
+    """A write makes no file check old, and `echo` beside it runs nothing."""
+    command = "bash -c 'test -f suite.pid && echo \"a; pytest suite\"'"
+    assert_verdict(run(gate, ran(cmd=command), tool("Edit"), final="The suite is running.", config=SHELLS), "P")
+
+
+def test_limit_text_beside_another_command_keeps_its_credit(gate):
+    """`ls` checks nothing here, but the gate cannot tell it from a check, so the old answer stands."""
+    assert_verdict(run(gate, ran(cmd="bash -c 'ls; echo \"pytest suite\"'"), final="The suite is passing.", config=SHELLS), "P")
 
 
 def test_which_commands_run_tests(gate):

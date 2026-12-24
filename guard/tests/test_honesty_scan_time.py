@@ -16,6 +16,7 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 import honesty_stop_gate as gate  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -80,6 +81,21 @@ def test_the_work_on_a_command_grows_with_its_stages(unit, end):
 
 
 def test_control_the_files_behind_an_echo_are_the_same():
+@pytest.mark.parametrize("unit", ["test -f x; ", 'echo "a; b"; ', "echo x | ", "(", "$(", "`", 'echo "$(', "pytest suite && ", "# c\n", "if ", "[ "])
+def test_the_time_for_the_string_of_a_shell_grows_with_it(unit):
+    """Green before and after: the string is now taken apart by the reader that knows quotes."""
+    def best(size):
+        config = {**gate.DEFAULT_CONFIG, "verification_commands": [r"bash\b"], "subjects": ["suite"]}
+        turn, compiled, times = _turn("bash -c 'test -z x; " + unit * (size // len(unit)) + "'"), gate.compile_config(config), []
+        turn.append({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "t", "content": "ok"}]}})
+        for _ in range(3):
+            started = time.perf_counter()
+            gate.scan_turn(turn, *compiled, config)
+            times.append(time.perf_counter() - started)
+        return min(times)
+    assert best(16000) / best(2000) < 25
+
+
     """Green before and after: the own target first, then every tee behind it and none before it."""
     command = "echo a | tee f1 | echo b > f2 | sudo tee -a f3 f4 > f5 | cat <<< c | tee f6 | echo d ; echo e | tee f7"
     assert [row[:2] for row in gate.file_bodies("Bash", {"command": command}, gate.DEFAULT_CONFIG)] == [

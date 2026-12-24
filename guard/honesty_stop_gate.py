@@ -1107,7 +1107,7 @@ def _runtime_candidates(tool_input, measurement_re, subj_re):
             i += 1
             if not measurement_re.search(raw) or _non_observing(raw):
                 continue
-            named = subjects(raw, subj_re)
+            named = _names(raw, subj_re)
             while i < len(stages) and _FILTER_HEAD.search(stages[i]["raw"]) and not _non_observing(stages[i]["raw"]):
                 named |= subjects(_blank_groups(stages[i]["raw"]), subj_re)
                 i += 1
@@ -1198,8 +1198,8 @@ def _is_shell_test(command):
     return bool(words) and _unquote(words[0]) in _SHELL_TEST
 
 
-def _shell_string(stage):
-    """The commands that a shell is given as one string, as in `bash -c "test -f x"`, else None."""
+def _shell_word(stage):
+    """The word that holds the commands which a shell is given as one string, as in `bash -c "test -f x"`, else None."""
     words, k, found = _started(stage), 1, False
     name = _unquote(words[0]).rsplit("/", 1)[-1] if words else ""
     if not re.fullmatch(r"(?:ba|da|z)?sh", name):
@@ -1207,17 +1207,61 @@ def _shell_string(stage):
     while k < len(words) and words[k].startswith("-"):
         found = found or re.match(r"-[A-Za-z]*c", words[k]) is not None
         k += 2 if _VALUED.fullmatch(f"{name} {words[k]}") else 1
-    return _unquote(words[k]).lstrip("$") if found and k < len(words) else None
+    return words[k] if found and k < len(words) else None
+
+
+def _shell_string(stage):
+    """These commands without the quotes around them, else None."""
+    word = _shell_word(stage)
+    return None if word is None else _unquote(word).lstrip("$")
+
+
+_LEADING = re.compile(r"^(?:[\s!{}]|(?:if|then|elif|else|while|until|do|time)\s|(?:fi|done)(?=\s|$))+")
+_SAYS = re.compile(r"(?:echo|printf|true|false|:)(?=\s|$)")
+_RUNS_INSIDE = re.compile(r"\$\(|`|[<>]\(")
+
+
+def _pieces(string):
+    """The commands in the string of a shell. Quoted text stays in its command, and so does a group in parentheses."""
+    pieces = (_LEADING.sub("", stage) for statement in split_shell(string) for stage in split_shell(statement, statements=False))
+    return [piece for piece in pieces if piece.strip()]
+
+
+def _only_says(string):
+    """Whether nothing runs in the string of a shell but the shell's own test, `cd` and the like, and what only says
+    something. Any other command may be a check or may run what it is given, so the answer is no if there is one."""
+    for piece in _pieces(string):
+        inner = _shell_string(piece)
+        if _RUNS_INSIDE.search(piece) or not (_only_says(inner) if inner is not None else
+                                              _is_shell_test(piece) or _SAYS.match(piece) or _BESIDE.match(piece)):
+            return False
+    return True
+
+
+def _names(stage, subj_re):
+    """The subjects that a stage names. If the string of a shell only says something, its text names none, nor does a
+    quoted word with a `;` or the like in its test: `test -z x && echo "pytest suite"`, `test -f 'x; pytest suite'`."""
+    word = _shell_word(stage)
+    if word is None or not _only_says(_shell_string(stage)):
+        return subjects(stage, subj_re)
+    named = subjects(stage.replace(word, " ", 1), subj_re)
+    for piece in _pieces(_shell_string(stage)):
+        if _is_shell_test(piece):
+            piece = " ".join(w for w in _WORD_RE.findall(piece) if not (re.search("['\"]", w) and re.search(r"[;&|\n]", w)))
+        if not _SAYS.match(piece):
+            named |= _names(piece, subj_re)
+    return named
 
 
 def _commands(stage):
     """The stage itself, or each command in the string of a shell if that begins with the shell's own test. Any other
-    string is left closed: how it begins says whether it is a test run, as before."""
+    string is left closed: how it begins says whether it is a test run, as before. If the string only says something,
+    what it says is left out. In any other, text in quotes may be a command: `test -d x && ssh host "cd a; pytest"`."""
     string = _shell_string(stage)
     if string is None or not _is_shell_test(string.lstrip(" \t\n({!")):
         return [stage]
-    pieces = (re.sub(r"^(?:\s|!|(?:if|then|elif|else|while|until|do|time)\s)+", "", piece)
-              for piece in re.split(r"[;&|\n(){}`]", string))
+    pieces = ([piece for piece in _pieces(string) if not _SAYS.match(piece)] if _only_says(string) else
+              (_LEADING.sub("", part) for part in re.split(r"[;&|\n(){}`]", string)))
     return [command for piece in pieces if piece for command in _commands(piece)]
 
 
@@ -1272,6 +1316,8 @@ def _status_credit(view, candidates, exit1):
 _BESIDE = re.compile(r"(?:cd|echo|export|set|true|:)(?=\s|$)")
 _SHELL_ERROR = re.compile(r"^(?:\S*/)?(?:(?:ba|da|z)?sh|\(eval\)):(?: ?cd:| ?(?:-c: |eval: )?(?:line )?\d+:(.*(?:syntax|parse) error)?)",
                           re.M | re.I)
+# Or one of the builtins above names itself in it: `bash: export: 'A-B=1': not a valid identifier`, `zsh:export:1: ...`.
+_BUILTIN_ERROR = re.compile(r"^(?:\S*/)?(?:(?:ba|da|z)?sh|\(eval\)): ?(?:-c: |eval: )?(?:(?:line )?\d+: ?)?(cd|echo|export|set):", re.M)
 _FAILED_COUNT = re.compile(r"\b[1-9]\d* (?:tests? )?(?:failed|failing|failures?|errors?)\b|\b(?:failures|errors)=[1-9]", re.I)
 # A line of the short summary; `ERROR    root:a.py:3 text` is a line of a log.
 _FAILED_LINE = re.compile(r"^(?:FAILED|ERROR) \S", re.M)
@@ -1369,6 +1415,10 @@ def _failed_test_run(view, candidates, content, subj_re, began):
     error = _SHELL_ERROR.search(text)
     if error and not _FAILED_COUNT.search(text) and (
             error[1] or any(_can_fail_first(statement) for each in views for statement in each["statements"])):
+        return None
+    call = " ".join(statement["raw"] for statement in view["statements"])
+    if not _FAILED_COUNT.search(text) and any(
+            re.search(rf"(?<![\w-]){name}(?![\w-])", call) for name in set(_BUILTIN_ERROR.findall(text))):
         return None
     return run, whole
 
