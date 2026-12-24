@@ -1,5 +1,7 @@
 """Thin verdict contract: crashes and marker contradictions are not kills."""
+import os
 import re
+import subprocess
 import sys
 from pathlib import Path
 import pytest
@@ -413,3 +415,22 @@ def test_the_claim_of_a_prefilter_mutation_quotes_the_check_that_must_catch_it(m
     quoted = re.match("'([^']+)'", mutation["claims"])
     assert quoted and mutation["expect"].startswith(quoted[1]), mutation["claims"]
     assert "no fixture" not in mutation["claims"].lower()
+
+
+def test_the_boundary_check_of_pf3_measures_its_threshold_as_the_claim_says(tmp_path):
+    """The distance is that of two frames, the same under any default."""
+    numpy, image = pytest.importorskip("numpy"), pytest.importorskip("PIL.Image")
+    noise = numpy.random.default_rng(1)
+    for n in range(6):
+        path = tmp_path / ("video/%d/vision/keeps/%d.jpg" % (n % 2, n))
+        path.parent.mkdir(parents=True, exist_ok=True)
+        image.fromarray(noise.integers(0, 255, size=(8, 9)).astype("uint8")).resize((360, 320), image.NEAREST).save(path)
+    mutation = next(x for x in m.MUTATIONS if x["id"] == "PF3")
+    at = set()
+    for default in ("0", "6", "11"):
+        env = {**os.environ, "VI_PHASH_DIST": default, "VISION_CORPUS_GLOB": str(tmp_path / "video/*/vision/keeps/*.jpg")}
+        out = subprocess.run([sys.executable, "-B", str(Path(m.__file__).with_name("test_perceptual_prefilter.py"))], env=env, cwd=tmp_path,
+                             capture_output=True, text=True, timeout=120).stdout
+        at.update(re.findall("OK   %s \u2014 kept=1 at (dist=[1-9].*)" % re.escape(mutation["expect"]), out) or [out])
+    assert len(at) == 1, at
+    assert "two frames of the drift fixture, with their measured distance as the threshold, whatever the default is" in mutation["claims"]
