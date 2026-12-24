@@ -4,6 +4,7 @@ Formalizes the Phase-D live smoke. Uses Textual's run_test() (asyncio_mode=auto 
 The focus lock is pointed at a tmp path so pressing 'f' never touches the real watchers.lock.
 """
 import os
+import re
 import stat
 
 import pytest
@@ -834,15 +835,25 @@ async def test_a_click_takes_the_row_it_is_on_under_a_row_that_is_wrapped(monkey
     import fleet_tui.app as app_module
     from fleet_tui import paths
     found = await _clicked(monkeypatch, app_module, pid, paths.notice(["curation_dir"][:notes]), width, rows, 16)
-    # The mark, the schedule and the last check stand beside the name. A line with none of the name belongs to the row above it,
-    # and one with the mark alone to the row below.
-    whose = {}
-    for at, (text, _) in enumerate(found[notes:], notes):
-        text = text.replace("▶ check", "").replace("never checked", "").strip()
-        named = [row for row in rows if text and set(text) <= set(row)]
-        if named:
-            whose[at], = named
-    assert sorted(set(whose.values())) == sorted(rows) and len(whose) > len(rows)
-    assert {at: found[at][1] for at in whose} == whose
-    end = max(whose)
-    assert {taken for _, taken in found[:notes] + found[end + 2:]} == {{"jobs": "the output of all jobs", "research_playlists": ""}[pid]}
+    lines, rest = found[notes:], {"jobs": "the output of all jobs", "research_playlists": ""}[pid]
+    # What stands beside the name: the mark, and the last check. A line with none of the name belongs to the row above it, and one
+    # with the mark alone to the row below.
+    texts = [re.sub(r"^▶ check|\b(never|checked)\b", "", text).strip() for text, _ in lines]
+    named = {at: row for at, text in enumerate(texts) for row in rows if text and set(text) <= set(row)}
+    end = next((at for at, (text, _) in enumerate(lines) if text.startswith("click a playlist")), max(named) + 1)   # the first line below the rows
+    whose = [named.get(at) or named.get(at + 1 if lines[at][0].strip() == "▶ check" else at - 1) for at in range(end)]
+    assert list(dict.fromkeys(whose)) == rows and len(whose) > len(rows)
+    assert [taken for _, taken in lines] == whose + [rest] * (len(lines) - end) and len(lines) > end
+    assert {taken for _, taken in found[:notes]} <= {rest}
+
+
+@pytest.mark.parametrize("width", [80, 120, 200])
+async def test_a_click_on_a_line_with_only_the_last_check_takes_the_row_above_it(monkeypatch, width):
+    import fleet_tui.app as app_module
+    rows = [name * (width - 4 - len("▶ check  ")) for name in "ad"]   # the name fills the first line
+    rows.insert(1, "b")
+    found = await _clicked(monkeypatch, app_module, "research_playlists", "", width, rows, 6)
+    first = [f"▶ check  {row}" for row in rows]
+    assert [(text.strip(), taken) for text, taken in found[:5]] == [
+        (first[0], rows[0]), ("never checked", rows[0]), (first[1] + "   never checked", "b"), (first[2], rows[2]), ("never checked", rows[2])]
+    assert found[5][0].startswith("click a playlist") and found[5][1] == ""   # the first line below the last row

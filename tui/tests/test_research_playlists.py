@@ -76,15 +76,16 @@ def test_request_check_bad_dir_returns_empty(tmp_path, monkeypatch):
     assert rp.request_check("AI Stuff") == ""
 
 
-@pytest.mark.parametrize("refused", [False, True])
-def test_a_deeply_nested_state_costs_neither_the_request_nor_the_state(tmp_path, monkeypatch, refused):
+@pytest.mark.parametrize("levels,refused", [(3000, False), (3000, True), (1, True)], ids=["deep", "deep-refused", "shallow-refused"])
+def test_a_state_that_cannot_be_written_costs_neither_the_request_nor_the_state(tmp_path, monkeypatch, levels, refused):
     """The request was on disk and request_check() raised, and the state was cut off. How deep Python can write is not the same
-    in every version, so one case has a refusal of its own."""
-    state = tmp_path / "state.json"
-    deep = '"other": ' + "[" * 3000 + "]" * 3000
+    in every version, so two cases have a refusal of their own; the shallow one is read by every version."""
+    state, asked = tmp_path / "state.json", []
+    deep = '"other": ' + "[" * levels + "]" * levels
     state.write_text("{" + deep + "}")
     if refused:
-        def fails(*args, **kw):
+        def fails(data, **kw):
+            asked.append(list(data))
             raise RecursionError
         monkeypatch.setattr(rp.json, "dumps", fails)
     monkeypatch.setenv("FLEET_RESEARCH_STATE", str(state))
@@ -92,6 +93,7 @@ def test_a_deeply_nested_state_costs_neither_the_request_nor_the_state(tmp_path,
     assert os.path.exists(rp.request_check("AI Stuff")) and [row["playlist"] for row in rp.pending_requests()] == ["AI Stuff"]
     assert state.read_text().startswith("{" + deep) and state.read_text().endswith("}")   # with the new time or, if refused, without
     assert not refused or state.read_text() == "{" + deep + "}"
+    assert asked == [["other", "AI Stuff"]] * refused or levels > 1 and not asked   # a version that cannot read the deep one does not write it
 
 
 def _in_the_way(folder):
