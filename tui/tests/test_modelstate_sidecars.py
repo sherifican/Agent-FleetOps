@@ -220,14 +220,19 @@ def test_the_unload_key_stops_the_ollama_model_and_not_the_sidecar_of_the_same_n
 @pytest.mark.parametrize("row,shown", [
     ('"loaded": true, "busy": true', "▶ x busy 9.0 tok/s"), ('"loaded": true, "busy": true, "port": 81', "▶ x :81 busy 9.0 tok/s"),
     ('"state": "busy"', "▶ x busy 9.0 tok/s"), ('"loaded": true', "◍ x idle 9.0 tok/s"), ('"loaded": true, "port": 81', "◍ x :81 idle"),
-    ('"state": "idle", "busy": true', "◍ x idle 9.0 tok/s"), ('"state": "asleep", "busy": true', "◌ x asleep")])
+    ('"state": "idle", "busy": true', "◍ x idle 9.0 tok/s"), ('"state": "asleep", "busy": true', "◌ x asleep"),
+    ('"loaded": true, "busy": null', "? x not known (relay file) 9.0 tok/s"), ('"loaded": true, "busy": null, "port": 81, "state": "odd"', "? x :81 not known (relay file)"),
+    ('"loaded": true, "busy": false', "◍ x idle 9.0 tok/s"), ('"state": "busy", "busy": null', "▶ x busy 9.0 tok/s"), ('"state": "idle", "busy": null', "◍ x idle 9.0 tok/s"),
+    ('"state": "down", "busy": null', "× x down"), ('"busy": null', "n/a")])
 def test_a_row_of_a_relay_file_that_is_at_work_is_not_idle(tmp_path, row, shown):
-    """The first two said `idle`. The others are controls: a `state` in the file counts before its `busy`."""
+    """The first two said `idle`, and so did a `busy` of null, which says that it is not known. The others are controls: a `state` in
+    the file counts before its `busy`."""
     from textual.content import Content
     from fleet_tui.models import FleetBox, ThroughputRow
     from fleet_tui.sources import boxes
     from fleet_tui.widgets.format import format_box_models
     (tmp_path / "models.json").write_text('[{"name": "x", %s}]' % row)
-    box = FleetBox(name="rack", kind="remote", models_path=str(tmp_path / "models.json"))
-    text = format_box_models([box], {"rack": boxes.read_models(box)}, {"rack": {"x": ThroughputRow("x", 9.0, "rack")}})
-    assert Content.from_markup(text).plain == "rack MODELS\n" + shown
+    for kind in ("remote", "local"):   # a box of this machine can have a relay file too
+        box = FleetBox(name="rack", kind=kind, models_path=str(tmp_path / "models.json"))
+        text = format_box_models([box], {"rack": boxes.read_models(box)}, {"rack": {"x": ThroughputRow("x", 9.0, "rack")}})
+        assert Content.from_markup(text).plain == "rack MODELS\n" + shown

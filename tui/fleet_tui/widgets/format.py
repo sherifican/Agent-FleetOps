@@ -1040,6 +1040,8 @@ def format_box_models(boxes, models_by_box, throughput=None):
                 mark, state_text = "[dim]◌[/]", "asleep"
             elif state == "down":
                 mark, state_text = "[red]×[/]", "down"
+            elif getattr(row, "busy", False) is None and (getattr(box, "models_path", "") or getattr(box, "kind", "local") != "local"):
+                mark, state_text = "[dim]?[/]", "not known (relay file)"   # it holds `"busy": null`; nothing was checked here
             elif getattr(row, "busy", False) is None:
                 colour, _, program = _unchecked(row)
                 mark, state_text = f"{colour}?[/]", f"could not be checked ({program})"

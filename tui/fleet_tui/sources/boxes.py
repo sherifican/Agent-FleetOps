@@ -89,8 +89,11 @@ def read_models(box, local_models=()):
             state = str(row.get("state", "") or "").lower()
             if state not in {"", "busy", "idle", "asleep", "down"}:
                 state = ""
+            busy = row.get("busy", state == "busy")
+            if busy is None and state:   # a usable state counts first; without one a null stays: not known
+                busy = state == "busy"
             out.append(ModelState(name=str(row["name"]), loaded=bool(row.get("loaded", state in {"busy", "idle"})),
-                                  gb=float(amount(row.get("gb"))), busy=bool(row.get("busy", state == "busy")),
+                                  gb=float(amount(row.get("gb"))), busy=None if busy is None else bool(busy),
                                   device=str(row.get("device", "") or ""), port=int(amount(row.get("port"))),
                                   state=state, wake_on_use=bool(row.get("wake_on_use", False))))
         return out
