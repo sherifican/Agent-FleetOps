@@ -47,13 +47,13 @@ def _read_state() -> dict | None:
 
 
 def _last_checked(state: dict, name: str) -> str | None:
-    """The recorded time of the last check of a playlist: "" if none is recorded, None if its entry is no object or the time in
-    it is no text, so that it is not known."""
+    """The recorded time of the last check of a playlist: "" if none is recorded, None if its entry is no object, so that it is
+    not known."""
     entry = state.get(name, {})
     if not isinstance(entry, dict):
         return None
     checked = entry.get("last_checked")
-    return "" if checked is None else checked if isinstance(checked, str) else None
+    return "" if checked is None else str(checked)
 
 
 def read_playlists() -> list:

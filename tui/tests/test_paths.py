@@ -625,7 +625,7 @@ async def test_control_a_request_is_recorded_in_a_state_that_can_be_read_or_is_n
 NOT_KNOWN, NEVER = "last check not known", "never checked"
 RECORDED = {"null": ('{"last_checked": null}', NEVER), "text": ('"x"', NOT_KNOWN), "nothing": ("null", NOT_KNOWN), "list": ('[{"last_checked": ""}]', NOT_KNOWN),
             "a-number": ('{"last_checked": 1767312000}', NOT_KNOWN), "false": ('{"last_checked": false}', NOT_KNOWN), "no-time": ('{"last_checked": "[/b] soon"}', NOT_KNOWN),
-            "control-none": ('{"last_result": "3 new"}', NEVER), "control-blank": ('{"last_checked": ""}', NEVER), "control-object": ("{}", NEVER)}
+            "control-a-number-that-is-a-date": ('{"last_checked": 20260102}', "checked days ago"), "control-none": ('{"last_result": "3 new"}', NEVER), "control-blank": ('{"last_checked": ""}', NEVER), "control-object": ("{}", NEVER)}
 
 
 @pytest.mark.parametrize("width", [80, 120, 200])
