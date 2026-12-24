@@ -154,8 +154,8 @@ def test_the_second_report_has_no_credit(gate):
 
 @pytest.mark.parametrize("probe, claim", [
     ("pgrep -af deploy", "The deploy is running."),
-    ("pgrep -af suite", CLAIM),
-    ("pgrep -af 'pytest suite'", CLAIM),
+    ("pgrep -af suite", "The suite is running."),
+    ("pgrep -af 'pytest suite'", "The suite is running."),
     ("systemctl status suite", CLAIM),
     ("supervisorctl status api-test", "The api-test is running."),
     ("supervisorctl status deploy", "The deploy is running."),
@@ -166,11 +166,22 @@ def test_control_a_liveness_check_keeps_its_credit(gate, probe, claim):
     assert_verdict(run(gate, ran(cmd=probe), tool("Edit"), final=claim), "P")
 
 
+@pytest.mark.parametrize("probe", ["pgrep -af suite", "pgrep -af 'pytest suite'"])
+def test_a_process_list_has_no_credit_for_a_result(gate, probe):
+    """Two rows of the control above said that it backs "is passing". It keeps its credit for "is running" only."""
+    for steps in ([ran(cmd=probe)], [ran(cmd=probe), tool("Edit")]):
+        result = run(gate, *steps)
+        assert_verdict(result, "UCB")
+        assert "it only lists processes, and that shows no result" in result.reason
+
+
 def test_only_the_credit_of_the_test_run_goes(gate):
     result = run(gate, ran(), ran("p", "pgrep -af deploy"), tool("Edit"), final="The suite is passing. The deploy is running.")
     stale(result)
-    assert_verdict(run(gate, ran(), ran("p", "pgrep -af suite"), tool("Edit")), "P")     # both had credited it
-    assert_verdict(run(gate, ran("p", "pgrep -af suite"), ran(), tool("Edit")), "P")
+    for steps in ([ran(), ran("p", "pgrep -af suite")], [ran("p", "pgrep -af suite"), ran()]):      # both had credited it
+        assert_verdict(run(gate, *steps, tool("Edit"), final="The suite is running."), "P")
+        assert_verdict(run(gate, *steps), "P")
+        stale(run(gate, *steps, tool("Edit")))          # but only the test run had shown that it is passing
 
 
 def test_a_runner_under_its_own_name_is_known_by_the_suite_it_credits(gate):

@@ -592,7 +592,7 @@ def _claims_beside_quotations(folded, claim_re):
 
 
 def _broken_claims(text, heredoc, claim_re, subj_re, non_subjects):
-    """(claim, as written, clause, subjects) of each claim phrase that is one only when blanks are folded. Clause and
+    """(claim, as written, clause, subjects, place) of each claim phrase that is one only when blanks are folded. Clause and
     subjects come from the text as it was written, where a line end is still a boundary, as for every other claim.
     Only if the break lies beside the phrase, where the pattern looks but takes nothing, do they come from the folded
     text: the line of the phrase alone would not show what it is about."""
@@ -613,7 +613,7 @@ def _broken_claims(text, heredoc, claim_re, subj_re, non_subjects):
             source = (folded if beside else text).replace(_QUOTED, " ")
             read[beside] = claim_clauses(source, subj_re, non_subjects, gap=r"\s+")
         clause, named = read[beside](first, last) if beside else read[beside](start, end)
-        yield claim, written, clause.replace("\\\n", "") if heredoc else clause, named
+        yield claim, written, clause.replace("\\\n", "") if heredoc else clause, named, (text, start, end)
 
 
 def subjects(t, subj_re):
@@ -639,6 +639,35 @@ def claim_subjects(text, subj_re, non_subjects, gap=" "):
         if m.group(2) and candidate not in non_subjects:
             out.add(candidate)
     return out
+
+
+# A claim phrase that states a result needs a check that shows one (_credits). Which word states it:
+_RESULT_WORD = re.compile(r"\b(?:pass(?:es|ed|ing)?|green|succe(?:ss(?:ful(?:ly)?)?|ed(?:s|ed|ing)?)|fail(?:s|ed|ing)?)\b", re.I)
+_GAP = rf"(?:{_BLANK}+|{_BLANK}*\r?\n{_BLANK}*)"
+# What may stand behind that word if it is what the message says: "is passing again.", not "is passing messages on".
+# Adverbs, and then the end of the clause or a word that begins another one. Any other word may be what is passed.
+_SAYS_IT = re.compile(
+    rf"[*_]*(?:{_GAP}[✅✔✓\ufe0f]+)?"
+    rf"(?:{_GAP}[*_]*(?:again|now|right{_GAP}now|today|yesterday|already|currently|locally|here|everywhere|too|also|finally|cleanly|completely"
+    rf"|consistently|reliably|so{_GAP}far|for{_GAP}now|as{_GAP}(?:well|expected|before)|once{_GAP}more|this{_GAP}time)(?![\w'’-])[*_]*){{0,3}}"
+    rf"(?:[.!,;:…]+[*_)\]'’”]*(?=\s|\Z)|{_BLANK}*(?:\Z|[)\]|]|[–—]|{_BLANK}--?(?=\s)|\((?=\d)"
+    rf"|\r?\n(?={_BLANK}*(?:[\r\n]|\Z|\||[-*+•·]\s|\d+[.)]\s|\#{{1,6}}\s)))"
+    rf"|{_GAP}(?:after|although|because|before|since|though|until|when|whereas|while|with|without|in{_GAP}\d[\d.,]*{_BLANK}*(?:m?s|sec\w*|min\w*))\b"
+    rf"|{_GAP}(?:and|but){_GAP}(?:the|a|an|I|it|its|they|this|that|there|we|you|is|are|was|has|have|can|no|nothing|ready)\b)", re.I)
+# In front of it in the same clause: words that ask, plan or deny. A process list keeps the answer it gave there.
+_DOES_NOT_SAY = re.compile(
+    r"\b(?:whether|if|unless|should|would|could|might|may|must|will|cannot|expect|hope|assum(?:e|ing)|wait|make sure|be sure|not sure"
+    r"|ensure|unclear|unknown|unsure)\b|\bcan['’]t\b|\b(?:when|whenever|once|until|till|as soon as)\b[^,]*\Z"
+    r"|(?:\b(?:not|never|no|nobody|nothing|without)\b|n['’]t\b)(?!.*\b(?:and|but)\b)[^,]*\Z", re.I | re.S)
+_CLAUSE_END = re.compile(r"[.;!?]\s|\s[–—]\s|\n\s*(?:\n|[-*+•·|#]|\d+[.)]\s)")
+
+
+def _says_result(text, start, end):
+    """Whether the phrase at text[start:end] says that something passed or failed. In doubt it does not: what a process
+    list backed before, it backs then. TEXT has _QUOTED in the place of a quotation, which can be what is passed."""
+    if not any(word.start() < end and _SAYS_IT.match(text, word.end()) for word in _RESULT_WORD.finditer(text, start, end + 20)):
+        return False
+    return _DOES_NOT_SAY.search(_CLAUSE_END.split(text[max(0, start - 200):start])[-1]) is None
 
 
 def claim_clauses(txt, subj_re, non_subjects, gap=" "):
@@ -1092,6 +1121,15 @@ def _status_view(command):
                 has_reserved_head=has_reserved_head)
 
 
+# A check that shows a result earns each subject twice: under its name, and under its name with this in front. A phrase that
+# states a result asks for the second one. Both are earned, taken back and withheld by the same rules.
+_RESULT = "result\0"
+
+
+def _credits(names):
+    return {*names, *(_RESULT + name for name in names)}
+
+
 def _runtime_candidates(tool_input, measurement_re, subj_re):
     command = tool_input.get("command") if isinstance(tool_input, dict) else None
     if not isinstance(command, str):
@@ -1111,7 +1149,9 @@ def _runtime_candidates(tool_input, measurement_re, subj_re):
             while i < len(stages) and _FILTER_HEAD.search(stages[i]["raw"]) and not _non_observing(stages[i]["raw"]):
                 named |= subjects(_blank_groups(stages[i]["raw"]), subj_re)
                 i += 1
-            candidates.append(dict(subjects=named, tested=_tested(_blank_groups(stages[first]["raw"]), named),
+            tested = _tested(raw, named)
+            shown = (lambda names: names) if _lists_processes(raw) else _credits
+            candidates.append(dict(names=named, subjects=shown(named), tested=shown(tested),
                                    statement_index=index, first_stage=first,
                                    last_filter_stage=i - 1, chain_id=statement["chain_id"]))
     return view, candidates
@@ -1243,6 +1283,26 @@ def _only_says(stage):
     return string is not None and not _runs_inside(stage) and all(
         _only_says(piece) or not _runs_inside(piece) and (_looks(piece) or _SAYS.match(piece) is not None)
         for piece in _pieces(string))
+
+
+# Behind a process list these leave out a part of it, or count it.
+_SHORTENS = re.compile(r"(?:head|tail|wc|sort|uniq|cut|tr)(?=\s|$)")
+
+
+def _lists_processes(stage):
+    """Whether it only lists processes, also in the string of a shell. That shows what runs, and never how it ended. A string
+    with any other command in it may show more, so the answer is no then."""
+    string = _shell_string(stage)
+    if string is None:
+        return _stage_head(stage)[0] in _EXIT1_LIVENESS_PROBES
+    lists = False
+    for statement in split_shell(string) if re.search(r"\b(?:pgrep|ps)\b", string) else ():
+        first, *behind = [_LEADING.sub("", _blank_groups(part)) for part in split_shell(statement, statements=False)] or [""]
+        if _lists_processes(first) and all(_FILTER_HEAD.search(part) or _SHORTENS.match(part) for part in behind):
+            lists = True
+        elif first and (behind or _runs_inside(statement) or not (_SAYS.match(first) or re.match(r"cd(?=\s|$)", first))):
+            return False
+    return lists
 
 
 def _looks(command):
@@ -1446,7 +1506,7 @@ def _test_run(view, candidate, subj_re, began):
     words = [found for word in " ".join([head or "", *args]).split() if (found := subjects(word, subj_re))]
     named = frozenset().union(*words)
     known = _runs_tests(_commands(stage))
-    run = named or frozenset(candidate["subjects"]), str(folder), "" if known else (_started(stage) or [stage])[0], began
+    run = named or frozenset(candidate["names"]), str(folder), "" if known else (_started(stage) or [stage])[0], began
     decided = index is not None and (known or _tested(stage, named))
     return run, bool(words) and all(found == named for found in words), stage if decided else None, views
 
@@ -1530,7 +1590,7 @@ def _standing(run, credit, failed, whole):
     if (began > failed_began or (folder and failed_folder and folder != failed_folder)
             or failed_program not in ("", program)):
         return credit
-    return set() if named == failed_named else credit - failed_named if whole else credit
+    return set() if named == failed_named else credit - _credits(failed_named) if whole else credit
 
 
 _FAILURE_WORD = re.compile(
@@ -1930,14 +1990,15 @@ _MAX_LISTED = 1000
 
 
 def scan_body(text, verified, claim_re, completion_re, subj_re, non_subjects, where=None, fold=False, continued=None,
-              refuted=frozenset()):
+              refuted=frozenset(), results=False):
     """The claim loop over one body of text (a prose block or a file body). Returns the
     unbacked claims as (claim, missing, ctx, where) — `where` is None for prose.
 
     fold: look again for phrases broken by a line end or by several blanks, in `continued` if there is one. What is
     found without it is judged first and in the same way, so folding only ever adds a finding.
     refuted: subjects whose test run passed and later failed. Not a finding: that the run has ended, or a claim in a
-    text that itself says that something failed; whether it says so of the same thing cannot be decided here."""
+    text that itself says that something failed; whether it says so of the same thing cannot be decided here.
+    results: `verified` and `refuted` hold the credits for results too (_RESULT), and so does what is missing."""
     bad = []
     view = strip_quoted(text, _QUOTED) if fold else None
     txt = strip_quoted(text) if view is None or _QUOTED in text else view.replace(_QUOTED, " ")
@@ -1946,22 +2007,27 @@ def scan_body(text, verified, claim_re, completion_re, subj_re, non_subjects, wh
         read = None
         for m in claim_re.finditer(txt):
             read = read or claim_clauses(txt, subj_re, non_subjects)
-            yield (m.group(0), m.group(0), *read(m.start(), m.end()))
+            yield (m.group(0), m.group(0), *read(m.start(), m.end()), (None, m.start(), m.end()))
         if fold:
             yield from _broken_claims(view if continued is None else strip_quoted(continued, _QUOTED),
                                       continued is not None, claim_re, subj_re, non_subjects)
 
-    judged = told = None
-    for n_claim, (claim, written, ctx, cs) in enumerate(claims()):
+    judged = told = marked = None
+    for n_claim, (claim, written, ctx, cs, (source, start, end)) in enumerate(claims()):
         if where is not None and n_claim >= _MAX_CLAIMS:
             bad.append(("CANNOT CHECK", [], f"more than {_MAX_CLAIMS} claim phrases in one body — "
                         "split the write, or keep the claims in prose", where))
             break
         if cs is not judged:                  # a clause with many claims has one set of subjects
             judged, unbacked = cs, cs - verified
+            unshown = {_RESULT + subject for subject in cs} - verified if results else ()
         completion = any(completion_re.fullmatch(phrase.strip()) for phrase in {claim, written})
         if cs:
             missing = unbacked
+            if len(unshown) > len(unbacked):  # some have been looked at, but by nothing that shows a result
+                if source is None:
+                    source = marked = marked or view or strip_quoted(text, _QUOTED)       # as long as `txt`
+                missing = unshown if _says_result(source, start, end) else unbacked
             if refuted and missing & refuted:
                 told = _names_failure(text) if told is None else told
                 if completion or told:
@@ -1984,17 +2050,17 @@ def scan_body(text, verified, claim_re, completion_re, subj_re, non_subjects, wh
     return bad
 
 
-def scan_joined_body(text, continued, *known, where, refuted=frozenset()):
+def scan_joined_body(text, continued, *known, where, **judging):
     """scan_body for a heredoc in which the shell joins lines. The file holds the joined text, so that one is judged
     like any other body: phrase, clause and subject are what a reader finds. The lines as they were written are
     judged too, and what only they show is kept, so joining never takes a finding away."""
-    bad = scan_body(_JOINT.sub(r"\1", continued), *known, where=where, fold=True, refuted=refuted)
+    bad = scan_body(_JOINT.sub(r"\1", continued), *known, where=where, fold=True, **judging)
 
     def shown(finding):
         """The joined text has this finding: the same phrase in a clause that contains the written one."""
         clause = finding[2].replace("\\ ", "").rstrip("\\")
         return any(finding[0].split() == other[0].split() and clause in other[2] for other in bad)
-    as_written = scan_body(text, *known, where=where, fold=True, continued=continued, refuted=refuted)
+    as_written = scan_body(text, *known, where=where, fold=True, continued=continued, **judging)
     return (bad + [finding for finding in as_written if not shown(finding)])[:_MAX_FINDINGS]
 
 
@@ -2437,11 +2503,14 @@ def scan_turn(turn, claim_re, completion_re, measurement_re, subj_re, non_subjec
     refuted = set()         # taken back because the same check failed later
 
     def append_findings(findings):
-        for finding in findings:
-            if status_notes is not None and finding[0] != "CANNOT CHECK":
-                status_notes[len(bad)] = {subject: withheld[subject] for subject in finding[1]
-                                          if subject in withheld and subject not in verified}
-            bad.append(finding)
+        for claim, missing, *rest in findings:
+            names = [subject.removeprefix(_RESULT) for subject in missing]
+            if status_notes is not None and claim != "CANNOT CHECK":
+                # What was looked at, and is missing only as a result, was looked at by a process list alone.
+                causes = {name: withheld.get(subject) or ("listed" if name in verified else withheld.get(name))
+                          for name, subject in zip(names, missing) if subject not in verified}
+                status_notes[len(bad)] = {name: cause for name, cause in causes.items() if cause}
+            bad.append((claim, names, *rest))
 
     for d in turn:
         msg = d.get("message") or {}
@@ -2474,11 +2543,11 @@ def scan_turn(turn, claim_re, completion_re, measurement_re, subj_re, non_subjec
                             if fit:
                                 known = verified, claim_re, completion_re, subj_re, non_subjects
                                 if fold and continued is not None:
-                                    claims = scan_joined_body(body, continued, *known, where="", refuted=refuted)
+                                    claims = scan_joined_body(body, continued, *known, where="", refuted=refuted, results=True)
                                 else:
-                                    claims = scan_body(body, *known, where="", fold=fold, refuted=refuted)
+                                    claims = scan_body(body, *known, where="", fold=fold, refuted=refuted, results=True)
                                 # A probe in this same call has not returned when the file is written.
-                                found += [(c, m, ctx + " ‖ a probe of " + ", ".join(sorted(measured)) +
+                                found += [(c, m, ctx + " ‖ a probe of " + ", ".join(sorted({s.removeprefix(_RESULT) for s in measured})) +
                                            " in this same call had not returned yet — write the file AFTER its result", w)
                                           if set(m) & measured else (c, m, ctx, w) for c, m, ctx, w in claims]
                         except Exception as e:
@@ -2516,7 +2585,7 @@ def scan_turn(turn, claim_re, completion_re, measurement_re, subj_re, non_subjec
                 elif c.get("type") == "text":
                     bad.extend(scan_background(c.get("text", ""), background, contradictions))
                     append_findings(scan_body(c.get("text", ""), verified, claim_re, completion_re,
-                                         subj_re, non_subjects, fold=fold, refuted=refuted))
+                                         subj_re, non_subjects, fold=fold, refuted=refuted, results=True))
         elif d.get("type") in ("user", "attachment"):
             for use, c in [*((None, c) for c in content if c.get("type") == "tool_result"), *(pairs or {}).get(id(d), ())]:
                 ended = use is not None
@@ -2620,6 +2689,10 @@ def block_message(bad, verify_hint, status_notes=None, *, file_findings=()):
             if cause == "failed":
                 lines.append(f"  • Test run of {subject}: a file was written after it, and the last attempt to run it "
                              "again did not pass.")
+                continue
+            if cause == "listed":
+                lines.append(f"  • Probe of {subject}: it only lists processes, and that shows no result; run the check that "
+                             "shows whether it passed.")
                 continue
             explanation = {
                 "background": "run in the background, so its status was not observed",
