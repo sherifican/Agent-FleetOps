@@ -2005,7 +2005,7 @@ def _display_reference(value):
     return json.dumps(value[:end] + "...", ensure_ascii=True)
 
 
-def render_findings(bad, contradictions, verify_hint, status_notes=None):
+def render_findings(bad, contradictions, verify_hint, status_notes=None, left_out=0):
     if not contradictions:
         return block_message(bad, verify_hint, status_notes)
     statuses = {status for _, status, _ in contradictions}
@@ -2023,6 +2023,8 @@ def render_findings(bad, contradictions, verify_hint, status_notes=None):
         if where is not None:
             line += f" Written to {_display_reference(where)}; correct the file."
         lines.append(line)
+    if left_out:
+        lines.append(f"Lines left out here: {left_out}.")
     reason = "\n".join(lines)
     if bad:
         reason += "\n\nOrdinary claim findings:\n" + block_message(
@@ -3053,7 +3055,7 @@ def _scan_stop(inp, record):
             record.update(outcome="CANNOT CHECK",
                           reason_code="IDENTITY_INPUT_INVALID" if invalid_identity else
                           "SESSION_NOT_OBSERVED" if session_miss else "PROMPT_NOT_OBSERVED")
-            return identity_reason + ("\n\n" + render_findings(bad, contradictions, cfg["verify_hint"], notes) if bad or contradictions else ""), record
+            return identity_reason + ("\n\n" + render_findings(bad, contradictions, cfg["verify_hint"], notes, unlisted[1]) if bad or contradictions else ""), record
         if not bad and not contradictions:
             record.update(outcome="PASS", reason_code="PASS")
             return None, record
@@ -3061,7 +3063,7 @@ def _scan_stop(inp, record):
         record.update(outcome="CANNOT CHECK" if incomplete else "BLOCK",
                       reason_code="SCAN_INCOMPLETE" if incomplete else
                       "BACKGROUND_CONTRADICTION" if contradictions else "UNBACKED_CLAIM")
-        return render_findings(bad, contradictions, cfg["verify_hint"], notes), record
+        return render_findings(bad, contradictions, cfg["verify_hint"], notes, unlisted[1]), record
     except Exception as exc:
         return _evaluation_error(record, exc)
 

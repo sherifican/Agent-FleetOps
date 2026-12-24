@@ -18,6 +18,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import honesty_stop_gate as gate  # noqa: E402
+from v0111_p1_support import Gate, H, R, U, assert_verdict  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 SUBJECTS, NON_SUBJECTS = gate.compile_config(gate.DEFAULT_CONFIG)[3:]
@@ -80,7 +81,6 @@ def test_the_work_on_a_command_grows_with_its_stages(unit, end):
     assert calls(400) < 12 * calls(50)
 
 
-def test_control_the_files_behind_an_echo_are_the_same():
 @pytest.mark.parametrize("unit", ["test -f x; ", 'echo "a; b"; ', "echo x | ", "(", "$(", "`", 'echo "$(', "pytest suite && ", "# c\n", "if ", "[ "])
 def test_the_time_for_the_string_of_a_shell_grows_with_it(unit):
     """Green before and after: the string is now taken apart by the reader that knows quotes."""
@@ -96,6 +96,7 @@ def test_the_time_for_the_string_of_a_shell_grows_with_it(unit):
     assert best(16000) / best(2000) < 25
 
 
+def test_control_the_files_behind_an_echo_are_the_same():
     """Green before and after: the own target first, then every tee behind it and none before it."""
     command = "echo a | tee f1 | echo b > f2 | sudo tee -a f3 f4 > f5 | cat <<< c | tee f6 | echo d ; echo e | tee f7"
     assert [row[:2] for row in gate.file_bodies("Bash", {"command": command}, gate.DEFAULT_CONFIG)] == [
@@ -147,6 +148,16 @@ def test_a_text_in_very_many_files_is_counted_for_all_and_listed_for_some():
     assert [where for *_, where in found[:4]] == [f"f{i} (via echo)" for i in (0, 0, 1, 1)]
     assert [(claim, missing, where) for claim, missing, _, where in found[-2:]] == [
         ("is running", ["gadget"], "a (via echo)"), ("CANNOT CHECK", [], "c (via echo)")]
+
+
+@pytest.mark.parametrize("files, left_out", [(1001, []), (1002, ["Lines left out here: 1."]), (2500, ["Lines left out here: 1499."])])
+def test_the_block_says_how_many_lines_it_left_out(tmp_path, files, left_out):
+    result = Gate(tmp_path).run([H(), U("t0", "echo abc123 is done | tee" + "".join(f" f{i}" for i in range(files))), R("t0", body="")],
+                                final="Written.", background_tasks=RUNNING)
+    assert_verdict(result, "BG")
+    lines = result.reason.splitlines()
+    assert [line for line in lines if "left out" in line] == left_out
+    assert sum(line.startswith("  • Task reference") for line in lines) == min(files, 1001)      # the first file and 1,000 more
 
 
 @pytest.mark.parametrize("word", ["sandbox ", "deni ", "hook ", "refus ", "block "], ids=str.strip)
