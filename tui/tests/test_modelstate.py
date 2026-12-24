@@ -399,7 +399,7 @@ def test_a_row_of_ollama_without_a_name_is_no_model(key_u, row):
     left = " 1 left loaded: ollama gives no usable name"
     assert key_u('{"models": [%s]}' % row) == ([("No idle models to unload." + left, "warning")], [])
     rows = modelstate.list_models()
-    assert (rows, rows.unusable, rows.unread) == ([], 1, 0) and format_models(rows) == "(no models)\n" + line
+    assert (rows, rows.unusable, rows.unread) == ([], 1, 0) and format_models(rows) == line
     assert key_u('{"models": [%s, {"name": "a", "size_vram": 9}]}' % row) == ([("▶ Sent `ollama stop` for idle models: a ·" + left, "information")], ["a"])
     rows = modelstate.list_models()
     assert ([model.name for model in rows], rows.unusable) == (["a"], 1) and format_models(rows).split("\n")[-1] == line
@@ -436,6 +436,17 @@ def test_no_models_is_said_only_if_ollama_said_so(ollama, ps, tags, first, last)
     lines = format_models(modelstate.list_models()).split("\n")
     assert ("did not answer" in lines[-1]) is bool(last) and (not last or lines[-1] == f"[dim]{last}[/]")
     assert lines[0].startswith(first) if first else len(lines) == 1
+
+
+@pytest.mark.parametrize("ps,tags,shown", [
+    (NONE, '{"models": [{}]}', ["on-disk"]), ('{"models": [{}]}', NONE, ["loaded-model"]), ('{"models": [5]}', '{"models": [5]}', ["loaded-model", "on-disk"]), (NONE, NONE, [])],
+    ids=["on-disk", "loaded", "both", "control-both-lists-empty"])
+def test_no_models_is_not_said_above_a_row_that_was_left_out(ollama, ps, tags, shown):
+    """ollama did not say that it has none: it has one that cannot be named."""
+    from fleet_tui.widgets.format import format_models
+    ollama(ps, tags)
+    lines = [f"[yellow]⚠ ollama: 1 {kind} row could not be used[/]" for kind in shown]
+    assert format_models(modelstate.list_models()).split("\n") == (lines or ["(no models)"])
 
 
 @pytest.mark.parametrize("row", [*('{%s, "size": 5}' % name for name in NAMELESS.values()), "5", "null", "[]"], ids=[*NAMELESS, "no-object", "no-row", "a-list"])

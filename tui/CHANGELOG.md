@@ -1,6 +1,7 @@
 ## Unreleased
 
 - MODELS says `ollama did not answer: its models are not known` if so, or only of the loaded ones or those on disk. Before, it said `(no models)`.
+  Nor does it say that any more above a line that a row of ollama could not be used.
 - HEALTH, `fleet status` and `fleet context` leave out a row of ollama's loaded models without a usable name and say how many there are. Before,
   they listed it as `?` or `[]`, and a row that is no object stopped all three.
 - A row of ollama's models on disk without a usable name is left out and counted. Before, a name that is a list stopped the refresh and `u`, and

@@ -763,7 +763,7 @@ def format_models(states: list, frame=None) -> str:
     if unread or disk_unread:   # dim: a machine can do without ollama
         left_out.append(f"[dim]ollama did not answer: its {'models' if unread and disk_unread else 'loaded models' if unread else 'models on disk'} are not known[/]")
     if not states:
-        return "\n".join(["(no models)"] * (not unread and not disk_unread) + left_out)
+        return "\n".join(left_out or ["(no models)"])
     flight = [s for s in states if s.loaded and s.busy]
     loaded = [s for s in states if s.loaded and not s.busy]
     idle = [s for s in states if not s.loaded]
