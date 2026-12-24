@@ -38,11 +38,12 @@ scanner="$root/_tools/scan_gate.py"
 mode=legacy
 replace=0
 tmp_copy=""
-staged=()          # --replace-all: per hook the staged copy, its destination, its backup ("" if none) and its old mode ("" if new)
+sources=()         # per hook: its file in guard/hooks, the staged copy, its destination, its backup and its old mode ("" if there is none)
+staged=()
 dests=()
 backups=()
 old_modes=()
-swapped=-1         # the last hook that was put in place while the others are not yet; -1: nothing to undo
+swapped=-1         # the last hook that was changed while not all are in place and verified; -1: nothing to undo
 backup_path=""
 tracked_digest=""
 dest_abs=""
@@ -266,21 +267,60 @@ make_backup() {
   no_command "restore: install -m $old_mode $(quoted "$backup_path") $(quoted "$dest_abs")"
 }
 
-# Restore the pre-existing hook from the backup this run made (bytes + mode), verified by hash.
-restore_backup() {
-  local old_mode
-  old_mode=$(mode_of "$backup_path")
-  cat "$backup_path" > "$dest_abs"
-  chmod "$old_mode" "$dest_abs"
-  if [ "$(digest "$dest_abs")" = "$(digest "$backup_path")" ]; then
-    no_command "restored the previous hook at $dest_abs from $backup_path" >&2
+# Whether hook number $1 is as it was before this run: the same bytes and mode, or no file if there was none.
+as_before() {
+  local d=${dests[$1]}
+  if [ -z "${old_modes[$1]}" ]; then
+    [ ! -e "$d" ] && [ ! -L "$d" ]
   else
-    no_command "WARNING: restore of $dest_abs from $backup_path did not verify; restore by hand: install -m $old_mode $(quoted "$backup_path") $(quoted "$dest_abs")" >&2
+    [ ! -L "$d" ] && [ -f "$d" ] && cmp -s "${backups[$1]:-${sources[$1]}}" "$d" && [ "$(mode_of "$d")" = "${old_modes[$1]}" ]
   fi
 }
 
+# Put every hook back that this run has changed, unless all of them are in place. Runs at every exit, so also after a
+# signal or a command that failed. What it says is what a comparison finds afterwards, not that the commands reported no error.
+undo_all() {
+  local i d old from last=$swapped complete=1        # the commands below are silent: the comparison reports, with a safe path
+  swapped=-1
+  [ "$last" -ge 0 ] || return 0
+  for i in "${!dests[@]}"; do
+    d=${dests[$i]}
+    old=${old_modes[$i]}
+    from=${backups[$i]:-${sources[$i]}}      # without a backup the bytes were those of guard/hooks
+    if [ "$i" -le "$last" ] && ! as_before "$i"; then
+      if [ -z "$old" ]; then
+        rm -f "$d" 2>/dev/null || true
+      else
+        cmp -s "$from" "$d" || { cat "$from" > "$d"; } 2>/dev/null || true
+        chmod "$old" "$d" 2>/dev/null || true
+      fi
+    fi
+    as_before "$i" && continue
+    complete=0
+    if [ -z "$old" ]; then
+      no_command "WARNING: $d was NOT put back: there was no such file before, so there is no backup; remove it by hand" >&2
+    else
+      no_command "WARNING: $d was NOT put back; ${backups[$i]:+its backup: ${backups[$i]}; }restore it by hand: install -m $old $(quoted "$from") $(quoted "$d")" >&2
+    fi
+  done
+  if [ "$complete" -eq 1 ]; then
+    no_command "put back: every hook has the bytes and the mode of before" >&2
+  fi
+}
+
+# put_in_place <staged copy> <destination>: rename the copy over the destination and verify that. Without a copy the
+# destination has the bytes of the tracked hook already, so only its mode is set.
+put_in_place() {
+  if [ -n "$1" ]; then
+    mv -f "$1" "$2" || return 1
+  elif [ "$(mode_of "$2")" != 755 ]; then
+    chmod 755 "$2" || return 1
+  fi
+  verify_parity "$2"
+}
+
 do_install() {
-  local hooks_dir old_present=0 old_digest="" identical=0 staged_digest
+  local hooks_dir old_digest="" old_mode="" identical=0
 
   resolve_dest
   preflight || exit 1
@@ -292,7 +332,7 @@ do_install() {
     if [ ! -f "$dest_abs" ]; then
       refuse "destination exists and is not a regular file: $dest_abs"
     fi
-    old_present=1
+    old_mode=$(mode_of "$dest_abs")
     old_digest=$(digest "$dest_abs") || refuse "cannot hash the existing hook at $dest_abs"
     if [ "$old_digest" = "$tracked_digest" ] && cmp -s "$tracked" "$dest_abs"; then
       identical=1
@@ -306,26 +346,24 @@ do_install() {
   fi
 
   mkdir -p "$hooks_dir"
-  # Stage beside the destination, verify the staged copy, then rename over the destination: the
-  # effective path never holds an unverified copy. The copy tool comes from PATH on purpose.
-  tmp_copy=$(mktemp "$hooks_dir/.pre-push.install.XXXXXX")
-  if ! install -m 755 "$tracked" "$tmp_copy"; then
-    refuse "parity: copying guard/hooks/pre-push to $hooks_dir failed; nothing installed${backup_path:+ (backup kept: $backup_path)}"
-  fi
-  if ! verify_parity "$tmp_copy"; then
-    refuse "parity check of the copy failed; $dest_abs was left as it was${backup_path:+ (backup kept: $backup_path)}"
-  fi
-  staged_digest=$(digest "$tmp_copy")
-  mv -f "$tmp_copy" "$dest_abs"
-  tmp_copy=""
-  if ! verify_parity "$dest_abs"; then
-    if [ "$old_present" -eq 1 ] && [ -n "$backup_path" ]; then
-      restore_backup
-    elif [ "$old_present" -eq 0 ] && [ "$(digest "$dest_abs" 2>/dev/null || true)" = "$staged_digest" ]; then
-      rm -f "$dest_abs"
+  sources=("$tracked"); dests=("$dest_abs"); backups=("$backup_path"); old_modes=("$old_mode")
+  if [ "$identical" -eq 0 ]; then
+    # Stage beside the destination, verify the staged copy, then rename over the destination: the
+    # effective path never holds an unverified copy. The copy tool comes from PATH on purpose.
+    tmp_copy=$(mktemp "$hooks_dir/.pre-push.install.XXXXXX")
+    if ! install -m 755 "$tracked" "$tmp_copy"; then
+      refuse "parity: copying guard/hooks/pre-push to $hooks_dir failed; nothing installed${backup_path:+ (backup kept: $backup_path)}"
     fi
-    refuse "parity check failed after installing to $dest_abs; rolled back${backup_path:+ (backup kept: $backup_path)}"
+    if ! verify_parity "$tmp_copy"; then
+      refuse "parity check of the copy failed; $dest_abs was left as it was${backup_path:+ (backup kept: $backup_path)}"
+    fi
   fi
+  swapped=0
+  if ! put_in_place "$tmp_copy" "$dest_abs"; then
+    refuse "guard/hooks/pre-push could not be put at $dest_abs${backup_path:+ (backup kept: $backup_path)}"
+  fi
+  swapped=-1
+  tmp_copy=""
   no_command "installed $dest_abs (guard/hooks/pre-push, mode 755, parity verified by sha256sum and cmp; identity route: git-config)"
 }
 
@@ -371,30 +409,10 @@ do_legacy() {
   echo "$inputs_note"
 }
 
-# Put every hook back that this run has replaced, unless all of them are in place. Runs at every exit, so also after a
-# signal or a command that failed.
-undo_all() {
-  local i=$swapped
-  swapped=-1
-  while [ "$i" -ge 0 ]; do
-    dest_abs=${dests[$i]}
-    backup_path=${backups[$i]}
-    if [ -n "$backup_path" ]; then
-      restore_backup || true
-    elif [ -z "${old_modes[$i]}" ]; then
-      rm -f "$dest_abs" || true
-    else
-      chmod "${old_modes[$i]}" "$dest_abs" || true      # it had the same bytes
-    fi
-    i=$((i - 1))
-  done
-}
-
 # The set of the legacy mode, but a differing hook is backed up and replaced. In four steps, each for all hooks before the
 # next begins: look at every destination, back up, stage and verify the copies, rename them over the destinations.
 do_replace_all() {
   local h n i old_digest
-  local -a sources=()
   for h in guard/hooks/*; do
     n=${h##*/}; [ "$n" = "install.sh" ] && continue
     resolve_dest "$n"
@@ -422,6 +440,10 @@ do_replace_all() {
   for i in "${!sources[@]}"; do
     tracked=${sources[$i]}
     n=${tracked##*/}
+    staged[$i]=""
+    if [ -n "${old_modes[$i]}" ] && [ -z "${backups[$i]}" ]; then
+      continue                                  # the bytes of the tracked hook are in place
+    fi
     staged[$i]=$(mktemp "${dests[$i]%/*}/.$n.install.XXXXXX")
     if ! install -m 755 "$tracked" "${staged[$i]}"; then
       refuse "parity: copying guard/hooks/$n failed; no hook was replaced"
@@ -436,8 +458,8 @@ do_replace_all() {
     n=${tracked##*/}
     tracked_digest=$(digest "$tracked")
     swapped=$i
-    if ! mv -f "${staged[$i]}" "${dests[$i]}" || ! verify_parity "${dests[$i]}"; then
-      refuse "guard/hooks/$n could not be put at ${dests[$i]}; the hooks of before are put back"
+    if ! put_in_place "${staged[$i]}" "${dests[$i]}"; then
+      refuse "guard/hooks/$n could not be put at ${dests[$i]}"
     fi
   done
   swapped=-1

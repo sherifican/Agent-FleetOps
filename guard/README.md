@@ -621,7 +621,11 @@ step 4. It does not matter whose hook it is, so look at the old one before: a `c
 own is replaced too, and only the backup keeps it. A symlinked destination or hooks directory, and a
 destination that is no regular file, are refused before anything is written. The hooks are replaced
 together: if one cannot be put in place, or a signal ends the installer, those already replaced are put
-back from their backups and the exit status is not 0. The backups stay in either case. Only a run that
+back from their backups and the exit status is not 0. The installer then compares the bytes and the mode
+of every hook with those of before, and prints `put back:` only if all are equal. Otherwise a `WARNING`
+names each hook that is not, where its backup is, and the command that restores it. A hook in place that
+has the bytes of the package already is not replaced; only its mode is set. `--pre-push-config` does the
+same in both respects. The backups stay in either case. Only a run that
 is killed outright (`kill -9`, a power cut) between two hooks can leave one new and one old; both are
 whole, and the `restore:` lines have been printed by then. The option stands alone: `--replace` without
 `--pre-push-config` stays a usage error, so that a forgotten word does not replace every hook.

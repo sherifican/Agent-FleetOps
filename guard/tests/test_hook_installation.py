@@ -928,6 +928,7 @@ def test_replace_and_restore(tmp_path, case):
 # ================================================================================================
 
 OLD_COMMIT_MSG = "#!/bin/sh\n# the commit-msg of an earlier version of this kit\nexit 0\n"
+PUT_BACK = "put back: every hook has the bytes and the mode of before"
 RESTORE_LINE = re.compile(r"^restore: (.+)$", re.M)
 
 
@@ -1022,9 +1023,70 @@ def test_replace_all_installs_every_hook_or_none(tmp_path, old, fault):
     assert r.returncode not in (EXIT_OK, EXIT_USAGE) and not success_lines(r), combined(r)
     assert standing(paths) == before, combined(r)
     assert len(BACKUP_LINE.findall(r.stdout)) == sum(text != "tracked" for text, _ in old.values())
-    assert "WARNING" not in combined(r)
+    assert "WARNING" not in combined(r) and (PUT_BACK in r.stderr) is (fault != "corrupt-copy"), combined(r)   # there nothing was changed
     assert_no_identity_printed(r)
     assert fx.installer("--replace-all").returncode == EXIT_OK      # CONTROL: without the fault
+
+
+@pytest.mark.parametrize("args", [["--replace-all"], ["--pre-push-config"], ["--pre-push-config", "--replace"]], ids=" ".join)
+@pytest.mark.parametrize("mode", [0o755, 0o700, 0o600], ids=oct)
+def test_a_hook_that_has_the_bytes_already_is_not_renamed(tmp_path, args, mode):
+    """It was, so an `mv` that went wrong damaged a hook that needed no change, and there was no backup of it."""
+    fx = make_fixture(tmp_path)
+    paths = plant(fx, commit_msg=(OLD_COMMIT_MSG, OLD_MODE), pre_push=("tracked", mode))
+    inode = os.stat(paths["pre-push"]).st_ino
+    r = fx.installer(*args, path_prefix=failing_mv_shim(tmp_path, "half"))
+    assert r.returncode == EXIT_OK, combined(r)
+    found, others = standing(paths)
+    assert found["pre-push"] == ((fx.repo / "guard" / "hooks" / "pre-push").read_text(), 0o755) and others == []
+    assert os.stat(paths["pre-push"]).st_ino == inode
+
+
+UNDO_FAULTS = {   # the program that fails once `mv` was called for pre-push, the hooks of before, and those that cannot be put back
+    "cat": ({"commit_msg": (OLD_COMMIT_MSG, OLD_MODE), "pre_push": (OLD_HOOK, 0o700)}, ["commit-msg", "pre-push"]),
+    "chmod": ({"commit_msg": ("tracked", 0o600), "pre_push": (OLD_HOOK, 0o755)}, ["commit-msg"]),
+    "rm": ({}, ["commit-msg", "pre-push"]), "control": ({"commit_msg": (OLD_COMMIT_MSG, OLD_MODE)}, [])}
+
+
+@pytest.mark.parametrize("program", UNDO_FAULTS)
+def test_an_undo_that_fails_names_each_hook_that_is_not_put_back(tmp_path, program):
+    """It said that the hooks of before are put back, whatever came of it."""
+    old, left = UNDO_FAULTS[program]
+    fx = make_fixture(tmp_path)
+    paths = plant(fx, **old)
+    before, _ = standing(paths)
+    prefix = failing_mv_shim(tmp_path, "half")
+    marker = tmp_path / "mv-was-called"
+    text = (prefix / "mv").read_text()
+    (prefix / "mv").write_text(text.replace("*/pre-push) ", f"*/pre-push) : > '{marker}'; "))
+    if program != "control":
+        (prefix / program).write_text(f"#!/bin/bash\n[ -e '{marker}' ] && exit 1\nexec {shutil.which(program)} \"$@\"\n")
+        os.chmod(prefix / program, 0o755)
+    r = fx.installer("--replace-all", path_prefix=prefix)
+    assert marker.exists() and r.returncode not in (EXIT_OK, EXIT_USAGE) and not success_lines(r), combined(r)
+    found, _ = standing(paths)
+    assert [name for name in paths if found.get(name) != before.get(name)] == left, combined(r)
+    warnings = [line for line in r.stderr.split("\n") if line.startswith("WARNING: ")]
+    assert len(warnings) == len(left) and (PUT_BACK in r.stderr) is (not left) and "put back" not in r.stdout
+    assert "are put back" not in combined(r)
+    backups = {os.path.basename(path).split(".")[0]: path for path in BACKUP_LINE.findall(r.stdout)}
+    for name, line in zip(left, warnings):
+        assert f" {paths[name]} was NOT put back" in line and (f"its backup: {backups[name]};" in line if name in backups else "backup:" not in line)
+        if name in before:                                          # the command in the line brings it back
+            subprocess.run(["bash", "-c", line.split("restore it by hand: ")[1]], check=True, env=fx.env())
+        else:
+            assert line.endswith("there was no such file before, so there is no backup; remove it by hand")
+            os.unlink(paths[name])
+    assert standing(paths)[0] == before
+
+
+def test_the_undo_of_the_pre_push_route_says_what_came_of_it(tmp_path):
+    fx = make_fixture(tmp_path)
+    paths = plant(fx, commit_msg=(OLD_COMMIT_MSG, OLD_MODE), pre_push=(OLD_HOOK, 0o700))
+    before = standing(paths)
+    r = fx.installer("--pre-push-config", "--replace", path_prefix=failing_mv_shim(tmp_path, "half"))
+    assert_refused(r, "could not be put at")
+    assert standing(paths) == before and PUT_BACK in r.stderr and "rolled back" not in combined(r)
 
 
 @pytest.mark.parametrize("name", ["commit-msg", "pre-push"])
