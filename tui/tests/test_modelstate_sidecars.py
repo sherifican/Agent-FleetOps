@@ -148,17 +148,18 @@ def test_a_sidecar_that_could_not_be_checked_has_a_state_of_its_own(sidecar, how
 # Under the name of the case: the row of the table, the line under it, and the row under the name of the box
 UNKNOWN = ["—                             ? [b] vision (:8336) 0.0GB    —", "⚠ 1 loaded model (?) could not be checked for requests (ss)", "? [b] vision (:8336) could not be checked (ss)"]
 IDLE = ["—                             ◍ [b] vision (:8336) 0.0GB    —", "◍ [b] vision (:8336) idle"]
-BUSY = ["● [b] vision (:8336) 0.0GB    —                             —", "◍ [b] vision (:8336) idle"]
+BUSY = ["● [b] vision (:8336) 0.0GB    —                             —", "▶ [b] vision (:8336) busy"]
 
 
 @pytest.mark.parametrize("width", [80, 120, 200])
-@pytest.mark.parametrize("how,shown,said,stopped", [
-    ("missing", UNKNOWN, "No idle models to unload. 1 left loaded: could not be checked for requests (ss)", []),
-    ("fails", UNKNOWN, "No idle models to unload. 1 left loaded: could not be checked for requests (ss)", []),
-    ("idle", IDLE, "✅ Unloaded idle models: [b] vision (:8336)", [NAME]), ("busy", BUSY, "No idle models to unload.", [])],
-    ids=["missing", "fails", "control-idle", "control-busy"])
-async def test_the_panel_and_the_unload_key_say_that_a_sidecar_could_not_be_checked(sidecar, monkeypatch, how, shown, said, stopped, width):
-    """The panel said `idle`, and the key said that the model had been unloaded as an idle one."""
+@pytest.mark.parametrize("how,shown,said", [
+    ("missing", UNKNOWN, "No idle models to unload. 1 left loaded: could not be checked for requests (ss)"),
+    ("fails", UNKNOWN, "No idle models to unload. 1 left loaded: could not be checked for requests (ss)"),
+    ("idle", IDLE, "No idle models to unload. 1 left loaded: a sidecar, which ollama does not run"), ("busy", BUSY, "No idle models to unload.")],
+    ids=["missing", "fails", "idle", "busy"])
+async def test_the_panel_and_the_unload_key_say_that_a_sidecar_could_not_be_checked(sidecar, monkeypatch, how, shown, said, width):
+    """The panel said `idle`, also under the name of the box while the sidecar was at work, and the key sent `ollama stop` for it and
+    said that it had been unloaded."""
     app_module = pytest.importorskip("fleet_tui.app")
     from textual.content import Content
     from fleet_tui.models import FleetBox
@@ -178,14 +179,14 @@ async def test_the_panel_and_the_unload_key_say_that_a_sidecar_could_not_be_chec
         await pilot.pause()
     assert lines[0].split() == ["▶", "IN-FLIGHT", f"({int(how == 'busy')})", "◍", "LOADED", f"({int(how != 'busy')})", "○", "IDLE", "(0)"]
     assert lines[1:1 + len(shown)] == [*shown[:-1], "local MODELS"] and lines[1 + len(shown)] == shown[-1]
-    assert (notes, sent) == ([said], [["ollama", "stop", name] for name in stopped])
+    assert (notes, sent) == ([said], [])
 
 
 def test_the_unload_key_names_the_unloaded_and_the_unknown(monkeypatch):
     app_module = pytest.importorskip("fleet_tui.app")
     said, sent = [], []
-    monkeypatch.setattr(modelstate, "list_models", lambda: [ModelState("a", loaded=True), ModelState("b", loaded=True, busy=None), ModelState("c", loaded=True, busy=True),
-                                                            ModelState("d", loaded=True, busy=None), ModelState("e")])
+    monkeypatch.setattr(modelstate, "list_models", lambda: [ModelState("a", loaded=True), ModelState("b", loaded=True, busy=None, sidecar=True), ModelState("c", loaded=True, busy=True),
+                                                            ModelState("d", loaded=True, busy=None, sidecar=True), ModelState("e")])
     monkeypatch.setattr(subprocess, "Popen", lambda args, **kw: sent.append(args[-1]))
     app_module.FleetTUI.action_unload_idle_models(SimpleNamespace(notify=lambda message, **kw: said.append(message)))
     assert (said, sent) == (["✅ Unloaded idle models: a · 2 left loaded: could not be checked for requests (ss)"], ["a"])
@@ -193,8 +194,40 @@ def test_the_unload_key_names_the_unloaded_and_the_unknown(monkeypatch):
 
 def test_the_table_counts_the_models_that_could_not_be_checked():
     from fleet_tui.widgets.format import format_models
-    rows = [ModelState(name, loaded=True, busy=busy) for name, busy in (("a", None), ("b", False), ("c", None), ("d", True))]
+    rows = [ModelState(name, loaded=True, busy=busy, sidecar=True) for name, busy in (("a", None), ("b", False), ("c", None), ("d", True))]
     lines = format_models(rows).split("\n")
     assert lines[-1] == "[yellow]⚠ 2 loaded models (?) could not be checked for requests[/] (ss)"
     assert [line.count("[yellow]?[/]") for line in lines] == [0, 1, 0, 1, 0]
     assert "?" not in format_models(rows[1::2])   # control
+
+
+@pytest.mark.parametrize("sidecars,reason", [([False], "a sidecar, which ollama does not run"), ([False, False], "sidecars, which ollama does not run"), ([True], ""),
+                                             ([None, False], "")])
+def test_the_unload_key_stops_the_ollama_model_and_not_the_sidecar_of_the_same_name(monkeypatch, sidecars, reason):
+    """It sent `ollama stop "vision (:1)"` too, a name that ollama does not know, and said that the sidecar had been unloaded."""
+    app_module = pytest.importorskip("fleet_tui.app")
+    said, sent = [], []
+    rows = modelstate.build_model_states([{"name": "vision"}], ["vision"], 0, sidecars=[{"name": "vision", "port": 1 + at, "busy": busy} for at, busy in enumerate(sidecars)])
+    monkeypatch.setattr(modelstate, "list_models", lambda: rows)
+    monkeypatch.setattr(subprocess, "Popen", lambda args, **kw: sent.append(args))
+    app_module.FleetTUI.action_unload_idle_models(SimpleNamespace(notify=lambda message, **kw: said.append(message)))
+    left = f" · {len(sidecars)} left loaded: {reason}" * bool(reason)
+    if None in sidecars:
+        left = " · 1 left loaded: could not be checked for requests (ss) · 1 left loaded: a sidecar, which ollama does not run"
+    assert (said, sent) == (["✅ Unloaded idle models: vision" + left], [["ollama", "stop", "vision"]])
+
+
+@pytest.mark.parametrize("row,shown", [
+    ('"loaded": true, "busy": true', "▶ x busy 9.0 tok/s"), ('"loaded": true, "busy": true, "port": 81', "▶ x :81 busy 9.0 tok/s"),
+    ('"state": "busy"', "▶ x busy 9.0 tok/s"), ('"loaded": true', "◍ x idle 9.0 tok/s"), ('"loaded": true, "port": 81', "◍ x :81 idle"),
+    ('"state": "idle", "busy": true', "◍ x idle 9.0 tok/s"), ('"state": "asleep", "busy": true', "◌ x asleep")])
+def test_a_row_of_a_relay_file_that_is_at_work_is_not_idle(tmp_path, row, shown):
+    """The first two said `idle`. The others are controls: a `state` in the file counts before its `busy`."""
+    from textual.content import Content
+    from fleet_tui.models import FleetBox, ThroughputRow
+    from fleet_tui.sources import boxes
+    from fleet_tui.widgets.format import format_box_models
+    (tmp_path / "models.json").write_text('[{"name": "x", %s}]' % row)
+    box = FleetBox(name="rack", kind="remote", models_path=str(tmp_path / "models.json"))
+    text = format_box_models([box], {"rack": boxes.read_models(box)}, {"rack": {"x": ThroughputRow("x", 9.0, "rack")}})
+    assert Content.from_markup(text).plain == "rack MODELS\n" + shown

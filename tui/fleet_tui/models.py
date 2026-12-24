@@ -95,11 +95,12 @@ class ModelState:
     loaded: bool = False        # in VRAM right now?
     gb: float = 0.0             # VRAM footprint while loaded
     idle_in: str = ""           # human time until ollama idle-unloads it (e.g. "4m"); "" if not loaded
-    busy: bool | None = False   # in-flight: loaded AND the GPU is actively computing; None: a sidecar that could not be checked
+    busy: bool | None = False   # in-flight: loaded AND the GPU is actively computing; None: could not be checked
     device: str = ""            # configured device key, if supplied by a box relay
     port: int = 0                # sidecar port; zero for ordinary model runners
     state: str = ""             # busy | idle | asleep | down for sidecars
     wake_on_use: bool = False
+    sidecar: bool = False       # a llama-server that this monitor asked itself; ollama does not run it and cannot stop it
 
 
 @dataclass

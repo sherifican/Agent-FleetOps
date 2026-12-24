@@ -167,7 +167,7 @@ def fleet_status(args) -> None:
                     "used": g.get("used", 0),
                     "total": g.get("total", 0),
                     "temp": g.get("temp", 0),
-                    "util": g.get("util", 0)
+                    "util": g.get("util")   # None: nvidia-smi gave no load for this card
                 } for g in health_snapshot.gpu
             ],
             "cpu_temp": health_snapshot.cpu_temp,
@@ -194,8 +194,8 @@ def fleet_status(args) -> None:
                 used = g.get("used", 0)
                 total = g.get("total", 0)
                 temp = g.get("temp", 0)
-                util = g.get("util", 0)
-                print(f"  Card {i}: {used}/{total} MiB, {temp}°C, {util}%")
+                util = "load could not be checked" if g.get("util") is None else f"{g['util']}%"
+                print(f"  Card {i}: {used}/{total} MiB, {temp}°C, {util}")
             print(f"CPU Temp: {health_snapshot.cpu_temp}°C")
             print(f"SSD Temp: {health_snapshot.ssd_temp}°C")
             print(f"Uptime: {health_snapshot.uptime}")
@@ -458,7 +458,7 @@ def fleet_context(args) -> None:
                     "used": g.get("used", 0),
                     "total": g.get("total", 0),
                     "temp": g.get("temp", 0),
-                    "util": g.get("util", 0)
+                    "util": g.get("util")   # None: nvidia-smi gave no load for this card
                 } for g in health_snapshot.gpu
             ],
             "cpu_temp": health_snapshot.cpu_temp,
@@ -499,8 +499,8 @@ def fleet_context(args) -> None:
                     used = g.get("used", 0)
                     total = g.get("total", 0)
                     temp = g.get("temp", 0)
-                    util = g.get("util", 0)
-                    print(f"- Card {i}: {used}/{total} MiB, {temp}°C, {util}%")
+                    util = "load could not be checked" if g.get("util") is None else f"{g['util']}%"
+                    print(f"- Card {i}: {used}/{total} MiB, {temp}°C, {util}")
             else:
                 print("- None")
                 

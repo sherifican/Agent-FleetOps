@@ -1,6 +1,12 @@
 """Tests for the fleet-model-state source (loaded/running vs cold/idle)."""
+import io
+import subprocess
+from types import SimpleNamespace
 from unittest.mock import patch
 
+import pytest
+
+from fleet_tui.sources import modelstate
 from fleet_tui.sources.modelstate import build_model_states, read_ps, read_tags
 from fleet_tui.models import ModelState
 
@@ -78,3 +84,151 @@ def test_bonsai_sidecar_registered_and_loads():
     assert len(b) == 1
     assert b[0].loaded is True and b[0].busy is True and b[0].gb == 9.0
     assert ":8100" in b[0].name          # port in the name → distinguishable from an ollama model
+
+
+# ── a GPU load that could not be read is neither a load of 0 nor one at work ─────────────────────────
+
+NO_LOAD = {   # what `nvidia-smi` answers: its text and exit status, or how it ends without an answer
+    "missing": FileNotFoundError(2, "No such file or directory", "nvidia-smi"), "not-executable": PermissionError(13, "Permission denied"),
+    "hangs": subprocess.TimeoutExpired("nvidia-smi", 5), "no-text": UnicodeDecodeError("utf-8", b"\xff", 0, 1, "x"),
+    "fails": ("NVIDIA-SMI has failed because it couldn't communicate with the NVIDIA driver.\n", 9), "no-card": ("No devices were found\n", 6), "silent-and-fails": ("", 1),
+    "nothing": ("", 0), "blank": ("\n \n", 0), "text": ("no load today\n", 0), "not-available": ("[N/A]\n", 0), "a-fraction": ("3.5\n", 0), "digits-of-another-kind": ("\u00b2\n", 0),
+    "too-many-digits": ("9" * 5000 + "\n", 0), "one-of-two": ("3\n[N/A]\n", 0), "the-first-of-two": ("ERR!\n19\n", 0),
+    "one-is-lost": ("0\nUnable to determine the device handle for GPU1: GPU is lost.\n", 15), "a-load-and-fails": ("0\n", 1)}
+LOAD = {"idle": (("0\n", 0), 0), "two-idle": (("0\n19\n", 0), 19), "blanks": ((" 7 \n\n", 0), 7), "busy": (("20\n", 0), 20), "one-of-two-busy": (("0\n95\n", 0), 95),
+        "busy-beside-an-unread-one": (("95\n[N/A]\n", 0), 95), "just-busy-beside-an-unread-one": (("[N/A]\n20\n", 0), 20), "busy-and-fails": (("95\n", 1), 95)}
+
+
+@pytest.fixture
+def smi(monkeypatch):
+    """One loaded ollama model, `[b] big`, and what `nvidia-smi` answers."""
+    def make(answer):
+        def run(args, **kw):
+            if args[0] != "nvidia-smi" or isinstance(answer, Exception):
+                raise answer if args[0] == "nvidia-smi" else OSError("no other program")
+            return SimpleNamespace(stdout=answer[0], returncode=answer[1])
+
+        def web(url, **kw):
+            if str(url).endswith(("/api/ps", "/api/tags")):
+                return io.BytesIO(b'{"models": [{"name": "[b] big", "size": 5000000000}]}')
+            raise OSError("nobody")
+        monkeypatch.setattr(modelstate, "_util_cache", {})
+        monkeypatch.setattr(modelstate.subprocess, "run", run)
+        monkeypatch.setattr(modelstate.urllib.request, "urlopen", web)
+    return make
+
+
+@pytest.mark.parametrize("answer", NO_LOAD.values(), ids=NO_LOAD)
+def test_a_gpu_load_that_could_not_be_read_is_not_known(smi, answer):
+    """It was 0, or that of the other card, so a model at work was an idle one."""
+    smi(answer)
+    assert modelstate.read_gpu_util() is None and modelstate.read_gpu_util() is None   # also from the cache
+    row, = modelstate.list_models()
+    assert (row.name, row.loaded, row.busy, row.sidecar) == ("[b] big", True, None, False)
+
+
+@pytest.mark.parametrize("answer,load", LOAD.values(), ids=LOAD)
+def test_control_a_gpu_load_that_was_read(smi, answer, load):
+    smi(answer)
+    assert modelstate.read_gpu_util() == load and type(modelstate.read_gpu_util()) is int
+    row, = modelstate.list_models()
+    assert row.busy is (load >= 20)
+
+
+# Under the name of the case: the row of the table, the line under it if there is one, the row under the name of the box, and what the key says
+GPU_ROWS = {
+    "missing": (["—                             ? [b] big 5.0GB               —", "1 loaded model (?) could not be checked for GPU load (nvidia-smi)"],
+                "? [b] big could not be checked (nvidia-smi)", "No idle models to unload. 1 left loaded: could not be checked for GPU load (nvidia-smi)"),
+    "idle": (["—                             ◍ [b] big 5.0GB               —"], "◍ [b] big idle", "✅ Unloaded idle models: [b] big"),
+    "busy": (["● [b] big 5.0GB               —                             —"], "▶ [b] big busy", "No idle models to unload.")}
+GPU_ROWS["fails"] = GPU_ROWS["one-of-two"] = GPU_ROWS["missing"]
+
+
+@pytest.mark.parametrize("width", [80, 120, 200])
+@pytest.mark.parametrize("how", GPU_ROWS)
+async def test_the_panel_and_the_unload_key_say_that_the_gpu_load_is_not_known(smi, monkeypatch, how, width):
+    """The panel said `idle`, and the key unloaded the model. The header stays as it is: a machine without `nvidia-smi` is an ordinary one."""
+    app_module = pytest.importorskip("fleet_tui.app")
+    from textual.content import Content
+    from fleet_tui.models import FleetBox
+    smi(NO_LOAD[how] if how in NO_LOAD else LOAD[how][0])
+    rows, sent, notes = modelstate.list_models(), [], []
+    app = app_module.FleetTUI()
+    app.refresh_panels = lambda: None
+    async with app.run_test(size=(width, 60)) as pilot:
+        await pilot.pause()
+        app._cos = {"cats": {"health": False}}   # else the panels are always animated
+        app._apply({**app_module.gather_data(), "path_notices": {}, "models": rows, "util": modelstate.read_gpu_util(), "boxes": [FleetBox()], "models_by_box": {"local": rows}})
+        app._fx = False
+        app._paint()
+        moving = app._anything_active()
+        await pilot.pause()
+        markup = app_module.fmt.format_models(rows)
+        lines = str(app.query_one("#models").render()).split("\n")
+        header = "".join(part.text for part in app.query_one("HeaderTitle").render_line(0)).strip()
+        monkeypatch.setattr(app, "notify", lambda message, **kw: notes.append(Content.from_markup(message).plain))
+        monkeypatch.setattr(subprocess, "Popen", lambda args, **kw: sent.append(args))
+        await pilot.press("u")
+        await pilot.pause()
+    table, row, said = GPU_ROWS[how]
+    assert lines[1:3 + len(table)] == [*table, "local MODELS", row]
+    assert (notes, sent) == ([said], [["ollama", "stop", "[b] big"]] * (how == "idle"))
+    assert header == f"Fleet TUI — v{app_module.VERSION}  ✓clear · {app.theme}" and "yellow" not in markup and "⚠" not in markup
+    assert moving is (how == "busy")
+
+
+def test_the_unload_key_names_each_reason(monkeypatch):
+    app_module = pytest.importorskip("fleet_tui.app")
+    said, sent = [], []
+    rows = modelstate.build_model_states([{"name": "a"}, {"name": "b"}], [], 0, None, [{"name": "a", "port": 1, "busy": busy} for busy in (None, False, True)])
+    monkeypatch.setattr(modelstate, "list_models", lambda: rows)
+    monkeypatch.setattr(subprocess, "Popen", lambda args, **kw: sent.append(args))
+    app_module.FleetTUI.action_unload_idle_models(SimpleNamespace(notify=lambda message, **kw: said.append(message)))
+    assert (said, sent) == (["No idle models to unload. 1 left loaded: could not be checked for requests (ss) · 2 left loaded: could not be checked for GPU load (nvidia-smi)"
+                             " · 1 left loaded: a sidecar, which ollama does not run"], [])
+
+
+def test_the_table_has_a_line_for_each_program_that_gave_no_answer():
+    from fleet_tui.widgets.format import format_models
+    rows = modelstate.build_model_states([{"name": "a"}, {"name": "b"}], [], 0, None, [{"name": "c", "port": 1, "busy": None}])
+    lines = format_models(rows).split("\n")
+    assert lines[-2:] == ["[yellow]⚠ 1 loaded model (?) could not be checked for requests[/] (ss)", "[dim]2 loaded models (?) could not be checked for GPU load[/] (nvidia-smi)"]
+    assert ["[dim]?[/]" in line for line in lines[1:4]] == [True, True, False] and "[yellow]?[/]" in lines[3]
+
+
+def test_the_coding_view_says_that_the_gpu_load_is_not_known():
+    """It said 0% and idle."""
+    from fleet_tui.models import ModelState
+    from fleet_tui.widgets.format import format_coding
+    row = ModelState("big", loaded=True, gb=5.0, busy=None)
+    for frame in (None, 3):
+        lines = format_coding([], [row], None, frame).split("\n")
+        assert lines[0] == "GPU utilization: [dim]could not be checked[/] (nvidia-smi)"
+        assert [line for line in lines if "big" in line and line.startswith("  [dim]? could not be checked for GPU load[/] (nvidia-smi)  ")]
+        assert "idle" not in format_coding([], [], None, frame)
+    assert format_coding([], [], 0).split("\n")[0] == "GPU utilization: [green]0%[/]   [green](idle)[/]" and "(none loaded — GPU idle)" in format_coding([], [], 0)   # control
+
+
+@pytest.mark.parametrize("answer,loads", [("1, 2, 30, 0\n1, 2, 30, [N/A]\n", [0, None]), ("1, 2, 30, 95\n", [95]), ("", [])], ids=["one-of-two", "control", "control-no-card"])
+def test_the_json_answers_have_null_for_a_load_that_could_not_be_read(monkeypatch, capsys, answer, loads):
+    """They had 0, and the text said 0%."""
+    import json
+    import sys
+    from fleet_tui.fleet_cli import __main__ as cli
+    from fleet_tui.models import HealthSnapshot
+    from fleet_tui.sources import health
+    monkeypatch.setattr(health, "_cache", {})
+    monkeypatch.setattr(health.subprocess, "run", lambda *args, **kw: SimpleNamespace(stdout=answer, returncode=0))
+    snap = HealthSnapshot(gpu=health.read_gpu())
+    monkeypatch.setattr(health, "snapshot", lambda: snap)
+    monkeypatch.setattr(cli.jobs, "list_jobs", lambda: [])
+    monkeypatch.setattr(cli.dispatch, "recent", lambda: [])
+    monkeypatch.setattr(cli.cloud_legs, "cloud_snapshot", lambda rows: [])
+    for verb in ("status", "context"):
+        capsys.readouterr()
+        monkeypatch.setattr(sys, "argv", ["fleet", verb, "--json"])
+        cli.main()
+        assert json.loads(capsys.readouterr().out)["gpu"] == [{"used": 1, "total": 2, "temp": 30, "util": load} for load in loads]
+        monkeypatch.setattr(sys, "argv", ["fleet", verb])
+        cli.main()
+        assert [line.split("°C, ")[1] for line in capsys.readouterr().out.split("\n") if "MiB" in line] == ["load could not be checked" if load is None else f"{load}%" for load in loads]

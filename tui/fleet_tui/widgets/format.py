@@ -701,9 +701,15 @@ def format_cloud_legs(cloud, frame=None) -> str:
     return "\n".join(lines)
 
 
+def _unchecked(model) -> tuple:
+    """Of a model whose `busy` is None: the colour, what it could not be checked for, and the program that gave no answer. That of an
+    ollama model is no warning: a machine without an NVIDIA card has no `nvidia-smi`, and nothing is wrong with it."""
+    return ("[yellow]", "requests", "ss") if model.sidecar else ("[dim]", "GPU load", "nvidia-smi")
+
+
 def format_models(states: list, frame=None) -> str:
     """KANBAN: models by state across 3 columns — IN-FLIGHT (busy) | LOADED (warm) | IDLE (on disk). A loaded model that could
-    not be checked for requests stands under LOADED with a ?, and a line under the table says so.
+    not be checked stands under LOADED with a ?, and a line under the table says for what.
     `frame` (int) pulses the IN-FLIGHT markers so busy models visibly 'work'; frame=None = static."""
     if not states:
         return "(no models)"
@@ -726,8 +732,7 @@ def format_models(states: list, frame=None) -> str:
         flight_cells = [cell(g, anim.glow(g, ifc, frame), s) for s in flight] or [("—", "—")]
     else:
         flight_cells = [cell("●", "●", s) for s in flight] or [("—", "—")]
-    unknown = sum(s.busy is None for s in loaded)
-    loaded_cells = [cell(*(("?", "[yellow]?[/]") if s.busy is None else ("◍", "◍")), s, f" ({s.idle_in})" if s.idle_in else "")
+    loaded_cells = [cell(*(("?", f"{_unchecked(s)[0]}?[/]") if s.busy is None else ("◍", "◍")), s, f" ({s.idle_in})" if s.idle_in else "")
                     for s in loaded] or [("—", "—")]
     idle_cells = [(f"○ {len(idle)} on disk",) * 2] if idle else [("—", "—")]
 
@@ -739,21 +744,25 @@ def format_models(states: list, frame=None) -> str:
     for i in range(n):
         row = "".join(_pad_markup(c[1][i][0], c[1][i][1], W) if i < len(c[1]) else " " * W for c in cols)
         out.append(row.rstrip())
-    if unknown:
-        out.append(f"[yellow]⚠ {unknown} loaded model{'s' * (unknown > 1)} (?) could not be checked for requests[/] (ss)")
+    for sidecar in (True, False):
+        unknown = [s for s in loaded if s.busy is None and s.sidecar == sidecar]
+        if unknown:
+            colour, what, program = _unchecked(unknown[0])
+            out.append(f"{colour}{'⚠ ' * sidecar}{len(unknown)} loaded model{'s' * (len(unknown) > 1)} (?) could not be checked for {what}[/] ({program})")
     return "\n".join(out)
 
 
-def format_coding(dispatches: list, models: list, util: int, frame=None) -> str:
+def format_coding(dispatches: list, models: list, util: int | None, frame=None) -> str:
     """The coding/activity tab — what the fleet is DOING right now: GPU util, active dispatches,
     loaded/busy models (family-colored), and recent completions. `frame` (int) animates the LIVE bits
-    (computing util, running dispatches, in-flight models = pulsing spinners); frame=None = static."""
+    (computing util, running dispatches, in-flight models = pulsing spinners); frame=None = static. A `util` of None: not known."""
+    known, util = util is not None, util or 0
     ucolor = "red" if util >= 80 else ("yellow" if util >= 20 else "green")
     if util >= 20:
         tag = anim.active("computing", anim.color("computing", ucolor), frame) if frame is not None else "[yellow](computing)[/]"
     else:
         tag = "[green](idle)[/]"
-    lines = [f"GPU utilization: [{ucolor}]{util}%[/]   {tag}", ""]
+    lines = [f"GPU utilization: [{ucolor}]{util}%[/]   {tag}" if known else "GPU utilization: [dim]could not be checked[/] (nvidia-smi)", ""]
 
     running = [d for d in dispatches if d.get("running")]
     lines.append("[b]● ACTIVE DISPATCHES[/b]")
@@ -773,13 +782,14 @@ def format_coding(dispatches: list, models: list, util: int, frame=None) -> str:
             if m.busy:
                 state = anim.active("in-flight", anim.color("in_flight", "yellow"), frame) if frame is not None else "[yellow]▶ in-flight[/]"
             elif m.busy is None:
-                state = "[yellow]? could not be checked for requests[/] (ss)"
+                colour, what, program = _unchecked(m)
+                state = f"{colour}? could not be checked for {what}[/] ({program})"
             else:
                 state = "[green]◍ warm[/]    "
             tail = f"  idle in {m.idle_in}" if m.idle_in else ""
             lines.append(f"  {state}  {_color_model(m.name)} {m.gb}GB{tail}")
     else:
-        lines.append("  (none loaded — GPU idle)")
+        lines.append("  (none loaded — GPU idle)" if known else "  (none loaded)")
     lines.append("")
 
     done = [d for d in dispatches if not d.get("running")][:5]
@@ -999,18 +1009,20 @@ def format_box_models(boxes, models_by_box, throughput=None):
             if badge:
                 badge = _tagged(label.color, badge) if _is_style(label.color) else _literal(badge) + " "
             state = str(getattr(row, "state", "") or "")
-            if state == "busy":
+            at_work = state == "busy" or not state and getattr(row, "busy", False)   # only a relay file gives a `state`
+            if at_work:
                 mark, state_text = "[yellow]▶[/]", "busy"
             elif state == "asleep":
                 mark, state_text = "[dim]◌[/]", "asleep"
             elif state == "down":
                 mark, state_text = "[red]×[/]", "down"
             elif getattr(row, "busy", False) is None:
-                mark, state_text = "[yellow]?[/]", "could not be checked (ss)"
+                colour, _, program = _unchecked(row)
+                mark, state_text = f"{colour}?[/]", f"could not be checked ({program})"
             else:
                 mark, state_text = "◍", "idle"
             rate = (rates.get(box.name, {}) or {}).get(getattr(row, "name", ""))
-            serving = (not getattr(row, "port", 0) and getattr(row, "loaded", False)) or state == "busy"
+            serving = (not getattr(row, "port", 0) and getattr(row, "loaded", False)) or at_work
             rate_text = f" [dim]{rate.tok_s:.1f} tok/s[/]" if serving and rate and rate.tok_s > 0 else ""
             wake = " [dim]wake on use[/]" if getattr(row, "wake_on_use", False) else ""
             port = f"[dim]:{row.port}[/] " if getattr(row, "port", 0) else ""

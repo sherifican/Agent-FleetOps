@@ -23,20 +23,24 @@ _sidecar_vram_cache = {}  # cache for sidecar VRAM readings
 SIDECARS = [(8336, "gemma4-vision"), (8090, "glm-jinja"), (8100, "bonsai-ternary")]
 
 
-def read_gpu_util() -> int:
-    """Max GPU utilization % across cards (for 'in-flight' detection). Cached ~2s. Safe: 0 on error."""
+def read_gpu_util() -> int | None:
+    """Max GPU utilization % across cards (for 'in-flight' detection). None if the load is not known: `nvidia-smi` is missing,
+    fails, or names no load for one of the cards, which may be the one at work. A load of BUSY_UTIL or more that it does name
+    counts all the same, as nothing on the other cards could make it less. Cached ~2s. Never raises."""
     now = time.time()
     hit = _util_cache.get("u")
     if hit is not None and (now - hit[0]) < 2.0:
         return hit[1]
-    val = 0
+    val = None
     try:
         r = subprocess.run(["nvidia-smi", "--query-gpu=utilization.gpu", "--format=csv,noheader,nounits"],
                            capture_output=True, text=True, timeout=5)
-        vals = [int(x.strip()) for x in r.stdout.strip().splitlines() if x.strip().isdigit()]
-        val = max(vals) if vals else 0
+        cards = [x.strip() for x in r.stdout.splitlines() if x.strip()]
+        vals = [int(x) for x in cards if x.isdigit()]
+        if vals and (max(vals) >= BUSY_UTIL or r.returncode == 0 and len(vals) == len(cards)):
+            val = max(vals)
     except Exception:
-        val = 0
+        pass
     _util_cache["u"] = (now, val)
     return val
 
@@ -192,9 +196,9 @@ def _idle_in(expires_at, now_epoch: float) -> str:
         return ""
 
 
-def build_model_states(ps_models: list, tag_names: list, now_epoch: float, gpu_busy: bool = False, sidecars=None) -> list:
+def build_model_states(ps_models: list, tag_names: list, now_epoch: float, gpu_busy: bool | None = False, sidecars=None) -> list:
     """PURE composer: loaded models (from /api/ps) first, then the cold on-disk models.
-    gpu_busy → loaded models are marked in-flight (busy) since the GPU is actively computing.
+    gpu_busy → loaded models are marked in-flight (busy) since the GPU is actively computing; None → so is their busy: not known.
     
     New: sidecars parameter accepts a list of sidecar records from read_sidecars() and appends them
     as LOADED ModelStates after ollama-loaded models but before cold on-disk models."""
@@ -218,7 +222,8 @@ def build_model_states(ps_models: list, tag_names: list, now_epoch: float, gpu_b
         # in-flight from the sidecar's OWN active request, NOT global gpu_busy (fixes the
         # gemma4-vision false-'in-flight' the owner spotted when the eval was using the GPUs).
         busy = sc.get("busy", False)
-        states.append(ModelState(name=nm, loaded=True, gb=gb, idle_in="", busy=None if busy is None else bool(busy)))   # None: not known
+        states.append(ModelState(name=nm, loaded=True, gb=gb, idle_in="", busy=None if busy is None else bool(busy),   # None: not known
+                                 sidecar=True))
     
     for name in tag_names:
         if name not in loaded_names:
@@ -228,5 +233,6 @@ def build_model_states(ps_models: list, tag_names: list, now_epoch: float, gpu_b
 
 def list_models() -> list:
     """Convenience: current fleet-model states (loaded + cold), with in-flight detection."""
+    util = read_gpu_util()
     return build_model_states(read_ps(), read_tags(), time.time(),
-                              gpu_busy=read_gpu_util() >= BUSY_UTIL, sidecars=read_sidecars())
+                              gpu_busy=None if util is None else util >= BUSY_UTIL, sidecars=read_sidecars())

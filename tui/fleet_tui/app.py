@@ -1565,7 +1565,7 @@ class FleetTUI(App):
             return True
         if any(getattr(m, "busy", False) and getattr(m, "loaded", False) for m in d["models"]):
             return True
-        if d.get("util", 0) >= 20:                       # GPU computing
+        if (d.get("util") or 0) >= 20:                   # GPU computing; None: not known
             return True
         # POSTURE attn chip breathes while there's an attention condition + its cat is on
         if (getattr(self, "_cos", None) or {}).get("cats", {}).get("posture", True):
@@ -1654,16 +1654,22 @@ class FleetTUI(App):
                 pass
 
     def action_unload_idle_models(self) -> None:
-        """Unload idle loaded models."""
+        """Unload the idle models that ollama has loaded. One that could not be checked is perhaps at work, so it stays, and so
+        does a sidecar, which ollama does not run. The message says how many stay and why."""
         from fleet_tui.sources import modelstate
         import subprocess
 
         models = modelstate.list_models()
         unloaded = []
-        unknown = sum(m.loaded and m.busy is None for m in models)   # perhaps at work, so it stays
-        left = f" {unknown} left loaded: could not be checked for requests (ss)" * bool(unknown)
-        for m in models:
-            if m.loaded and m.busy is not None and not m.busy:
+        idle = [m for m in models if m.loaded and m.busy is not None and not m.busy]
+        unknown = [m.sidecar for m in models if m.loaded and m.busy is None]
+        sidecars = sum(m.sidecar for m in idle)
+        left = " ·".join(f" {count} left loaded: {why}" for count, why in (
+            (sum(unknown), "could not be checked for requests (ss)"),
+            (len(unknown) - sum(unknown), "could not be checked for GPU load (nvidia-smi)"),
+            (sidecars, "sidecars, which ollama does not run" if sidecars > 1 else "a sidecar, which ollama does not run")) if count)
+        for m in idle:
+            if not m.sidecar:
                 try:
                     # Run ollama stop <model_name> asynchronously — argv form (no shell, injection-proof)
                     subprocess.Popen(["ollama", "stop", m.name], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)

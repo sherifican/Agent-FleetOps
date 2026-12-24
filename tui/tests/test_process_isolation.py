@@ -44,7 +44,7 @@ def test_unmocked_processes_are_blocked(tmp_path, _isolate_processes):
     ('network', 'read_pc_reachable', ('192.0.2.1',), False, 'ping'),
     ('network', 'read_gateway', (), False, 'systemctl'),
     ('network', 'read_cron_list', (), '', 'hermes'),
-    ('modelstate', 'read_gpu_util', (), 0, 'nvidia-smi'),
+    ('modelstate', 'read_gpu_util', (), None, 'nvidia-smi'),
     ('jobs', 'read_crontab', (), '', 'crontab'),
     ('cloud_legs', '_claude_cmdlines', (), [], 'pgrep'),
     ('codex_link', '_port_listening', (4500,), None, 'ss'),
