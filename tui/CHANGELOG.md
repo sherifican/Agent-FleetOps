@@ -15,7 +15,7 @@
   over, and it said `upstream: all current` if no other row was behind. Notes below the rows are still no rows.
 - It says `upstream: 1 row could not be checked` for a row that has an error text such as `ERR:HTTP Error 429` or `error: timeout`
   in the place of a version, or `ERR` as its status, also beside the number behind if the row is behind as well. The same holds for
-  a row that has nothing in the place of a version and is not behind. Before, a row that is not behind counted as current then.
+  a row that has nothing in the place of a version and is not behind. Before, all of them counted as current if they were not behind.
 - A `jobs.json`, `boxes.json` or `research_playlists.json` that is there and could not be read, or whose jobs, boxes or
   playlists are no list, is named in its panel. This includes an empty file. Before, the panel said `(no jobs)` or that no
   playlists are configured, or showed one box as if no other was configured. The titles of the JOBS and RESEARCH PLAYLISTS

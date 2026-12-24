@@ -310,7 +310,7 @@ CHECK_FAILED.update({f"behind-{at}": (CURRENT + BEHIND_ONE + row, ["upstream 2 b
 CHECKED = {"unknown-local": (CURRENT + "- b: local `?` / latest `2` — current\n", ["upstream: all current"]),
            "held": ("- b: local `1` / latest `2` — ⏸ HELD (behind)\n", ["upstream: all current"]), "a-name": ("- ERR: local `1` / latest `1-ERR` — current\n", ["upstream: all current"]),
            "a-name-with-error": ("- error: local `thiserror-2.0` / latest `thiserror-2.0` — current\n- b: local `1.0-error-fix` / latest `2-error` — current\n", ["upstream: all current"]),
-           "a-version-with-error": ("- b: local `1.2.3+fixerror` / latest `v1.2.3+fixerror` — current\n- c: local `V2.error` / latest `2_error` — current\n", ["upstream: all current"]),
+           "a-version-with-error": ("- b: local `1.2.3+fixerror` / latest `v1.2.3+fixerror` — current\n- c: local `V2rc1error` / latest `2_error` — current\n- d: local `main-error` / latest `main.error` — current\n", ["upstream: all current"]),
            "words": ("- a: local `v1` / latest `v1` — current, no error\n- b: local `1` / latest `1` — errata read\n", ["upstream: all current"]),
            "behind-without-a-version": ("- b: local `` / latest `2` — ⬆ BEHIND · MED\n", ["upstream 1 behind"]),
            "an-older-check": (FAILED + "\n" + HEAD + CURRENT, ["upstream: all current"])}
