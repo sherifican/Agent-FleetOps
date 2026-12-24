@@ -69,6 +69,14 @@ def resolve(key: str, *parts: str) -> str | None:
         return None
 
 
+def where_to_set(key: str) -> str:
+    """`key` and where its value belongs, as plain text. While the environment has a value, a blank one too, paths.json is not used."""
+    env = 'FLEET_TUI_' + key.upper()
+    if env in os.environ:
+        return f'{key} ({env} has no usable value)'
+    return f"{key} (set {env}, or {key} in {os.environ.get('XDG_CONFIG_HOME') or '~/.config'}/fleet_tui/paths.json)"
+
+
 def missing(keys=KEYS) -> list[str]:
     return [key for key in keys if resolve(key) is None]
 

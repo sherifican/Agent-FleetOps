@@ -1,4 +1,4 @@
-from fleet_tui.paths import regular, resolve, missing, notice, panel_notices
+from fleet_tui.paths import regular, resolve, missing, notice, panel_notices, where_to_set
 import os
 import re
 import time
@@ -1615,8 +1615,9 @@ class FleetTUI(App):
         try:
             import subprocess
             script = resolve("curation_dir", "claude_tg.sh")
-            if script is None:
-                self.notify("not configured: curation_dir")
+            if script is None:   # the request is there all the same
+                self.notify(f"▶ Requested check: {_line(name)} — no message sent, not configured: {_line(where_to_set('curation_dir'))}",
+                            title="Research", timeout=10)
                 return
             subprocess.Popen(
                 ["bash", script,

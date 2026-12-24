@@ -117,19 +117,33 @@ def _raises(tmp_path, monkeypatch):
 
 def _no_script(tmp_path, monkeypatch):
     monkeypatch.delenv("FLEET_TUI_CURATION_DIR", raising=False)
+    monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
+
+
+def _own_folder(tmp_path, monkeypatch):
+    _no_script(tmp_path, monkeypatch)
+    monkeypatch.setenv("XDG_CONFIG_HOME", "/x/[b]")
+
+
+def _switched_off(tmp_path, monkeypatch):
+    monkeypatch.setenv("FLEET_TUI_CURATION_DIR", "")
 
 
 REQUESTED = "▶ Requested check: [/b] talks — the orchestrator will stage any new videos"
+NO_MESSAGE = "▶ Requested check: [/b] talks — no message sent, not configured: curation_dir "
 NOT_REQUESTED = "Check not requested: [/b] talks — the request could not be written"
 ASKED = {"in-the-way": (_in_the_way, _script, NOT_REQUESTED), "not-writable": (_not_writable, _script, NOT_REQUESTED),
          "in-the-way-no-script": (_in_the_way, _no_script, NOT_REQUESTED), "raises": (lambda folder: None, _raises, NOT_REQUESTED),
-         "control": (lambda folder: None, _script, REQUESTED), "control-no-script": (lambda folder: None, _no_script, "not configured: curation_dir")}
+         "control": (lambda folder: None, _script, REQUESTED), "no-script": (lambda folder: None, _no_script, NO_MESSAGE + "(set FLEET_TUI_CURATION_DIR, or curation_dir in ~/.config/fleet_tui/paths.json)"),
+         "no-script-own-folder": (lambda folder: None, _own_folder, NO_MESSAGE + "(set FLEET_TUI_CURATION_DIR, or curation_dir in /x/[b]/fleet_tui/paths.json)"),
+         "switched-off": (lambda folder: None, _switched_off, NO_MESSAGE + "(FLEET_TUI_CURATION_DIR has no usable value)")}
 
 
 @pytest.mark.parametrize("width", [80, 120, 200])
 @pytest.mark.parametrize("prepare,script,said", ASKED.values(), ids=ASKED)
 async def test_a_check_is_announced_only_if_the_request_was_written(tmp_path, monkeypatch, prepare, script, said, width):
-    """A click said "Requested check" and sent the message also when nothing had been written."""
+    """A click said "Requested check" and sent the message also when nothing had been written. Without `curation_dir` it said only
+    that this is not configured, not where to set it and not that the request was there."""
     app_module = pytest.importorskip("fleet_tui.app")
     from textual.widgets._toast import Toast
     requests, state, sent = tmp_path / "requests", tmp_path / "state.json", []
