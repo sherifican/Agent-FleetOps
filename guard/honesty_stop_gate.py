@@ -764,16 +764,17 @@ def _cmd_pos(cmd, j, start):
     """True when index j begins a command word: the group's first word, or the first word after
     `;`, `|`, `&`, `(`, a newline or a backtick — `echo case x` is an argument, not a `case`."""
     k = j - 1
-    while k >= start and cmd[k] in " \t":
-        k -= 1
-    if k < start or cmd[k] in ";|&(\n`{!":
-        return True
-    w = k
-    while w >= start and (cmd[w].isalnum() or cmd[w] == "_"):
-        w -= 1
-    # `then case …`, `do case …`, `time case …` — but only a keyword that is itself a command word
-    # (`echo then case x` is three arguments)
-    return cmd[w + 1:k + 1] in _CMD_KEYWORDS and _cmd_pos(cmd, w + 1, start)
+    while True:
+        while k >= start and cmd[k] in " \t":
+            k -= 1
+        if k < start or cmd[k] in ";|&(\n`{!":
+            return True
+        end = k + 1
+        while k >= start and (cmd[k].isalnum() or cmd[k] == "_"):
+            k -= 1
+        # Walk back through command keywords only (`echo then case x` is three arguments).
+        if cmd[k + 1:end] not in _CMD_KEYWORDS:
+            return False
 
 
 def _array_open(cmd, i):
@@ -1977,7 +1978,7 @@ def _arg_bodies(command, sinks, arg_sinks, wanted):
                 if head == "echo":
                     while start < len(args) and re.fullmatch(r"-[neE]+", args[start]):
                         start += 1
-                out.append((files, " ".join(args[start:]), head))
+                out.append((files, " ".join(args[start:] if start else args), head))
             elif head in sinks and heres:
                 own = [*filter(wanted, _sink_paths(head, args, targets))]
                 out.append((_Files(own, shared, first[k]), "\n".join(heres), "here-string"))
@@ -2661,7 +2662,7 @@ def scan_turn(turn, claim_re, completion_re, measurement_re, subj_re, non_subjec
                     for subject in set().union(*(candidate["subjects"] for candidate in candidates)):
                         if withheld.get(subject) == "background":
                             del withheld[subject]
-                elif _launched(use, c.get("content")) is not None:
+                elif (task := _launched(use, c.get("content"))) is not None and (not exit1 or task):
                     if exit1:
                         continue  # A flagged launch gives neither a status nor a masking note.
                     # Started is no result, as with a trailing `&`; what was known before stays as it is.

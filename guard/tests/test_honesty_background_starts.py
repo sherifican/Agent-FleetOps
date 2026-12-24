@@ -285,3 +285,29 @@ def test_control_flagged_launch_and_later_output(gate):
     assert_verdict(stop(gate, *flagged_start(), *read_output("completed", 0)), "P")
     blocked(stop(gate, U("p", "pytest suite"), R("p"), *flagged_start(), *read_output("failed", 1, "1 failed")), RERUN)
     assert_verdict(stop(gate, U("p", "pgrep -f suite | grep suite log"), R("p", body="Exit code 1", err=True)), "P")
+
+
+@pytest.mark.parametrize("asked", [True, None], ids=["requested", "foreground"])
+def test_flagged_rerun_without_a_start(gate, asked):
+    use, _ = start(asked=asked)
+    blocked(stop(gate, U("p", "pytest suite"), R("p", body="3 passed"),
+                 use, R("t", body="Exit code 1\n1 failed", err=True)), RERUN)
+
+
+def test_flagged_probe_without_a_start(gate):
+    use, _ = start(cmd="pgrep -f suite | grep suite log")
+    assert_verdict(stop(gate, use, R("t", body="Exit code 1", err=True)), "P")
+
+
+def test_refused_background_request_neither_earns_nor_revokes(gate):
+    use, _ = start()
+    refused = R("t", body="Permission denied", err=True)
+    blocked(stop(gate, use, refused))
+    assert_verdict(stop(gate, U("p", "pytest suite"), R("p"), use, refused), "P")
+
+
+def test_flagged_launch_leaves_the_or_note(gate):
+    before = [U("p", "pytest suite || true"), R("p")]
+    note = "  • Probe of suite: status masked by an OR chain; run the probe as its own call."
+    blocked(stop(gate, *before), note)
+    blocked(stop(gate, *before, *flagged_start("pgrep -f suite | grep suite log")), note)

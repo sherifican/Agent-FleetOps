@@ -392,3 +392,32 @@ def test_control_one_command_with_groups_operators_and_files():
     command = "echo -n -E -x -n > a; cat <<X <<Y > b | tee c\nx\nX\ny\nY\n"
     assert gate.file_bodies("Bash", {"command": command}, gate.DEFAULT_CONFIG) == [
         *((path, body, "heredoc", None) for body in ("x", "y") for path in ("b", "c")), ("a", "-x -n", "echo", None)]
+
+
+@pytest.mark.parametrize("count", [1, 1100])
+@pytest.mark.parametrize("before, after", [
+    ("", "echo ok"), ("", "case x in x) echo ok;; esac"), ("", "esac ok"), ("case x in x) echo ok;; ", "esac"),
+], ids=["echo", "case", "bare esac", "closing esac"])
+def test_time_prefixes_in_a_group(tmp_path, count, before, after):
+    command = "pytest suite; echo $(" + before + "time " * count + after + "); echo second"
+    config = {"verification_commands": [r"pytest\b"], "subjects": ["suite"], "claim_patterns": ["is passing"]}
+    result = Gate(tmp_path).run([H(), U("t", command), R("t", body="ok")], final="The suite is passing.", config=config)
+    assert_verdict(result, "UCB", contains=["  • Probe of suite: status masked by a later command; run the probe as its own call."])
+
+
+@pytest.mark.parametrize("command, expected", [("echo a b", "a b"), ("printf a b", "a b"), ("echo -n a b", "a b")])
+def test_arg_bodies_skip_a_slice_without_options(monkeypatch, command, expected):
+    head = gate._stage_head
+
+    class Arguments(list):
+        def __getitem__(self, key):
+            assert not isinstance(key, slice) or key.start
+            return super().__getitem__(key)
+
+    def observe(stage):
+        name, args, targets, heres = head(stage)
+        return name, Arguments(args), targets, heres
+
+    monkeypatch.setattr(gate, "_stage_head", observe)
+    bodies = gate._arg_bodies(command + " > f", [], ["echo", "printf"], lambda path: True)
+    assert [text for _, text, _ in bodies] == [expected]
