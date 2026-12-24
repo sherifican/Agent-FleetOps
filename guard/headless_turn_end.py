@@ -10,6 +10,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import sys
 
 # Bind the sibling module even with Python safe-path / isolated execution.
@@ -144,7 +145,9 @@ def main(argv=None):
         code = evaluate(args, receipt)
     verdict, rc = {'PASS': ('PASS', 0), 'UNBACKED_CLAIM': ('BLOCK', 1)}.get(code, ('CANNOT CHECK', 2))
     receipt['turn_end'].update(verdict=verdict, reason_code=code, checker_exit_status=rc)
-    print(json.dumps(receipt))
+    # The path, the lane and a quoted claim are not this program's words, and a CI log reads `##[error]` or
+    # `##vso[...]` as a command, wherever it stands. The same text in JSON.
+    print(re.sub(r"(?ai)(##(?:vso)?)\[", r"\1\\u005b", json.dumps(receipt)))
     return rc
 
 

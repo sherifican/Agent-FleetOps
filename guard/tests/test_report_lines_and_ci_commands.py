@@ -918,3 +918,22 @@ def test_the_line_of_a_failure_classifier_that_crashed(monkeypatch, capsys):
     out = capsys.readouterr().out
     assert out.startswith("CRASHED ValueError ")
     assert_no_command(out, HARMLESS)
+
+
+def test_the_receipt_of_the_headless_check_keeps_its_values(tmp_path):
+    """The path, the lane, a quoted claim and a key of the configuration: JSON text, and the same text to its reader."""
+    capture = tmp_path / AZURE
+    capture.write_text(json.dumps({"type": "result", "is_error": False, "subtype": "success", "result": "The deploy ##[error]x is running and healthy."}))
+    config = tmp_path / "gate.json"
+    config.write_text(json.dumps({AZURE: 1}))
+    args = ["--format", "json", "--capture", capture, "--worker-exit-code", "0", "--lane", ODD]
+    rc, out = run(REPO / "guard/headless_turn_end.py", *args)
+    assert rc == 1, out
+    assert_no_command(out, "##VsO\\u005btask.x]y", "##\\u005berror]x")
+    receipt = json.loads(out)
+    assert (receipt["artifact_path"], receipt["lane"]) == (str(capture), ODD)
+    assert "##[error]x" in json.dumps(receipt["turn_end"]["findings"])
+    rc, out = run(REPO / "guard/headless_turn_end.py", *args, HONESTY_GATE_CONFIG=str(config))
+    assert rc == 2, out
+    assert_no_command(out)
+    assert AZURE in json.dumps(json.loads(out)["turn_end"]["config_refusals"])
