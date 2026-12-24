@@ -660,17 +660,22 @@ CLEAR = "no alerts this session — all clear."
 JOBS_FILE = {   # what stands there, the counters of the header, the colour of the dot of HEALTH, and the window of the alerts
     "cut-off": ("  jobs.json not read", "yellow", ["⚠ jobs.json could not be read: its failed jobs raise no alert", "no alerts this session."]),
     "failed": ("  ⚠1", "red", [CLEAR]), "whole": ("  ✓clear", "palegreen", [CLEAR]), "missing": ("  ✓clear", "palegreen", [CLEAR]),
-    "empty-list": ("  ✓clear", "palegreen", [CLEAR])}
+    "empty-list": ("  ✓clear", "palegreen", [CLEAR]),
+    "one-left-out": ("  jobs.json: 1 row not used", "yellow", ["⚠ jobs.json: 1 row could not be used: a failed job there raises no alert", "no alerts this session."]),
+    "two-left-out": ("  jobs.json: 2 rows not used", "yellow", ["⚠ jobs.json: 2 rows could not be used: a failed job there raises no alert", "no alerts this session."]),
+    "one-failed-and-one-left-out": ("  ⚠1 jobs.json: 1 row not used", "red", ["⚠ jobs.json: 1 row could not be used: a failed job there raises no alert", "no alerts this session."])}
+WITH_JOBS = {"failed": FAILED, "one-left-out": '{"jobs": [{"id": "1", "name": "a", "last_status": "ok"}, 5]}', "two-left-out": '{"jobs": [["failed"], "[/x]"]}',
+             "one-failed-and-one-left-out": FAILED.replace("[{", "[null, {")}
 
 
 @pytest.mark.parametrize("width", [80, 120, 200])
 @pytest.mark.parametrize("how", JOBS_FILE)
 async def test_the_header_is_not_clear_while_the_jobs_are_not_known(files, how, width):
-    """It said ✓clear, and so did the window of the alerts. All but the first are controls."""
+    """It said ✓clear, and so did the window of the alerts, both without the file and without one of its entries. The others are controls."""
     app_module = pytest.importorskip("fleet_tui.app")
-    _put(files["cron/jobs.json"], "whole" if how == "failed" else how)
-    if how == "failed":
-        files["cron/jobs.json"].write_text(FAILED)
+    _put(files["cron/jobs.json"], "whole" if how in WITH_JOBS else how)
+    if how in WITH_JOBS:
+        files["cron/jobs.json"].write_text(WITH_JOBS[how])
     data = {**files["gather"](), "inbox": [], "passback": []}
     data["health"].no_doctor = data["health"].caps_unread = False
     data["alerts"] = [alert for alert in data["alerts"] if "job" in alert]
@@ -688,7 +693,7 @@ async def test_the_header_is_not_clear_while_the_jobs_are_not_known(files, how, 
         await pilot.pause()
         shown = [str(widget.render()) for widget in app.screen.query("#modalbody Static")]
     assert header == f"Fleet TUI — v{app_module.VERSION}{chips} · {app.theme}"
-    assert (dot, shown, data["alerts"]) == ([colour], window, ["⚠ job failed: nightly"] * (how == "failed"))
+    assert (dot, shown, data["alerts"]) == ([colour], window, ["⚠ job failed: nightly"] * ("failed" in how))
 
 
 async def test_the_window_of_the_alerts_names_the_file_above_older_alerts(files):
