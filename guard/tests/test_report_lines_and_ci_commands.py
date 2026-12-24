@@ -1296,3 +1296,189 @@ def test_the_older_way_to_install_the_hooks(kit):
     rc, out, err = install()
     assert rc in (0, 1), err
     assert_no_command(out + "\n" + err, HARMLESS)
+
+
+# ---- a program that has no rule at all -------------------------------------------------------------------------
+ESCAPES = {"display_value", "no_command", "shown", "_shown", "quoted", "_first", "_no_log_command", "in_line"}
+SAME_TEXT = {"replace", "strip", "lstrip", "rstrip", "encode", "decode"}
+
+
+def escapes_of(tree):
+    """The functions of ESCAPES that this program imports, or defines with the rule in them or a call of one that has it."""
+    compiled = {n.targets[0].id for n in tree.body if isinstance(n, ast.Assign) and ast.unparse(n.value) == "re.compile(%r)" % RULE}
+    bodies = {f.name: f for f in ast.walk(tree) if isinstance(f, ast.FunctionDef) and f.name in ESCAPES}
+    good = {a.asname or a.name for n in ast.walk(tree) if isinstance(n, ast.ImportFrom) for a in n.names} & ESCAPES
+    for _ in bodies:
+        good |= {name for name, f in bodies.items() for n in ast.walk(f) if isinstance(n, ast.Constant) and n.value == RULE
+                 or isinstance(n, ast.Name) and n.id in good | compiled}
+    return good
+
+
+def raw_text(node, given, good, seen=()):
+    """The parts of a printed expression that no escape stands around. A name is followed to what the function gave it."""
+    def more(nodes):
+        return [found for n in nodes for found in raw_text(n, given, good, seen)]
+    what, name = (ast.unparse(node.func), ast.unparse(node.func).split(".")[-1]) if isinstance(node, ast.Call) else ("", "")
+    if name in good or name in ("len", "int", "sum") or isinstance(node, (ast.Constant, ast.Compare, ast.UnaryOp)):
+        return []
+    if isinstance(node, ast.JoinedStr):
+        return more(v.value for v in node.values if isinstance(v, ast.FormattedValue))
+    if isinstance(node, ast.IfExp):
+        return more([node.body, node.orelse])
+    if isinstance(node, ast.BoolOp):
+        return more(node.values) if isinstance(node.op, ast.Or) else []
+    if isinstance(node, (ast.Tuple, ast.List)):
+        return more(node.elts)
+    if isinstance(node, ast.Starred):
+        return more([node.value])
+    if isinstance(node, ast.Subscript) and isinstance(node.value, ast.Dict):
+        return more(node.value.values)
+    if isinstance(node, ast.BinOp):
+        if isinstance(node.op, ast.Mod) and isinstance(node.left, ast.Constant):
+            kinds = [k for k in re.findall(r"%[-+ #0-9.*]*([a-zA-Z%])", str(node.left.value)) if k != "%"]
+            values = node.right.elts if isinstance(node.right, ast.Tuple) else [node.right]
+            return more([v for k, v in zip(kinds, values) if k in "sra"] if len(kinds) == len(values) else values)
+        return more([node.left, node.right]) if isinstance(node.op, (ast.Add, ast.Mod)) else []    # the others make numbers
+    if what == "re.sub":
+        return [] if ast.unparse(node.args[0]) == repr(RULE) else more([node.args[2]])
+    if name in SAME_TEXT and isinstance(node.func, ast.Attribute):
+        return more([node.func.value])
+    if name == "join" and isinstance(node.args[0], (ast.GeneratorExp, ast.ListComp)):                 # `c for c in text` is text
+        loops = {g.target.id: [g.iter] for g in node.args[0].generators if isinstance(g.target, ast.Name)}
+        return raw_text(node.args[0].elt, {**given, **loops}, good, seen)
+    if name == "join":
+        return more([node.args[0]])
+    if isinstance(node, ast.Name) and node.id in given and node.id not in seen:
+        return [found for value in given[node.id] for found in raw_text(value, given, good, (*seen, node.id))]
+    return [] if isinstance(node, ast.Name) and node.id in seen else [ast.unparse(node)]
+
+
+def printed_raw(source):
+    """What a program prints with no escape around it. A function that prints an argument as it is counts as a print. An
+    argument parser of argparse itself is named too: its error quotes what was typed."""
+    tree = ast.parse(source)
+    good = escapes_of(tree)
+    calls = [n for n in ast.walk(tree) if isinstance(n, ast.Call)]
+    home = {id(n): f for f in ast.walk(tree) if isinstance(f, ast.FunctionDef) for n in ast.walk(f)}        # the innermost
+    given = {}
+    for n in ast.walk(tree):
+        for target in n.targets if isinstance(n, ast.Assign) else ():
+            if isinstance(target, ast.Name):
+                given.setdefault(id(home.get(id(n))), {}).setdefault(target.id, []).append(n.value)
+    printers, before = {"print": None}, None              # a name, and which of its arguments it prints: None is all of them
+    while before != (before := {k: set(v or ()) for k, v in printers.items()}):
+        found = {"argparse.ArgumentParser" for n in calls if ast.unparse(n.func) == "argparse.ArgumentParser"}
+        for n in calls:
+            what, f = ast.unparse(n.func), home.get(id(n))
+            name, params = what.split(".")[-1], [a.arg for a in f.args.args if a.arg != "self"] if f else []
+            if what in ("sys.exit", "SystemExit"):
+                args = [a for a in n.args if not isinstance(a, ast.Call)]          # a status, from a function
+            elif name in printers or what == "super().error" or re.search(r"std(out|err)(\.buffer)?\.write$", what):
+                args = [a for i, a in enumerate(n.args) if printers.get(name) is None or i in printers[name]]
+            else:
+                continue
+            for text in (t for a in args for t in raw_text(a, given.get(id(f), {}), good)):
+                if text in params and what != "super().error":
+                    printers.setdefault(f.name, set()).add(params.index(text))
+                else:
+                    found.add(text)
+    return found
+
+
+# What each program prints with no escape around it. Read one by one, and run with odd names: each is a number, a word of the
+# program or of the system, or a text that was escaped where it was made. One is not: `out` of fetch_gate is the page, which it
+# hands on as it is. A new entry is a claim of that kind, so look before adding one.
+REVIEWED = {
+    "_tools/ref_gate.py": (
+        'str(value)'),
+    "_tools/scan_gate.py": (
+        'cls ; i ; name ; surface'),
+    "_tools/wall_check.py": (
+        'rc ; why'),
+    "actionable_rollup.py": (
+        'action ; dict(bc) ; dict(pc) ; item ; reason ; source ; video'),
+    "check_leg_contract.py": (
+        '__doc__ ; rows'),
+    "guard/banner_render.py": (
+        'code'),
+    "guard/brief_scan.py": (
+        'f ; h'),
+    "guard/comms_filing.py": (
+        'actual ; expected ; u'),
+    "guard/contract_agreement.py": (
+        'surface ; vocab'),
+    "guard/curation_gate.py": (
+        'f'),
+    "guard/delegation_tally.py": (
+        'c_total ; commit ; d_total ; kind ; label ; n ; untagged'),
+    "guard/doc_count_drift.py": (
+        'code ; ln ; notes ; report[0]'),
+    "guard/envelope_tap.py": (
+        "ARGS.port ; ra[0]['arm'] ; ra[0]['req_bytes'] ; rb[0]['arm']"),
+    "guard/fd_ownership_check.py": (
+        '_why_unread(err) ; report(sites)'),
+    "guard/fetch_gate.py": (
+        "blocked ; exc.strerror ; label ; out ; scan('anything', 'selftest') ; verdict"),
+    "guard/honesty_stop_gate.py": (
+        'name'),
+    "guard/leg_canary.py": (
+        "exc.strerror ; max(0, now - last_alive) ; name ; re.sub('(?ai)(##(?:vso)?)\\\\[', '\\\\1\\\\\\\\x5b', "
+        'result.evidence).splitlines() ; record_name ; result.leg ; result.outcome ; result.rc ; state_name ; why'),
+    "guard/mutation_harness.py": (
+        "NAMES_IN.get(m['guard'], GUARDS[m['guard']][0]) ; content.count(m['old']) ; e ; expected(r) ; finding(r) ; "
+        "finding(results[-1]) ; key ; m['claims'] ; m['desc'] ; m['file'] ; m['guard'] ; m['id'] ; main() ; mid ; n ; note ; "
+        "observation.returncode ; r['caught_elsewhere'] ; r['claims'] ; r['desc'] ; r['guard'] ; r['id'] ; r['note'] ; "
+        "r['verdict'] ; rc ; src.count(m['old']) ; state(verdict, code) ; why"),
+    "guard/negative_control.py": (
+        'why'),
+    "guard/one_writer_gate.py": (
+        'cannot_check(args.repo, why) ; f ; line ; release(args.repo, args.owner)[1] ; str(again)'),
+    "guard/org_lint.py": (
+        'f ; strays[0]'),
+    "guard/passback_send_check.py": (
+        'CONVENTION_START ; err.encoding ; err.reason ; err.start ; n ; trouble ; why'),
+    "guard/population_arm.py": (
+        'f ; n'),
+    "guard/reader_record.py": (
+        "f ; rec['status']"),
+    "guard/reconcile_gate.py": (
+        'f'),
+    "guard/scrub_arm.py": (
+        '[tag for tag, cre in rules.items() if _flags(cre, readings)] ; _why(e) ; cls ; control[:1] ; m[1] ; mode ; name ; '
+        'overlay_placement(args.overlay, args.root) ; tag ; why'),
+    "guard/stage_ledger.py": (
+        'ascii(char)[1:-1]'),
+    "guard/teeth_prover.py": (
+        'OUTCOMES ; UNMEASURED ; exc.strerror ; type(exc).__name__'),
+    "guard/verify_running_build_pid.py": (
+        "f ; rec['status'].upper()"),
+    "guard/voice_check.py": (
+        'ln ; report[0]'),}
+
+
+def test_no_program_prints_a_text_that_nobody_looked_at():
+    """A new program is found here as soon as it prints anything but its own words and numbers: escape it, or look and add it
+    to REVIEWED. So is one that loses its escape. Not seen: a text in REVIEWED that changes where it is made, a name that a
+    function binds in two ways, a print by `os.write`, `logging` or a function under another name, what Python prints of an
+    error or a warning, what fetch_gate says in place of a page, and a shell program. The tests above run the programs for those."""
+    found = {name: raw for name, source in programs().items() if (raw := printed_raw(source))}
+    assert {n: sorted(raw - set(REVIEWED.get(n, "").split(" ; "))) for n, raw in found.items() if raw - set(REVIEWED.get(n, "").split(" ; "))} == {}
+    assert {n: sorted(set(texts.split(" ; ")) - found.get(n, set())) for n, texts in REVIEWED.items()} == dict.fromkeys(REVIEWED, [])
+
+
+RULED = "import argparse, re, sys\ndef display_value(v):\n    return re.sub(%r, r'\\1\\\\x5b', v)\n" % RULE
+
+
+@pytest.mark.parametrize("line, found", [
+    ("print(sys.argv[1])", ["sys.argv[1]"]), ("print(f'no {path}: {len(path)}')", ["path"]), ("print('%s %d' % (a, b))", ["a"]),
+    ("print('x', *names, end=display_value(a))", ["names"]), ("sys.stderr.write('a ' + b)", ["b"]), ("sys.exit('no ' + b)", ["b"]),
+    ("print(', '.join(n.strip() for n in names))", ["names"]), ("print(re.sub('a', 'b', text))", ["text"]), ("print(a if b else 'c')", ["a"]),
+    ("def f(p):\n    line = 'a ' + p.name\n    print(line)", ["p.name"]), ("def say(n, t):\n    print(t)\nsay(a, b)", ["b"]),
+    ("ap = argparse.ArgumentParser()", ["argparse.ArgumentParser"]), ("raise SystemExit(f'{a}')", ["a"]),
+    ("def say(t):\n    print(''.join(c if c else '?' for c in t))\nsay(a)", ["a"]),
+    ("def quoted(v):\n    return repr(v)\nprint(quoted(a))", ["quoted(a)"]),                             # the name without the rule
+    ("print('a', 1, len(b), display_value(c), f'{display_value(d)}')", []), ("print('%5d' % a)", []), ("sys.exit(main())", []),
+    ("def f(p):\n    line = display_value(p)\n    print('a ' + line)", []), ("def quoted(v):\n    return display_value(v)\nprint(quoted(a))", []),
+    ("print(re.sub(%r, 'x', a))" % RULE, [])])
+def test_control_what_a_program_prints_is_seen(line, found):
+    assert sorted(printed_raw(RULED + line + "\n")) == found
