@@ -177,6 +177,33 @@ async def test_the_panel_and_the_unload_key_say_that_the_gpu_load_is_not_known(s
     assert moving is (how == "busy")
 
 
+@pytest.mark.parametrize("starts_after,busy", [("ps", True), ("tags", True), ("nothing", True), ("the load", False)], ids=["ps", "tags", "control-before-all", "control-after-the-load"])
+def test_a_request_that_starts_while_the_models_are_listed_is_seen(monkeypatch, starts_after, busy):
+    """The load was read before the lists, so a model that began to work meanwhile was idle, and `u` stopped it."""
+    app_module = pytest.importorskip("fleet_tui.app")
+    done, sent = ["nothing"], []
+
+    def web(url, **kw):
+        if not str(url).endswith(("/api/ps", "/api/tags")):
+            raise OSError("nobody")
+        done.append(str(url).rsplit("/", 1)[1])
+        return io.BytesIO(b'{"models": [{"name": "big", "size": 5000000000}]}')
+
+    def run(args, **kw):
+        load = 80 if starts_after in done else 0
+        done.append("the load")
+        return SimpleNamespace(stdout=f"{load}\n", returncode=0)
+    monkeypatch.setattr(modelstate, "_util_cache", {})   # a load from the cache is older than the lists
+    monkeypatch.setattr(modelstate.subprocess, "run", run)
+    monkeypatch.setattr(modelstate.urllib.request, "urlopen", web)
+    monkeypatch.setattr(subprocess, "Popen", lambda args, **kw: sent.append(args))
+    app_module.FleetTUI.action_unload_idle_models(SimpleNamespace(notify=lambda message, **kw: None))
+    assert sent == [["ollama", "stop", "big"]] * (not busy)
+    done[:], modelstate._util_cache = ["nothing"], {}
+    row, = modelstate.list_models()
+    assert row.busy is busy
+
+
 def test_the_unload_key_names_each_reason(monkeypatch):
     app_module = pytest.importorskip("fleet_tui.app")
     said, sent = [], []

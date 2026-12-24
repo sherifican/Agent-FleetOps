@@ -233,6 +233,7 @@ def build_model_states(ps_models: list, tag_names: list, now_epoch: float, gpu_b
 
 def list_models() -> list:
     """Convenience: current fleet-model states (loaded + cold), with in-flight detection."""
-    util = read_gpu_util()
-    return build_model_states(read_ps(), read_tags(), time.time(),
+    ps, tags, now = read_ps(), read_tags(), time.time()
+    util = read_gpu_util()   # after the lists, which can take seconds: a request that starts meanwhile is still seen, unless the load comes from the cache
+    return build_model_states(ps, tags, now,
                               gpu_busy=None if util is None else util >= BUSY_UTIL, sidecars=read_sidecars())
