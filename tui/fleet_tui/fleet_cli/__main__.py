@@ -3,12 +3,16 @@
 """
 Fleet control-plane CLI.
 """
+import sys
+
+if __name__ == "__main__":   # before the other imports: they read the environment, and an error quotes what it holds
+    from fleet_tui.fleet_cli import show_crash
+    sys.excepthook = show_crash
+
 from fleet_tui.paths import resolve
 
 import argparse
 import os
-import sys
-import traceback
 from typing import List, Dict, Any
 
 from fleet_tui.fleet_cli import no_command, say, say_json
@@ -21,18 +25,6 @@ class Parser(argparse.ArgumentParser):
 
     def error(self, message):
         super().error(no_command(message if message.isprintable() else repr(message)))
-
-
-def show_crash(kind, error, trace) -> None:
-    """sys.excepthook: the traceback as Python prints it, but no line of it is a command for a CI log. If that fails, Python would
-    print both errors as they are, so one fixed line stands for it."""
-    try:
-        sys.stderr.write(no_command("".join(traceback.format_exception(kind, error, trace))))
-    except BaseException:
-        try:
-            sys.stderr.write("Traceback (most recent call last) could not be shown\n")
-        except BaseException:
-            pass
 
 
 def handle_error(message: str) -> None:
@@ -771,5 +763,4 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    sys.excepthook = show_crash
     main()

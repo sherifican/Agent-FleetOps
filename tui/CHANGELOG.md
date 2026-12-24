@@ -16,6 +16,7 @@
   which ollama gives no `size_vram` is `?` as well and `may run on the CPU`, so `u` leaves it loaded.
 - The command `fleet` no longer prints an argument, a path, a name or a line of an output in a form that a CI log reads as a command:
   `##[` is printed as `##\x5b`, in JSON as `##\u005b`, and `::` at the start of a line as `\x3a:`. Other text is printed as before.
+  That holds for a traceback too, also if the value of a variable such as `FLEET_TUI_STALE_SECS`, or `FLEET_TUI_SERVE_PORT` of the web server, stops the start.
 - `fleet status`, `fleet context` and `fleet digest` say how many entries of `jobs.json` could not be used, as the monitor does. Their
   JSON has the number as `jobs_rows_unused`, only if there are any.
 - `u` says that ollama did not answer, if so. Before, it said `No idle models to unload.`, also if `ollama stop` could not be started; it

@@ -9,6 +9,11 @@ untrusted clients to connect. Network restrictions are the adopter's responsibil
 """
 import os
 import sys
+
+if __name__ == "__main__":   # before the port is read: an error quotes what the variable holds
+    from fleet_tui.fleet_cli import show_crash
+    sys.excepthook = show_crash
+
 from textual_serve.server import Server
 
 HOST = os.environ.get("FLEET_TUI_SERVE_HOST", "127.0.0.1")  # loopback unless explicitly configured

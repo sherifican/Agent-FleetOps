@@ -737,11 +737,32 @@ def test_the_command_line_prints_through_say_only():
             tree = ast.parse(open(os.path.join(folder, name), encoding="utf-8").read())
             used = [node.id if isinstance(node, ast.Name) else node.attr for node in ast.walk(tree) if isinstance(node, (ast.Name, ast.Attribute))]
             seen[name] = {word: used.count(word) for word in ("print", "stdout", "stderr", "ArgumentParser", "say", "say_json") if word in used}
-    assert {name: words for name, words in seen.items() if "print" in words or "stdout" in words} == {"__init__.py": {"print": 2}}
-    assert seen["__main__.py"]["ArgumentParser"] == 1 and seen["__main__.py"]["stderr"] == 3   # class Parser; handle_error() and show_crash()
+    assert {name: words for name, words in seen.items() if "print" in words or "stdout" in words} == {"__init__.py": {"print": 2, "stderr": 2}}   # say(), say_json() and show_crash()
+    assert seen["__main__.py"]["ArgumentParser"] == 1 and seen["__main__.py"]["stderr"] == 1   # class Parser; handle_error()
     assert seen["__main__.py"]["say"] > 80 and seen["__main__.py"]["say_json"] > 10 and seen["modes.py"]["say"] == 4   # control
-    start = ast.parse(open(os.path.join(folder, "__main__.py"), encoding="utf-8").read()).body[-1]
-    assert [ast.unparse(line) for line in start.body] == ["sys.excepthook = show_crash", "main()"]   # in this order
+
+
+@pytest.mark.parametrize("module", ["fleet_tui.fleet_cli.__main__", "fleet_tui.serve"])
+def test_a_variable_that_stops_an_import_is_printed_as_no_command(monkeypatch, capsys, module):
+    """The hook was set after the imports, so a bad FLEET_TUI_STALE_SECS was quoted as it is; the web server had no hook."""
+    import runpy
+    import sys
+    from types import ModuleType
+    from fleet_tui import sources
+    monkeypatch.setitem(sys.modules, "textual_serve", ModuleType("textual_serve"))
+    monkeypatch.setitem(sys.modules, "textual_serve.server", ModuleType("textual_serve.server"))
+    sys.modules["textual_serve.server"].Server = object
+    monkeypatch.delattr(sources, "dispatch", raising=False)   # so that it is imported again
+    for name in ("fleet_tui.sources.dispatch", module):
+        monkeypatch.delitem(sys.modules, name, raising=False)
+    for name in ("FLEET_TUI_STALE_SECS", "FLEET_TUI_SERVE_PORT"):
+        monkeypatch.setenv(name, f"5\n{HASH}error]w")
+    monkeypatch.setattr(sys, "excepthook", sys.__excepthook__)
+    with pytest.raises(ValueError) as caught:
+        runpy.run_module(module, run_name="__main__")
+    sys.excepthook(caught.type, caught.value, caught.tb)
+    text = capsys.readouterr().err
+    assert HASH not in text and "##\\x5berror]w" in text and text.startswith("Traceback (most recent call last):\n")
 
 
 EVIL, PLAIN = f"q {HASH}error]w", "q (1) [error]w —"
@@ -787,7 +808,7 @@ def test_a_name_that_was_typed_is_printed_as_no_command(monkeypatch, capsys, ask
 
 def test_a_crash_of_the_command_line_is_no_command_for_a_ci_log(monkeypatch, capsys):
     import traceback
-    from fleet_tui.fleet_cli.__main__ import show_crash
+    from fleet_tui.fleet_cli import show_crash
 
     as_python = traceback.format_exception
 
