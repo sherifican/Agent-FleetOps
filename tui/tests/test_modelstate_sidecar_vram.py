@@ -1,4 +1,10 @@
 """Gate: sidecars report their REAL VRAM (from the llama-server process) instead of a 0.0 placeholder."""
+import io
+import json
+import types
+
+import pytest
+
 from fleet_tui.sources import modelstate
 
 
@@ -30,7 +36,7 @@ def test_build_uses_sidecar_gb():
 def test_sidecar_vram_safe_on_error(monkeypatch):
     modelstate._sidecar_vram_cache.clear()   # bypass any live value cached by an app-integration test
     monkeypatch.setattr(modelstate.subprocess, "run", lambda *a, **k: (_ for _ in ()).throw(OSError()))
-    assert modelstate._sidecar_vram_mb(8336) == 0   # never raises → 0
+    assert modelstate._sidecar_vram_mb(8336) is None   # never raises; not known is not 0
 
 
 def test_sidecar_vram_SUMS_across_gpus_and_pids(monkeypatch):
@@ -51,12 +57,46 @@ def test_sidecar_vram_SUMS_across_gpus_and_pids(monkeypatch):
     assert modelstate._sidecar_vram_mb(8336) == 354   # 148 + 146 + 60 ; the 5000 (pid 999999) excluded
 
 
-def test_sidecar_vram_zero_when_no_matching_proc(monkeypatch):
-    import types
-    def fake_run(cmd, capture_output=False, text=False, timeout=None):
-        if cmd and cmd[0] == "pgrep":
-            return types.SimpleNamespace(returncode=1, stdout="")     # no llama-server on that port
-        return types.SimpleNamespace(returncode=0, stdout="111, 900\n")
-    monkeypatch.setattr(modelstate.subprocess, "run", fake_run)
-    modelstate._sidecar_vram_cache.clear()
-    assert modelstate._sidecar_vram_mb(8090) == 0
+# What `pgrep` and `nvidia-smi` answer, as (text, exit status) or None if there is no such program, and the memory in MiB
+ANSWERS = {"no-process": (("", 1), ("111, 900\n", 0), None), "pgrep-is-missing": (None, ("111, 900\n", 0), None), "pgrep-is-blank": (("\n", 0), ("111, 900\n", 0), None),
+           "nvidia-smi-is-missing": (("7\n", 0), None, None), "nvidia-smi-fails": (("7\n", 0), ("7, 900\n", 9), None), "no-number": (("7\n", 0), ("7, [N/A]\n", 0), None),
+           "no-number-on-one-card": (("7\n", 0), ("7, 900\n7, [N/A]\n", 0), None),
+           "control-no-number-of-another": (("7\n", 0), ("7, 2048\n8, [N/A]\n", 0), 2048), "control-on-no-card": (("7\n", 0), ("8, 900\n", 0), 0), "control-no-process-on-a-card": (("7\n", 0), ("\n", 0), 0)}
+
+
+@pytest.mark.parametrize("pgrep,smi,expected", ANSWERS.values(), ids=ANSWERS)
+def test_a_memory_that_was_not_read_is_not_0(monkeypatch, capsys, pgrep, smi, expected):
+    """It was 0, and the panels, `fleet status` and `fleet context` said `0.0GB`."""
+    from fleet_tui.fleet_cli import __main__ as cli
+    from fleet_tui.sources import health
+    from fleet_tui.widgets import format as fmt
+
+    def run(args, **kw):
+        answer = {"pgrep": pgrep, "nvidia-smi": smi}.get(args[0])
+        if answer is None or args[0] == "nvidia-smi" and "--query-compute-apps=pid,used_memory" not in args:
+            raise FileNotFoundError(2, "No such file or directory")
+        return types.SimpleNamespace(stdout=answer[0], returncode=answer[1])
+
+    def web(url, **kw):
+        if ":8336/v1/models" in str(url):
+            return io.BytesIO(b'{"data": [{"id": "vision"}]}')
+        raise OSError("nobody")
+    monkeypatch.setattr("subprocess.run", run)
+    monkeypatch.setattr("urllib.request.urlopen", web)
+    for cache in ("_sidecar_vram_cache", "_sidecar_busy_cache", "_util_cache"):
+        monkeypatch.setattr(modelstate, cache, {})
+    monkeypatch.setattr(health, "_cache", {})
+    gb = None if expected is None else expected / 1024
+    assert modelstate._sidecar_vram_mb(8336) == expected == modelstate._sidecar_vram_mb(8336)   # also from the cache
+    row, = modelstate.list_models()
+    snap = health.snapshot()
+    shown = "?GB" if gb is None else f"{gb}GB"
+    assert (row.gb, [model.gb for model in snap.loaded]) == (gb, [gb])
+    assert f"[/] {shown}" in next(line for line in fmt.format_health(snap).split("\n") if "vision (:8336)" in line)
+    assert f"vision (:8336)[/] {shown} " in fmt.format_models([row]) and f" {shown}" in fmt.format_coding([], [row], None)
+    text = "memory could not be read" if gb is None else f"{gb} GB"
+    for command in (cli.fleet_status, cli.fleet_context):
+        assert command(types.SimpleNamespace(json=True)) in (0, None)
+        assert json.loads(capsys.readouterr().out)["loaded_models"] == [{"name": "vision (:8336)", "gb": gb}]
+        assert command(types.SimpleNamespace(json=False)) in (0, None)
+        assert f"vision (:8336) ({text})\n" in capsys.readouterr().out

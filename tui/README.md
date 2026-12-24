@@ -20,7 +20,8 @@ Also: `fleet_tui/fleet_cli/` (control-plane runners), `tests/` + `tests/fixtures
 that run now, always a number. `jobs_file_unread` is `true` if `jobs.json` is there and could not be read, or holds no list of
 jobs; the count then leaves out every job of that file, so 0 does not say that none runs. Otherwise it is `false`, also without
 that file. `digest --json` has the same key in `counts`, for its `jobs_ok`, `jobs_fail` and `jobs_running`. `loaded_models` gives
-the name and size of each loaded model, not whether it is at work. The MODELS panel does, and marks a sidecar with `?` if `ss`,
+the name and size of each loaded model, not whether it is at work. The size, `gb`, is `null` for a sidecar whose memory could not be read;
+the panels then show `?GB`. The MODELS panel does, and marks a sidecar with `?` if `ss`,
 which it asks for open connections, gave no answer. A connection that `ss` lists counts as work, also if `ss` ended with an error.
 
 `gpu` has one object for each card, with `used` and `total` (MiB), `temp` (°C) and `util` (the load in percent). Each is a number, or
@@ -48,7 +49,8 @@ can stay low. `ollama stop <model>` unloads either.
 `u` asks ollama for the loaded models when it is pressed, but the GPU load it acts on can be older. A load is used for up to two
 seconds, and the panels, which are refreshed every second, have usually read one shortly before. Only if there is none that recent
 does `u` read the load itself, after the list of models. It then asks the sidecars, which adds to the age if one of them is slow to
-answer, and so does a clock that is set back. A request that starts after the load was read is not seen, and `u` can cut it off.
+answer, and so does a clock that is set back. `u` starts `ollama stop` for each idle model and does not wait for it, so it says that the
+command was sent, not that the model is unloaded; the MODELS panel shows that. If ollama does not answer, `u` says so and unloads nothing. A request that starts after the load was read is not seen, and `u` can cut it off.
 
 ## Boxes configuration
 

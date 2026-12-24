@@ -140,7 +140,7 @@ def test_control_a_gpu_load_that_was_read(smi, answer, load):
 GPU_ROWS = {
     "missing": (["—                             ? [b] big 5.0GB               —", "1 loaded model (?) could not be checked for GPU load (nvidia-smi)"],
                 "? [b] big could not be checked (nvidia-smi)", "No idle models to unload. 1 left loaded: could not be checked for GPU load (nvidia-smi)"),
-    "idle": (["—                             ◍ [b] big 5.0GB               —"], "◍ [b] big idle", "✅ Unloaded idle models: [b] big"),
+    "idle": (["—                             ◍ [b] big 5.0GB               —"], "◍ [b] big idle", "▶ Sent `ollama stop` for idle models: [b] big"),
     "busy": (["● [b] big 5.0GB               —                             —"], "▶ [b] big busy", "No idle models to unload.")}
 GPU_ROWS["fails"] = GPU_ROWS["one-of-two"] = GPU_ROWS["missing"]
 
@@ -328,3 +328,60 @@ def test_the_reasons_of_several_models_are_counted_apart(monkeypatch):
     many = "run at least partly on the CPU, so the GPU load does not say if they are idle"
     assert (said, sent) == ([f"No idle models to unload. 1 left loaded: could not be checked for GPU load (nvidia-smi) · 2 left loaded: {many}"], [])
     assert app_module.fmt.format_models(rows).split("\n")[-2:] == ["[dim]1 loaded model (?) could not be checked for GPU load[/] (nvidia-smi)", f"[dim]2 loaded models (?) {many}[/]"]
+
+
+# ---- what `u` says if ollama does not answer, or cannot be told ----
+
+PS = {"silent": (None, 1), "no-json": ("<html>", 1), "no-object": ("[]", 1), "no-models": ('{"error": "x"}', 1), "null": ('{"models": null}', 1), "no-list": ('{"models": {}}', 1),
+      "not-only-models": ('{"models": [{"name": "a"}, 5]}', 1), "control-none": ('{"models": []}', 0), "control-one": ('{"models": [{"name": "a"}]}', 0)}
+UNREAD = "⚠ ollama did not answer with its loaded models, so none is unloaded."
+
+
+@pytest.fixture
+def key_u(monkeypatch):
+    """What `u` says and sends. `answer` is that of /api/ps; a sidecar in `busy` is loaded beside, and `start` stands for Popen."""
+    app_module = pytest.importorskip("fleet_tui.app")
+
+    def press(answer, sidecars=(), start=None):
+        said, sent = [], []
+
+        def web(url, **kw):
+            if answer is None or not str(url).endswith("/api/ps"):
+                raise OSError("nobody")
+            return io.BytesIO(answer.encode())
+        monkeypatch.setattr(modelstate.urllib.request, "urlopen", web)
+        monkeypatch.setattr(modelstate, "read_sidecars", lambda: [{"name": "s", "port": 1, "busy": busy} for busy in sidecars])
+        monkeypatch.setattr(modelstate, "_util_cache", {})
+        monkeypatch.setattr(modelstate.subprocess, "run", lambda *args, **kw: SimpleNamespace(stdout="0\n", returncode=0))
+        monkeypatch.setattr(subprocess, "Popen", lambda args, **kw: start(args) if start and start(args) else sent.append(args[-1]))
+        app_module.FleetTUI.action_unload_idle_models(SimpleNamespace(notify=lambda message, **kw: said.append((message, kw["severity"]))))
+        return said, sent
+    return press
+
+
+@pytest.mark.parametrize("answer,unread", PS.values(), ids=PS)
+def test_the_unload_key_says_that_ollama_did_not_answer(key_u, answer, unread):
+    """It said `No idle models to unload.`, which nobody knew."""
+    said, sent = key_u(answer)
+    models = [{"name": "a"}] * (answer == PS["control-one"][0])
+    assert (modelstate.read_ps(), getattr(modelstate.read_ps(), "unread", 0)) == (models, unread) and getattr(modelstate.list_models(), "unread", 0) == unread
+    assert sent == ["a"] * len(models)
+    assert said == [(UNREAD, "warning") if unread else ("▶ Sent `ollama stop` for idle models: a", "information") if models else ("No idle models to unload.", "warning")]
+
+
+def test_the_unload_key_names_the_sidecars_also_if_ollama_did_not_answer(key_u):
+    assert key_u(None, [False, None]) == ([(UNREAD + " 1 left loaded: could not be checked for requests (ss) · 1 left loaded: a sidecar, which ollama does not run", "warning")], [])
+
+
+def test_the_unload_key_says_which_stop_could_not_be_started(key_u):
+    """It said `No idle models to unload.` if there is no program `ollama`, and nothing of one model among others."""
+    def none(args):
+        raise FileNotFoundError(2, "No such file or directory", "ollama")
+
+    def not_b(args):
+        if args[-1] == "[b]":
+            raise OSError(7, "Argument list too long")
+    two = '{"models": [{"name": "a"}, {"name": "[b]"}]}'
+    assert key_u(two, start=none) == ([("⚠ `ollama stop` could not be started for: a, \\[b]", "warning")], [])
+    assert key_u(two, [None], start=not_b) == ([("▶ Sent `ollama stop` for idle models: a · ⚠ `ollama stop` could not be started for: \\[b]"
+                                                " · 1 left loaded: could not be checked for requests (ss)", "warning")], ["a"])

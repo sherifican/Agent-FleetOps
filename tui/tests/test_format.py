@@ -632,7 +632,7 @@ async def test_every_notification_shows_text_as_it_is(monkeypatch, tmp_path, val
     out = "a\\" if value == "a\\" else line.replace("/", "")   # no blank before ".out"
     assert sent == [
         f"▶ Requested check: {line} — the orchestrator will stage any new videos",
-        f"Check not requested: {line} — the request could not be written", f"✅ Unloaded idle models: {line}",
+        f"Check not requested: {line} — the request could not be written", f"▶ Sent `ollama stop` for idle models: {line}",
         f"screenshot failed: {line}",
         f"▶ handed off: {line if len(text) < 60 else text[:60]} — queued for the orchestrator to action/route",
         f"▶ {line} triggered — runs on the next scheduler tick", f"👍 recorded for {line}",

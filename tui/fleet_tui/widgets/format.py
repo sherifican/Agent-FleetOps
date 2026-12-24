@@ -121,6 +121,11 @@ def _temp(val: int, warn: int = TEMP_WARN, hot: int = TEMP_HOT) -> str:
     return f"[{color}]{val}°C[/]"
 
 
+def _gb(gb) -> str:
+    """The memory of a loaded model; "?GB" if it could not be read."""
+    return f"{'?' if gb is None else gb}GB"
+
+
 def _card(c: dict) -> str:
     """One card in HEALTH. What was not read is a `?`, yellow for the temperature, as a card without one raises no heat alert,
     and dim for the rest, which some cards never tell."""
@@ -468,7 +473,7 @@ def format_health(snap: HealthSnapshot, frame=None, hist=None, net=None) -> str:
     # loaded
     if snap.loaded:
         mcol = _model_slot("magenta")   # 'model' color slot; default magenta (owner's earlier pick)
-        loaded_lines = [f"[{mcol}]{_line(_clean_model_name(m.name))}[/] {m.gb}GB" for m in snap.loaded]
+        loaded_lines = [f"[{mcol}]{_line(_clean_model_name(m.name))}[/] {_gb(m.gb)}" for m in snap.loaded]
         lines.append("loaded: " + ", ".join(loaded_lines))
     else:
         lines.append("loaded: none")
@@ -753,10 +758,10 @@ def format_models(states: list, frame=None) -> str:
 
     def cell(mp, mm, s, extra=""):
         name = _one_line(screen_text(_clean_model_name(s.name)))
-        plain = f"{mp} {name} {s.gb}GB{extra}"
+        plain = f"{mp} {name} {_gb(s.gb)}{extra}"
         if len(plain) > W:   # no colour, as in _pad_markup, which would print the cut text as markup
             return (plain[:W], _literal(plain[:W]))
-        return (plain, f"{mm} {_model_cell(s.name)}{s.gb}GB{extra}")
+        return (plain, f"{mm} {_model_cell(s.name)}{_gb(s.gb)}{extra}")
 
     if frame is not None:
         g = anim.spin(frame)
@@ -824,7 +829,7 @@ def format_coding(dispatches: list, models: list, util: int | None, frame=None) 
             else:
                 state = "[green]◍ warm[/]    "
             tail = f"  idle in {m.idle_in}" if m.idle_in else ""
-            lines.append(f"  {state}  {_color_model(m.name)} {m.gb}GB{tail}")
+            lines.append(f"  {state}  {_color_model(m.name)} {_gb(m.gb)}{tail}")
     else:
         lines.append("  (none loaded — GPU idle)" if known else "  (none loaded)")
     lines.append("")

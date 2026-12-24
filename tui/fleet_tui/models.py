@@ -53,7 +53,7 @@ class OpsItem:
 @dataclass
 class LoadedModel:
     name: str
-    gb: float = 0.0
+    gb: float | None = 0.0      # None: of a sidecar, whose memory could not be read
 
 
 # What every view prints when no service is configured. The format hint also serves someone whose
@@ -93,7 +93,7 @@ class ModelState:
     """One fleet model's runtime state — loaded in VRAM (running) vs cold on disk (idle)."""
     name: str
     loaded: bool = False        # in VRAM right now?
-    gb: float = 0.0             # VRAM footprint while loaded
+    gb: float | None = 0.0      # VRAM footprint while loaded; None: could not be read
     idle_in: str = ""           # human time until ollama idle-unloads it (e.g. "4m"); "" if not loaded
     busy: bool | None = False   # in-flight: loaded AND the GPU is actively computing; None: could not be checked
     device: str = ""            # configured device key, if supplied by a box relay

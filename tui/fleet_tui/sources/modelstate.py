@@ -5,7 +5,7 @@ safe-default to []. Loaded models come from /api/ps (with an idle-unload countdo
 the rest of the pulled models (/api/tags) are the cold/idle set.
 """
 from fleet_tui.models import ModelState, InstalledModel
-from fleet_tui.sources.receipts import amount, load_json
+from fleet_tui.sources.receipts import Rows, amount, load_json
 import datetime
 import subprocess
 import time
@@ -75,12 +75,16 @@ def _sidecar_busy(port) -> bool | None:
 
 
 def read_ps() -> list:
-    """Loaded models (in VRAM) from ollama /api/ps. Safe: [] on any error."""
+    """Loaded models (in VRAM) from ollama /api/ps. Never raises: an empty Rows with `unread` set if ollama does not answer with a
+    list of models, so that nobody takes it for one that has none loaded."""
     try:
         r = urllib.request.urlopen(f"{OLLAMA}/api/ps", timeout=5)
-        return load_json(r.read().decode()).get("models", [])
+        found = load_json(r.read().decode())["models"]
+        if isinstance(found, list) and all(isinstance(model, dict) for model in found):
+            return found
     except Exception:
-        return []
+        pass
+    return Rows(unread=1)
 
 
 def read_tags() -> list:
@@ -101,15 +105,15 @@ def read_tags_full() -> list:
         return []
 
 
-def _sidecar_vram_mb(port) -> int:
-    """Get the VRAM usage (MB) of the llama-server process on `port`, or 0 on any error.
-    Caches results for ~15s to avoid hammering nvidia-smi."""
+def _sidecar_vram_mb(port) -> int | None:
+    """Get the VRAM usage (MB) of the llama-server process on `port`; 0 if nvidia-smi lists it on no card, and None if that is not known:
+    the process was not found, nvidia-smi gave no answer, or no number for one of its rows. Caches results for ~15s to avoid hammering nvidia-smi."""
     now = time.time()
     hit = _sidecar_vram_cache.get(port)
     if hit is not None and (now - hit[0]) < 15.0:
         return hit[1]
     
-    vram_mb = 0
+    vram_mb = None
     try:
         # Find the llama-server PID(s) serving this port (pgrep may return several).
         pgrep_cmd = ["pgrep", "-f", f"llama-server.*--port {port}"]
@@ -122,14 +126,10 @@ def _sidecar_vram_mb(port) -> int:
             nvidia_cmd = ["nvidia-smi", "--query-compute-apps=pid,used_memory", "--format=csv,noheader,nounits"]
             result = subprocess.run(nvidia_cmd, capture_output=True, text=True, timeout=5)
             if result.returncode == 0:
-                for line in result.stdout.strip().split("\n"):
-                    if "," not in line:
-                        continue
-                    pid_str, mem_str = line.split(",", 1)
-                    if pid_str.strip() in pids:
-                        vram_mb += int(mem_str.strip())
+                rows = [line.split(",", 1) for line in result.stdout.split("\n") if "," in line]
+                vram_mb = sum(int(memory) for pid, memory in rows if pid.strip() in pids)
     except Exception:
-        pass  # Return 0 on any error
+        pass  # not known
     
     _sidecar_vram_cache[port] = (now, vram_mb)
     return vram_mb
@@ -146,7 +146,8 @@ def read_sidecars() -> list:
             for m in data:
                 mid = m.get("id") or label
                 # Get VRAM usage for this sidecar
-                gb = round(_sidecar_vram_mb(port) / 1024.0, 1)
+                mb = _sidecar_vram_mb(port)
+                gb = None if mb is None else round(mb / 1024.0, 1)
                 # in-flight = THIS sidecar's port has a live request (not global GPU busyness)
                 out.append({"name": mid, "port": port, "gb": gb, "busy": _sidecar_busy(port)})
         except Exception:
@@ -245,8 +246,8 @@ def build_model_states(ps_models: list, tag_names: list, now_epoch: float, gpu_b
 
 
 def list_models() -> list:
-    """Convenience: current fleet-model states (loaded + cold), with in-flight detection."""
+    """Convenience: current fleet-model states (loaded + cold), with in-flight detection. `unread` is set as by read_ps()."""
     ps, tags, now = read_ps(), read_tags(), time.time()
     util = read_gpu_util()   # after the lists, which can take seconds: a request that starts meanwhile is still seen, unless the load comes from the cache
-    return build_model_states(ps, tags, now,
-                              gpu_busy=None if util is None else util >= BUSY_UTIL, sidecars=read_sidecars())
+    return Rows(build_model_states(ps, tags, now, gpu_busy=None if util is None else util >= BUSY_UTIL, sidecars=read_sidecars()),
+                unread=getattr(ps, "unread", 0))

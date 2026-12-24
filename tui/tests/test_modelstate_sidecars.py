@@ -122,6 +122,8 @@ def sidecar(monkeypatch):
         def web(url, **kw):
             if ":8336/" in str(url):
                 return io.BytesIO(json.dumps({"data": [{"id": "[b] vision"}]}).encode())
+            if str(url).endswith("/api/ps"):
+                return io.BytesIO(b'{"models": []}')
             raise OSError("nobody")
         for cache in ("_sidecar_busy_cache", "_sidecar_vram_cache", "_util_cache"):
             monkeypatch.setattr(modelstate, cache, {})
@@ -146,9 +148,9 @@ def test_a_sidecar_that_could_not_be_checked_has_a_state_of_its_own(sidecar, how
 
 
 # Under the name of the case: the row of the table, the line under it, and the row under the name of the box
-UNKNOWN = ["—                             ? [b] vision (:8336) 0.0GB    —", "⚠ 1 loaded model (?) could not be checked for requests (ss)", "? [b] vision (:8336) could not be checked (ss)"]
-IDLE = ["—                             ◍ [b] vision (:8336) 0.0GB    —", "◍ [b] vision (:8336) idle"]
-BUSY = ["● [b] vision (:8336) 0.0GB    —                             —", "▶ [b] vision (:8336) busy"]
+UNKNOWN = ["—                             ? [b] vision (:8336) ?GB      —", "⚠ 1 loaded model (?) could not be checked for requests (ss)", "? [b] vision (:8336) could not be checked (ss)"]
+IDLE = ["—                             ◍ [b] vision (:8336) ?GB      —", "◍ [b] vision (:8336) idle"]
+BUSY = ["● [b] vision (:8336) ?GB      —                             —", "▶ [b] vision (:8336) busy"]
 
 
 @pytest.mark.parametrize("width", [80, 120, 200])
@@ -189,7 +191,7 @@ def test_the_unload_key_names_the_unloaded_and_the_unknown(monkeypatch):
                                                             ModelState("d", loaded=True, busy=None, sidecar=True), ModelState("e")])
     monkeypatch.setattr(subprocess, "Popen", lambda args, **kw: sent.append(args[-1]))
     app_module.FleetTUI.action_unload_idle_models(SimpleNamespace(notify=lambda message, **kw: said.append(message)))
-    assert (said, sent) == (["✅ Unloaded idle models: a · 2 left loaded: could not be checked for requests (ss)"], ["a"])
+    assert (said, sent) == (["▶ Sent `ollama stop` for idle models: a · 2 left loaded: could not be checked for requests (ss)"], ["a"])
 
 
 def test_the_table_counts_the_models_that_could_not_be_checked():
@@ -214,7 +216,7 @@ def test_the_unload_key_stops_the_ollama_model_and_not_the_sidecar_of_the_same_n
     left = f" · {len(sidecars)} left loaded: {reason}" * bool(reason)
     if None in sidecars:
         left = " · 1 left loaded: could not be checked for requests (ss) · 1 left loaded: a sidecar, which ollama does not run"
-    assert (said, sent) == (["✅ Unloaded idle models: vision" + left], [["ollama", "stop", "vision"]])
+    assert (said, sent) == (["▶ Sent `ollama stop` for idle models: vision" + left], [["ollama", "stop", "vision"]])
 
 
 @pytest.mark.parametrize("row,shown", [

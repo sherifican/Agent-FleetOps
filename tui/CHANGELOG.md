@@ -13,6 +13,11 @@
 - A model that ollama runs on the CPU, all or in part, is no longer `idle` because the GPU is, and `u` no longer stops it at work: the
   MODELS panel marks it with `?` and says `runs on the CPU` or `runs partly on the CPU`. A model that is partly on a card is still at
   work if the load is 20% or more; one with nothing there is `?` then too. A model that is wholly on a card is shown as before.
+- `u` says that ollama did not answer, if so. Before, it said `No idle models to unload.`, also if `ollama stop` could not be started; it
+  now names the models for which it could not. On success it says ``Sent `ollama stop` for idle models`` and no longer `Unloaded`, as it
+  does not wait for the outcome.
+- The memory of a sidecar that could not be read is `?GB` in the panels, `memory could not be read` in the text of `fleet status` and
+  `fleet context`, and `null` in their JSON. Before, it was 0. A sidecar that `nvidia-smi` lists on no card still has 0.
 - The key `u` no longer unloads an ollama model whose GPU load is not known: `nvidia-smi` is missing, fails, or gives no load for one
   of the cards while no other has 20% or more. The model stays loaded, the message says `1 left loaded: could not be checked for GPU
   load (nvidia-smi)`, and the MODELS panel marks the model with `?`. Before, such a load counted as 0, so a model at work was shown as

@@ -204,7 +204,7 @@ def fleet_status(args) -> None:
             print(f"Services: {', '.join([f'{k}: {v}' for k, v in health_snapshot.services.items()]) or NO_SERVICES}")
             print("Loaded models:")
             for m in health_snapshot.loaded:
-                print(f"  {m.name} ({m.gb} GB)")
+                print(f"  {m.name} ({'memory could not be read' if m.gb is None else f'{m.gb} GB'})")
             print("GPU usage:")
             for i, g in enumerate(health_snapshot.gpu):
                 print(f"  Card {i}: {card_text(g)}")
@@ -502,7 +502,7 @@ def fleet_context(args) -> None:
             print("### Loaded models")
             if health_snapshot.loaded:
                 for m in health_snapshot.loaded:
-                    print(f"- {m.name} ({m.gb} GB)")
+                    print(f"- {m.name} ({'memory could not be read' if m.gb is None else f'{m.gb} GB'})")
             else:
                 print("- None")
                 

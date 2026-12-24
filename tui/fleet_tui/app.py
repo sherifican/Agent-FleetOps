@@ -1665,13 +1665,14 @@ class FleetTUI(App):
                 pass
 
     def action_unload_idle_models(self) -> None:
-        """Unload the idle models that ollama has loaded. One that could not be checked is perhaps at work, so it stays, and so
-        does a sidecar, which ollama does not run. The message says how many stay and why."""
+        """Have ollama unload the idle models that it has loaded. One that could not be checked is perhaps at work, so it stays, and so
+        does a sidecar, which ollama does not run. The message says how many stay and why. `ollama stop` is started and not
+        waited for, so the message says that it was sent; MODELS shows what came of it."""
         from fleet_tui.sources import modelstate
         import subprocess
 
         models = modelstate.list_models()
-        unloaded = []
+        asked, failed = [], []
         idle = [m for m in models if m.loaded and m.busy is not None and not m.busy]
         on_cpu = sum(m.loaded and m.busy is None and bool(m.on_cpu) for m in models)
         unknown = [m.sidecar for m in models if m.loaded and m.busy is None and not m.on_cpu]
@@ -1686,12 +1687,16 @@ class FleetTUI(App):
                 try:
                     # Run ollama stop <model_name> asynchronously — argv form (no shell, injection-proof)
                     subprocess.Popen(["ollama", "stop", m.name], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-                    unloaded.append(m.name)
+                    asked.append(m.name)
                 except Exception:
-                    pass  # Continue with other models if one fails
+                    failed.append(m.name)  # Continue with other models if one fails
 
-        if unloaded:
-            self.notify(f"✅ Unloaded idle models: {_line(', '.join(unloaded))}" + f" ·{left}" * bool(left), timeout=6)
+        said = [f"▶ Sent `ollama stop` for idle models: {_line(', '.join(asked))}"] * bool(asked)
+        said += [f"⚠ `ollama stop` could not be started for: {_line(', '.join(failed))}"] * bool(failed)
+        if said:
+            self.notify(" · ".join(said) + f" ·{left}" * bool(left), severity="warning" if failed else "information", timeout=6)
+        elif getattr(models, "unread", 0):
+            self.notify("⚠ ollama did not answer with its loaded models, so none is unloaded." + left, severity="warning", timeout=6)
         else:
             self.notify("No idle models to unload." + left, severity="warning", timeout=4)
 
