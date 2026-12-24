@@ -158,7 +158,7 @@ async def test_a_check_is_announced_only_if_the_request_was_written(tmp_path, mo
         monkeypatch.setattr("subprocess.Popen", lambda args, **kw: sent.append(args))
         app._apply({**app_module.gather_data(), "path_notices": {}, "research_playlists": [Playlist("[/b] talks", "u")]})
         await pilot.pause()
-        assert await pilot.click("#research_playlists", offset=(6, 1))
+        await pilot.click("#research_playlists", offset=(6, 1))
         await pilot.pause()
         toast, = app.query(Toast)
         assert " ".join(str(toast.render()).split()).removeprefix("Research ") == said   # the title stands above it

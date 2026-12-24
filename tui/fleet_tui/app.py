@@ -16,6 +16,7 @@ from fleet_tui.widgets import format as fmt
 from fleet_tui.widgets import anim
 from fleet_tui.widgets.format import _color_model, _line, _lines, _stamp
 from textual.binding import Binding
+from textual.strip import Strip
 from fleet_tui.widgets.terminal import TerminalPane
 
 PEER_BOX_LABEL = "peer orchestrator"
@@ -259,10 +260,12 @@ class HelpModal(FleetModal):
         "  j/k or ↑/↓  move Ops selection   Enter  open selected Ops item\n"
         "  C  curation log + trigger a pass   ?  this help\n"
         "  Ctrl+`  embedded terminal     Ctrl+Q  quit\n"
+        "  Tab  next panel (thick border)   ↑/↓ PgUp/PgDn Home/End  scroll it\n"
         "  Ctrl+P  command palette\n"
         "  phone/browser view:  ./serve.sh  → http://<fleet-LAN-ip>:8011  (no authentication; configure firewall first)\n\n"
         "[b]MOUSE[/b]\n"
         "  click a panel's TITLE row (▼/▶) → collapse/expand it (others grow to fill)\n"
+        "  wheel over a panel              → scroll it; its bottom border counts the lines out of sight\n"
         "  click a JOB row                 → that job's detail + ▶ Run-now\n"
         "  click an OPS row                → select it (▶ Run / 📄 Output action bar)\n"
         "  click INBOX / HEALTH body        → pending items / tool failures\n"
@@ -721,12 +724,72 @@ class CosmeticsModal(FleetModal):
         self._sync_labels()
 
 
-class Panel(Static):
+class Panel(Static, can_focus=True):
     """A collapsible fleet panel. Click the TITLE ROW (the top border, y==0) to collapse/expand; click
-    the BODY for the panel's action (if any). When collapsed, a click anywhere expands it again."""
+    the BODY for the panel's action (if any). When collapsed, a click anywhere expands it again.
+
+    Its text stands in a Static of its own, so Textual scrolls it if there is more than fits: by the wheel over the panel, or by the
+    keys while the panel has the focus, which Tab gives it. A click does not: it is the panel's action, and the embedded terminal
+    keeps the keys. The bottom border says how many lines are out of sight."""
+    FOCUS_ON_CLICK = False
+    ALLOW_MAXIMIZE = False
+    BINDINGS = [Binding(key, action, show=False) for key, action in (
+        ("up", "scroll_up"), ("down", "scroll_down"), ("pageup", "page_up"), ("pagedown", "page_down"),
+        ("home", "scroll_home"), ("end", "scroll_end"))]
+
+    def __init__(self, **kwargs) -> None:
+        super().__init__(**kwargs)
+        self._text = Static(classes="paneltext")
+
+    def compose(self) -> ComposeResult:
+        yield self._text
+
+    def update(self, content="", *, layout=True) -> None:
+        self._text.update(content, layout=layout)
+
+    @property
+    def visual(self):   # what render() gives; it is drawn by the Static inside
+        return self._text.visual
+
+    def render_line(self, y: int) -> Strip:
+        return Strip.blank(self.size.width, self.visual_style.rich_style)
+
+    def watch_scroll_y(self, old: float, new: float) -> None:
+        super().watch_scroll_y(old, new)
+        self._say_more()
+
+    def watch_virtual_size(self) -> None:   # the text got longer or shorter
+        self.call_next(self._say_more)   # when the new layout is complete
+
+    def on_resize(self) -> None:
+        self._say_more()
+
+    def _say_more(self) -> None:
+        above = self.scroll_offset.y
+        parts = [f"{count} {where}" for count, where in ((above, "above"), (self.max_scroll_y - above, "below")) if count > 0]
+        self.border_subtitle = "more lines: " * bool(parts) + " · ".join(parts)
+
+    def on_mouse_scroll_down(self, event) -> None:
+        self._wheel(event, 1)
+
+    def on_mouse_scroll_up(self, event) -> None:
+        self._wheel(event, -1)
+
+    def _wheel(self, event, way) -> None:
+        """Textual's step, but never more lines than the panel shows: a low one has a single line, and a step of two would jump
+        over every other row. At the end the event goes on to what is around the panel."""
+        if event.ctrl or event.shift or not self.allow_vertical_scroll:
+            return
+        before = self.scroll_target_y
+        self.scroll_to(y=before + way * min(self.app.scroll_sensitivity_y, self.container_size.height), animate=False, immediate=True)
+        if self.scroll_target_y != before:
+            event.prevent_default()
+            event.stop()
+
     def on_click(self, event) -> None:
         pid = self.id
-        if self.app._is_collapsed(pid) or getattr(event, "y", 1) == 0:
+        # from the top of the panel: the event has the line in the text if it was the text that was clicked
+        if self.app._is_collapsed(pid) or event.screen_y == self.region.y:
             self.app._toggle_section(pid)
             return
         self.on_body_click(event)
@@ -735,13 +798,15 @@ class Panel(Static):
         pass   # override for a body action (a modal)
 
     def _clicked_row(self, event) -> int:
-        """0-based index of the row a body click landed on (accounts for the top border + any scroll). A row that is wrapped
-        takes several lines of the screen. The rows begin under the panel's `not configured` note; a click on the note itself, or
-        under the text, gives less than 0."""
+        """0-based index of the row a body click landed on, as it is on the screen, so also in a panel that is scrolled. A row that is
+        wrapped takes several lines of the screen. The rows begin under the panel's `not configured` note; a click on the note itself,
+        under the text, or on the bottom border gives less than 0."""
+        if not 0 < event.screen_y - self.region.y <= self.container_size.height:
+            return -1
         note = ((getattr(self.app, "_data", None) or {}).get("path_notices") or {}).get(self.id, "")
-        left = max(0, getattr(event, "y", 1) - 1 + int(self.scroll_offset.y))   # lines of the screen above the click
+        left = event.screen_y - self._text.region.y   # lines of the text above the click; the first ones can be out of sight
         for row, text in enumerate(self.visual.plain.split("\n"), -len(note.splitlines())):
-            left -= Content(text).get_height(self.styles, self.size.width)   # wrapped as Textual itself does it
+            left -= Content(text).get_height(self._text.styles, self._text.size.width)   # wrapped as Textual itself does it
             if left < 0:
                 return row
         return -1
@@ -1217,8 +1282,21 @@ class FleetTUI(App):
         margin: 0 1;
         width: 100%;
         height: 1fr;            /* panels SHARE the vertical space (fr) → collapsing one grows the rest */
-        overflow-y: auto;       /* tall content scrolls within the panel's share instead of clipping */
     }
+    TabPane Panel {
+        overflow-y: auto;       /* a longer text scrolls within the panel's share */
+        scrollbar-size-vertical: 1;
+        scrollbar-gutter: stable;   /* the bar takes the place of the padding on the right, so no text is wrapped anew for it */
+        padding: 0 0 0 1;
+        min-height: 3;          /* one line, or there would be nothing to scroll */
+        border-subtitle-color: $accent;
+    }
+    TabPane Panel:focus { border: heavy $accent; }
+    TabPane .paneltext { border: none; padding: 0; margin: 0; height: auto; }
+    /* A screen that is too low for one line of each panel scrolls as a whole. #panels never gets less than the six need: if all of
+       them are at their min-height and there is less, Textual makes each as high as the whole screen, or higher. */
+    #fleet { overflow-y: auto; scrollbar-size-vertical: 1; }
+    #panels { width: 100%; height: 1fr; min-height: 19; }
     #last_read { height: 1; border: none; }
     /* content-weighted shares so a 1-line FOCUS doesn't eat as much as the 16-line JOBS */
     #research_playlists { margin-top: 1; height: 2fr; }
@@ -1269,14 +1347,15 @@ class FleetTUI(App):
         yield Header(show_clock=True, time_format="%I:%M:%S %p")   # 12-hour clock
         with TabbedContent(initial="tab-fleet"):
             with TabPane("Fleet", id="tab-fleet"):
-                with Vertical():
+                with Vertical(id="fleet"):
                     yield Static(id="last_read")
-                    yield ResearchPlaylistsStatic(id="research_playlists")
-                    yield HealthStatic(id="health")
-                    yield ModelsStatic(id="models")
-                    yield JobsStatic(id="jobs")
-                    yield PostureStatic(id="posture")
-                    yield InboxStatic(id="inbox")
+                    with Vertical(id="panels"):
+                        yield ResearchPlaylistsStatic(id="research_playlists")
+                        yield HealthStatic(id="health")
+                        yield ModelsStatic(id="models")
+                        yield JobsStatic(id="jobs")
+                        yield PostureStatic(id="posture")
+                        yield InboxStatic(id="inbox")
                     # Add terminal widget here (hidden by default)
                     yield TerminalPane(id="terminal")
         yield Footer()
@@ -1779,6 +1858,7 @@ class FleetTUI(App):
             # Showing - make visible and focus the terminal
             terminal.display = True
             terminal.focus()
+            self.call_after_refresh(terminal.scroll_visible, animate=False)   # it stands under the panels, on a low screen out of sight
 
     def action_confirm_quit(self) -> None:
         self.push_screen(QuitConfirmModal())

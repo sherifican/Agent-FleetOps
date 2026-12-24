@@ -21,6 +21,18 @@ A CI service reads some lines of a log as commands: `##[...]` and `##vso[...]` a
 start of a line as `\x3a:`, in an error message and a traceback too. The traceback of `python -m fleet_tui.serve` is printed in the same way. A name with a character that does not print is quoted as Python writes it if it is part of a
 usage error. In JSON the `[` is `\u005b`, which is the same text to a JSON reader. All other text is printed as it is.
 
+## Panels with more lines than fit
+
+A panel whose text is longer than its place has a bar on the right, and its bottom border says how many lines are out of sight, for example
+`more lines: 3 above · 9 below`. The wheel scrolls the panel under the pointer. For the keys a panel needs the focus: `Tab` and `Shift+Tab` go from
+one panel to the next, and the one that has it has a thick border. Then `↑`, `↓`, `PgUp`, `PgDn`, `Home` and `End` scroll it. All other keys do what they
+do without it. A click does not give a panel the focus, so what is typed after one still goes to the embedded terminal if that is open.
+
+A refresh leaves the place as it is. It counts lines from the top, so if a row is added above, the text moves down by it. If the text gets shorter than the place,
+the panel shows its last lines. A click takes the row under the pointer, also in a panel that is scrolled. A panel that is closed and opened again begins
+at the top. Every panel keeps at least one line. On a screen of fewer than 24 lines they do not all fit; then the whole page scrolls, with
+the wheel at the end of a panel or on the line above them, and `Tab` brings each panel into sight.
+
 ## JSON answers of the command line
 
 `python -m fleet_tui.fleet_cli status --json` and `context --json` print one object. `running_jobs_count` is the number of jobs

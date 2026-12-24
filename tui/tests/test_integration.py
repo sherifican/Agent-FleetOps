@@ -341,7 +341,7 @@ async def _painted(monkeypatch, app_module):
         app._fx, app._alerts, app._data = False, set(), data
         update = Static.update
         with monkeypatch.context() as patch:
-            patch.setattr(Static, "update", lambda self, text="", **more: (painted.update({self.id: text}), update(self, text, **more))[1])
+            patch.setattr(Static, "update", lambda self, text="", **more: (painted.update({self.id or getattr(self.parent, "id", None): text}), update(self, text, **more))[1])   # a panel's text is in a Static inside it
             app._paint()
         found = {pid: (painted[pid], app.query_one("#" + pid).border_title) for pid in SHOWN}
     items = data["ops"]
@@ -780,7 +780,6 @@ ROWS = ["first", "[/b] second", "third"]
 
 async def _clicked(monkeypatch, app_module, pid, note, width, rows=ROWS, lines=8):
     """For the first `lines` lines of the panel: the text on the screen, and what a click on it opens, "" for nothing."""
-    from textual.geometry import Region
     from fleet_tui.models import Job, Playlist
     data = {**app_module.gather_data(), "path_notices": {pid: note, "health": "[dim]not configured: disk_path[/]"},
             "jobs": [Job(str(number), name) for number, name in enumerate(rows)], "research_playlists": [Playlist(name) for name in rows]}
@@ -799,11 +798,11 @@ async def _clicked(monkeypatch, app_module, pid, note, width, rows=ROWS, lines=8
                 app._toggle_section(other)
         await pilot.pause()
         for y in range(1, lines + 1):
-            line, = panel.render_lines(Region(0, y, panel.outer_size.width, 1))
+            line = app.screen._compositor.render_strips()[panel.region.y + y].crop(panel.region.x, panel.region.right)   # as it stands on the screen
             taken.clear()
-            assert await pilot.click("#" + pid, offset=(6, y))
+            await pilot.click("#" + pid, offset=(6, y))
             await pilot.pause()
-            found.append(("".join(part.text for part in line).strip(" │"), *(taken or [""])))
+            found.append((line.text.strip(" │"), *(taken or [""])))
     return found
 
 

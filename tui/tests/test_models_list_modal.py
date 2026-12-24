@@ -21,12 +21,6 @@ def _modal_text(modal) -> str:
     return "\n".join(str(s.render()) for s in modal.query(Static))
 
 
-class _FakeClick:
-    """A body click (y>0) on a panel — Panel.on_click routes y>0 to on_body_click."""
-    def __init__(self, y=3):
-        self.y = y
-
-
 async def test_modal_lists_all_installed_sorted_desc(monkeypatch):
     monkeypatch.setattr(modelstate, "installed_models", lambda: list(_INSTALLED))
     app = FleetTUI()
@@ -74,8 +68,8 @@ async def test_models_panel_body_click_opens_modal(monkeypatch):
     app = FleetTUI()
     async with app.run_test() as pilot:
         await pilot.pause()
-        panel = app.query_one("#models", ModelsStatic)
-        panel.on_click(_FakeClick(y=3))          # y>0 → body → on_body_click → action_models_list
+        assert isinstance(app.query_one("#models"), ModelsStatic)
+        await pilot.click("#models", offset=(6, 1))   # under the title row → body → on_body_click → action_models_list
         await pilot.pause()
         assert isinstance(app.screen, ModelsListModal)
 
@@ -86,9 +80,8 @@ async def test_models_panel_title_click_still_collapses(monkeypatch):
     app = FleetTUI()
     async with app.run_test() as pilot:
         await pilot.pause()
-        panel = app.query_one("#models", ModelsStatic)
         assert not app._is_collapsed("models")
-        panel.on_click(_FakeClick(y=0))          # y==0 → title row → toggle collapse
+        await pilot.click("#models", offset=(6, 0))   # y==0 → title row → toggle collapse
         await pilot.pause()
         assert app._is_collapsed("models")
         assert not isinstance(app.screen, ModelsListModal)

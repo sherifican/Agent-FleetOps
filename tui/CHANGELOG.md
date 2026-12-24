@@ -1,5 +1,12 @@
 ## Unreleased
 
+- A panel with more lines than fit can be scrolled: with the wheel, or with `↑`, `↓`, `PgUp`, `PgDn`, `Home` and `End` once `Tab` has given it the
+  focus, which a thick border shows. It has a bar, and its bottom border counts the lines above and below. Before, these lines could not be
+  reached at all; at 80x24 that was all but one line of JOBS and MODELS. A panel that fits looks as before. A click takes the row that is
+  on the screen, and a click on the bottom border no longer takes the hidden row under it.
+- Every panel has at least one line. At 80x24 RESEARCH PLAYLISTS had none; it has one now, and HEALTH has one instead of two. With fewer than
+  24 lines the whole page scrolls. Before, the last panels lost their text or were cut off. The embedded terminal is scrolled into sight
+  when it is opened; at 80x24 most of it was below the screen.
 - A card that `nvidia-smi` could not read no longer takes the other cards with it. With `[N/A]` in the place of one value of one card,
   as after it fell off the bus, HEALTH, `fleet status`, `fleet context` and the heat alerts had no card at all, and said nothing of it.
   Now every card that was read is shown and raises its alert. One that was not is `could not be read`, a single value is `?`, and

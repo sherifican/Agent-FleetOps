@@ -5,7 +5,7 @@ v3.35: a persistent llama-server SIDECAR is rendered as the SERVICE it is (not "
 and never offers a watch button; only genuine dispatch-linked rows (base set) get the ▶ watch button."""
 from textual.widgets import Static, Button
 
-from fleet_tui.app import FleetTUI, InFlightTasksModal, ModelsStatic, DispatchOutputModal
+from fleet_tui.app import FleetTUI, InFlightTasksModal, DispatchOutputModal
 from fleet_tui.sources import inflight
 
 
@@ -23,11 +23,6 @@ _ENTRIES = [
 
 def _modal_text(modal) -> str:
     return "\n".join(str(s.render()) for s in modal.query(Static))
-
-
-class _FakeClick:
-    def __init__(self, y=3):
-        self.y = y
 
 
 async def test_inflight_modal_shows_each_task():
@@ -70,7 +65,7 @@ async def test_body_click_opens_inflight_modal_when_busy(monkeypatch):
     app = FleetTUI()
     async with app.run_test() as pilot:
         await pilot.pause()
-        app.query_one("#models", ModelsStatic).on_click(_FakeClick(y=3))   # y>0 → body
+        await pilot.click("#models", offset=(6, 1))   # under the title row → body
         await pilot.pause()
         assert isinstance(app.screen, InFlightTasksModal)
 
