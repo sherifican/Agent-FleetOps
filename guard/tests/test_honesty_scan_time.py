@@ -399,7 +399,9 @@ def test_control_one_command_with_groups_operators_and_files():
     ("", "echo ok"), ("", "case x in x) echo ok;; esac"), ("", "esac ok"), ("case x in x) echo ok;; ", "esac"),
 ], ids=["echo", "case", "bare esac", "closing esac"])
 def test_time_prefixes_in_a_group(tmp_path, count, before, after):
-    command = "pytest suite; echo $(" + before + "time " * count + after + "); echo second"
+    group = "$(" + before + "time " * count + after + ")"
+    assert gate._group_end(group + "; echo second", 0) == len(group)
+    command = f"pytest suite; echo {group}; echo second"
     config = {"verification_commands": [r"pytest\b"], "subjects": ["suite"], "claim_patterns": ["is passing"]}
     result = Gate(tmp_path).run([H(), U("t", command), R("t", body="ok")], final="The suite is passing.", config=config)
     assert_verdict(result, "UCB", contains=["  • Probe of suite: status masked by a later command; run the probe as its own call."])
