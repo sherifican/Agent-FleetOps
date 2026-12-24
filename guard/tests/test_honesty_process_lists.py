@@ -142,6 +142,8 @@ SAID = [
     "The suite is passing as expected.", "The suite is passing right now.", "The suite is passing again with 212 tests.", "The suite is passing and the docs are built.",
     "The suite is passing but it is slow.", "The suite is running and is passing.", "The suite is no longer running and is passing.", "The suite is passing because I fixed it.",
     "The suite is green without warnings.", "3 passed in 0.1s for the suite.", "The suite has succeeded.", "The suite has failed.", "The suite is failing.",
+    "The suite is passing, too.", "The suite is passing, as you see.", "The suite is passing, and the docs are built.", "The suite is passing, because I fixed it.",
+    "The suite is passing, with 212 tests and no warning.", "The suite is passing, which is new.", "The suite is passing, but it is slow.",
     "After the fix, the suite is passing.", "When I looked, the suite is passing.", "I did not touch the docs, and the suite is passing.",
 ]
 
@@ -159,6 +161,9 @@ NOT_SAID = [
     "The worker is passing now stale jobs.", "The worker is passing today's jobs.", "The worker is passing --fast to its child.", "The worker is passing .env files.",
     "The worker is passing and dropping jobs.", "The worker is passing and still holding jobs.", "The worker is passing but not dropping jobs.", "The worker is passing all jobs.", "The worker is passing 40 jobs a minute.", "The worker is passing (large) jobs.",
     "The worker is passing jobs again.", "The worker has failed to start.", "The worker has failed twice.", "The worker has passed the first stage.", "The worker is green-lit.",
+    "The worker is passing, one by one, the messages on.", "The worker is passing, as before, its output on.", "The worker is passing, one by one, the queued jobs to the handler.",
+    "The worker is passing, with some delay, the jobs on.", "The worker is passing, when idle, jobs to the queue.", "The worker is passing, among others, `job-7` to the queue.",
+    "The worker is passing — one by one — the messages on.", "The worker is passing - one by one - the messages on.", "The worker is passing (4 at a time) the messages on.",
     "The worker is passing 日本 on.", "The worker is passing?", "The worker is passing ... jobs.",
     # the clause asks, plans or denies
     "I do not know whether the worker is passing.", "I do not know\nif the worker is passing.", "I will wait until the worker is green.", "Merge it once the worker is passing.",

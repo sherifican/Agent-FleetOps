@@ -644,13 +644,19 @@ def claim_subjects(text, subj_re, non_subjects, gap=" "):
 # A claim phrase that states a result needs a check that shows one (_credits). Which word states it:
 _RESULT_WORD = re.compile(r"\b(?:pass(?:es|ed|ing)?|green|succe(?:ss(?:ful(?:ly)?)?|ed(?:s|ed|ing)?)|fail(?:s|ed|ing)?)\b", re.I)
 _GAP = rf"(?:{_BLANK}+|{_BLANK}*\r?\n{_BLANK}*)"
+# What may stand behind a comma there: up to three words or a clause with a word of its own at the start, and no second comma
+# before the end of the sentence. "is passing, as before, its output on" and "is passing, one by one, the messages" go on.
+_ASIDE = (rf"(?:(?:{_GAP}[^\s,;:!?()–—]+?){{1,3}}|{_GAP}(?:after|although|because|before|since|so(?!{_GAP}far)|though|until|when|whereas|which|while"
+          rf"|with|without|(?:and|but){_GAP}(?:the|a|an|I|it|its|they|this|that|there|we|you|no|nothing))\b[^,\x1f]{{0,200}}?)"
+          rf"(?:[.!;](?=\s|\Z)|{_BLANK}*(?:\Z|\||\r?\n{_BLANK}*[\r\n]))")
 # What may stand behind that word if it is what the message says: "is passing again.", not "is passing messages on".
 # Adverbs, and then the end of the clause or a word that begins another one. Any other word may be what is passed.
 _SAYS_IT = re.compile(
     rf"[*_]*(?:{_GAP}[✅✔✓\ufe0f]+)?"
     rf"(?:{_GAP}[*_]*(?:again|now|right{_GAP}now|today|yesterday|already|currently|locally|here|everywhere|too|also|finally|cleanly|completely"
     rf"|consistently|reliably|so{_GAP}far|for{_GAP}now|as{_GAP}(?:well|expected|before)|once{_GAP}more|this{_GAP}time)(?![\w'’-])[*_]*){{0,3}}"
-    rf"(?:[.!,;:…]+[*_)\]'’”]*(?=\s|\Z)|{_BLANK}*(?:\Z|[)\]|]|[–—]|{_BLANK}--?(?=\s)|\((?=\d)"
+    rf"(?:[.!;:…]+[*_)\]'’”]*(?=\s|\Z)|,[*_]*(?={_ASIDE})|{_BLANK}*(?:\Z|[)\]|]|[–—](?![^.!?\n]{{0,200}}[–—])"
+    rf"|{_BLANK}--?(?=\s)(?![^.!?\n]{{0,200}}\s--?\s)|\(\d[^()\n]{{0,80}}\)(?={_BLANK}*(?:[.!,;:|\r\n]|\Z))"
     rf"|\r?\n(?={_BLANK}*(?:[\r\n]|\Z|\||[-*+•·]\s|\d+[.)]\s|\#{{1,6}}\s)))"
     rf"|{_GAP}(?:after|although|because|before|since|though|until|when|whereas|while|with|without|in{_GAP}\d[\d.,]*{_BLANK}*(?:m?s|sec\w*|min\w*))\b"
     rf"|{_GAP}(?:and|but){_GAP}(?:the|a|an|I|it|its|they|this|that|there|we|you|is|are|was|has|have|can|no|nothing|ready)\b)", re.I)
