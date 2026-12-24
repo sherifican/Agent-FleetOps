@@ -337,7 +337,7 @@ def test_the_reasons_of_several_models_are_counted_apart(monkeypatch):
 # ---- what `u` says if ollama does not answer, or cannot be told ----
 
 PS = {"silent": (None, 1), "no-json": ("<html>", 1), "no-object": ("[]", 1), "no-models": ('{"error": "x"}', 1), "null": ('{"models": null}', 1), "no-list": ('{"models": {}}', 1),
-      "not-only-models": ('{"models": [{"name": "a"}, 5]}', 1), "control-none": ('{"models": []}', 0), "control-one": ('{"models": [{"name": "a", "size_vram": 9}]}', 0)}
+      "control-none": ('{"models": []}', 0), "control-one": ('{"models": [{"name": "a", "size_vram": 9}]}', 0)}
 UNREAD = "⚠ ollama did not answer with its loaded models, so none is unloaded."
 
 
@@ -371,6 +371,24 @@ def test_the_unload_key_says_that_ollama_did_not_answer(key_u, answer, unread):
     assert (modelstate.read_ps(), getattr(modelstate.read_ps(), "unread", 0)) == (models, unread) and getattr(modelstate.list_models(), "unread", 0) == unread
     assert sent == ["a"] * len(models)
     assert said == [(UNREAD, "warning") if unread else ("▶ Sent `ollama stop` for idle models: a", "information") if models else ("No idle models to unload.", "warning")]
+
+
+NAMELESS = {"list": '"name": []', "object": '"name": {}', "number": '"name": 5', "null": '"name": null', "empty": '"name": ""', "blank": '"name": " "', "missing": '"nme": "x"'}
+
+
+@pytest.mark.parametrize("row", [*('{%s, "size": 5, "size_vram": 5}' % name for name in NAMELESS.values()), "5", "null", "[]"], ids=[*NAMELESS, "no-object", "no-row", "a-list"])
+def test_a_row_of_ollama_without_a_name_is_no_model(key_u, row):
+    """A name that is a list stopped the refresh, and for a row without one `u` sent `ollama stop ?`."""
+    from fleet_tui.widgets.format import format_models
+    line = "[yellow]⚠ ollama: 1 loaded-model row could not be used[/]"
+    left = " 1 left loaded: ollama gives no usable name"
+    assert key_u('{"models": [%s]}' % row) == ([("No idle models to unload." + left, "warning")], [])
+    rows = modelstate.list_models()
+    assert (rows, rows.unusable, rows.unread) == ([], 1, 0) and format_models(rows) == "(no models)\n" + line
+    assert key_u('{"models": [%s, {"name": "a", "size_vram": 9}]}' % row) == ([("▶ Sent `ollama stop` for idle models: a ·" + left, "information")], ["a"])
+    rows = modelstate.list_models()
+    assert ([model.name for model in rows], rows.unusable) == (["a"], 1) and format_models(rows).split("\n")[-1] == line
+    assert line not in format_models(modelstate.build_model_states([{"name": "?", "size_vram": 9}], [], 0))   # CONTROL: a name that ollama does give
 
 
 def test_the_unload_key_names_the_sidecars_also_if_ollama_did_not_answer(key_u):

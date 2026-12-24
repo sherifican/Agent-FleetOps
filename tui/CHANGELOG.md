@@ -21,6 +21,8 @@
 - `u` says that ollama did not answer, if so. Before, it said `No idle models to unload.`, also if `ollama stop` could not be started; it
   now names the models for which it could not. On success it says ``Sent `ollama stop` for idle models`` and no longer `Unloaded`, as it
   does not wait for the outcome.
+- A row of ollama's loaded models without a usable name is left out of MODELS, and `u` and the panel say how many there are. Before, `u` sent
+  `ollama stop ?` for one without a name, and a name that is a list stopped the refresh.
 - The memory of a sidecar that could not be read is `?GB` in the panels, `memory could not be read` in the text of `fleet status` and
   `fleet context`, and `null` in their JSON. Before, it was 0. A sidecar that `nvidia-smi` lists on no card still has 0.
 - The key `u` no longer unloads an ollama model whose GPU load is not known: `nvidia-smi` is missing, fails, or gives no load for one

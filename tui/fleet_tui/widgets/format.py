@@ -751,10 +751,11 @@ def cpu_reasons(models) -> list:
 
 def format_models(states: list, frame=None) -> str:
     """KANBAN: models by state across 3 columns — IN-FLIGHT (busy) | LOADED (warm) | IDLE (on disk). A loaded model that could
-    not be checked stands under LOADED with a ?, and a line under the table says for what.
+    not be checked stands under LOADED with a ?, and a line under the table says for what. So does one for the rows without a name.
     `frame` (int) pulses the IN-FLIGHT markers so busy models visibly 'work'; frame=None = static."""
+    left_out = list(filter(None, [format_unusable(getattr(states, "unusable", 0), "loaded-model ", "ollama")]))
     if not states:
-        return "(no models)"
+        return "\n".join(["(no models)", *left_out])
     flight = [s for s in states if s.loaded and s.busy]
     loaded = [s for s in states if s.loaded and not s.busy]
     idle = [s for s in states if not s.loaded]
@@ -793,7 +794,7 @@ def format_models(states: list, frame=None) -> str:
             out.append(f"{colour}{'⚠ ' * sidecar}{len(unknown)} loaded model{'s' * (len(unknown) > 1)} (?) could not be checked for {what}[/] ({program})")
     for count, why in cpu_reasons(loaded):
         out.append(f"[dim]{count} loaded model{'s' * (count > 1)} (?) {why}[/]")
-    return "\n".join(out)
+    return "\n".join(out + left_out)
 
 
 def format_coding(dispatches: list, models: list, util: int | None, frame=None) -> str:

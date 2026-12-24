@@ -80,7 +80,7 @@ def read_ps() -> list:
     try:
         r = urllib.request.urlopen(f"{OLLAMA}/api/ps", timeout=5)
         found = load_json(r.read().decode())["models"]
-        if isinstance(found, list) and all(isinstance(model, dict) for model in found):
+        if isinstance(found, list):
             return found
     except Exception:
         pass
@@ -206,6 +206,11 @@ def _on_cpu(model: dict) -> str:
     return "all" if not on_card else "part" if on_card < amount(model.get("size")) else ""
 
 
+def _is_model(row) -> bool:
+    """Whether a row of /api/ps names a model. One without a name cannot be shown as a model, nor stopped."""
+    return isinstance(row, dict) and isinstance(row.get("name"), str) and bool(row["name"].strip())
+
+
 def build_model_states(ps_models: list, tag_names: list, now_epoch: float, gpu_busy: bool | None = False, sidecars=None) -> list:
     """PURE composer: loaded models (from /api/ps) first, then the cold on-disk models.
     gpu_busy → loaded models are marked in-flight (busy) since the GPU is actively computing; None → so is their busy: not known.
@@ -213,11 +218,12 @@ def build_model_states(ps_models: list, tag_names: list, now_epoch: float, gpu_b
     card, but an idle card does not make it idle: while it works the card waits for the CPU, so its load can stay below any limit.
     
     New: sidecars parameter accepts a list of sidecar records from read_sidecars() and appends them
-    as LOADED ModelStates after ollama-loaded models but before cold on-disk models."""
-    states = []
+    as LOADED ModelStates after ollama-loaded models but before cold on-disk models.
+    A row of /api/ps that names no model is left out, and `unusable` of the result counts it."""
+    states = Rows(unusable=sum(not _is_model(m) for m in ps_models))
     loaded_names = set()
-    for m in ps_models:
-        name = m.get("name", "?")
+    for m in filter(_is_model, ps_models):
+        name = m["name"]
         loaded_names.add(name)
         on_cpu = _on_cpu(m)
         states.append(ModelState(
@@ -246,8 +252,10 @@ def build_model_states(ps_models: list, tag_names: list, now_epoch: float, gpu_b
 
 
 def list_models() -> list:
-    """Convenience: current fleet-model states (loaded + cold), with in-flight detection. `unread` is set as by read_ps()."""
+    """Convenience: current fleet-model states (loaded + cold), with in-flight detection. `unread` is set as by read_ps(), and
+    `unusable` as by build_model_states()."""
     ps, tags, now = read_ps(), read_tags(), time.time()
     util = read_gpu_util()   # after the lists, which can take seconds: a request that starts meanwhile is still seen, unless the load comes from the cache
-    return Rows(build_model_states(ps, tags, now, gpu_busy=None if util is None else util >= BUSY_UTIL, sidecars=read_sidecars()),
-                unread=getattr(ps, "unread", 0))
+    states = build_model_states(ps, tags, now, gpu_busy=None if util is None else util >= BUSY_UTIL, sidecars=read_sidecars())
+    states.unread = getattr(ps, "unread", 0)
+    return states

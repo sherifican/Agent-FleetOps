@@ -1680,6 +1680,7 @@ class FleetTUI(App):
             (sum(unknown), "could not be checked for requests (ss)"),
             (len(unknown) - sum(unknown), "could not be checked for GPU load (nvidia-smi)"),
             *fmt.cpu_reasons(models),
+            (getattr(models, "unusable", 0), "ollama gives no usable name"),
             (sidecars, "sidecars, which ollama does not run" if sidecars > 1 else "a sidecar, which ollama does not run")) if count)
         for m in idle:
             if not m.sidecar:
