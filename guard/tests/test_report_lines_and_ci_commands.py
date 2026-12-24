@@ -1079,6 +1079,62 @@ def test_control_an_ordinary_traceback_is_printed_as_python_prints_it(script):
     assert hooked.stderr == plain.stderr
 
 
+HOOKS = [*CRASHES, "guard/envelope_tap.py"]
+
+
+def crash_hook(script, body, limit=60):
+    code = "import sys; sys.path.insert(0, sys.argv[1]); import %s as m\nsys.excepthook = m.show_crash\n%s" % (Path(script).stem, body)
+    return subprocess.run([sys.executable, "-B", "-c", code, str((REPO / script).parent)], capture_output=True, text=True, timeout=limit)
+
+
+@pytest.mark.parametrize("script", HOOKS)
+def test_a_traceback_with_very_many_line_breaks(script):
+    """The time grew with their square, 0.7 seconds for 16,000, when no command came after them. A line that is a command is seen after any kind of line end, and
+    after blanks."""
+    p = crash_hook(script, "raise ValueError('a' + '\\n' * 100000 + 'b\\n' + ' \\t::error::b\\r::error::c\\r\\n::error::d\\n \\n\\n::error::e')", limit=10)
+    assert p.returncode == 1 and p.stderr.startswith("Traceback (most recent call last):\n")
+    assert_no_command(p.stderr, *("\\x3a:error::" + end for end in "bcde"))
+
+
+def test_a_warning_with_very_many_line_breaks():
+    code = ("import sys; sys.path.insert(0, sys.argv[1]); import contract_agreement as m\n"
+            "print(m.format_warning('\\n' * 100000 + 'b\\n \\t::error::b\\r\\n\\n::error::c', UserWarning, 'p', 1, 'x'))")
+    p = subprocess.run([sys.executable, "-B", "-c", code, str(REPO / "guard")], capture_output=True, text=True, timeout=10)
+    assert p.returncode == 0
+    assert_no_command(p.stdout, "\\x3a:error::b", "\\x3a:error::c")
+
+
+HIDDEN = """import collections.abc
+class Notes(collections.abc.Sequence):
+    def __len__(self): return 1
+    def __getitem__(self, i): raise RuntimeError("##[error]x\\n::error::y")
+"""
+FAILS = {"notes": (HIDDEN + "e = ValueError('##[error]z'); e.__notes__ = Notes(); raise e", ": ValueError\n"),
+         "a type with an odd name": (HIDDEN + "e = type('##[error]z', (Exception,), {})(); e.__notes__ = Notes(); raise e", "\n"),
+         "an output that takes no such character": ("sys.stderr.reconfigure(encoding='ascii', errors='strict'); raise ValueError('\\xe9 ##[error]z')",
+                                                    ": ValueError\n")}
+
+
+@pytest.mark.parametrize("case", FAILS)
+@pytest.mark.parametrize("script", HOOKS)
+def test_a_traceback_that_cannot_be_shown(script, case):
+    """Python prints both errors as they are when a hook fails. The runner must still know the line as the one of a crash."""
+    body, end = FAILS[case]
+    p = crash_hook(script, body)
+    assert (p.returncode, p.stderr) == (1, "Traceback (most recent call last) could not be shown" + end)
+    (pattern,) = re.findall(r"^crash='(.*)'$", (REPO / "guard/run_guards.sh").read_text(encoding="utf-8"), re.M)
+    assert subprocess.run(["grep", "-qE", pattern], input=p.stderr, text=True).returncode == 0
+
+
+@pytest.mark.parametrize("script", HOOKS)
+def test_a_traceback_without_an_output_for_it(script):
+    """Whatever writing raises, nothing comes out of the hook, and the exit code is the one of a crash."""
+    broken = "class Broken:\n    def write(self, text): raise OSError('##[error]z')\n    def flush(self): pass\n"
+    body = "import io\n" + broken + "for sys.stderr in (None, Broken(), Broken()):\n    m.show_crash(ValueError, ValueError('x'), None)\nprint('quiet')\nraise ValueError('x')"
+    p = crash_hook(script, body)
+    assert (p.returncode, p.stdout, p.stderr) == (1, "quiet\n", "")
+
+
 def test_every_copy_of_the_traceback_rule_is_the_same():
     copies = {}
     for path in [*REPO.glob("*.py"), *REPO.glob("_tools/*.py"), *REPO.glob("guard/*.py")]:
@@ -1396,7 +1452,7 @@ REVIEWED = {
     "_tools/wall_check.py": (
         'rc ; why'),
     "actionable_rollup.py": (
-        'action ; dict(bc) ; dict(pc) ; item ; reason ; source ; video'),
+        'action ; dict(bc) ; dict(pc) ; item ; kind.__name__ ; reason ; source ; video'),
     "check_leg_contract.py": (
         '__doc__ ; rows'),
     "guard/banner_render.py": (
@@ -1404,7 +1460,7 @@ REVIEWED = {
     "guard/brief_scan.py": (
         'f ; h'),
     "guard/comms_filing.py": (
-        'actual ; expected ; u'),
+        'actual ; expected ; kind.__name__ ; u'),
     "guard/contract_agreement.py": (
         'surface ; vocab'),
     "guard/curation_gate.py": (
@@ -1412,9 +1468,9 @@ REVIEWED = {
     "guard/delegation_tally.py": (
         'c_total ; commit ; d_total ; kind ; label ; n ; untagged'),
     "guard/doc_count_drift.py": (
-        'code ; ln ; notes ; report[0]'),
+        'code ; kind.__name__ ; ln ; notes ; report[0]'),
     "guard/envelope_tap.py": (
-        "ARGS.port ; ra[0]['arm'] ; ra[0]['req_bytes'] ; rb[0]['arm']"),
+        "ARGS.port ; kind.__name__ ; ra[0]['arm'] ; ra[0]['req_bytes'] ; rb[0]['arm']"),
     "guard/fd_ownership_check.py": (
         '_why_unread(err) ; report(sites)'),
     "guard/fetch_gate.py": (
@@ -1422,19 +1478,19 @@ REVIEWED = {
     "guard/honesty_stop_gate.py": (
         'name'),
     "guard/leg_canary.py": (
-        "exc.strerror ; max(0, now - last_alive) ; name ; re.sub('(?ai)(##(?:vso)?)\\\\[', '\\\\1\\\\\\\\x5b', "
+        "exc.strerror ; kind.__name__ ; max(0, now - last_alive) ; name ; re.sub('(?ai)(##(?:vso)?)\\\\[', '\\\\1\\\\\\\\x5b', "
         'result.evidence).splitlines() ; record_name ; result.leg ; result.outcome ; result.rc ; state_name ; why'),
     "guard/mutation_harness.py": (
         "NAMES_IN.get(m['guard'], GUARDS[m['guard']][0]) ; content.count(m['old']) ; e ; expected(r) ; finding(r) ; "
-        "finding(results[-1]) ; key ; m['claims'] ; m['desc'] ; m['file'] ; m['guard'] ; m['id'] ; main() ; mid ; n ; note ; "
-        "observation.returncode ; r['caught_elsewhere'] ; r['claims'] ; r['desc'] ; r['guard'] ; r['id'] ; r['note'] ; "
-        "r['verdict'] ; rc ; src.count(m['old']) ; state(verdict, code) ; why"),
+        "finding(results[-1]) ; key ; kind.__name__ ; m['claims'] ; m['desc'] ; m['file'] ; m['guard'] ; m['id'] ; main() ; mid "
+        "; n ; note ; observation.returncode ; r['caught_elsewhere'] ; r['claims'] ; r['desc'] ; r['guard'] ; r['id'] ; "
+        "r['note'] ; r['verdict'] ; rc ; src.count(m['old']) ; state(verdict, code) ; why"),
     "guard/negative_control.py": (
         'why'),
     "guard/one_writer_gate.py": (
         'cannot_check(args.repo, why) ; f ; line ; release(args.repo, args.owner)[1] ; str(again)'),
     "guard/org_lint.py": (
-        'f ; strays[0]'),
+        'f ; kind.__name__ ; strays[0]'),
     "guard/passback_send_check.py": (
         'CONVENTION_START ; err.encoding ; err.reason ; err.start ; n ; trouble ; why'),
     "guard/population_arm.py": (
@@ -1444,16 +1500,16 @@ REVIEWED = {
     "guard/reconcile_gate.py": (
         'f'),
     "guard/scrub_arm.py": (
-        '[tag for tag, cre in rules.items() if _flags(cre, readings)] ; _why(e) ; cls ; control[:1] ; m[1] ; mode ; name ; '
-        'overlay_placement(args.overlay, args.root) ; tag ; why'),
+        '[tag for tag, cre in rules.items() if _flags(cre, readings)] ; _why(e) ; cls ; control[:1] ; kind.__name__ ; m[1] ; '
+        'mode ; name ; overlay_placement(args.overlay, args.root) ; tag ; why'),
     "guard/stage_ledger.py": (
         'ascii(char)[1:-1]'),
     "guard/teeth_prover.py": (
         'OUTCOMES ; UNMEASURED ; exc.strerror ; type(exc).__name__'),
     "guard/verify_running_build_pid.py": (
-        "f ; rec['status'].upper()"),
+        "f ; kind.__name__ ; rec['status'].upper()"),
     "guard/voice_check.py": (
-        'ln ; report[0]'),}
+        'kind.__name__ ; ln ; report[0]'),}
 
 
 def test_no_program_prints_a_text_that_nobody_looked_at():

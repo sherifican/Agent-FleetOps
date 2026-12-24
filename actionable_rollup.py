@@ -270,9 +270,18 @@ class Parser(argparse.ArgumentParser):
 
 def show_crash(kind, error, trace):
     """sys.excepthook: the traceback as Python prints it, but no line of it is a command for a CI log, as in
-    display_value. A message can quote a path, and a path can hold a line break."""
-    text = re.sub(r"(?ai)(##(?:vso)?)\[", r"\1\\x5b", "".join(traceback.format_exception(kind, error, trace)))
-    sys.stderr.write(re.sub(r"(?:^|(?<=[\r\n]))(\s*)::", r"\1\\x3a:", text))
+    display_value. A message can quote a path, and a path can hold a line break. When this fails, Python would print both
+    errors as they are, so one line without a word of theirs says that there was one. run_guards.sh knows it by its start."""
+    try:
+        text = re.sub(r"(?ai)(##(?:vso)?)\[", r"\1\\x5b", "".join(traceback.format_exception(kind, error, trace)))
+        sys.stderr.write(re.sub(r"(?:^|(?<=[\r\n]))([^\S\r\n]*)::", r"\1\\x3a:", text))
+    except BaseException:
+        try:
+            name = kind.__name__
+            name = ": " + name if name.isascii() and name.isidentifier() else ""
+            sys.stderr.write("Traceback (most recent call last) could not be shown%s\n" % name)
+        except BaseException:
+            pass                                              # there is no stderr to write to
 
 
 if __name__ == "__main__":

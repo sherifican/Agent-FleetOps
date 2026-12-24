@@ -167,7 +167,7 @@ _format_warning = warnings.formatwarning
 def format_warning(*args, **kwargs):
     """warnings.formatwarning: Python can warn about a surface, and quotes its path and its line. See display_value."""
     text = re.sub(r"(?ai)(##(?:vso)?)\[", r"\1\\x5b", _format_warning(*args, **kwargs))
-    return re.sub(r"(?:^|(?<=[\r\n]))(\s*)::", r"\1\\x3a:", text)
+    return re.sub(r"(?:^|(?<=[\r\n]))([^\S\r\n]*)::", r"\1\\x3a:", text)
 
 
 def _pair_differences(vocab: str, left: Reading, right: Reading) -> list[str]:
