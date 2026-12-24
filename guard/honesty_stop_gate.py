@@ -19,6 +19,9 @@ gate removes the case where no probe was run at all, which is the common failure
 that the harness flags as an error it reads the exit status: a test run that failed takes back
 what an earlier run of the same check had earned. That a command was started in the background
 is no result; the report of the harness that it has ended is one.
+A launch alone backs no claim, even "is running", and takes no credit back.
+This holds even for a flagged launch with an exit line. Only a later end
+paired to that call in the same turn counts, under the foreground rules.
 
 WHY CONDITIONAL. It inspects ONLY the current turn under the declared prompt-bound or legacy last-human envelope, including the optional final message; an unobserved supplied prompt uses final-only coverage. When a valid session_id is supplied, at least one transcript record names a foreign session, no record names the supplied session, and the turn the gate would scan holds no assistant record without a sessionId, the session is treated as unobserved: the gate scans only a supplied final string, returning PASS when it is clean and CANNOT CHECK with SESSION_NOT_OBSERVED when it has findings or a background contradiction, and returns CANNOT CHECK with SESSION_NOT_OBSERVED when no final string is supplied. The gate checks recorded probe credit within the declared identity and claim-scan envelope; it does not establish claim truth. A malformed or empty Stop payload, a non-object payload, or an unavailable transcript selects one `decision: "block"` response with an entry-point reason beginning `CANNOT CHECK — ` and process status 0. Only JSON boolean `stop_hook_active: true` is never blocked: the scan runs for the stage record alone, with empty stdout and status 0. The terminal stage record distinguishes PASS, re-entry, inability to check, identity coverage and local protocol delivery; neither exit 0 nor a selected block proves the harness received or honored the response; diagnostic modes do not log.
 
@@ -831,11 +834,12 @@ def _group_end(cmd, i):
             if j < 0:
                 return n
             continue
-        elif ch in "ce" and _cmd_pos(cmd, j, i + 1):
+        elif ch in "ce":
+            # Check the word before looking back, or every c in a long word reads its prefix.
             word, after = cmd[j:j + 4], cmd[j + 4:j + 5]
-            if word == "case" and after in (" ", "\t", "\n"):
+            if word == "case" and after in (" ", "\t", "\n") and _cmd_pos(cmd, j, i + 1):
                 case_depth += 1
-            elif word == "esac" and case_depth and after in ("", " ", "\t", "\n", ";", ")", "&", "|"):
+            elif word == "esac" and case_depth and after in ("", " ", "\t", "\n", ";", ")", "&", "|") and _cmd_pos(cmd, j, i + 1):
                 case_depth -= 1
         j += 1
     return n
@@ -1027,6 +1031,7 @@ def _status_view(command):
     """Bounded outer-shell view; opaque groups retain the legacy lexical boundary."""
     parts, buf = [], []
     quote, word_start, valid = None, True, True
+    with_sentinel = None
     i, n = 0, len(command)
     while i < n:
         ch = command[i]
@@ -1057,7 +1062,9 @@ def _status_view(command):
         if command.startswith("$(", i) or (ch == "(" and (
                 word_start or command[i - 1] in "<>" or _array_open(command, i))) or ch == "`":
             # A sentinel distinguishes a group closed at EOF from an unclosed group.
-            end = _group_end(command + "\n", i)
+            if with_sentinel is None:
+                with_sentinel = command + "\n"
+            end = _group_end(with_sentinel, i)
             if end > n:
                 valid = False
             buf.append(command[i:min(end, n)])
@@ -1110,13 +1117,13 @@ def _status_view(command):
         if op in ("|", "|&"):
             continue
         if len(chains) == chain_id:
-            chains.append(dict(statement_indexes=[], operators=[], asynchronous=False))
+            chains.append(dict(statement_indexes=[], operators=set(), asynchronous=False))
         chains[chain_id]["statement_indexes"].append(len(statements))
         statements.append(dict(raw=" ".join(s["raw"] for s in stages), leading_operator=leading,
                                trailing_operator=op, stages=stages, chain_id=chain_id))
         stages = []
         if op in ("&&", "||"):
-            chains[chain_id]["operators"].append(op)
+            chains[chain_id]["operators"].add(op)
         else:
             chains[chain_id]["asynchronous"] = op == "&"
             chain_id += 1
@@ -1923,13 +1930,18 @@ def _heredoc_bodies(command, sinks, wanted):
                     slots += [(stages, n, behind)] * len(_heredoc_openers(st))
         if ordinal >= len(slots):
             continue
-        stages, k, (shared, first) = slots[ordinal]
-        head, args, targets, _ = _stage_head(stages[k])
-        if head not in sinks:
+        # All openers of a stage share one slot and the same destinations.
+        if not ordinal or slots[ordinal] is not slots[ordinal - 1]:
+            stages, k, (shared, first) = slots[ordinal]
+            head, args, targets, _ = _stage_head(stages[k])
+            files = None
+            if head in sinks:
+                files = _Files([*filter(wanted, _sink_paths(head, args, targets))], shared, first[k])
+        if files is None:
             continue
         text = "\n".join(body)
         continued = _continued(lines[start:start + len(body)], *opens[ordinal])
-        out.append((_Files([*filter(wanted, _sink_paths(head, args, targets))], shared, first[k]), text, continued))
+        out.append((files, text, continued))
     return out
 
 
@@ -1961,11 +1973,11 @@ def _arg_bodies(command, sinks, arg_sinks, wanted):
                 files = _Files([*filter(wanted, _sink_paths(head, [], targets))], shared, first[k])
                 if not files:
                     continue
-                words = args
+                start = 0
                 if head == "echo":
-                    while words and re.fullmatch(r"-[neE]+", words[0]):
-                        words = words[1:]
-                out.append((files, " ".join(words), head))
+                    while start < len(args) and re.fullmatch(r"-[neE]+", args[start]):
+                        start += 1
+                out.append((files, " ".join(args[start:]), head))
             elif head in sinks and heres:
                 own = [*filter(wanted, _sink_paths(head, args, targets))]
                 out.append((_Files(own, shared, first[k]), "\n".join(heres), "here-string"))
@@ -2649,7 +2661,9 @@ def scan_turn(turn, claim_re, completion_re, measurement_re, subj_re, non_subjec
                     for subject in set().union(*(candidate["subjects"] for candidate in candidates)):
                         if withheld.get(subject) == "background":
                             del withheld[subject]
-                elif not exit1 and _launched(use, c.get("content")) is not None:
+                elif _launched(use, c.get("content")) is not None:
+                    if exit1:
+                        continue  # A flagged launch gives neither a status nor a masking note.
                     # Started is no result, as with a trailing `&`; what was known before stays as it is.
                     withheld.update((subject, "background") for part in _status_credit(view, candidates, False)
                                     for subject in part if subject not in verified)

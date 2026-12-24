@@ -259,3 +259,29 @@ def test_control_an_end_in_a_later_turn_earns_nothing(gate):
     note = H(text=text_of_end(), origin={"kind": "task-notification"})
     blocked(gate.run([*before, note], final=SUITE, config=CONFIG))
     blocked(gate.run([*before, H(), end()], final=SUITE, config=CONFIG))
+
+
+def flagged_start(cmd="pytest suite", task="b1", id="t", asked=True):
+    use, _ = start(id=id, cmd=cmd, asked=asked)
+    return [use, R(id, body="Exit code 1\n" + STARTED.replace("b1", task), err=True)]
+
+
+@pytest.mark.parametrize("asked", [True, None], ids=["requested", "reported"])
+def test_flagged_launch_cannot_earn_a_result(gate, asked):
+    # This filter reads a file too, so in the foreground the probe can back a result.
+    records = flagged_start("pgrep -f suite | grep suite log", asked=asked)
+    blocked(stop(gate, *records))
+    blocked(stop(gate, *records, *flagged_start("pgrep -f suite", "b2", "u"), final="The suite is running."))
+
+
+def test_flagged_launch_cannot_revoke_a_pass(gate):
+    records = [U("p", "pytest suite"), R("p"), *flagged_start()]
+    assert_verdict(stop(gate, *records), "P")
+    assert_verdict(stop(gate, *records, *flagged_start(task="b2", id="u")), "P")
+
+
+def test_control_flagged_launch_and_later_output(gate):
+    blocked(stop(gate, *flagged_start()))
+    assert_verdict(stop(gate, *flagged_start(), *read_output("completed", 0)), "P")
+    blocked(stop(gate, U("p", "pytest suite"), R("p"), *flagged_start(), *read_output("failed", 1, "1 failed")), RERUN)
+    assert_verdict(stop(gate, U("p", "pgrep -f suite | grep suite log"), R("p", body="Exit code 1", err=True)), "P")

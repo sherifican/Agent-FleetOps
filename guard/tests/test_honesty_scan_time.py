@@ -329,3 +329,66 @@ def test_control_the_end_of_a_background_clause(clause, contradicted):
 def test_control_the_edges_of_a_subject(text, subject):
     _same(text)
     assert subject in gate.claim_subjects(text, SUBJECTS, NON_SUBJECTS)
+
+
+@pytest.mark.parametrize("shape", ["word", "chain", "options"])
+def test_one_command_does_not_read_each_suffix(shape):
+    """Sixteen times as much input. Time just the operation that used to repeat the scan."""
+    def best(n):
+        if shape == "word":
+            text = "echo $(" + "c" * n + ")"
+            scan, expected = lambda: gate._group_end(text, 5), len(text)
+        elif shape == "chain":
+            command = "pgrep deploy && " * n + "pgrep deploy"
+            view, candidates = gate._runtime_candidates({"command": command}, *gate.compile_config(gate.DEFAULT_CONFIG)[2:4])
+            scan, expected = lambda: gate._status_credit(view, candidates, False), ({"deploy"}, set(), {})
+        else:
+            command = "echo " + "-n " * n + "deploy is running > f"
+            scan = lambda: gate.file_bodies("Bash", {"command": command}, gate.DEFAULT_CONFIG)
+            expected = [("f", "deploy is running", "echo", None)]
+        times = []
+        for _ in range(3):
+            start = time.process_time()
+            assert scan() == expected
+            times.append(time.process_time() - start)
+        return min(times)
+    size = {"word": 150, "chain": 300, "options": 2400}[shape]
+    assert best(16 * size) < 48 * best(size)
+
+
+def test_one_command_shares_the_group_sentinel(monkeypatch):
+    """A new string for every group copied the whole command each time."""
+    inputs, group_end = [], gate._group_end
+
+    def observe(text, i):
+        inputs.append(text)
+        return group_end(text, i)
+
+    monkeypatch.setattr(gate, "_group_end", observe)
+    command = "echo" + " $(x)" * 80
+    assert gate._status_view(command)["valid"]
+    assert len(inputs) == 80 and len({id(text) for text in inputs}) == 1
+
+
+def test_one_command_reads_a_stage_once_for_all_its_heredocs(monkeypatch):
+    calls, head = [], gate._stage_head
+
+    def observe(stage):
+        calls.append(stage)
+        return head(stage)
+
+    monkeypatch.setattr(gate, "_stage_head", observe)
+    command = "cat > f" + " <<X" * 80 + "\n" + "".join(f"{i}\nX\n" for i in range(80))
+    bodies = gate._heredoc_bodies(command, ["cat"], lambda path: True)
+    assert [(list(files), text, joined) for files, text, joined in bodies] == [(["f"], str(i), None) for i in range(80)]
+    assert len(calls) <= 2  # downstream files and the stage itself
+
+
+def test_control_one_command_with_groups_operators_and_files():
+    assert not gate._status_view("echo $(x) $(y")["valid"]
+    assert gate.split_shell("echo $(case x in x) echo c;; esac); echo e") == ["echo $(case x in x) echo c;; esac)", "echo e"]
+    view, candidates = gate._runtime_candidates({"command": "pgrep deploy && true || true"}, *gate.compile_config(gate.DEFAULT_CONFIG)[2:4])
+    assert gate._status_credit(view, candidates, False) == (set(), set(), {"deploy": "or"})
+    command = "echo -n -E -x -n > a; cat <<X <<Y > b | tee c\nx\nX\ny\nY\n"
+    assert gate.file_bodies("Bash", {"command": command}, gate.DEFAULT_CONFIG) == [
+        *((path, body, "heredoc", None) for body in ("x", "y") for path in ("b", "c")), ("a", "-x -n", "echo", None)]
