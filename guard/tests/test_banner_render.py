@@ -603,3 +603,119 @@ def test_gradient_accepts_number_tokens_with_outer_xml_whitespace(tmp_path, attr
     body = _gradient_svg().replace(f'{attribute}="0%"', f'{attribute}="{value}"', 1)
     code, report = banner_render.check(str(_trio(tmp_path, svg_body=body)))
     assert code == 0, report
+
+
+# =============================================================================================
+# The layout of the shipped banner. The README shows it at 100% of a column that is about 830 px
+# wide on a desktop and 360 px or less on a phone, so a size in the SVG says little by itself:
+# 10 units in a 1200 unit picture were 3 px high letters on a phone, and nothing here noticed.
+# =============================================================================================
+
+SHIPPED = MODULE_PATH.parents[1] / "docs" / "banner.svg"
+MAIN = ("Agent-FleetOps", "A Harness for Multi-Agent Fleets:", "Operational Tooling & Verification")
+GITHUB_PAGES = ("#ffffff", "#0d1117")          # light and dark
+
+
+def _contrast(a, b):
+    def luminance(colour):
+        parts = [int(colour[i:i + 2], 16) / 255 for i in (1, 3, 5)]
+        parts = [c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4 for c in parts]
+        return sum(w * c for w, c in zip((0.2126, 0.7152, 0.0722), parts))
+    low, high = sorted((luminance(a), luminance(b)))
+    return (high + 0.05) / (low + 0.05)
+
+
+def _shapes(svg):
+    """[(tag, text, attributes with the inherited ones)] in document order."""
+    found = []
+
+    def walk(node, inherited):
+        own = {k: v for k, v in {**inherited, **node.attrib}.items() if k != "transform"}
+        assert "scale" not in node.get("transform", ""), "a scale would make every size here wrong"
+        found.append((node.tag.rsplit("}", 1)[-1], node.text, own))
+        for child in node:
+            walk(child, own)
+    walk(banner_render.ET.fromstring(svg), {})
+    return found
+
+
+def _layout_faults(svg):
+    """{(kind, what)} for each text that is too small and each colour that is too faint."""
+    faults, shapes = set(), _shapes(svg)
+    width = banner_render._svg_viewbox(banner_render.ET.fromstring(svg))[2]
+    paints = {"url(#%s)" % a["id"]: [] for t, _x, a in shapes if t == "linearGradient"}
+    current = None
+    for tag, _text, a in shapes:
+        if tag == "linearGradient":
+            current = "url(#%s)" % a["id"]
+        elif tag == "stop":
+            paints[current].append(a["stop-color"])
+
+    def colours(paint):
+        return paints.get(paint, [paint])
+    boxes = [a for t, _x, a in shapes if t in ("rect", "polygon") and a.get("stroke")]
+    grounds = {c for a in boxes for c in colours(a["fill"])}
+    for tag, text, a in shapes:
+        faults |= {("opacity", tag) for key in a if key.endswith("opacity")}
+        if tag == "text":
+            size = float(a["font-size"]) / width
+            if size * 830 < 13:
+                faults.add(("small at 830 px", text))
+            if text in MAIN and size * 360 < 13:
+                faults.add(("small at 360 px", text))
+            faults |= {("faint text", text) for g in grounds if _contrast(a["fill"], g) < 4.5}
+        for line in colours(a["stroke"]) if a.get("stroke") else ():
+            faults |= {("faint line", line) for g in grounds if _contrast(line, g) < 3}
+    border = boxes[0]["stroke"]
+    return faults | {("faint border", page) for page in GITHUB_PAGES if _contrast(border, page) < 3}
+
+
+def test_the_shipped_banner_can_be_read():
+    svg = SHIPPED.read_text(encoding="utf-8")
+    assert [text for tag, text, _a in _shapes(svg) if tag == "text" and text in MAIN] == list(MAIN)
+    assert _layout_faults(svg) == set()
+
+
+@pytest.mark.parametrize("old,new,fault", [
+    ('font-size="46"', 'font-size="42"', ("small at 360 px", MAIN[1])),
+    ('font-size="20"', 'font-size="18"', ("small at 830 px", "mutation proofs are scoped")),
+    ('fill="#aab3c7"', 'fill="#70788a"', ("faint text", "mutation proofs are scoped")),
+    ('stroke="#6f7894"', 'stroke="#232a3b"', ("faint line", "#232a3b")),
+    ('stroke="#6f7894"', 'stroke="#232a3b"', ("faint border", "#0d1117")),
+    ('stroke="#6f7894"', 'stroke="#c3cad9"', ("faint border", "#ffffff")),
+    ('stroke="#b388ff"', 'stroke="#b388ff" stroke-opacity="0.55"', ("opacity", "rect")),
+])
+def test_a_layout_that_cannot_be_read_is_named(old, new, fault):
+    svg = SHIPPED.read_text(encoding="utf-8")
+    assert old in svg
+    assert fault in _layout_faults(svg.replace(old, new))
+
+
+def _ink(image, box):
+    """True when BOX (units: left, top, right, bottom) of the PNG holds anything but the dark ground."""
+    _w, _h, colortype, rows = image
+    bpp, (left, top, right, bottom) = banner_render.CHANNELS[colortype], (round(v * 2) for v in box)
+    return any(max(row[x * bpp:x * bpp + 3]) > 60 for row in rows[top:bottom] for x in range(left, right))
+
+
+def test_no_text_of_the_shipped_banner_runs_into_the_next_or_into_the_margin():
+    """Read from the PNG: how wide a text is depends on the font of the machine that rendered it, and
+    the counts get longer. A count that no longer fits needs its label moved, not a new test."""
+    image = banner_render.read_png(str(SHIPPED.with_suffix(".png")))
+    width, height = (v / 2 for v in image[:2])
+    for box in ((4, 24, 42, height - 24), (width - 42, 24, width - 4, height - 24),
+                (24, 4, width - 24, 40), (24, height - 42, width - 24, height - 4)):
+        assert not _ink(image, box), ("margin", box)
+    svg = SHIPPED.read_text(encoding="utf-8")
+    left, top = map(float, banner_render.re.search(
+        r'translate\((\d+), (\d+)\)[^>]*>\s*<text[^>]*>WHAT&apos;S INSIDE<', svg).groups())
+    texts = [(t, float(a["x"]) + left, float(a["y"]) + top) for tag, t, a in _shapes(svg) if tag == "text"]
+    numbers = [i for i, (text, _x, _y) in enumerate(texts) if text.isdigit()]
+    assert len(numbers) == 6
+    for i in numbers:
+        (_n, x, y), (label, label_x, _y), (_note, _x, note_y) = texts[i:i + 3]
+        assert _ink(image, (x, y - 28, label_x - 8, y)), ("CONTROL: the number is not where it is looked for", label)
+        assert _ink(image, (label_x, y - 28, label_x + 20, y)), ("CONTROL: nor is the label", label)
+        assert not _ink(image, (label_x - 7, y - 28, label_x - 1, y + 4)), ("no room before the label", label)
+        if x > left:
+            assert not _ink(image, (x - 14, y - 28, x - 1, note_y + 6)), ("no room before the column", label)
