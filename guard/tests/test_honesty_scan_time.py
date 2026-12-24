@@ -168,6 +168,15 @@ def test_a_text_in_very_many_files_is_counted_for_all_and_listed_for_some():
         ("is running", ["gadget"], "a (via echo)"), ("CANNOT CHECK", [], "c (via echo)")]
 
 
+def test_the_files_with_room_and_those_without_share_the_bound():
+    """2,500 files of 180 bytes: 1,456 have room in 256 KiB. The first of each part is always listed, and 1,000 more in all."""
+    unlisted, text = [0, 0], "abc123 is done. " + "x" * 164
+    found, contradictions = _findings("echo " + text + " | tee" + "".join(f" f{i}" for i in range(2500)), unlisted=unlisted)
+    assert len(text) == 180 and len(contradictions) + unlisted[1] == 262144 // 180
+    assert len(contradictions) == 1001
+    assert [where for claim, _, _, where in found if claim == "CANNOT CHECK"] == ["f1456 (via echo)"]
+
+
 @pytest.mark.parametrize("files, left_out", [(1001, []), (1002, ["Lines left out here: 1."]), (2500, ["Lines left out here: 1499."])])
 def test_the_block_says_how_many_lines_it_left_out(tmp_path, files, left_out):
     result = Gate(tmp_path).run([H(), U("t0", "echo abc123 is done | tee" + "".join(f" f{i}" for i in range(files))), R("t0", body="")],

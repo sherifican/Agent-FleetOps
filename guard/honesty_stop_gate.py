@@ -1859,7 +1859,10 @@ def _written_bodies(name, tool_input, cfg):
 _MAX_FINDINGS = 8   # per body; measured then: 64 KiB of "is running " took 102 s unbounded
 _MAX_CLAIMS = 64    # claim phrases examined per FILE body (prose is not capped); measured then: 64 KiB of
                     # backed padding around 7 unbacked claims took 64 s with only the finding bound
-_MAX_LISTED = 1000  # so many findings a turn may list for further files of one body; its first file is always listed
+# Counts files, not findings: beyond the first file of a body, so many more are listed in a turn, less what the turn
+# has listed already, and each of them with all that the body says. If only a part of the files has room under the caps,
+# the first one without room is listed too.
+_MAX_LISTED = 1000
 
 
 def scan_body(text, verified, claim_re, completion_re, subj_re, non_subjects, where=None, fold=False, continued=None,
@@ -2422,6 +2425,7 @@ def scan_turn(turn, claim_re, completion_re, measurement_re, subj_re, non_subjec
                         spare = max(0, _MAX_LISTED - len(bad) - len(contradictions))
                         for first, last in ((0, fit if found or said else 0), (fit, len(files))):
                             shown = min(last, first + 1 + spare)
+                            spare -= max(0, shown - first - 1)      # both parts of the files share it
                             for i in range(first, shown):
                                 where = f"{files[i]} (via {via})"
                                 if i < fit:
