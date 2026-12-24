@@ -41,7 +41,7 @@ that run now, always a number. `jobs_file_unread` is `true` if `jobs.json` is th
 jobs; the count then leaves out every job of that file, so 0 does not say that none runs. Otherwise it is `false`, also without
 that file. `jobs_rows_unused` is there only if entries of that file could not be used, such as a number in the place of a job, and is how many;
 the counts leave them out. `digest --json` has the same keys in `counts`, for its `jobs_ok`, `jobs_fail` and `jobs_running`. `loaded_models` gives
-the name and size of each loaded model, not whether it is at work. A sidecar stays in the list whatever ollama says. If the list holds no model of ollama, ollama has none loaded or did not answer; only the text form says which. The MODELS panel does, and marks a sidecar with `?` if `ss`,
+the name and size of each loaded model, not whether it is at work. A sidecar stays in the list whatever ollama says. If the list holds no model of ollama, ollama has none loaded or did not answer; only the text form says which. Whether a model is at work is shown in the MODELS panel, which marks a sidecar with `?` if `ss`,
 which it asks for open connections, gave no answer. A connection that `ss` lists counts as work, also if `ss` ended with an error.
 The size, `gb`, is `null` for a sidecar whose memory could not be read, and `?GB` in the panels.
 
