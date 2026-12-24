@@ -914,6 +914,15 @@ def test_the_banner_keeps_its_size(shipped_picture):
     assert shipped_picture[:2] == (2400, 640)
 
 
+def test_the_last_line_stands_on_the_line_of_the_badges():
+    """They are the last text of the two halves: a few units apart looks like a mistake."""
+    texts = {s["text"]: s["dy"] + float(s["y"])
+             for s in _shapes(SHIPPED.read_text(encoding="utf-8")) if s["tag"] == "text"}
+    last = texts["no pattern becomes automation without a reviewed diff"]
+    for badge in ("MUTATION-PROVEN CORE", "FAIL-STOP CONCURRENCY", "HASH-VERIFIED PASSBACK"):
+        assert abs(texts[badge] - last) <= 1, badge
+
+
 def test_no_text_may_become_smaller_than_it_was_in_v0_1_20():
     assert [pattern for pattern, before, now in SMALLEST if now <= before] == []
     texts = [s["text"] for s in _shapes(SHIPPED.read_text(encoding="utf-8")) if s["tag"] == "text"]

@@ -63,6 +63,6 @@
     <text x="101" y="259" font-size="23" fill="#f1f5f9">adoption steps</text>
     <text x="488" y="259" text-anchor="end">user-gated, diffs reviewed</text>
 
-    <text x="0" y="290" font-family="Consolas, monospace" font-size="15.2" fill="#ffc266">no pattern becomes automation without a reviewed diff</text>
+    <text x="0" y="283.2" font-family="Consolas, monospace" font-size="15.2" fill="#ffc266">no pattern becomes automation without a reviewed diff</text>
   </g>
 </svg>
