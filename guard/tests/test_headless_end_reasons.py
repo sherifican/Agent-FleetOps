@@ -198,6 +198,32 @@ def test_a_scan_that_fails_for_one_answer(adapter, tmp_path, capsys, monkeypatch
         assert unread == [name for name, text in zip(("earlier_results[0]", "result"), answers) if text == "BOOM"]
 
 
+CHECKED = "`pgrep -af deploy` printed:\n\n    4242 deploy\n"
+
+
+@pytest.mark.parametrize("answers, where", [
+    ([CHECKED, CLAIM], ["result"]), ([CLAIM, CHECKED], ["earlier_results[0]"]), ([CHECKED, "fine", CLAIM, CHECKED], ["earlier_results[2]"])])
+def test_a_command_in_one_answer_does_not_back_a_claim_in_another(adapter, tmp_path, capsys, monkeypatch, answers, where):
+    """Each answer is a turn of its own, and a command that an answer tells of is text: only a tool call backs a claim."""
+    real, turns = adapter.gate.scan_turn, []
+    monkeypatch.setattr(adapter.gate, "scan_turn", lambda turn, *args, **kwargs: turns.append(json.loads(json.dumps(turn))) or real(turn, *args, **kwargs))
+    capture = tmp_path / "made.json"
+    capture.write_text(json.dumps({"type": "result", "subtype": "success", "is_error": False, "result": answers[-1], "earlier_results": answers[:-1], **END}))
+    assert adapter.main(["--format", "json", "--capture", str(capture), "--worker-exit-code", "0"]) == 1
+    assert [f["text"] for f in json.loads(capsys.readouterr().out)["turn_end"]["findings"]] == where
+    assert turns == [[{"type": "assistant", "message": {"content": text}}] for text in answers]
+
+
+def test_control_the_same_command_as_a_tool_call_backs_the_claim(adapter):
+    cfg = adapter.gate.load_config()
+    call = {"type": "tool_use", "id": "t1", "name": "Bash", "input": {"command": "pgrep -af deploy"}}
+    turn = [{"type": "assistant", "message": {"content": [call]}},
+            {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "t1", "content": "4242 deploy"}]}},
+            {"type": "assistant", "message": {"content": [{"type": "text", "text": CLAIM}]}}]
+    scans = [adapter.gate.scan_turn(t, *adapter.gate.compile_config(cfg), cfg=adapter.gate._normalize_config(cfg)) for t in (turn, turn[2:])]
+    assert scans[0] == [] and scans[1] != []
+
+
 def test_the_real_capture_shows_the_end_it_had(tmp_path):
     raw = (REPO / "guard/tests/fixtures/headless_turn_end/real-success.json").read_text()
     assert check(tmp_path, "PASS", raw=raw)["reported_end"] == {"given": END, "absent": ["api_error"], "cut": []}

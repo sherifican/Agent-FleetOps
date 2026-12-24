@@ -143,12 +143,15 @@ def test_the_self_test_of_the_publication_scanner(tmp_path, monkeypatch, capsys)
 
 # ---- no other place ----------------------------------------------------------------------------------------------------
 def test_no_program_reads_the_output_of_a_child_as_strict_text():
-    """A call with text=True or encoding= has to say what a wrong byte becomes. Two may stop at one: they catch the error."""
-    found = set()
+    """A call with text=True or encoding= has to say what a wrong byte becomes. Two may stop at one: they catch the error.
+    "replace" and "ignore" are no answer: two outputs that differ in such a byte become the same text."""
+    found, lossy = set(), []
     for path in [*REPO.glob("guard/*.py"), *REPO.glob("_tools/*.py")]:
         for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
             if isinstance(node, ast.Call) and ast.unparse(node.func) in ("subprocess.run", "subprocess.Popen", "subprocess.check_output", "run_group"):
                 given = {k.arg for k in node.keywords}
+                lossy += ["%s: %s" % (path.name, ast.unparse(k.value)) for k in node.keywords
+                          if k.arg == "errors" and ast.unparse(k.value) not in ("'surrogateescape'", "'backslashreplace'")]
                 if given & {"text", "encoding", "universal_newlines"} and "errors" not in given:
                     found.add(path.relative_to(REPO).as_posix())
-    assert found == {"guard/leg_canary.py", "guard/passback_send_check.py"}
+    assert found == {"guard/leg_canary.py", "guard/passback_send_check.py"} and lossy == []
