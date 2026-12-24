@@ -374,7 +374,7 @@ def test_control_a_start_with_a_pass_before_or_after_it(gate):
     assert_verdict(stop(gate, "+pytest suite", "-pytest suite", "+pytest suite & pytest suite | tail"), "P")
 
 
-RUNNERS = {**CONFIG, "verification_commands": [r"(?:pytest(?:-3)?|py\.test|npm|make|bash|(?:\.venv/bin/)?python3?|uv|poetry|coverage|env|timeout|\./\S+)(?=\s)"]}
+RUNNERS = {**CONFIG, "verification_commands": [r"(?:(?:\.venv/bin/)?(?:python3?|pytest(?:-3)?)|py\.test|npm|make|bash|uv|poetry|coverage|env|timeout|\./\S+)(?=\s)"]}
 
 
 @pytest.mark.parametrize("cmd", [
@@ -386,7 +386,7 @@ def test_status_2_of_another_runner_is_a_failure_whatever_it_is_given(gate, cmd)
 
 
 @pytest.mark.parametrize("cmd", [
-    "python3 -m pytest suite", ".venv/bin/python -W ignore -m pytest suite", "py.test suite", "/usr/bin/pytest-3 suite", "X=1 pytest suite",
+    "python3 -m pytest suite", ".venv/bin/python -W ignore -m pytest suite", "py.test suite", "/usr/bin/pytest-3 suite", ".venv/bin/pytest suite", "X=1 pytest suite",
     "timeout 60 pytest suite", "env X=1 pytest suite", "uv run pytest suite", "poetry run pytest suite", "coverage run -m pytest suite",
     "python3 -m unittest suite", "bash -c 'cd a && pytest suite'"])
 def test_control_status_2_of_pytest_however_it_is_started(gate, cmd):
