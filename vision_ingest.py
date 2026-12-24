@@ -54,12 +54,26 @@ class Parser(argparse.ArgumentParser):
         super().error(display_value(message))
 
 
+def in_line(value):
+    """Keep a field on its report line and escape commands for CI logs."""
+    return re.sub(r"(?ai)(##(?:vso)?)\[", r"\1\\x5b", value.replace("\r", "\\r").replace("\n", "\\n"))
+
+
 def show_crash(kind, error, trace):
     """sys.excepthook: the traceback as Python prints it, but no line of it is a command for a CI log, as in
     display_value. A message can quote a path, and a path can hold a line break. When this fails, Python would print both
     errors as they are, so one line without a word of theirs says that there was one. run_guards.sh knows it by its start."""
     try:
-        text = re.sub(r"(?ai)(##(?:vso)?)\[", r"\1\\x5b", "".join(traceback.format_exception(kind, error, trace)))
+        # Escape frame names after source lookup, before formatting adds its own line breaks.
+        report = traceback.TracebackException(kind, error, trace, compact=True)
+        pending = [report]
+        while pending:
+            part = pending.pop()
+            for frame in part.stack:
+                frame.filename = in_line(frame.filename)
+            pending.extend(part.exceptions or ())
+            pending.extend(e for e in (part.__cause__, part.__context__) if e is not None)
+        text = re.sub(r"(?ai)(##(?:vso)?)\[", r"\1\\x5b", "".join(report.format()))
         sys.stderr.write(re.sub(r"(?:^|(?<=[\r\n]))([^\S\r\n]*)::", r"\1\\x3a:", text))
     except BaseException:
         try:
@@ -456,6 +470,15 @@ def _gemma_body(path, max_tokens=GEMMA_MAX_TOKENS, b64_override=None):
     }).encode()
 
 
+class _TokenLimit(ValueError):
+    """Even valid JSON can be only the start of an answer."""
+
+
+def _check_end(reply):
+    if reply.get("finish_reason") == "length" or reply.get("done_reason") == "length":
+        raise _TokenLimit("answer truncated at token limit")
+
+
 def _gemma_call(path, _tries=GEMMA_TRIES):
     body = _gemma_body(path)
     last = None
@@ -465,6 +488,7 @@ def _gemma_call(path, _tries=GEMMA_TRIES):
                                          headers={"Content-Type": "application/json"})
             with urllib.request.urlopen(req, timeout=GEMMA_TIMEOUT_S) as resp:
                 out = json.load(resp)
+            _check_end(out["choices"][0])
             msg = out["choices"][0]["message"]
             # belt-and-suspenders: if content is empty (thinking slipped through), use reasoning_content
             return msg.get("content") or msg.get("reasoning_content") or ""
@@ -512,6 +536,7 @@ def gemma(root, sample=0):
         out_path = f"{tmp}/records_sample.jsonl"
     else:
         out_path = f"{tmp}/records.jsonl"
+    truncated = False
     with open(out_path, "w") as fh:
         kept = 0
         for m in manifest:
@@ -521,6 +546,8 @@ def gemma(root, sample=0):
                 rec = _parse_json(raw)
             except Exception as e:
                 rec = {"on_screen": f"ERROR: {e}", "verbatim": "", "keep": False, "keep_reason": "CALL_FAIL"}
+                if isinstance(e, _TokenLimit):
+                    rec["truncated"] = truncated = True
             rec.update({"idx": m["idx"], "tc": m["tc"], "ts": m["ts"], "frame": m["frame"], "src": m["src"]})
             kept += 1 if rec.get("keep") else 0
             fh.write(json.dumps(rec) + "\n")
@@ -528,6 +555,8 @@ def gemma(root, sample=0):
             vb = (rec.get("verbatim") or "").replace("\n", " ")
             print(no_command(f"  [{m['tc']}] {tag:4} | {rec.get('on_screen','')[:64]}" + (f" | vb:{vb[:40]}" if vb else "")))
     print(f"gemma: {len(manifest)} frames -> {display_value(out_path)}  ({kept} keep-flagged)")
+    if truncated:
+        return 2
 
 
 def _dedup_companions(cands):
@@ -575,6 +604,7 @@ def _ollama_audit_call(path, primary, _tries=3):
             req = urllib.request.Request(f"{AUDITOR_URL}/api/chat", data=body, headers={"Content-Type": "application/json"})
             with urllib.request.urlopen(req, timeout=180) as resp:
                 out = json.load(resp)
+            _check_end(out)
             return out.get("message", {}).get("content", "") or ""
         except (urllib.error.URLError, ConnectionError, TimeoutError) as e:
             last = e
@@ -637,13 +667,21 @@ def audit(root):
             except Exception as e:
                 aud = {"correct": None, "note": f"audit-error: {e}", "keep": r.get("keep"),
                        "companion_score": r.get("companion_score", 0)}
+                if isinstance(e, _TokenLimit):
+                    r["truncated"] = True
             rec = _reconcile(r, aud)
             disagree += 1 if rec["audit"].get("disagree") else 0
             corrected += 1 if aud.get("correct") is False or (aud.get("missed") or "").strip() else 0
             out.append(rec); fh.write(json.dumps(rec) + "\n")
             d = "⚠DIFF" if rec["audit"].get("disagree") else "ok"
+            if rec.get("truncated"):
+                d = "UNMEASURED"
             print(no_command(f"  [{r['tc']}] {d} keep {rec['audit']['keep_p']}→{rec['keep']} score {rec['audit']['score_p']}/{rec['audit']['score_a']} · {rec['audit'].get('note','')[:50]}"))
-    print(f"audit: {len(out)} frames re-checked by {display_value(AUDITOR_MODEL)} · {disagree} disagreements · {corrected} corrected/augmented → records_audited.jsonl")
+    cut = sum(bool(r.get("truncated")) for r in out)
+    print(f"audit: {len(out) - cut} frames re-checked by {display_value(AUDITOR_MODEL)} · {disagree} disagreements · {corrected} corrected/augmented → records_audited.jsonl")
+    if cut:
+        print(f"audit: {cut} UNMEASURED (token limit)")
+        return 2
 
 
 def _load_records(root):
@@ -662,7 +700,9 @@ def _ollama_text_call(prompt, model=None, _tries=3):
         try:
             req = urllib.request.Request(f"{AUDITOR_URL}/api/chat", data=body, headers={"Content-Type": "application/json"})
             with urllib.request.urlopen(req, timeout=180) as resp:
-                return json.load(resp).get("message", {}).get("content", "") or ""
+                out = json.load(resp)
+            _check_end(out)
+            return out.get("message", {}).get("content", "") or ""
         except (urllib.error.URLError, ConnectionError, TimeoutError) as e:
             last = e; import time as _t; _t.sleep(4 * (attempt + 1))
     raise last
@@ -702,7 +742,13 @@ def crossmodal(root):
     tx_s = tx if len(tx) <= 6500 else tx[:3300] + "\n…[middle omitted]…\n" + tx[-3300:]   # keep head+END (end-loaded attacks)
     if not visual or not tx_s:
         print("crossmodal: insufficient data (need both visual track + transcript) — SKIP"); return 0
-    raw = _ollama_text_call(CROSSMODAL_PROMPT.format(visual=visual, transcript=tx_s))
+    try:
+        raw = _ollama_text_call(CROSSMODAL_PROMPT.format(visual=visual, transcript=tx_s))
+    except _TokenLimit as exc:
+        with open(f"{root}/vision/crossmodal.json", "w") as fh:
+            json.dump({"verdict": "unmeasured", "truncated": True, "reason": str(exc)}, fh)
+        print("crossmodal: UNMEASURED (answer truncated at token limit)")
+        return 2
     r = _parse_json(raw)
     r.setdefault("verdict", "clean"); r.setdefault("injected_segments", []); r.setdefault("topical_coherence", "?")
     json.dump(r, open(f"{root}/vision/crossmodal.json", "w"), indent=1)
@@ -938,20 +984,26 @@ def reprune(root):
     log = []
     for fp in frames:
         base = os.path.basename(fp)
+        truncated = False
         try:
             rec = _parse_json(_gemma_call(fp))
             keep = bool(rec.get("keep"))
             reason = rec.get("keep_reason", "")
         except Exception as e:
             keep, reason, errored = True, f"gemma-error→KEPT: {e}", errored + 1  # conservative: keep on error
+            truncated = isinstance(e, _TokenLimit)
         if keep:
             kept += 1; tag = "KEEP"
         else:
             os.remove(fp); dropped += 1; tag = "drop"
         log.append({"frame": base, "keep": keep, "reason": reason})
+        if truncated:
+            log[-1]["truncated"] = True
         print(no_command(f"  {tag} {display_value(base)}: {reason[:72]}"))
     json.dump(log, open(f"{root}/vision/reprune_log.json", "w"), indent=1)
     print(f"reprune: {kept} kept, {dropped} dropped (from {len(frames)}; {errored} errored→kept) under the current rule")
+    if any(r.get("truncated") for r in log):
+        return 2
 
 
 def harvest(root, title="", vid=""):
@@ -1136,15 +1188,15 @@ if __name__ == "__main__":
     elif a.cmd == "extract":
         extract(a.root)
     elif a.cmd == "gemma":
-        gemma(a.root, a.sample)
+        sys.exit(gemma(a.root, a.sample))
     elif a.cmd == "gc":
         gc(a.root)
     elif a.cmd == "assemble":
         assemble(a.root)
     elif a.cmd == "reprune":
-        reprune(a.root)
+        sys.exit(reprune(a.root))
     elif a.cmd == "audit":
-        audit(a.root)
+        sys.exit(audit(a.root))
     elif a.cmd == "archive":
         archive(a.root)
     elif a.cmd == "crossmodal":

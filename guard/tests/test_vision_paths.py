@@ -1,10 +1,63 @@
 """Archive configuration must refuse before touching primary files."""
 import importlib
+import io
+import json
 import os
 from unittest.mock import Mock
 
 import pytest
 import vision_ingest as vi
+
+
+@pytest.mark.parametrize("stage", ["gemma", "audit", "crossmodal", "reprune"])
+@pytest.mark.parametrize("end", ["stop", "length"])
+def test_token_limit_even_with_valid_json(tmp_path, monkeypatch, capsys, stage, end):
+    """The same words can be a verdict or just the start of an answer."""
+    vision = tmp_path / "vision"
+    work = vision / "_temp"
+    work.mkdir(parents=True)
+    (vision / "keeps").mkdir()
+    (tmp_path / "source").mkdir()
+    (tmp_path / "source/transcript_clean.txt").write_text("text")
+    frame = dict(idx=1, ts=1, tc="00:01", frame="f.jpg", src="scene", on_screen="text", keep=True)
+    (work / "manifest.json").write_text(json.dumps([frame]))
+    (work / "records.jsonl").write_text(json.dumps(frame) + "\n")
+    (work / "f.jpg").write_bytes(b"x")
+    kept = vision / "keeps/f.jpg"
+    kept.write_bytes(b"x")
+    answer = dict(keep=False, keep_reason="ordinary", correct=False, note="ordinary", verdict="clean")
+    message = {"content": json.dumps(answer)}
+    reply = ({"choices": [{"finish_reason": end, "message": message}]} if stage in ("gemma", "reprune")
+             else {"done_reason": end, "message": message})
+    monkeypatch.setattr(vi.urllib.request, "urlopen", lambda *a, **kw: io.BytesIO(json.dumps(reply).encode()))
+    status = getattr(vi, stage)(str(tmp_path))
+    out = capsys.readouterr().out
+    path = {"gemma": work / "records.jsonl", "audit": work / "records_audited.jsonl",
+            "crossmodal": vision / "crossmodal.json", "reprune": vision / "reprune_log.json"}[stage]
+    record = json.loads(path.read_text())
+    if stage == "reprune":
+        record, = record
+    if end == "length":
+        assert record.get("truncated") is True and "token limit" in out, (record, out)
+        assert status == 2
+        if stage == "crossmodal":
+            assert record["verdict"] == "unmeasured" and "verdict=clean" not in out
+        elif stage == "audit":
+            assert record["keep"] and record["audit"]["correct"] is None and "] ok " not in out
+        elif stage == "reprune":
+            assert record["keep"] and kept.exists()
+        else:
+            assert record["keep_reason"] == "CALL_FAIL" and "token limit" in record["on_screen"]
+    else:
+        assert status in (None, 0) and "truncated" not in record
+        if stage == "crossmodal":
+            assert record["verdict"] == "clean" and "verdict=clean" in out
+        elif stage == "audit":
+            assert not record["keep"] and record["audit"]["correct"] is False
+        elif stage == "reprune":
+            assert record["reason"] == "ordinary" and not kept.exists()
+        else:
+            assert not record["keep"] and record["keep_reason"] == "ordinary"
 
 
 def test_archive_unconfigured_no_io(monkeypatch, capsys):

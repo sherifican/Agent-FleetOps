@@ -822,6 +822,6 @@ def test_a_crash_of_the_command_line_is_no_command_for_a_ci_log(monkeypatch, cap
     assert text.endswith("OSError: a ##\\x5berror]b\n\\x3a:error::c\n")
     text, python = shown(ValueError("a [b] ::c"))
     assert text == python   # CONTROL
-    monkeypatch.setattr(traceback, "format_exception", lambda *args: 1 / 0)
-    text, _ = shown(OSError(f"{HASH}error]"))
-    assert text == "Traceback (most recent call last) could not be shown\n"
+    monkeypatch.setattr(traceback.TracebackException, "format", lambda *args, **kwargs: 1 / 0)
+    show_crash(OSError, OSError(f"{HASH}error]"), None)
+    assert capsys.readouterr().err == "Traceback (most recent call last) could not be shown: OSError\n"

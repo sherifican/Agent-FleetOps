@@ -1133,7 +1133,7 @@ def test_control_an_ordinary_traceback_is_printed_as_python_prints_it(script):
     assert hooked.stderr == plain.stderr
 
 
-HOOKS = [*CRASHES, "guard/envelope_tap.py"]
+HOOKS = [*CRASHES, "guard/envelope_tap.py", "tui/fleet_tui/fleet_cli/__init__.py"]
 FRAME_HOOKS = ["bench/make_charts.py", "stage_video_research.py", "vision_semantic.py"]
 
 
@@ -1192,15 +1192,25 @@ def test_a_traceback_without_an_output_for_it(script):
 
 def test_every_copy_of_the_traceback_rule_is_the_same():
     copies = {}
-    for path in [*REPO.glob("*.py"), *REPO.glob("_tools/*.py"), *REPO.glob("guard/*.py"), *REPO.glob("bench/*.py")]:
+    for path in [*REPO.glob("*.py"), *REPO.glob("_tools/*.py"), *REPO.glob("guard/*.py"), *REPO.glob("bench/*.py"),
+                 *REPO.glob("tui/fleet_tui/fleet_cli/*.py")]:
         source = path.read_text(encoding="utf-8")
         for node in ast.parse(source).body:
             if getattr(node, "name", "") == "show_crash":
-                copies[path.relative_to(REPO).as_posix()] = ast.get_source_segment(source, node).replace("no_command", "display_value")
-    # The three CLI hooks also escape frame names before formatting.
+                copies[path.relative_to(REPO).as_posix()] = ast.get_source_segment(source, node)
     assert set(copies) == {*HOOKS, *FRAME_HOOKS}
-    for group in (HOOKS, FRAME_HOOKS):
-        assert len({copies[name] for name in group}) == 1
+    assert len(set(copies.values())) == 1
+
+
+@pytest.mark.parametrize("script", HOOKS)
+@pytest.mark.parametrize("name, shown", [("a [b]", "a [b]"), ("a\n::error::b\rc ##[d]", r"a\n::error::b\rc ##\x5bd]")],
+                         ids=["ordinary", "breaks"])
+def test_frame_name_in_a_nested_traceback(script, name, shown):
+    body = ("try: exec(compile('raise ValueError(42)', %r, 'exec'))\n"
+            "except ValueError as e: raise ExceptionGroup('group', [e]) from None" % name)
+    p = crash_hook(script, body)
+    assert p.returncode == 1 and "ValueError: 42" in p.stderr, p.stderr
+    assert_no_command(p.stderr, 'File "%s", line 1, in <module>' % shown)
 
 
 def test_a_warning_of_python_about_a_surface_of_the_contract(tmp_path):

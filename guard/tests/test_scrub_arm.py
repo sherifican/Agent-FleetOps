@@ -24,6 +24,8 @@ import sys
 import tempfile
 import time
 import urllib.parse
+from unittest import SkipTest
+from unittest.mock import patch
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 from guard import scrub_arm  # noqa: E402
@@ -301,7 +303,7 @@ def test_utf16_bytes_carrying_a_private_address_are_not_skipped():
         assert rc == 1 and "private-address-range" in out, codec + ":\n" + out
 
 
-def test_a_file_that_cannot_be_READ_is_still_unmeasured():
+def test_a_socket_is_unreadable_even_for_root():
     """The distinction the B4 fix must not blur: a decode failure is not an IO failure.
 
     Bytes that arrive but do not decode get scanned. Bytes that never arrive are UNMEASURED (2),
@@ -315,8 +317,11 @@ def test_a_file_that_cannot_be_READ_is_still_unmeasured():
                 listener.bind("socket.md")
             rc, out = _run(["--root", d])
     assert rc == 2 and "? socket.md: UNREADABLE" in out and "UNMEASURED — 1 file(s)" in out, out
+
+
+def test_a_file_that_cannot_be_READ_is_still_unmeasured():
     if os.geteuid() == 0:
-        return
+        raise SkipTest("root can read a file of mode 000")
     with tempfile.TemporaryDirectory() as d:
         _corpus(d, {"locked.md": "clean\n"})
         os.chmod(os.path.join(d, "locked.md"), 0)
@@ -324,7 +329,17 @@ def test_a_file_that_cannot_be_READ_is_still_unmeasured():
             rc, out = _run(["--root", d])
         finally:
             os.chmod(os.path.join(d, "locked.md"), 0o600)
-    assert rc == 2 and "UNMEASURED" in out, out
+    assert rc == 2 and "? locked.md: UNREADABLE" in out and "UNMEASURED — 1 file(s)" in out, out
+
+
+def test_root_gets_a_reason_for_the_mode_zero_skip():
+    with patch.object(os, "geteuid", return_value=0):
+        try:
+            test_a_file_that_cannot_be_READ_is_still_unmeasured()
+        except SkipTest as exc:
+            assert "root" in str(exc) and "mode 000" in str(exc)
+        else:
+            raise AssertionError("mode 000 counted as passed under root")
 
 
 # ── the corpus and the bytes must be the same version (B5) ──────────────────────────────────
@@ -729,13 +744,20 @@ ALL = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
 
 if __name__ == "__main__":
     failures = 0
+    skipped = 0
     for fn in ALL:
         try:
             fn()
             print("  ok    %s" % fn.__name__)
+        except SkipTest as exc:
+            skipped += 1
+            print("  SKIP  %s: %s" % (fn.__name__, exc))
         except AssertionError as exc:
             failures += 1
             print("  FAIL  %s: %s" % (fn.__name__, exc))
+    if skipped:
+        print("RESULT: %d check(s) UNMEASURED, %d RED" % (skipped, failures))
+        sys.exit(2)
     if failures:
         print("RESULT: %d check(s) RED" % failures)
         sys.exit(1)

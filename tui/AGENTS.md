@@ -41,6 +41,8 @@ assuming presence is enough.
   Verbs: status, targets, tail, route, feedback, preflight, summarize, digest, context, mode,
   presets, research, log, postmortem.
   Same HARD contract: never crash on bad state; every verb degrades to stderr + exit(2).
+  The CLI traceback hook keeps frame names on one line. Its text is checked with the standalone
+  copies in `guard/tests/test_report_lines_and_ci_commands.py`.
   The keys that say what a `--json` answer could not read are in `README.md` under JSON answers of the command line.
 - `tests/fixtures/`       — deterministic state inputs; the crontab and job roster are synthetic
 - `tests/test_*.py`       — hermetic gates for the sources (`pytest`). **Not one file per source**:
