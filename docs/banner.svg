@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 320" width="1200" height="320" role="img" aria-label="Agent-FleetOps — operational tooling and verification infrastructure for multi-agent fleets">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 320" width="1200" height="320" role="img" aria-label="Agent-FleetOps — a harness for multi-agent fleets: operational tooling and verification">
   <defs>
     <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
       <stop offset="0%" stop-color="#0a0b12"/><stop offset="100%" stop-color="#12101e"/>
@@ -20,7 +20,7 @@
   <g transform="translate(172, 0)">
     <text x="0" y="122" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-weight="900" font-size="54" fill="#ffffff" letter-spacing="-1.5">Agent-FleetOps</text>
     <rect x="2" y="138" width="384" height="4" rx="2" fill="url(#accent)"/>
-    <text x="2" y="172" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-weight="700" font-size="16" fill="#e2e8f0">Operational Tooling &amp; Verification Infrastructure for Multi-Agent Fleets</text>
+    <text x="2" y="172" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-weight="700" font-size="16" fill="#e2e8f0">A Harness for Multi-Agent Fleets: Operational Tooling &amp; Verification</text>
     <text x="2" y="198" font-family="Consolas, monospace" font-size="12.5" fill="#a8b0c2">A check that cannot fail is indistinguishable from a check that passes.</text>
 
     <g transform="translate(2, 222)">
