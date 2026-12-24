@@ -81,17 +81,22 @@ async def test_every_line_of_a_long_panel_can_be_reached(monkeypatch, size, way)
                 await pilot.press("down" if way == "keys" else "pagedown")
                 await pilot.pause()
         assert seen == {f"job{n:02}" for n in range(20)}
-        for _ in range(25):
+        seen = set()
+        for _ in range(25):   # and back
+            seen |= {line.split()[1] for line in _inside(app, "jobs")}
             if way == "wheel":
                 await _wheel(pilot, "jobs", MouseScrollUp)
-        if way != "wheel":
-            await pilot.press("home")
-            await pilot.pause()
-        assert "job00" in _inside(app, "jobs")[0]
+            else:
+                await pilot.press("up" if way == "keys" else "pageup")
+                await pilot.pause()
+        assert seen == {f"job{n:02}" for n in range(20)} and "job00" in _inside(app, "jobs")[0]
         if way == "keys":
             await pilot.press("end")
             await pilot.pause()
             assert "job19" in _inside(app, "jobs")[-1]
+            await pilot.press("home")
+            await pilot.pause()
+            assert "job00" in _inside(app, "jobs")[0]
 
 
 @pytest.mark.parametrize("size", SIZES)
