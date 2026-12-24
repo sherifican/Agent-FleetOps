@@ -1,6 +1,7 @@
 ---
 name: brainstorm-panel
 description: Read BEFORE running a multi-model R&D brainstorm / open-ended design panel (human opts in). A reusable "combo team" dynamic — N models with distinct lenses independently ideate, adversarially cross-critique, reconcile via a rotation, and hand the orchestrator+operator a gated, falsifiable experiment set. This is the TEMPLATE for standing up new combo teams; swap the roster per task.
+license: MIT
 ---
 
 # brainstorm-panel — the reusable multi-model R&D panel

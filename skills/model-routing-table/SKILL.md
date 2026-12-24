@@ -1,6 +1,7 @@
 ---
 name: model-routing-table
 description: Use BEFORE dispatching any task to a model in a multi-model fleet (local + cloud). Picks the cheapest model that can actually do the task from a LIVING, evidence-cited routing table, applies guardrails that OVERRIDE the table, respects measured step-budgets (decompose or route up), and evolves as new evals land. For an orchestrator routing work down to a fleet of models.
+license: MIT
 ---
 
 # Model Routing Table — the fleet router

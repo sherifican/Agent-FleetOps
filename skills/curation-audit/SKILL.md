@@ -1,6 +1,7 @@
 ---
 name: curation-audit
 description: Run ONE skill/memory self-curation pass. The orchestrator invokes this when a curation trigger fires OR a new session drains a pending trigger. Reviews what was learned recently and proposes concrete skill/memory CREATE/UPDATE diffs — does NOT apply them; the orchestrator gates (approve/revise/reject), then applies and commits. Dedups against a ledger so nothing is re-proposed.
+license: MIT
 ---
 
 # Curation Audit — one pass

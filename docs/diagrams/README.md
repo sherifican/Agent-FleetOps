@@ -170,7 +170,7 @@ Configure the loading and access the inspected tool actually provides. Do not as
 
 Where canonical and secondary memory paths exist, confirm whether the intended relationship is a mirror or curated subset. Report content drift; choosing which version wins requires owner judgment. Do not change the arrangement without owner direction.
 
-Source: [skills/brain-consistency-auditor/SKILL.md:69](../../skills/brain-consistency-auditor/SKILL.md#L69), [skills/brain-consistency-auditor/SKILL.md:146](../../skills/brain-consistency-auditor/SKILL.md#L146), [skills/brain-consistency-auditor/SKILL.md:154](../../skills/brain-consistency-auditor/SKILL.md#L154).
+Source: [skills/brain-consistency-auditor/SKILL.md:70](../../skills/brain-consistency-auditor/SKILL.md#L70), [skills/brain-consistency-auditor/SKILL.md:147](../../skills/brain-consistency-auditor/SKILL.md#L147), [skills/brain-consistency-auditor/SKILL.md:155](../../skills/brain-consistency-auditor/SKILL.md#L155).
 
 ### Recommendation: optional reference stores
 

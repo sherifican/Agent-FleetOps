@@ -31,9 +31,9 @@ LINES = {
     "skills/agent-memory-ops/SKILL.md:8-17": (
         "## Memory tiers", "authoritative tier", "Episodic tier", "search for an existing entry", "pointers only",
         "unless a cross-session decision needs explanation."),
-    "skills/brain-consistency-auditor/SKILL.md:69": ("**Check 4 — Memory dual-path parity",),
-    "skills/brain-consistency-auditor/SKILL.md:146": ("1. **Content-drift disposition:**",),
-    "skills/brain-consistency-auditor/SKILL.md:154": (
+    "skills/brain-consistency-auditor/SKILL.md:70": ("**Check 4 — Memory dual-path parity",),
+    "skills/brain-consistency-auditor/SKILL.md:147": ("1. **Content-drift disposition:**",),
+    "skills/brain-consistency-auditor/SKILL.md:155": (
         "5. **Don't change the dual-path arrangement without owner direction.**",),
     "skills/generate-review-fix-loop/SKILL.md:12-20": (
         "1. Give the generator", "different reviewer", "do not have the generator self-review",

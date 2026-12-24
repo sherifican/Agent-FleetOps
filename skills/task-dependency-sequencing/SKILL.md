@@ -1,6 +1,7 @@
 ---
 name: task-dependency-sequencing
 description: Run BEFORE starting any long/complex multi-step task (3+ interdependent steps, phased builds, or anything where execution order changes the outcome or where steps unlock each other). Produces a dependency map + the complementary order of operations up front — so steps run in the order that unlocks/sharpens each other, independent work overlaps wait-time, decisions follow their inputs, and pre-groundwork is surfaced before you're blocked mid-task. Invoke at task kickoff, before committing to an execution order.
+license: MIT
 ---
 
 # Task Dependency Sequencing

@@ -1,6 +1,7 @@
 ---
 name: file-organization
 description: Use WHENEVER creating, saving, or generating a new file (task output, research artifact, report, chart, log, dataset, brief, dispatch) inside a shared agent/human workspace. Decides the correct sub-folder + naming so files are organized for fast AI grep AND human browsing — never dumped loose at a directory root. Also governs how tooling must glob so the structure can deepen without breaking.
+license: MIT
 ---
 
 # File Organization — where every new file goes

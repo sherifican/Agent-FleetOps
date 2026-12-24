@@ -1,6 +1,7 @@
 ---
 name: actionability-pass
 description: Run when incoming external info (a dependency-watch digest, research/eval findings, a dependency update, a flagged alert) might warrant a system action — it converts DATA into a grounded DECISION. Must be run by the orchestrator (the agent with deep, comprehensive system-stack understanding); a cheap model with a static context file can PRE-FILTER candidates but cannot make the call. Grounds in SYSTEM STATE (primary) + SESSION STATE (co-equal during groundwork). Produces specific, operator-gated recommended actions — proposes, never auto-acts.
+license: MIT
 ---
 
 # Actionability Pass — turn incoming info into system decisions

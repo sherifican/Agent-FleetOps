@@ -1,6 +1,7 @@
 ---
 name: local-lane-build-loop
 description: Read BEFORE building features by dispatching a local coding model instead of writing the code yourself. Gives the build loop that makes a local lane safe and cheap — orchestrator-authored spec + test gate (never the implementer's own tests), bounded implementation by a local coding model, an audit-model pass treated as a surfacer-not-gate, and orchestrator adjudication + framework wiring — plus the test-hermeticity gotchas that bite any suite built this way.
+license: MIT
 ---
 
 # local-lane-build-loop — features via a test-gated local coding lane

@@ -9,6 +9,7 @@ description: >
   skipped/missed sources) that no single model catches alone. Use after all backbone
   models return their individual reports for the same task. Supports dual-model (2)
   and tri-model (3) runs — see references/tri-model-dispatch.md for the 3-way pattern.
+license: MIT
 ---
 
 # Dual-Model Research Reconciliation

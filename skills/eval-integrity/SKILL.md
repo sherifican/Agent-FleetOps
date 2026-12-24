@@ -1,6 +1,7 @@
 ---
 name: eval-integrity
 description: Audit a test / benchmark / eval BEFORE trusting its result — the anti-skim, anti-laziness discipline. Invoke before running ANY test you built AND before presenting its results. Verify against RENDERED/EXECUTED reality not your intent; the CONTROL is sacred (eyeball it hardest); when N subjects contradict your ground truth, suspect the test first; the scorer must not be gameable; judge wording/completeness, not just binary catch/miss.
+license: MIT
 ---
 
 # eval-integrity — audit a test BEFORE you trust it (anti-skim discipline)

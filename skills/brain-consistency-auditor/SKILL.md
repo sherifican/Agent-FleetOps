@@ -1,6 +1,7 @@
 ---
 name: brain-consistency-auditor
 description: Use when a project's shared knowledge/brain files have been edited (CHANGES_PENDING.md, VERSION_HISTORY.md, the project README for agents, the master PLAN file, memory/*.md, MEMORY.md). Cross-references that the brain layer is internally consistent — CHANGES_PENDING headings vs PLAN sections, VERSION_HISTORY monotonicity, MEMORY.md index completeness vs disk files, and dual-path parity when memory lives at two on-disk locations. Flags stale references (e.g., a CHANGES_PENDING entry titled for one patch version while its body retains the previous version's references — a class of bug seen on the reference setup during a patch ship), missing index entries for new memory rule files, version-sequence gaps. Invoke when the user says "audit brain files", "check brain consistency", "verify memory index", or after any brain-file edit session.
+license: MIT
 ---
 
 # Brain Consistency Auditor
