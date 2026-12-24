@@ -1,5 +1,20 @@
 ## Unreleased
 
+- The key `u` no longer unloads an ollama model whose GPU load is not known: `nvidia-smi` is missing, fails, or gives no load for one
+  of the cards while no other has 20% or more. The model stays loaded, the message says `1 left loaded: could not be checked for GPU
+  load (nvidia-smi)`, and the MODELS panel marks the model with `?`. Before, such a load counted as 0, so a model at work was shown as
+  `idle` and unloaded. On a machine without an NVIDIA card `u` therefore unloads no ollama model any more; `ollama stop <model>` does.
+  The header does not change.
+- In the answers of `fleet status --json` and `fleet context --json`, the `util` of a card is `null` if `nvidia-smi` gave no load
+  for it; without `--json` they say `load could not be checked`. Before, it was 0.
+- `u` leaves an idle llama-server sidecar loaded and says that ollama does not run it. Before, it sent `ollama stop` with the name of
+  the sidecar, which ollama does not know, and said that the sidecar had been unloaded.
+- The rows under the name of a box in the MODELS panel say `busy` for a model or a sidecar that is at work. Before, they said `idle`,
+  unless a relay file had a `state` of `busy`. A row of such a file with `"busy": true` and no `state` is `busy` too, and has its rate.
+- With an entry in `jobs.json` that could not be used, the header says, for example, `jobs.json: 1 row not used` in the place of
+  `✓clear`, the dot of HEALTH is yellow unless an alert makes it red, and the window of the alerts names the entry and does not say `all clear`.
+- A click on a playlist without a `curation_dir` says that the check is requested and no message was sent, and where to set the key.
+  Before, it only said `not configured: curation_dir`, although the request had been written.
 - The `codex` bridge says `port could not be checked (ss -ltn)` if there is no `ss`, or if it fails, takes too long or prints
   nothing. Before, it said `off`, as for a tunnel that is down.
 - It says `app-server could not be checked (curl)` if the port is listening and there is no `curl`, or if it hangs or

@@ -23,6 +23,14 @@ that file. `digest --json` has the same key in `counts`, for its `jobs_ok`, `job
 the name and size of each loaded model, not whether it is at work. The MODELS panel does, and marks a sidecar with `?` if `ss`,
 which it asks for open connections, gave no answer. A connection that `ss` lists counts as work, also if `ss` ended with an error.
 
+`gpu` has one object for each card, with `used`, `total`, `temp` and `util`. `util` is the load in percent, a number, or `null` if
+`nvidia-smi` gave none for this card. An empty `gpu` says that `nvidia-smi` named no card or could not be asked, not that there is none.
+
+An ollama model counts as at work while a card has a load of 20% or more. If the load is not known, because `nvidia-smi` is missing,
+fails or gives none for one of the cards, and no other card has that much, the MODELS panel marks the model with `?`. The key `u`
+leaves such a model loaded and says so, as the model may be at work. It does so on every machine without an NVIDIA card; there
+`ollama stop <model>` unloads one. `u` also leaves a sidecar loaded, as ollama does not run it.
+
 ## Boxes configuration
 
 Optional `~/.fleet_tui/boxes.json` is a list (or `{ "boxes": [...] }`) of box objects. Each has `name`, `kind` (`local` or `remote`), optional relay paths (`receipts_path`, `models_path`, `ledger_path`, `downloads_path`, `throughput_path`), and `device_labels`. `health_path` is accepted too, but nothing reads it: the HEALTH panel shows only the machine the TUI runs on. A label maps a device key to `{ "badge", "color", "power_cap_w" }`. A `power_cap_w`, or a `gb`, `port`, `tok_s` or `admits` in a relay file, counts as missing if it is not a number of 0 or more with at most 19 digits before the point. With no file, the TUI uses one box named `local` and its existing local readers. So it does with a file that is there and could not be read, or whose boxes are no list; the MODELS panel then says so. An entry without a `name` or without one of the two kinds is left out, and the panel says how many there are. See [`docs/boxes.example.json`](docs/boxes.example.json).
@@ -144,7 +152,8 @@ to the corresponding keys below.
 
 Unconfigured inputs return their source's safe default. Affected panels show muted
 `not configured: <key>` cells; independently configured inputs keep rendering.
-Controls requiring an absent path refuse with that message. The application's own
+Controls requiring an absent path refuse with that message. A click on a playlist without `curation_dir` still writes the request;
+only the message is not sent, and the notice says where to set the key. The application's own
 state under `~/.fleet_tui/` and `~/.config/fleet_tui` is unchanged; OS interfaces such
 as `/proc` and `/sys` still supply native system metrics.
 
