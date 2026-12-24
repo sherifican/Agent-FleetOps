@@ -423,3 +423,59 @@ def test_arg_bodies_skip_a_slice_without_options(monkeypatch, command, expected)
     monkeypatch.setattr(gate, "_stage_head", observe)
     bodies = gate._arg_bodies(command + " > f", [], ["echo", "printf"], lambda path: True)
     assert [text for _, text, _ in bodies] == [expected]
+
+
+def _many_records(shape, size):
+    """A turn of SIZE records. `ends`: each call is started in the background and the harness reports its end two calls
+    later. `open`: a third of the records are calls that never got a result, and ordinary calls with results follow."""
+    records = [H()]
+    if shape == "open":
+        records += [U(f"x{i}", "pgrep -af deploy") for i in range(size // 3)]
+    for i in itertools.count():
+        if len(records) >= size:
+            return records[:size]
+        if shape == "open":
+            records += [U(f"t{i}"), R(f"t{i}")]
+            continue
+        use = U(f"t{i}")
+        use["message"]["content"][0]["input"]["run_in_background"] = True
+        records += [use, R(f"t{i}", body=f"Command running in background with ID: b{i}. You will be notified when it completes.")]
+        if i > 1:
+            text = (f"<task-notification>\n<task-id>b{i - 2}</task-id>\n<tool-use-id>t{i - 2}</tool-use-id>\n<status>completed</status>\n"
+                    f'<summary>Background command "Run it" completed (exit code 0)</summary>\n</task-notification>')
+            records.append({"type": "attachment", "sessionId": "S",
+                            "attachment": {"type": "queued_command", "prompt": text, "commandMode": "task-notification"}})
+
+
+@pytest.mark.parametrize("shape", ["ends", "open"], ids=["ends of runs in the background", "calls without a result"])
+def test_the_time_to_pair_results_grows_with_the_records(shape):
+    """Growth, not speed: each result and each end looked through all calls that were open, so eight times the records took
+    about 64 times as long. Under its id a call is found at once."""
+    def best(size):
+        records, times = _many_records(shape, size), []
+        for _ in range(3):
+            started = time.perf_counter()
+            pairs = gate.select_records(records, {"prompt_id": "P", "session_id": "S"})[1]
+            times.append(time.perf_counter() - started)
+        if shape == "ends":      # every end but the last two, with the call that it ends
+            ends = [pairs[id(d)] for d in records if d["type"] == "attachment"]
+            assert len(ends) > size // 4 and all(len(end) == 1 and end[0][1]["is_error"] is False for end in ends)
+            first = next(d for d in records if d["type"] == "attachment")
+            assert pairs[id(first)][0][0] is records[1]["message"]["content"][0]
+        return min(times)
+    assert best(32000) / best(4000) < 25
+
+
+def test_control_a_result_finds_only_the_call_of_its_id():
+    """As before: one id for two calls is no pair, a call in front of another prompt is none, and a second result for one
+    call finds nothing."""
+    def pairs(*records):
+        return gate.select_records([H(), *records], {"prompt_id": "P", "session_id": "S"})[1]
+    use, other, result = U("a"), U("b"), R("a")
+    block = result["message"]["content"][0]
+    assert pairs(use, other, result)[id(block)] is use["message"]["content"][0]
+    assert pairs(use, U("a"), result) == {}
+    assert pairs(use, H(p="P0"), result) == {}
+    again = R("a")
+    assert id(again["message"]["content"][0]) not in pairs(use, result, again)
+    assert pairs(use, H(p="P0"), U("a"), result)[id(block)] is not use["message"]["content"][0]

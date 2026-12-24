@@ -2459,8 +2459,10 @@ def select_records(records, payload):
         humans = [i for i, d in enumerate(records) if admitted[i] and _human(d)]
         start = humans[-1] + 1 if humans else 0
 
-    pending, pairs, earlier = [], {}, set()
-    launched = []             # (place, id of the call, id of the task, call): started in the background
+    # Calls that wait for a result, and calls that were started in the background, under their ids: a result or an end
+    # looks only at the calls of its own id, not at all of them.
+    pending, pairs, earlier = {}, {}, set()             # id of the call: [(place, id of the call, call)]
+    launched = {}, {}, {}     # by id of the call (1) and of the task (2): [(place, id of the call, id of the task, call)]
     barrier = -1
     for i, d in enumerate(records):
         # In legacy mode earlier history is lookup-only, never same-turn credit.
@@ -2474,15 +2476,15 @@ def select_records(records, payload):
                 if not _identifier(tool_id):
                     if category[i] != "excluded": category[i] = "invalid"
                 elif eligible[i]:
-                    pending.append((i, tool_id, c))
+                    pending.setdefault(tool_id, []).append((i, tool_id, c))
             elif d.get("type") == "user" and kind == "tool_result":
                 tool_id = c.get("tool_use_id")
                 if not _identifier(tool_id):
                     if category[i] != "excluded": category[i] = "invalid"
                     continue
-                candidates = [x for x in pending if x[0] > barrier and x[1] == tool_id]
-                # Retire every competitor; a replay cannot pick the survivor.
-                pending = [x for x in pending if x not in candidates]
+                # Retire every competitor; a replay cannot pick the survivor. A call in front of the barrier can
+                # never be picked again, so it goes too.
+                candidates = [x for x in pending.pop(tool_id, ()) if x[0] > barrier]
                 if len(candidates) > 1:
                     if category[i] != "excluded": category[i] = "invalid"
                 elif len(candidates) == 1:
@@ -2494,13 +2496,14 @@ def select_records(records, payload):
                         if ui < start: earlier.add(ui)
                         task = _launched(use, c.get("content"))
                         if task is not None:
-                            launched.append((ui, tool_id, task, use))
+                            for key, name in ((1, tool_id), (2, task)):
+                                launched[key].setdefault(name, []).append((ui, tool_id, task, use))
                         elif use.get("name") in ("TaskOutput", "BashOutput") and isinstance(use.get("input"), dict):
                             task = use["input"].get("task_id") or use["input"].get("bash_id")
                             if _identifier(task) and (end := _read_end(task, c.get("content"))):
                                 ends.append((2, task, end))
         for key, name, result in ends if eligible[i] and (not prompt_mode or d.get("promptId", prompt) == prompt) else ():
-            of = [x for x in launched if x[0] > barrier and x[key] == name]
+            of = [x for x in launched[key].get(name, ()) if x[0] > barrier]
             if len(of) == 1:
                 pairs.setdefault(id(d), []).append((of[0][3], result))
         # The boundary is relative to each result, never the final file position.
