@@ -15,7 +15,10 @@ def test_there_are_skills_to_check():
 def _license_problem(text):
     """What is wrong with the license line of a SKILL.md, or "". It stands behind the description. Read without YAML, so
     that this holds where PyYAML is not installed."""
-    header = text.split("\n---\n", 1)[0].split("\n")[1:]
+    lines = text.split("\n")
+    if lines[0] != "---" or "---" not in lines[1:]:
+        return "it needs a header between two lines `---`"
+    header = lines[1:lines.index("---", 1)]
     keys = [line.split(":", 1)[0] for line in header if line[:1].strip()]
     if [line for line in header if line.startswith("license")] != ["license: MIT"]:
         return "it needs one line `license: MIT`"
@@ -38,3 +41,10 @@ def test_every_skill_names_the_license_of_the_repository(path):
     ("name: a\ndescription: >\n  license: MIT", True)])
 def test_a_license_line_that_is_missing_or_different_is_seen(header, bad):
     assert bool(_license_problem("---\n%s\n---\n\nlicense: MIT\n" % header)) is bad
+
+
+@pytest.mark.parametrize("text, bad", [
+    ("---\n%s\n---", False), ("---\n%s\n---\n", False), ("Comment\n%s\n---\n", True), ("%s\n---\n", True), ("\n---\n%s\n---\n", True),
+    (" ---\n%s\n---\n", True), ("---\n%s\n", True), ("---\n%s\n ---\n", True), ("---\n%s\n----\n", True), ("---\n---\n%s\n---\n", True), ("", True)])
+def test_a_header_without_its_first_or_its_last_line_is_seen(text, bad):
+    assert bool(_license_problem(text.replace("%s", "name: a\ndescription: b\nlicense: MIT"))) is bad
