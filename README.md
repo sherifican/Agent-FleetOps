@@ -4,14 +4,14 @@
 
 # Agent-FleetOps
 
-Agent-FleetOps is a harness for people who run several AI agents at once. A harness is the code around a model, not the model itself. This one has a hook that can send an agent back when it says a job is running or done without having checked, guards that test what the agents hand in, templates for giving them work, and a terminal monitor that shows what is running. The agents themselves come from the programs you already use, such as Claude Code or Codex.
+Agent-FleetOps is a harness for people who run several AI agents at once. A harness is the tooling around a model, not the model itself. This one has a hook that blocks an agent's turn when it says a job is running or done and has not checked that in the same turn, guards that test what the agents hand in, templates for giving them work, and a terminal monitor for the whole fleet. You bring the agents: they run in the programs you already use, such as Claude Code or Codex. The hook needs a program that calls Stop hooks and lets them block a turn; it is written for the way Claude Code does that.
 
 This is custom multi-agent orchestration, built from scratch (no CrewAI, LangGraph, or any framework). Counters off-the-shelf failure modes — error cascades, argument loops, unverified agent trust — with mutation-proven drift guards, deterministic apply, driver-lock serialization, and verifier-first review panels. Routing decisions are made against real measured throughput per hardware tier, via a multi-box telemetry pipeline whose data is in the repo — not vendor benchmarks. The [teeth-prover](guard/teeth_prover.py) proves the research-property guards can fail. **13315 tests collected in `guard/tests/`**, none of them needing a live fleet, a network or a credential; [guard/README.md](guard/README.md) explains which arms skip and why. It is validated in production via [ParaKit](https://github.com/sherifican/ParaKit-Open_Source).
 
 ---
 >**So you wanna run an AI Fleet without it turning into a hallucination circus? I've put together a generalized version of my collection of skills and tools, please use as you see fit. This is not prompt engineering, more like automatic babysitting. I hope it helps, if you like what I've put together, throw me a star and I'll keep updating as I improve on the design, thanks!**
 ---
-I publish the harness as a pattern library: take the parts you need, and bind every check, count, and claim to a live target that can go red (fail).
+Pattern library for agent fleets: bind every check, count, and claim to a live target that can go red (fail).
 It works on one box; the two-workstation setup that produced it is provenance, not a requirement.
 
 The organizing idea, applied everywhere here:
@@ -83,9 +83,7 @@ another machine). The commit history tells that story.
 
 ## What's here
 
-The harness is split by directory. `tui/` shows what the agents are doing, `guard/` checks what they produce and claim, and
-`skills/`, `specs/` and `templates/` describe how they should work. `bench/` holds measurements, and `_tools/` checks this
-repository before I publish it.
+The harness, by directory:
 
 | Dir | Contents |
 |---|---|
