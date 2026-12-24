@@ -804,7 +804,9 @@ def _verify_power_against_raw():
         try:
             days = sorted({time.strftime('%Y-%m-%d', time.gmtime(t0 + hours * 3600)) for hours in (-12, 0, 14)})
         except (OverflowError, ValueError, OSError):
-            _power_error(f'{label}: the earliest t_start in {fname} is too far away to have a date')
+            first = [x['t_start'] for x in runs].index(t0) + 1
+            _power_error(f'{label}: the earliest t_start in {fname}, that of run {first} of {len(runs)}, is too far away to '
+                         f'have a date')
         if r['date'] not in days:
             _power_error(f"{label}: csv date {r['date']} but the runs started when the date was "
                          f"{days[0]} (UTC-12) to {days[-1]} (UTC+14)")
@@ -853,7 +855,8 @@ def _verify_power_against_raw():
         for i, x in enumerate(runs, 1):
             t = x['temp_max']
             if not isinstance(t, dict):
-                _power_error(f'{label}: temperature is a bare number, so a {r["temp_kind"]} claim cannot be checked')
+                _power_error(f'{label}: run {i} of {len(runs)} in {fname} has no JSON object as its temp_max, so a '
+                             f'{r["temp_kind"]} claim cannot be checked')
             if r['temp_kind'] == 'junction':
                 if 'junction' not in t:
                     _power_error(f'{label}: raw record has no junction sensor')
@@ -893,9 +896,9 @@ def _verify_power_against_raw():
         nonce_claim = claim.lower().startswith('n/a')
         if claim and '/' in claim and not nonce_claim:
             k_txt, n_txt = claim.split('/', 1)
-            if not all(shas):
-                _power_error(f'{label}: hashes claimed {claim} but a retained run has no response hash')
             for i, h in enumerate(shas, 1):
+                if h is None or h == '':
+                    _power_error(f'{label}: hashes claimed {claim} but run {i} of {len(runs)} in {fname} has no response hash')
                 if not isinstance(h, str):
                     _power_error(f'{label}: hashes claimed {claim} but run {i} of {len(runs)} in {fname} has no text as '
                                  f'its response hash')

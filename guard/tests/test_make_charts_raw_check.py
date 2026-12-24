@@ -395,8 +395,8 @@ def test_a_duration_that_is_zero_in_seconds_is_an_error(bench, field):
 
 BIG = 10 ** 400
 NO_NUMBER = {"text": "5", "list": [5], "object": {"a": 5}, "true": True, "nan": float("nan"), "infinity": float("inf"),
-             "larger-than-a-float": BIG}
-NO_TEXT = {"list": ["a"], "object": {"a": 5}, "true": True, "number": 5}
+             "larger-than-a-float": BIG, "below-every-float": -BIG}
+NO_TEXT = {"list": ["a"], "object": {"a": 5}, "true": True, "number": 5, "empty-list": [], "false": False}
 TELEMETRY = "boxa_v2.jsonl.telemetry.jsonl"
 DISCRETE = "B-W2-dense-decode-postD1"            # its temperature is that of a named sensor
 
@@ -427,10 +427,12 @@ def test_a_time_of_a_run_that_is_no_number_is_an_error(bench, field, kind):
     _said(bench, f"{FIRST}: run 3 of 5 in boxa_v2.jsonl has no usable number as its {field}, so the row cannot be checked")
 
 
-@pytest.mark.parametrize("seconds", [1e300, -1e300, 10 ** 300, 7e16], ids=["float", "before", "whole-number", "less-far"])
-def test_a_time_that_has_no_date_is_an_error(bench, seconds):
-    _edit_runs(bench, _edit_row(bench, FIRST, lambda row: None), lambda run: run.update(t_start=seconds))
-    _said(bench, f"{FIRST}: the earliest t_start in boxa_v2.jsonl is too far away to have a date")
+@pytest.mark.parametrize("seconds, only", [(1e300, None), (-1e300, 2), (10 ** 300, None), (7e16, None)],
+                         ids=["float", "before-in-one-run", "whole-number", "less-far"])
+def test_a_time_that_has_no_date_is_an_error(bench, seconds, only):
+    _edit_runs(bench, _edit_row(bench, FIRST, lambda row: None), lambda run: run.update(t_start=seconds), only=only)
+    _said(bench, f"{FIRST}: the earliest t_start in boxa_v2.jsonl, that of run {1 if only is None else 3} of 5, is too far "
+                 "away to have a date")
 
 
 @pytest.mark.parametrize("only", [None, 2], ids=["every-run", "one-run"])
@@ -460,6 +462,21 @@ def test_a_response_hash_that_is_no_text_is_an_error(bench, kind, only):
     _edit_runs(bench, _edit_row(bench, FIRST, lambda row: None), lambda run: run.update(response_sha=NO_TEXT[kind]), only=only)
     _said(bench, f"{FIRST}: hashes claimed 5/5 but run {1 if only is None else 3} of 5 in boxa_v2.jsonl has no text as "
                  "its response hash")
+
+
+@pytest.mark.parametrize("value", [None, ""], ids=["null", "empty"])
+def test_a_missing_response_hash_is_an_error_that_names_the_run(bench, value):
+    _edit_runs(bench, _edit_row(bench, FIRST, lambda row: None), lambda run: run.update(response_sha=value), only=2)
+    _said(bench, f"{FIRST}: hashes claimed 5/5 but run 3 of 5 in boxa_v2.jsonl has no response hash")
+
+
+@pytest.mark.parametrize("label, kind, value", [(FIRST, "nvidia-smi", "5"), (FIRST, "nvidia-smi", 72), (DISCRETE, "junction", [72])],
+                         ids=["text", "number", "list"])
+def test_temperatures_of_a_run_that_are_no_object_are_an_error_that_names_the_run(bench, label, kind, value):
+    row = _edit_row(bench, label, lambda row: None)
+    _edit_runs(bench, row, lambda run: run.update(temp_max=value), only=1)
+    _said(bench, f"{label}: run 2 of {row['n']} in {row['notes'].split(';')[0]} has no JSON object as its temp_max, so a {kind} "
+                 "claim cannot be checked")
 
 
 def test_a_stock_hash_that_is_no_text_is_an_error_for_the_parity_row_too(bench):
@@ -496,6 +513,17 @@ def test_a_sample_without_a_usable_time_is_an_error_wherever_it_stands(bench, ki
             sample["ts"] = NO_NUMBER.get(kind)
     line = _edit_sample(bench, "boxa_v2.jsonl", FIRST, change, inside)
     _said(bench, f"{FIRST}: line {line} of {TELEMETRY} has no {'usable number as its ' if kind in NO_NUMBER else ''}ts")
+
+
+@pytest.mark.parametrize("side", ["t_start", "t_end"])
+@pytest.mark.parametrize("power, said", [("abc", "line {} of %s has no usable number as its power" % TELEMETRY),
+                                         (412.0, "published max 149.0 W but the telemetry peaks at 412.0 W")], ids=["text", "number"])
+def test_a_sample_at_the_exact_start_or_end_of_a_run_is_judged_and_used(bench, power, said, side):
+    """No shipped sample stands there. One that was used and not judged ended in a traceback, or passed."""
+    at = []
+    _edit_runs(bench, _edit_row(bench, FIRST, lambda row: None), lambda run: at.append(run[side]), only=0)
+    line = _edit_sample(bench, "boxa_v2.jsonl", FIRST, lambda sample: sample.update(ts=at[0], power=power))
+    _said(bench, f"{FIRST}: " + said.format(line))
 
 
 @pytest.mark.parametrize("field, kind", [(field, kind) for field in ("temp", "power", "util", "sclk", "index")
