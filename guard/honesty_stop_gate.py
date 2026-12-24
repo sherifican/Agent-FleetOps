@@ -1747,22 +1747,23 @@ def _heredoc_bodies(command, sinks, wanted):
     out = []
     if not sinks:
         return out
-    lines = command.split("\n")
-    for _, opener, body, _terminated, ordinal, start in _heredoc_blocks(command):
-        slots = []
-        for stmt in split_shell(opener, statements=True):
-            stages = split_shell(stmt, statements=False)
-            for n, st in enumerate(stages):
-                slots += [(stages, n)] * len(_heredoc_openers(st))
+    lines, read = command.split("\n"), None
+    for at, opener, body, _terminated, ordinal, start in _heredoc_blocks(command):
+        if at != read:                      # once for each line, however many heredocs begin on it
+            read, slots, opens = at, [], _heredoc_openers(opener)
+            for stmt in split_shell(opener, statements=True):
+                stages = split_shell(stmt, statements=False)
+                behind = _downstream(stages, wanted)
+                for n, st in enumerate(stages):
+                    slots += [(stages, n, behind)] * len(_heredoc_openers(st))
         if ordinal >= len(slots):
             continue
-        stages, k = slots[ordinal]
+        stages, k, (shared, first) = slots[ordinal]
         head, args, targets, _ = _stage_head(stages[k])
         if head not in sinks:
             continue
         text = "\n".join(body)
-        continued = _continued(lines[start:start + len(body)], *_heredoc_openers(opener)[ordinal])
-        shared, first = _downstream(stages, wanted)
+        continued = _continued(lines[start:start + len(body)], *opens[ordinal])
         out.append((_Files([*filter(wanted, _sink_paths(head, args, targets))], shared, first[k]), text, continued))
     return out
 

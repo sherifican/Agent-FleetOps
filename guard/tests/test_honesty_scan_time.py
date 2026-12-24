@@ -96,6 +96,24 @@ def test_the_time_for_the_string_of_a_shell_grows_with_it(unit):
     assert best(16000) / best(2000) < 25
 
 
+def test_the_work_on_a_line_grows_with_the_heredocs_that_begin_on_it():
+    """Files asked for, not time. The whole line was read again for each of its heredocs: 800 of them took 138 s."""
+    def asked(n):
+        count = 0
+
+        def wanted(_path):
+            nonlocal count
+            count += 1
+            return True
+        command = ("".join(f"cat > o{k} <<E{k} | " for k in range(n)) + " | ".join(f"tee r{k}" for k in range(n))
+                   + "\n" + "".join(f"x{k}\nE{k}\n" for k in range(n)))
+        found = gate._heredoc_bodies(command, ["cat"], wanted)
+        assert [body for _, body, _ in found] == [f"x{k}" for k in range(n)]
+        assert [[*files] for files, _, _ in found] == [[f"o{k}", *(f"r{i}" for i in range(n))] for k in range(n)]
+        return count
+    assert asked(80) < 12 * asked(10)
+
+
 def test_control_the_files_behind_an_echo_are_the_same():
     """Green before and after: the own target first, then every tee behind it and none before it."""
     command = "echo a | tee f1 | echo b > f2 | sudo tee -a f3 f4 > f5 | cat <<< c | tee f6 | echo d ; echo e | tee f7"
