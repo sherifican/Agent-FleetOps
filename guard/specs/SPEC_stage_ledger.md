@@ -106,7 +106,9 @@ Returns `(violations, unmeasured)`, both lists of strings.
 Every value taken from the ledger is shown as bounded ASCII text in Python's `repr` form, so its type is
 visible: `'5'` is a string, `5` a count. Stage and run names use the same form without the quotes. A value that
 cannot be formatted (nested too deeply, or an integer over the digit limit) is shown by its type. `main` also
-escapes any character that stdout cannot encode. No value may stop a finding from being printed.
+escapes any character that stdout cannot encode, and prints no line that a CI log reads as a command: `##[` and
+`##vso[` are shown with `\x5b` for the bracket, and a `::` at the start of a line with `\x3a` for the first colon.
+No value may stop a finding from being printed.
 
 **unmeasured** — one per declared stage with NO record in this run:
 `UNMEASURED: <stage> — declared but never recorded`, or, when the only lines naming the stage could not be

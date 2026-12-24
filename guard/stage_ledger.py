@@ -1,5 +1,6 @@
 import argparse
 import json
+import re
 import sys
 from dataclasses import dataclass
 from typing import List, Optional, Set, Tuple
@@ -324,8 +325,26 @@ def check_file(path: str, run_id: str, declared_stages: list[str]) -> Tuple[List
     return ledger.check()
 
 
+def display_value(value):
+    """`value` as part of one report line. A name can hold a line break, and a CI log reads a line that
+    begins with `::error::` as a command, and `##[error]` or `##vso[...]` wherever it stands. So a value with
+    a character that does not print is shown by repr(), and `##[` and `##vso[`, in any letter case, never as such."""
+    return re.sub(r"(?ai)(##(?:vso)?)\[", r"\1\\x5b", value if value.isprintable() else repr(value))
+
+
+class Parser(argparse.ArgumentParser):
+    """Its error quotes what was typed, which can hold a command for a CI log."""
+
+    def error(self, message):
+        super().error(display_value(message))
+
+
 def _print(text: str) -> None:
-    """Print, escaping what stdout cannot encode, so that no finding is lost to an encoding error."""
+    """Print one line that is no command for a CI log: a stage name can stand first in it. What stdout cannot
+    encode is escaped, so that no finding is lost to an encoding error."""
+    text = display_value(text)
+    if text.lstrip().startswith("::"):
+        text = text.replace("::", "\\x3a:", 1)
     encoding = getattr(sys.stdout, 'encoding', None) or 'utf-8'
 
     def fits(char: str) -> bool:
@@ -339,7 +358,7 @@ def _print(text: str) -> None:
 
 
 def main(argv=None) -> int:
-    parser = argparse.ArgumentParser()
+    parser = Parser()
     parser.add_argument('path', help='Path to the ledger file')
     parser.add_argument('--run-id', required=True, help='Run ID')
     parser.add_argument('--stages', required=True, help='Comma-separated list of stages')

@@ -494,7 +494,7 @@ COPIES = ["_tools/ref_gate.py", "_tools/scan_gate.py", "_tools/wall_check.py", "
     "guard/%s.py" % name for name in (
         "brief_scan", "comms_filing", "contract_agreement", "curation_gate", "delegation_tally", "doc_count_drift",
         "fd_ownership_check",
-        "leg_canary", "org_lint", "pseudo_test_check", "reconcile_gate", "scrub_arm", "teeth_prover",
+        "leg_canary", "org_lint", "pseudo_test_check", "reconcile_gate", "scrub_arm", "stage_ledger", "teeth_prover",
         "verify_running_build_pid", "voice_check")]
 
 
@@ -857,3 +857,40 @@ def test_control_ordinary_findings_keep_their_lines(tmp_path):
         REPO / "guard/scrub_arm.py", "--root", tmp_path / "t")[1]
     assert "STRAY: stray.txt — not a tool-required anchor" in run(
         REPO / "guard/org_lint.py", "--root", tmp_path / "t")[1]
+
+
+# ---- programs that had no rule at all -------------------------------------------------------------------------
+def ledger(path, *records):
+    path.write_text("".join(json.dumps({"items_in": 1, "items_out": 1, "dropped": {}, "run_id": "r", **r}) + "\n" for r in records))
+    return path
+
+
+def stages(path, names, run_id="r"):
+    return run(REPO / "guard/stage_ledger.py", path, "--run-id", run_id, "--stages", names)
+
+
+@pytest.mark.parametrize("name, shown", [
+    (AZURE, "%s: 1 in, 1 out\n" % HARMLESS), ("x ##[error]y", "x ##\\x5berror]y: 1 in, 1 out\n"),
+    ("::error::x", "\\x3a:error::x: 1 in, 1 out\n"), ("x\n::error::y", "x\\n::error::y"),
+    ("a::b", "a::b: 1 in, 1 out\n"), ("## [x]", "## [x]: 1 in, 1 out\n")])                       # the last two are CONTROLS
+def test_the_stage_ledger_on_a_clean_run(tmp_path, name, shown):
+    """Its line begins with the name of the stage."""
+    rc, out = stages(ledger(tmp_path / "l", {"stage": name}), name)
+    assert rc == 0, out
+    assert_no_command(out, shown)
+
+
+def test_what_the_stage_ledger_finds(tmp_path):
+    """A stage, a reason, a run, a repeated key, and the file itself."""
+    path = ledger(tmp_path / "l", {"stage": AZURE, "items_in": 5, "dropped": {AZURE: -1}}, {"stage": AZURE})
+    path.write_text(path.read_text() + '{"stage": "x", "%s": 1, "%s": 2}\n' % (AZURE, AZURE))
+    rc, out = stages(path, AZURE)
+    assert rc == 1, out
+    assert_no_command(out, "Duplicate record for (run_id, stage) = (r, %s): " % HARMLESS, "%s: 5 in, 1 out + " % HARMLESS)
+    assert len([line for line in out.splitlines() if HARMLESS in line]) == len(out.splitlines()), out
+    rc, out = stages(path, AZURE, run_id=AZURE)
+    assert rc == 2
+    assert_no_command(out, "UNMEASURED: %s " % HARMLESS)
+    rc, out = stages(tmp_path / (AZURE + "\n::error::x"), "a")
+    assert rc == 2
+    assert_no_command(out, "UNMEASURED: the ledger cannot be read - ", HARMLESS + "\\n::error::x'\n")
