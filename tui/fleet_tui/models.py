@@ -101,6 +101,7 @@ class ModelState:
     state: str = ""             # busy | idle | asleep | down for sidecars
     wake_on_use: bool = False
     sidecar: bool = False       # a llama-server that this monitor asked itself; ollama does not run it and cannot stop it
+    on_cpu: str = ""            # "all" or "part" of an ollama model is not in the memory of a card, so an idle card does not say that it is idle
 
 
 @dataclass

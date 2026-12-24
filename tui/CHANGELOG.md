@@ -10,6 +10,9 @@
   `gpu0 temp not read`, the dot of HEALTH is yellow unless an alert makes it red, and the window of the alerts does not say `all clear`.
   Without an `nvidia-smi` nothing changes. `fleet preflight` warns if no card is known to have room and the memory of one could not be read.
 - A model of a relay file with `"busy": null` and no `state` is shown as `not known (relay file)`. Before, it was shown as `idle`.
+- A model that ollama runs on the CPU, all or in part, is no longer `idle` because the GPU is, and `u` no longer stops it at work: the
+  MODELS panel marks it with `?` and says `runs on the CPU` or `runs partly on the CPU`. A model that is partly on a card is still at
+  work if the load is 20% or more; one with nothing there is `?` then too. A model that is wholly on a card is shown as before.
 - The key `u` no longer unloads an ollama model whose GPU load is not known: `nvidia-smi` is missing, fails, or gives no load for one
   of the cards while no other has 20% or more. The model stays loaded, the message says `1 left loaded: could not be checked for GPU
   load (nvidia-smi)`, and the MODELS panel marks the model with `?`. Before, such a load counted as 0, so a model at work was shown as

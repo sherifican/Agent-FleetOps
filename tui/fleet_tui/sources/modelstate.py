@@ -196,9 +196,20 @@ def _idle_in(expires_at, now_epoch: float) -> str:
         return ""
 
 
+def _on_cpu(model: dict) -> str:
+    """How much of a model of /api/ps is not in the memory of a card: "all", "part" or "". `size_vram` is as much as `size` if ollama has
+    put the whole model there. Without the key nothing is known of it, and the model counts as one on a card."""
+    if "size_vram" not in model:
+        return ""
+    on_card = amount(model["size_vram"])
+    return "all" if not on_card else "part" if on_card < amount(model.get("size")) else ""
+
+
 def build_model_states(ps_models: list, tag_names: list, now_epoch: float, gpu_busy: bool | None = False, sidecars=None) -> list:
     """PURE composer: loaded models (from /api/ps) first, then the cold on-disk models.
     gpu_busy → loaded models are marked in-flight (busy) since the GPU is actively computing; None → so is their busy: not known.
+    Nor is that of a model with nothing on a card, whatever the load: the load is not its own. One that is partly there is busy with the
+    card, but an idle card does not make it idle: while it works the card waits for the CPU, so its load can stay below any limit.
     
     New: sidecars parameter accepts a list of sidecar records from read_sidecars() and appends them
     as LOADED ModelStates after ollama-loaded models but before cold on-disk models."""
@@ -207,12 +218,14 @@ def build_model_states(ps_models: list, tag_names: list, now_epoch: float, gpu_b
     for m in ps_models:
         name = m.get("name", "?")
         loaded_names.add(name)
+        on_cpu = _on_cpu(m)
         states.append(ModelState(
             name=name,
             loaded=True,
             gb=round(amount(m.get("size")) / 1e9, 1),
             idle_in=_idle_in(m.get("expires_at", ""), now_epoch),
-            busy=gpu_busy,
+            busy=None if on_cpu == "all" or on_cpu and not gpu_busy else gpu_busy,
+            on_cpu=on_cpu,
         ))
     
     # NEW: sidecars are loaded local models too (llama-server, not ollama)

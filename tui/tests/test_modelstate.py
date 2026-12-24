@@ -1,5 +1,6 @@
 """Tests for the fleet-model-state source (loaded/running vs cold/idle)."""
 import io
+import json
 import subprocess
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -259,3 +260,71 @@ def test_the_json_answers_have_null_for_a_load_that_could_not_be_read(monkeypatc
         monkeypatch.setattr(sys, "argv", ["fleet", verb])
         cli.main()
         assert [line.split("°C, ")[1] for line in capsys.readouterr().out.split("\n") if "MiB" in line] == ["load could not be checked" if load is None else f"{load}%" for load in loads]
+
+
+# ---- a model that ollama runs on the CPU, all or in part ----
+
+GB = 10 ** 9
+ON_CPU = {   # `size_vram` of a model of 5 GB, the load of the card, what is known, and the row under the name of the box
+    "none-idle": (0, 0, None, "? big not known, runs on the CPU"), "none-busy": (0, 95, None, "? big not known, runs on the CPU"), "none-unread": (0, None, None, "? big not known, runs on the CPU"),
+    "part-idle": (2 * GB, 0, None, "? big not known, runs partly on the CPU"), "part-below-the-limit": (5 * GB - 1, 19, None, "? big not known, runs partly on the CPU"),
+    "part-busy": (2 * GB, 20, True, "▶ big busy"), "part-unread": (2 * GB, None, None, "? big not known, runs partly on the CPU"),
+    "control-all-idle": (5 * GB, 0, False, "◍ big idle"), "control-all-busy": (5 * GB, 95, True, "▶ big busy"), "control-all-unread": (5 * GB, None, None, "? big could not be checked (nvidia-smi)"),
+    "control-not-told-idle": ("", 0, False, "◍ big idle"), "control-not-told-busy": ("", 95, True, "▶ big busy")}
+CPU_WHY = "runs at least partly on the CPU, so the GPU load does not say if it is idle"
+
+
+@pytest.mark.parametrize("width", [80, 200])
+@pytest.mark.parametrize("how", ON_CPU)
+async def test_an_idle_card_does_not_make_a_model_on_the_cpu_idle(monkeypatch, how, width):
+    """The panel said `idle`, and `u` stopped it at work. With a busy card it was at work, which is not known either."""
+    app_module = pytest.importorskip("fleet_tui.app")
+    from textual.content import Content
+    from fleet_tui.models import FleetBox
+    on_card, load, busy, row = ON_CPU[how]
+
+    def run(args, **kw):
+        if args[0] != "nvidia-smi" or load is None:
+            raise FileNotFoundError(2, "No such file or directory")
+        return SimpleNamespace(stdout=f"{load}\n", returncode=0)
+
+    def web(url, **kw):
+        if str(url).endswith(("/api/ps", "/api/tags")):
+            model = {"name": "big", "size": 5 * GB, **({} if on_card == "" else {"size_vram": on_card})}
+            return io.BytesIO(json.dumps({"models": [model]}).encode())
+        raise OSError("nobody")
+    monkeypatch.setattr(modelstate, "_util_cache", {})
+    monkeypatch.setattr(modelstate.subprocess, "run", run)
+    monkeypatch.setattr(modelstate.urllib.request, "urlopen", web)
+    rows, sent, notes = modelstate.list_models(), [], []
+    assert [(model.name, model.loaded, model.gb, model.busy) for model in rows] == [("big", True, 5.0, busy)]
+    app = app_module.FleetTUI()
+    app.refresh_panels = lambda: None
+    async with app.run_test(size=(width, 60)) as pilot:
+        await pilot.pause()
+        app._fx = False
+        app._apply({**app_module.gather_data(), "path_notices": {}, "models": rows, "boxes": [FleetBox()], "models_by_box": {"local": rows}})
+        await pilot.pause()
+        lines = str(app.query_one("#models").render()).split("\n")
+        monkeypatch.setattr(app, "notify", lambda message, **kw: notes.append(Content.from_markup(message).plain))
+        monkeypatch.setattr(subprocess, "Popen", lambda args, **kw: sent.append(args))
+        await pilot.press("u")
+        await pilot.pause()
+    on_cpu = "on the CPU" in row
+    assert lines[lines.index("local MODELS") + 1] == row
+    assert (f"1 loaded model (?) {CPU_WHY}" in lines) is on_cpu and ("could not be checked for GPU load" in "\n".join(lines)) is ("nvidia-smi" in row)
+    assert sent == [["ollama", "stop", "big"]] * (busy is False) and len(notes) == 1
+    assert notes[0].endswith(f" 1 left loaded: {CPU_WHY}") is on_cpu
+    assert on_cpu is ("? not known, runs" in app_module.fmt.format_coding([], rows, load))
+
+
+def test_the_reasons_of_several_models_are_counted_apart(monkeypatch):
+    app_module = pytest.importorskip("fleet_tui.app")
+    said, sent = [], []
+    rows = modelstate.build_model_states([{"name": "a", "size": 9, "size_vram": 0}, {"name": "b", "size": 9, "size_vram": 3}, {"name": "c", "size": 9, "size_vram": 9}], [], 0, None)
+    monkeypatch.setattr(modelstate, "list_models", lambda: rows)
+    monkeypatch.setattr(subprocess, "Popen", lambda args, **kw: sent.append(args))
+    app_module.FleetTUI.action_unload_idle_models(SimpleNamespace(notify=lambda message, **kw: said.append(message)))
+    many = "run at least partly on the CPU, so the GPU load does not say if they are idle"
+    assert (said, sent) == ([f"No idle models to unload. 1 left loaded: could not be checked for GPU load (nvidia-smi) · 2 left loaded: {many}"], [])
+    assert app_module.fmt.format_models(rows).split("\n")[-2:] == ["[dim]1 loaded model (?) could not be checked for GPU load[/] (nvidia-smi)", f"[dim]2 loaded models (?) {many}[/]"]

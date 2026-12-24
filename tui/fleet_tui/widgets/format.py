@@ -731,6 +731,14 @@ def _unchecked(model) -> tuple:
     return ("[yellow]", "requests", "ss") if model.sidecar else ("[dim]", "GPU load", "nvidia-smi")
 
 
+_ON_CPU = {"all": "runs on the CPU", "part": "runs partly on the CPU"}   # by ModelState.on_cpu
+
+
+def cpu_reason(count: int) -> str:
+    """Why nobody knows whether `count` models that ollama runs on the CPU, all or in part, are at work."""
+    return f"run{'s' * (count == 1)} at least partly on the CPU, so the GPU load does not say if {'it is' if count == 1 else 'they are'} idle"
+
+
 def format_models(states: list, frame=None) -> str:
     """KANBAN: models by state across 3 columns — IN-FLIGHT (busy) | LOADED (warm) | IDLE (on disk). A loaded model that could
     not be checked stands under LOADED with a ?, and a line under the table says for what.
@@ -769,10 +777,13 @@ def format_models(states: list, frame=None) -> str:
         row = "".join(_pad_markup(c[1][i][0], c[1][i][1], W) if i < len(c[1]) else " " * W for c in cols)
         out.append(row.rstrip())
     for sidecar in (True, False):
-        unknown = [s for s in loaded if s.busy is None and s.sidecar == sidecar]
+        unknown = [s for s in loaded if s.busy is None and s.sidecar == sidecar and not s.on_cpu]
         if unknown:
             colour, what, program = _unchecked(unknown[0])
             out.append(f"{colour}{'⚠ ' * sidecar}{len(unknown)} loaded model{'s' * (len(unknown) > 1)} (?) could not be checked for {what}[/] ({program})")
+    on_cpu = sum(s.busy is None and bool(s.on_cpu) for s in loaded)
+    if on_cpu:
+        out.append(f"[dim]{on_cpu} loaded model{'s' * (on_cpu > 1)} (?) {cpu_reason(on_cpu)}[/]")
     return "\n".join(out)
 
 
@@ -805,6 +816,8 @@ def format_coding(dispatches: list, models: list, util: int | None, frame=None) 
         for m in loaded:
             if m.busy:
                 state = anim.active("in-flight", anim.color("in_flight", "yellow"), frame) if frame is not None else "[yellow]▶ in-flight[/]"
+            elif m.busy is None and m.on_cpu:
+                state = f"[dim]? not known, {_ON_CPU[m.on_cpu]}[/]"
             elif m.busy is None:
                 colour, what, program = _unchecked(m)
                 state = f"{colour}? could not be checked for {what}[/] ({program})"
@@ -1042,6 +1055,8 @@ def format_box_models(boxes, models_by_box, throughput=None):
                 mark, state_text = "[red]×[/]", "down"
             elif getattr(row, "busy", False) is None and (getattr(box, "models_path", "") or getattr(box, "kind", "local") != "local"):
                 mark, state_text = "[dim]?[/]", "not known (relay file)"   # it holds `"busy": null`; nothing was checked here
+            elif getattr(row, "busy", False) is None and getattr(row, "on_cpu", ""):
+                mark, state_text = "[dim]?[/]", f"not known, {_ON_CPU[row.on_cpu]}"
             elif getattr(row, "busy", False) is None:
                 colour, _, program = _unchecked(row)
                 mark, state_text = f"{colour}?[/]", f"could not be checked ({program})"
