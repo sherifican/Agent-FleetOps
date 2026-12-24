@@ -95,19 +95,31 @@ NO_LOAD = {   # what `nvidia-smi` answers: its text and exit status, or how it e
     "fails": ("NVIDIA-SMI has failed because it couldn't communicate with the NVIDIA driver.\n", 9), "no-card": ("No devices were found\n", 6), "silent-and-fails": ("", 1),
     "nothing": ("", 0), "blank": ("\n \n", 0), "text": ("no load today\n", 0), "not-available": ("[N/A]\n", 0), "a-fraction": ("3.5\n", 0), "digits-of-another-kind": ("\u00b2\n", 0),
     "too-many-digits": ("9" * 5000 + "\n", 0), "one-of-two": ("3\n[N/A]\n", 0), "the-first-of-two": ("ERR!\n19\n", 0),
+    "only-the-second-card": ("0, 1\n", 0), "a-gap": ("0, 0\n0, 2\n", 0), "a-number-twice": ("0, 0\n0, 0\n", 0), "twice-among-three": ("0, 0\n0, 1\n0, 1\n", 0),
+    "no-number": ("0, 0\n0, [N/A]\n", 0), "no-second-field": ("no load\n0, 1\n", 0), "only-loads": (" 0 0\n", 0), "ten-digits": ("9999999999\n", 0), "below-zero": ("-5\n", 0),
     "one-is-lost": ("0\nUnable to determine the device handle for GPU1: GPU is lost.\n", 15), "a-load-and-fails": ("0\n", 1)}
 LOAD = {"idle": (("0\n", 0), 0), "two-idle": (("0\n19\n", 0), 19), "blanks": ((" 7 \n\n", 0), 7), "busy": (("20\n", 0), 20), "one-of-two-busy": (("0\n95\n", 0), 95),
-        "busy-beside-an-unread-one": (("95\n[N/A]\n", 0), 95), "just-busy-beside-an-unread-one": (("[N/A]\n20\n", 0), 20), "busy-and-fails": (("95\n", 1), 95)}
+        "busy-beside-an-unread-one": (("95\n[N/A]\n", 0), 95), "just-busy-beside-an-unread-one": (("[N/A]\n20\n", 0), 20), "busy-and-fails": (("95\n", 1), 95),
+        "busy-beside-digits-that-int-refuses": (("9" * 5000 + "\n95\n", 0), 95), "busy-only-the-second-card": (("95, 1\n", 0), 95), "busy-under-a-number-twice": (("0, 0\n95, 0\n", 0), 95),
+        "busy-without-a-number": (("95, [N/A]\n", 0), 95), "named-in-another-order": (("3, 1\n0, 0\n", 0), 3)}
+
+
+def _asked(args, text):
+    """Of the lines `load, number of the card` what the query asks for."""
+    return text if args[1].endswith(",index") else "".join(line.rsplit(",", 1)[0] + "\n" for line in text.splitlines())
 
 
 @pytest.fixture
 def smi(monkeypatch):
-    """One loaded ollama model, `[b] big`, and what `nvidia-smi` answers."""
+    """One loaded ollama model, `[b] big`, and what `nvidia-smi` answers. A line that is one word gets the number of its card."""
     def make(answer):
+        if not isinstance(answer, Exception):
+            lines = [line for line in answer[0].split("\n") if line.strip()]
+            answer = ("".join(f"{line}, {number}\n" if len(line.split()) == 1 else f"{line}\n" for number, line in enumerate(lines)) or answer[0], answer[1])
         def run(args, **kw):
             if args[0] != "nvidia-smi" or isinstance(answer, Exception):
                 raise answer if args[0] == "nvidia-smi" else OSError("no other program")
-            return SimpleNamespace(stdout=answer[0], returncode=answer[1])
+            return SimpleNamespace(stdout=_asked(args, answer[0]), returncode=answer[1])
 
         def web(url, **kw):
             if str(url).endswith(("/api/ps", "/api/tags")):
@@ -193,7 +205,7 @@ def test_a_request_that_starts_while_the_models_are_listed_is_seen(monkeypatch, 
     def run(args, **kw):
         load = 80 if starts_after in done else 0
         done.append("the load")
-        return SimpleNamespace(stdout=f"{load}\n", returncode=0)
+        return SimpleNamespace(stdout=_asked(args, f"{load}, 0\n"), returncode=0)
     monkeypatch.setattr(modelstate, "_util_cache", {})   # a load from the cache is older than the lists
     monkeypatch.setattr(modelstate.subprocess, "run", run)
     monkeypatch.setattr(modelstate.urllib.request, "urlopen", web)
@@ -287,7 +299,7 @@ async def test_an_idle_card_does_not_make_a_model_on_the_cpu_idle(monkeypatch, h
     def run(args, **kw):
         if args[0] != "nvidia-smi" or load is None:
             raise FileNotFoundError(2, "No such file or directory")
-        return SimpleNamespace(stdout=f"{load}\n", returncode=0)
+        return SimpleNamespace(stdout=_asked(args, f"{load}, 0\n"), returncode=0)
 
     def web(url, **kw):
         if str(url).endswith(("/api/ps", "/api/tags")):
@@ -356,7 +368,7 @@ def key_u(monkeypatch):
         monkeypatch.setattr(modelstate.urllib.request, "urlopen", web)
         monkeypatch.setattr(modelstate, "read_sidecars", lambda: [{"name": "s", "port": 1, "busy": busy} for busy in sidecars])
         monkeypatch.setattr(modelstate, "_util_cache", {})
-        monkeypatch.setattr(modelstate.subprocess, "run", lambda *args, **kw: SimpleNamespace(stdout="0\n", returncode=0))
+        monkeypatch.setattr(modelstate.subprocess, "run", lambda args, **kw: SimpleNamespace(stdout=_asked(args, "0, 0\n"), returncode=0))
         monkeypatch.setattr(subprocess, "Popen", lambda args, **kw: start(args) if start and start(args) else sent.append(args[-1]))
         app_module.FleetTUI.action_unload_idle_models(SimpleNamespace(notify=lambda message, **kw: said.append((message, kw["severity"]))))
         return said, sent

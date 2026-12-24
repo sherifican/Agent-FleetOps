@@ -430,7 +430,7 @@ SMI = {   # what `nvidia-smi` prints and its exit status, the cards, and whether
     "first-card-gone": (GONE + ROW_HOT, 15, [NOTHING, HOT], 1), "last-card-gone": (ROW_HOT + GONE, 15, [HOT, NOTHING], 1),
     "only-an-error": (GONE, 255, [NOTHING], 1), "fails-with-whole-rows": (ROW_COOL + ROW_HOT, 1, [COOL, HOT], 1),
     "a-warning-under-the-rows": (ROW_COOL + ROW_HOT + "WARNING: infoROM is corrupted at gpu 0000:XX:00.0\n", 14, [COOL, HOT], 1),
-    "a-line-that-is-no-row": ("something else, and more, and more\n" + ROW_HOT, 0, [HOT], 1),
+    "a-line-that-is-no-row": ("something else, and more, and more\n200, 16000, 95, 2, 0\n", 0, [HOT], 1),
     "its-own-number": ("200, 16000, 95, 2, 1\n", 0, [NOTHING, HOT], 0), "its-own-number-after-the-error-of-the-other": (GONE + "200, 16000, 95, 2, 0\n", 15, [HOT, NOTHING], 1),
     "card-0-gone-named-last": ("200, 16000, 95, 2, 1\n" + GONE, 15, [NOTHING, HOT], 1), "card-1-gone-named-last": ("100, 16000, 40, 1, 0\n200, 16000, 95, 2, 2\n" + GONE, 15, [COOL, NOTHING, HOT], 1),
     "card-0-without-a-value-named-last": ("200, 16000, 95, 2, 1\n" + NO_ROW, 0, [NOTHING, HOT], 0), "two-gone-and-one-place-free": ("200, 16000, 95, 2, 1\n" + GONE * 2, 15, [NOTHING, HOT, NOTHING], 1),
@@ -439,10 +439,20 @@ SMI = {   # what `nvidia-smi` prints and its exit status, the cards, and whether
     "a-number-that-is-none": ("100, 16000, 40, 1, [N/A]\n200, 16000, 95, 2, 999999999\n", 0, [COOL, HOT], 0), "the-same-number-twice": ("100, 16000, 40, 1, 0\n200, 16000, 95, 2, 0\n", 0, [COOL, HOT], 0),
     "fails": (FAILED, 9, [], 1), "no-card": ("No devices were found\n", 6, [], 1), "silent": ("", 0, [], 1), "blank": ("\n \n", 0, [], 1),
     "control-both": (ROW_COOL + ROW_HOT, 0, [COOL, HOT], 0), "control-numbered": ("100, 16000, 40, 1, 0\n\n200, 16000, 95, 2, 1\n", 0, [COOL, HOT], 0), "control-below-zero": ("0, 1, -5, 0\n", 0, [dict(used=0, total=1, temp=-5, util=0)], 0)}
+UNSURE = {"three-fields", "a-number-that-is-none", "the-same-number-twice"}   # those of SMI with a card that may stand under the number of another
+
+
+def _numbered(text):
+    """The rows of `text` that have their four values, with the number that nvidia-smi puts behind them; the other lines as they are."""
+    lines = [line for line in text.split("\n") if line.strip()]
+    own = any(line.count(",") == 4 for line in lines)   # a case that has numbers of its own is left as it is
+    return "".join(f"{line}, {number}\n" if line.count(",") == 3 else f"{line}\n" for number, line in enumerate(lines)) if lines and not own else text
 
 
 def _smi(monkeypatch, answer, status=0):
     """read_gpu() for what nvidia-smi does: print a text and end with a status, or raise."""
+    if isinstance(answer, str):
+        answer = _numbered(answer)
     result = Mock(side_effect=answer) if isinstance(answer, Exception) else Mock(return_value=Mock(stdout=answer, returncode=status))
     monkeypatch.setattr(health.subprocess, "run", result)
     health._cache.clear()
@@ -451,14 +461,23 @@ def _smi(monkeypatch, answer, status=0):
     return gpu
 
 
-@pytest.mark.parametrize("text,status,cards,unread", SMI.values(), ids=SMI)
-def test_a_card_that_could_not_be_read_keeps_its_place_and_takes_no_other_with_it(monkeypatch, text, status, cards, unread):
+@pytest.mark.parametrize("how", SMI)
+def test_a_card_that_could_not_be_read_keeps_its_place_and_takes_no_other_with_it(monkeypatch, how):
     """One value that is no number cost every card, and a short row or an error message gave the next card a wrong number."""
+    from fleet_tui.widgets.format import format_health
+    text, status, cards, unread = SMI[how]
     gpu = _smi(monkeypatch, text, status)
     assert gpu == cards and bool(getattr(gpu, "unread", 0)) is bool(unread)
+    assert ("\ngpu: " in format_health(build_snapshot({}, [], {}, gpu=gpu))) is (bool(unread) or how in UNSURE)
     assert health.read_gpu() is gpu   # from the cache
     alerts = pytest.importorskip("fleet_tui.app")._compute_alerts([], build_snapshot({}, [], {}, gpu=gpu))
     assert alerts == [f"🔥 gpu{number} 95°C" for number, card in enumerate(cards) if card["temp"] == 95]
+
+
+@pytest.mark.parametrize("card,shown", [({"used": 15900, "total": None}, "15.5/[dim]?[/]GB"), ({"used": None, "total": 16000}, "[dim]?[/]/15.6GB"), ({"used": 15900, "total": 16000}, "[red]15.5[/]/15.6GB")])
+def test_control_the_used_memory_has_a_colour_only_beside_a_total(card, shown):
+    from fleet_tui.widgets.format import _card
+    assert _card({**card, "temp": 40, "util": 1}).split(" ")[0] == shown
 
 
 def test_nvidia_smi_is_asked_for_the_number_of_each_card(monkeypatch):
@@ -490,6 +509,8 @@ def test_only_a_machine_without_the_program_has_nothing_to_read(tmp_path, monkey
 
 HOT_ROW, COOL_ROW, UNREAD_ROW = "0.2/15.6GB 95°C 2%", "0.1/15.6GB 40°C 1%", "could not be read (nvidia-smi)"
 NOT_ALL = "gpu: perhaps not every card is listed (nvidia-smi)"
+NOT_SURE = "gpu: two cards have the same number, or one has none (nvidia-smi)"
+WRONG = "⚠ nvidia-smi gave two cards the same number, or one card none: a heat alert can name the wrong card"
 BLIND = "⚠ the temperature of gpu%d could not be read (nvidia-smi): it raises no heat alert"
 SHOWN = {   # what nvidia-smi says; the rows of HEALTH, the counters of the header, the colour of the dot, the lines of the window of the alerts
     "one-card-gone": (NO_ROW + ROW_HOT, 0, [f"gpu0: {UNREAD_ROW}", f"gpu1: {HOT_ROW}"], "⚠1 gpu0 temp not read", "red", [BLIND % 0]),
@@ -497,6 +518,10 @@ SHOWN = {   # what nvidia-smi says; the rows of HEALTH, the counters of the head
     "both-gone": (NO_ROW * 2, 0, [f"gpu0: {UNREAD_ROW}", f"gpu1: {UNREAD_ROW}"], "2 gpu temps not read", "yellow", [BLIND % 0, BLIND % 1]),
     "fails-with-a-row": (ROW_COOL, 1, [f"gpu0: {COOL_ROW}", NOT_ALL], "nvidia-smi failed", "yellow", ["⚠ perhaps nvidia-smi did not list every card: one that is missing raises no heat alert"]),
     "fails": (FAILED, 9, [f"gpu: {UNREAD_ROW}"], "gpu not read", "yellow", ["⚠ the cards could not be read (nvidia-smi): they raise no heat alert"]),
+    "a-number-twice": ("100, 16000, 40, 1, 0\n200, 16000, 95, 2, 0\n", 0, [f"gpu0: {COOL_ROW}", f"gpu1: {HOT_ROW}", NOT_SURE], "⚠1 gpu numbers not sure", "red", [WRONG]),
+    "no-number": ("100, 16000, 40, 1, 0\n100, 16000, 40, 1, [N/A]\n", 0, [f"gpu0: {COOL_ROW}", f"gpu1: {COOL_ROW}", NOT_SURE], "gpu numbers not sure", "yellow", [WRONG]),
+    "a-number-twice-and-no-temperature": ("100, 16000, 40, 1, 0\n100, 16000, [N/A], 1, 0\n", 0, [f"gpu0: {COOL_ROW}", "gpu1: 0.1/15.6GB ?°C 1%", NOT_SURE], "gpu1 temp not read", "yellow", [BLIND % 1, WRONG]),
+    "a-number-twice-and-fails": ("100, 16000, 40, 1, 0\n100, 16000, 40, 1, 0\n", 1, [f"gpu0: {COOL_ROW}", f"gpu1: {COOL_ROW}", NOT_ALL], "nvidia-smi failed", "yellow", ["⚠ perhaps nvidia-smi did not list every card: one that is missing raises no heat alert"]),
     "the-rest-unread": ("[N/A], [N/A], 40, [N/A]\n", 0, ["gpu0: ?/?GB 40°C ?%"], "✓clear", "gray", []),   # some cards never tell these: no alert depends on them
     "control-both": (ROW_COOL + ROW_COOL, 0, [f"gpu0: {COOL_ROW}", f"gpu1: {COOL_ROW}"], "✓clear", "gray", []),
     "control-none": (None, 0, [], "✓clear", "gray", [])}
@@ -542,6 +567,7 @@ def test_the_command_line_says_null_and_names_what_was_not_read(monkeypatch, cap
             (NO_ROW + ROW_HOT, 0, [NOTHING, HOT], [unread, whole], ""), (ROW_HOT, 1, [HOT], [whole], "perhaps not every card is listed (nvidia-smi)"),
             ("[N/A], [N/A], [N/A], 2\n[N/A], 16000, 95, 2\n", 0, [{**NOTHING, "util": 2}, {**HOT, "used": None}],
              ["memory could not be checked, temperature could not be checked, 2%", "?/16000 MiB, 95°C, 2%"], ""),
+            ("100, 16000, 40, 1, 0\n200, 16000, 95, 2, 0\n", 0, [COOL, HOT], ["100/16000 MiB, 40°C, 1%", whole], "two cards have the same number, or one has none (nvidia-smi)"),
             (FAILED, 9, [], [], unread), (ROW_HOT, 0, [HOT], [whole], "")):
         snap = build_snapshot({}, [], {}, gpu=_smi(monkeypatch, text, status))
         monkeypatch.setattr(health, "snapshot", lambda: snap)

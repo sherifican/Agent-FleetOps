@@ -1,5 +1,11 @@
 ## Unreleased
 
+- If `nvidia-smi` gives two cards the same number, or a card none, HEALTH, `fleet status`, `fleet context` and the window of the alerts say so, and the header
+  says `gpu numbers not sure` in the place of `✓clear`. Before, the second card got the next free number without a word. All cards are still shown
+  and raise their alerts.
+- `u` no longer unloads a model if a card is missing in the list of loads. Before, a list with only card 1 at 0% counted as idle, while
+  card 0 may have been at work. The same holds for a number that is there twice or cannot be read, and for a load with ten digits or more. A load of 20% or
+  more counts as before, now also beside a line that is no number at all.
 - A panel with more lines than fit can be scrolled: with the wheel, or with `↑`, `↓`, `PgUp`, `PgDn`, `Home` and `End` once `Tab` has given it the
   focus, which a thick border shows. It has a bar, and its bottom border counts the lines above and below. Before, these lines could not be
   reached at all; at 80x24 that was all but one line of JOBS and MODELS. A panel that fits looks as before. A click takes the row that is

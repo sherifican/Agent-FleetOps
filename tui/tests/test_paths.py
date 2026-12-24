@@ -710,7 +710,7 @@ async def test_the_gpu_load_goes_from_the_real_gather_to_the_panel_and_the_anima
 
     def run(args, **kw):
         if args[0] == "nvidia-smi" and load is not None and "memory" not in args[1]:   # HEALTH asks for its cards itself
-            return SimpleNamespace(stdout=f"{load}\n", returncode=0)
+            return SimpleNamespace(stdout=f"{load}, 0\n" if args[1].endswith(",index") else f"{load}\n", returncode=0)
         raise FileNotFoundError(args[0])
 
     def web(url, **kw):

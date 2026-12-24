@@ -191,7 +191,7 @@ _CARD = ("used", "total", "temp", "util")   # the first values of the query, in 
 _CARD_LOST = re.compile("device handle for gpu|gpu is lost", re.I)   # what stands in the place of the row of a card that is gone
 
 
-def _card_value(text):
+def card_value(text):
     """A value of a row as a number; None for `[N/A]`, `[GPU is lost]`, `ERR!` and whatever else is no whole number."""
     return int(text) if re.fullmatch("-?[0-9]{1,9}", text) else None
 
@@ -201,14 +201,15 @@ def gpu_cards(text: str, status: int = 0) -> Rows:
     list is the number of the card: the one that its row names, or else its place among the rows. A card whose row is an error
     message, has fewer than three values or is not there although one with a higher number is, has nothing but None. A line with
     neither a number nor a value takes the first free place, as it can be the card that is missing between those with a number.
-    `unread` is set if there may be more cards: none is listed, nvidia-smi ended with an error, or a line is no row."""
-    rows, unread = [], status != 0
+    `unread` is set if there may be more cards: none is listed, nvidia-smi ended with an error, or a line is no row. `unsure` is set
+    if a card may stand under the number of another: two rows name the same one, or a row with a value names none."""
+    rows, unread, unsure = [], status != 0, False
     for line in filter(str.strip, text.splitlines()):
         found = [value.strip() for value in line.split(",")]
         number = None
-        if any(_card_value(value) is not None or value.startswith("[") or value in ("N/A", "ERR!") for value in found):
-            if len(found) > 4 and (_card_value(found[4]) or 0) in range(64):
-                number = _card_value(found[4])
+        if any(card_value(value) is not None or value.startswith("[") or value in ("N/A", "ERR!") for value in found):
+            if len(found) > 4 and (card_value(found[4]) or 0) in range(64):
+                number = card_value(found[4])
             if len(found) < 3:   # which of them are missing cannot be told
                 found = []
         elif _CARD_LOST.search(line):
@@ -216,7 +217,7 @@ def gpu_cards(text: str, status: int = 0) -> Rows:
         else:
             unread = True
             continue
-        rows.append((number, dict(zip(_CARD, [_card_value(value) for value in found[:4]] + [None] * 4))))
+        rows.append((number, dict(zip(_CARD, [card_value(value) for value in found[:4]] + [None] * 4))))
     cards, place = {}, -1
     for number, card in rows:   # these first: the place of the others is then what is left
         if number is not None:
@@ -228,18 +229,28 @@ def gpu_cards(text: str, status: int = 0) -> Rows:
         if number is None and not any(value is not None for value in card.values()):
             cards[next(free for free in range(len(cards) + 1) if free not in cards)] = card
             continue
+        unsure = True
         place += 1
         while place in cards:
             place += 1
         cards[place] = card
-    return Rows([cards.get(number) or dict.fromkeys(_CARD) for number in range(max(cards, default=-1) + 1)],
-                unread=int(unread or not cards))
+    listed = Rows([cards.get(number) or dict.fromkeys(_CARD) for number in range(max(cards, default=-1) + 1)],
+                  unread=int(unread or not cards))
+    listed.unsure = unsure
+    return listed
+
+
+def cards_unread(gpu) -> str:
+    """What is wrong with the list of read_gpu() as a whole; "" if nothing is."""
+    if getattr(gpu, "unread", 0):
+        return "perhaps not every card is listed" if gpu else "could not be read"
+    return "two cards have the same number, or one has none" if getattr(gpu, "unsure", False) else ""
 
 
 def gpu_gaps(gpu) -> list:
-    """The cards that raise no heat alert because it is not known how hot they are: their numbers, and None for cards that
-    read_gpu() perhaps does not list. [] on a machine without nvidia-smi, which has no such card to ask for."""
-    return [n for n, card in enumerate(gpu or []) if card.get("temp", 0) is None] + [None] * bool(getattr(gpu, "unread", 0))
+    """Where the heat alerts cannot be relied on: the numbers of the cards of which it is not known how hot they are, and None if
+    cards_unread() has something to say. [] on a machine without nvidia-smi, which has no such card to ask for."""
+    return [n for n, card in enumerate(gpu or []) if card.get("temp", 0) is None] + [None] * bool(cards_unread(gpu))
 
 
 def read_gpu() -> list:

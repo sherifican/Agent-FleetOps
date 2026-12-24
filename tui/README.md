@@ -54,11 +54,15 @@ commands says so, the JSON does not.
 The same holds in the monitor. HEALTH shows such a card as `could not be read (nvidia-smi)`, a single value as `?`, and an answer of
 `nvidia-smi` that is no list of cards, or ended with an error, in a row of its own. A card whose temperature is not known raises no heat alert, and
 nor does one that is not listed. So the header then says, for example, `gpu0 temp not read` and not `✓clear`, the dot of HEALTH is yellow
-unless an alert makes it red, and the window of the alerts names the card. The memory and the load, which some cards never tell, do not
+unless an alert makes it red, and the window of the alerts names the card. If two rows have the same number, or a row with a value has none, every
+card is still shown and raises its alert, but the second one stands in the next free place, so its number can be wrong. HEALTH, the
+window of the alerts and the text of both commands say so, and the header says `gpu numbers not sure`. The memory and the load, which some cards never tell, do not
 change the header. Without an `nvidia-smi` on `PATH` nothing is said of cards at all; if there is one and it cannot be started, it counts as one that fails.
 
 An ollama model counts as at work while a card has a load of 20% or more. If the load is not known, because `nvidia-smi` is missing,
-fails or gives none for one of the cards, and no other card has that much, the MODELS panel marks the model with `?`. The key `u`
+fails or gives none for one of the cards, and no other card has that much, the MODELS panel marks the model with `?`. The same holds if the
+numbers of the cards that it lists do not run from 0 without a gap, as a card that is not listed may be the one at work. That the last card is
+missing cannot be seen in this way. The key `u`
 leaves such a model loaded and says so, as the model may be at work. It does so on every machine without an NVIDIA card; there
 `ollama stop <model>` unloads one. `u` also leaves a sidecar loaded, as ollama does not run it.
 

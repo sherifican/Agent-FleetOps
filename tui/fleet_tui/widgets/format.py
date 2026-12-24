@@ -13,7 +13,7 @@ from fleet_tui.models import (Job, InboxItem, HealthSnapshot, LoadedModel, Focus
 from fleet_tui.widgets import anim
 from fleet_tui.sources import codex_link
 from fleet_tui.sources.dispatch import CLOCK_TOLERANCE
-from fleet_tui.sources.health import gpu_gaps
+from fleet_tui.sources.health import cards_unread, gpu_gaps
 from fleet_tui.sources.jobs import UNREAD as JOBS_UNREAD
 from fleet_tui.sources.ops import UNREAD_NOTE, item_at, job_outcome, job_state
 from fleet_tui.sources.receipts import screen_text
@@ -143,6 +143,7 @@ def _card(c: dict) -> str:
 def gpu_gap_lines(gpu) -> list:
     """What the window of the alerts says of health.gpu_gaps()."""
     return [f"[yellow]⚠ the temperature of gpu{gap} could not be read (nvidia-smi): it raises no heat alert[/]" if gap is not None
+            else "[yellow]⚠ nvidia-smi gave two cards the same number, or one card none: a heat alert can name the wrong card[/]" if gpu and not gpu.unread
             else "[yellow]⚠ perhaps nvidia-smi did not list every card: one that is missing raises no heat alert[/]" if gpu
             else "[yellow]⚠ the cards could not be read (nvidia-smi): they raise no heat alert[/]" for gap in gpu_gaps(gpu)]
 
@@ -153,7 +154,7 @@ def gpu_gap_chip(gpu) -> str:
     blind = [gap for gap in gaps if gap is not None]
     if blind:
         return f"gpu{blind[0]} temp not read" if len(blind) == 1 else f"{len(blind)} gpu temps not read"
-    return "" if not gaps else "nvidia-smi failed" if gpu else "gpu not read"
+    return "" if not gaps else "gpu not read" if not gpu else "nvidia-smi failed" if gpu.unread else "gpu numbers not sure"
 
 
 def _pct_color(pct) -> str:
@@ -434,8 +435,8 @@ def format_health(snap: HealthSnapshot, frame=None, hist=None, net=None) -> str:
     
     # gpu (per-card VRAM + temp + utilization %), each on its own row (easier to read than packed side-by-side)
     lines.extend(f"gpu{i}: {_card(c)}" for i, c in enumerate(snap.gpu))
-    if getattr(snap.gpu, "unread", 0):
-        lines.append(f"gpu: [yellow]{'perhaps not every card is listed' if snap.gpu else 'could not be read'}[/] (nvidia-smi)")
+    if cards_unread(snap.gpu):
+        lines.append(f"gpu: [yellow]{cards_unread(snap.gpu)}[/] (nvidia-smi)")
 
     # cpu + ssd temps on ONE row (uniform 59/85 thresholds; owner 2026-07-03) — combined 2026-07-07 so all
     # three sensors stay visible after the POSTURE panel shrank the HEALTH panel's vertical share (ssd2 was

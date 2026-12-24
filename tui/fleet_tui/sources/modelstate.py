@@ -5,6 +5,7 @@ safe-default to []. Loaded models come from /api/ps (with an idle-unload countdo
 the rest of the pulled models (/api/tags) are the cold/idle set.
 """
 from fleet_tui.models import ModelState, InstalledModel
+from fleet_tui.sources.health import card_value
 from fleet_tui.sources.receipts import Rows, amount, load_json
 import datetime
 import subprocess
@@ -25,19 +26,21 @@ SIDECARS = [(8336, "gemma4-vision"), (8090, "glm-jinja"), (8100, "bonsai-ternary
 
 def read_gpu_util() -> int | None:
     """Max GPU utilization % across cards (for 'in-flight' detection). None if the load is not known: `nvidia-smi` is missing,
-    fails, or names no load for one of the cards, which may be the one at work. A load of BUSY_UTIL or more that it does name
-    counts all the same, as nothing on the other cards could make it less. Cached ~2s. Never raises."""
+    fails, names no load for one of the cards, or does not number them from 0 without a gap, so that one is missing or is there
+    twice: any of them may be the one at work. A load of BUSY_UTIL or more that it does name counts all the same, as nothing on
+    the other cards could make it less. Cached ~2s. Never raises."""
     now = time.time()
     hit = _util_cache.get("u")
     if hit is not None and (now - hit[0]) < 2.0:
         return hit[1]
     val = None
     try:
-        r = subprocess.run(["nvidia-smi", "--query-gpu=utilization.gpu", "--format=csv,noheader,nounits"],
+        r = subprocess.run(["nvidia-smi", "--query-gpu=utilization.gpu,index", "--format=csv,noheader,nounits"],
                            capture_output=True, text=True, timeout=5)
-        cards = [x.strip() for x in r.stdout.splitlines() if x.strip()]
-        vals = [int(x) for x in cards if x.isdigit()]
-        if vals and (max(vals) >= BUSY_UTIL or r.returncode == 0 and len(vals) == len(cards)):
+        cards = [[card_value(x.strip()) for x in line.split(",")] for line in r.stdout.splitlines() if line.strip()]
+        vals = [card[0] for card in cards if card[0] is not None and card[0] >= 0]
+        whole = r.returncode == 0 and len(vals) == len(cards) and {tuple(card[1:]) for card in cards} == {(n,) for n in range(len(cards))}
+        if vals and (max(vals) >= BUSY_UTIL or whole):
             val = max(vals)
     except Exception:
         pass

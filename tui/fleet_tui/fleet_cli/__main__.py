@@ -45,8 +45,9 @@ def card_text(card: dict) -> str:
 
 
 def cards_unread(gpu) -> str:
-    """What stands under the cards if there may be more of them than nvidia-smi listed; "" if not."""
-    return ("perhaps not every card is listed (nvidia-smi)" if gpu else "could not be read (nvidia-smi)") * bool(getattr(gpu, "unread", 0))
+    """What stands under the cards if there may be more of them than nvidia-smi listed, or a number is not sure; "" if not."""
+    said = health.cards_unread(gpu)
+    return f"{said} (nvidia-smi)" if said else ""
 
 
 def fleet_presets(args) -> None:
