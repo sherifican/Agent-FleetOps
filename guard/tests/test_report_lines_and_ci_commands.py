@@ -1272,6 +1272,7 @@ def test_the_checks_that_the_mutation_harness_names():
     """They are the names that a guard printed, a test name for example."""
     import mutation_harness
     assert mutation_harness.shown(["a[%s]" % AZURE, "b", "c", "d"]) == "a[%s] | b | c | and 1 more" % HARMLESS
+    assert mutation_harness.shown(["a\n::error::x", "b\r\n##[error]"]) == "a\\n::error::x | b\\r\\n##\\x5berror]"
     assert mutation_harness.shown(["a[x]", "b"]) == "a[x] | b"                                                       # CONTROL
 
 

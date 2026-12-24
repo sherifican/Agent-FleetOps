@@ -1192,7 +1192,7 @@ def finding(r):
 
 def shown(failed):
     """The first failed checks, named as the guard printed them, and how many more there were."""
-    return no_command(" | ".join(failed[:3])) + (f" | and {len(failed) - 3} more" if len(failed) > 3 else "")
+    return in_line(" | ".join(failed[:3])) + (f" | and {len(failed) - 3} more" if len(failed) > 3 else "")
 
 
 def main():
