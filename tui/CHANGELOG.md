@@ -12,9 +12,9 @@
 - It says `upstream: 1 row could not be used` for a row of the last check that it cannot parse, and `upstream: the last check
   could not be read` if there are lines in that check and none of them is a row it can parse. Before, such rows were passed
   over, and it said `upstream: all current` if no other row was behind. Notes below the rows are still no rows.
-- It says `upstream: 1 row could not be checked` for a row that is not behind and has nothing, or an error text such as
-  `ERR:HTTP Error 429` or `error: timeout`, in the place of a version, or `ERR` as its status. Before, such a row counted as
-  current.
+- It says `upstream: 1 row could not be checked` for a row that has an error text such as `ERR:HTTP Error 429` or `error: timeout`
+  in the place of a version, or `ERR` as its status, also beside the number behind if the row is behind as well. The same holds for
+  a row that has nothing in the place of a version and is not behind. Before, a row that is not behind counted as current then.
 - A `jobs.json`, `boxes.json` or `research_playlists.json` that is there and could not be read, or whose jobs, boxes or
   playlists are no list, is named in its panel. This includes an empty file. Before, the panel said `(no jobs)` or that no
   playlists are configured, or showed one box as if no other was configured. The titles of the JOBS and RESEARCH PLAYLISTS

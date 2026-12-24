@@ -305,11 +305,12 @@ CHECK_FAILED.update({f"text-{at}": (CURRENT + f"- b: local `1` / latest `{value}
                                     ["⚠ upstream: 2 rows could not be checked"]) for at, value in enumerate(VALUES)})
 CHECK_FAILED.update({f"status-{at}": (CURRENT + f"- b: local `1` / latest `timed out` {status}\n", ["⚠ upstream: 1 row could not be checked"])
                      for at, status in enumerate(["— ERR", "— ERROR (no answer)", "- err", "— ⚠ Error: no answer"])})
+CHECK_FAILED.update({f"behind-{at}": (CURRENT + BEHIND_ONE + row, ["upstream 2 behind", "⚠ upstream: 1 row could not be checked"]) for at, row in enumerate([
+    "- c: local `1` / latest `error: x` — ⬆ BEHIND · MED\n", "- c: local `ERR` / latest `2` — ⬆ BEHIND · MED\n", "- c: local `1` / latest `2` — ERR ⬆ BEHIND\n"])})
 CHECKED = {"unknown-local": (CURRENT + "- b: local `?` / latest `2` — current\n", ["upstream: all current"]),
            "held": ("- b: local `1` / latest `2` — ⏸ HELD (behind)\n", ["upstream: all current"]), "a-name": ("- ERR: local `1` / latest `1-ERR` — current\n", ["upstream: all current"]),
            "a-name-with-error": ("- error: local `thiserror-2.0` / latest `thiserror-2.0` — current\n- b: local `1.0-error-fix` / latest `2-error` — current\n", ["upstream: all current"]),
            "words": ("- a: local `v1` / latest `v1` — current, no error\n- b: local `1` / latest `1` — errata read\n", ["upstream: all current"]),
-           "behind-with-an-error": ("- b: local `1` / latest `error: x` — ⬆ BEHIND · MED\n", ["upstream 1 behind"]),
            "behind-without-a-version": ("- b: local `` / latest `2` — ⬆ BEHIND · MED\n", ["upstream 1 behind"]),
            "an-older-check": (FAILED + "\n" + HEAD + CURRENT, ["upstream: all current"])}
 

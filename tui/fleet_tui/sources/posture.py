@@ -126,9 +126,9 @@ def _parse_supply(text):
 def _parse_upstream(text):
     """Parse upstream updates text and return dict with checked, behind, critical items, and the counts of usable and unusable
     rows. Notes may stand below the rows, also as list items, so one there counts as an unusable row only if it has a part of a
-    row in it. In a check without one usable row, every line that is not blank counts. `unchecked` counts the usable rows that
-    are not behind and have an error text, or nothing, in the place of a version, or ERR as their status: the check of that item
-    failed."""
+    row in it. In a check without one usable row, every line that is not blank counts. `unchecked` counts the usable rows whose
+    check failed: they have an error text in the place of a version, or ERR as their status, or nothing in the place of a version
+    without being behind. A row can be behind and unchecked at once."""
     if not text.strip():
         return {
             'checked': None,
@@ -197,10 +197,9 @@ def _parse_upstream(text):
         # Check if it's critical
         is_critical = 'CRITICAL' in line
         
-        if is_behind:
-            behind_count += 1
-        elif ERROR_STATUS.match(line, name_match.end()) or any(not version or ERROR_TEXT.search(version) for version in (local, latest)):
-            unchecked += 1
+        failed = ERROR_STATUS.match(line, name_match.end()) or any(ERROR_TEXT.search(version) for version in (local, latest))
+        behind_count += is_behind
+        unchecked += bool(failed or not (is_behind or (local and latest)))
             
         if is_behind and is_critical:
             critical_items.append({
