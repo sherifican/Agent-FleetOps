@@ -476,7 +476,7 @@ def format_health(snap: HealthSnapshot, frame=None, hist=None, net=None) -> str:
         mcol = _model_slot("magenta")   # 'model' color slot; default magenta (owner's earlier pick)
         loaded_lines = [f"[{mcol}]{_line(_clean_model_name(m.name))}[/] {_gb(m.gb)}" for m in snap.loaded]
         lines.append("loaded: " + ", ".join(loaded_lines))
-    elif not snap.loaded_unread:
+    elif not snap.loaded_unread and not snap.loaded_unusable:   # only if ollama answered that it has none
         lines.append("loaded: none")
     if snap.loaded_unread:   # dim, as in MODELS: a machine can do without ollama
         lines.append(f"[dim]{OLLAMA_UNREAD}[/]")

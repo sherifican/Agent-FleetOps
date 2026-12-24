@@ -439,14 +439,17 @@ def test_a_row_of_ollama_without_a_name_is_counted_and_not_shown(monkeypatch, ca
     monkeypatch.setattr(cli.cloud_legs, "cloud_snapshot", lambda rows: [])
     said = f"ollama: {count} loaded-model row{'s' * (count > 1)} could not be used"
     lines = re.sub(r"\[[^]]*\]", "", format_health(snapshot())).split("\n")
-    at = next(number for number, line in enumerate(lines) if line.startswith("loaded: "))
-    assert lines[at] == "loaded: " + ("big 9.0GB" if models else "none") and (lines[at + 1:at + 2] == [f"⚠ {said}"]) is bool(count)
+    alone = bool(count) and not models   # nothing but rows that could not be used: their line stands alone, without "none" above it
+    at = next(number for number, line in enumerate(lines) if line.startswith("⚠ ollama: " if alone else "loaded: "))
+    assert alone or lines[at] == "loaded: " + ("big 9.0GB" if models else "none")
+    assert (not any(line.startswith("loaded: ") for line in lines)) is alone
+    assert (lines[at + 1 - alone:at + 2 - alone] == [f"⚠ {said}"]) is bool(count)
     for verb, mark in (("status", "  "), ("context", "- ")):
         capsys.readouterr()
         monkeypatch.setattr(sys, "argv", ["fleet", verb])
         cli.main()
         block = capsys.readouterr().out.split("oaded models")[1].split("GPU usage")[0].strip(":\n# ").split("\n")
-        rows = ["big (9.0 GB)"] * bool(models) or ["None"] * (verb == "context")
+        rows = ["big (9.0 GB)"] * bool(models) or ["None"] * (verb == "context" and not count)
         assert [line.strip(" -") for line in block if line.strip()] == rows + [said] * bool(count)
         monkeypatch.setattr(sys, "argv", ["fleet", verb, "--json"])
         cli.main()

@@ -24,7 +24,7 @@ usage error. In JSON the `[` is `\u005b`, which is the same text to a JSON reade
 ## Panels with more lines than fit
 
 A panel whose text is longer than its place has a bar on the right, and its bottom border says how many lines are out of sight, for example
-`more lines: 3 above · 9 below`. A panel that is too narrow for that says `3 above · 9 below`, and one that is too narrow for the words `↑3 ↓9`. The wheel scrolls the panel under the pointer. For the keys a panel needs the focus: `Tab` and `Shift+Tab` go from
+`more lines: 3 above · 9 below`. A panel that is too narrow for that text says `3 above · 9 below`. One that is too narrow for that as well says `↑3 ↓9`, with an arrow in the place of each word. The wheel scrolls the panel under the pointer. For the keys a panel needs the focus: `Tab` and `Shift+Tab` go from
 one panel to the next, and the one that has it has a thick border. Then `↑`, `↓`, `PgUp`, `PgDn`, `Home` and `End` scroll it. All other keys do what they
 do without it. A click still does what it does in that panel and does not give it the focus. If it opens a window, the keys go to the window until that
 is closed; otherwise what is typed still goes to the embedded terminal if that is open.
@@ -41,7 +41,7 @@ that run now, always a number. `jobs_file_unread` is `true` if `jobs.json` is th
 jobs; the count then leaves out every job of that file, so 0 does not say that none runs. Otherwise it is `false`, also without
 that file. `jobs_rows_unused` is there only if entries of that file could not be used, such as a number in the place of a job, and is how many;
 the counts leave them out. `digest --json` has the same keys in `counts`, for its `jobs_ok`, `jobs_fail` and `jobs_running`. `loaded_models` gives
-the name and size of each loaded model, not whether it is at work, and is empty also if ollama did not answer; only the text form says which. The MODELS panel does, and marks a sidecar with `?` if `ss`,
+the name and size of each loaded model, not whether it is at work. A sidecar stays in the list whatever ollama says. If the list holds no model of ollama, ollama has none loaded or did not answer; only the text form says which. The MODELS panel does, and marks a sidecar with `?` if `ss`,
 which it asks for open connections, gave no answer. A connection that `ss` lists counts as work, also if `ss` ended with an error.
 The size, `gb`, is `null` for a sidecar whose memory could not be read, and `?GB` in the panels.
 
@@ -89,7 +89,7 @@ nothing is stopped for it. HEALTH and the text of `fleet status` and `fleet cont
 count. A row of `/api/tags`, the models on disk, is treated the same way in MODELS and in the window of `m`. If ollama does not answer, MODELS says that
 its models are not known, also on a machine without ollama; `(no models)` stands there only if ollama answered that it has none. HEALTH and the text of `fleet status` and `fleet context` then say
 `ollama did not answer: its loaded models are not known`, under the sidecars if there are any, and `loaded: none` or `None` only if ollama answered
-that it has none. Their JSON has no key for it: an empty `loaded_models` stands for both.
+that it has none. If ollama answered only with rows that name no model, they say how many rows could not be used, and neither `loaded: none` nor `None`. Their JSON has no key for any of this: a sidecar stays in `loaded_models`, and a list without a model of ollama stands for an ollama that has none loaded and for one that did not answer.
 
 ## Boxes configuration
 

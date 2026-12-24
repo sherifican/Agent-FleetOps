@@ -529,7 +529,7 @@ def fleet_context(args) -> None:
             if health_snapshot.loaded:
                 for m in health_snapshot.loaded:
                     say(f"- {m.name} ({'memory could not be read' if m.gb is None else f'{m.gb} GB'})")
-            elif not health_snapshot.loaded_unread:
+            elif not health_snapshot.loaded_unread and not health_snapshot.loaded_unusable:   # only if ollama answered that it has none
                 say("- None")
             if health_snapshot.loaded_unread:
                 say(f"- {health.OLLAMA_UNREAD}")

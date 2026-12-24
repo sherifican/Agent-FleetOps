@@ -89,6 +89,8 @@ async def test_the_monitor_has_one_tab_and_the_keys_of_the_old_ops_tab_do_nothin
 
 @pytest.mark.parametrize("key", sorted(KEYS))
 async def test_every_key_does_what_the_help_window_says(monkeypatch, key):
+    """With nothing set up and no model loaded. So `f`, `s` and `u` are seen only to answer and to open no window: that the lock file
+    and the screenshot are written and a model is unloaded is checked by the tests of those actions, not here."""
     said = []
     app, data = _app(monkeypatch, said)
     async with app.run_test(size=(100, 50)) as pilot:
@@ -167,3 +169,21 @@ def test_the_help_window_gives_the_address_that_serve_listens_on():
     host, = re.findall(r'environ\.get\("FLEET_TUI_SERVE_HOST", "([^"]+)"\)', source)
     port, = re.findall(r'environ\.get\("FLEET_TUI_SERVE_PORT", "([^"]+)"\)', source)
     assert f"http://{host}:{port}" in HELP and "FLEET_TUI_SERVE_HOST" in HELP
+    assert "another port with FLEET_TUI_SERVE_PORT" in HELP   # the firewall is said of the address only
+    assert "FLEET_TUI_SERVE_HOST, behind a firewall" in HELP
+
+
+async def test_shift_tab_goes_back_as_the_help_window_says(monkeypatch):
+    said = []
+    app, data = _app(monkeypatch, said)
+    assert "Tab / Shift+Tab  next / previous panel (thick border)" in HELP
+    async with app.run_test(size=(100, 50)) as pilot:
+        await _draw(app, pilot, data, said)
+        await pilot.press("tab", "tab", "tab", "tab")
+        assert app.focused is app.query_one("#jobs")
+        await pilot.press("shift+tab")
+        assert app.focused is app.query_one("#models")
+
+
+def test_the_help_window_says_that_the_question_mark_closes_it():
+    assert "?  this help (again: close)" in HELP   # the press itself: test_every_key_does_what_the_help_window_says[question_mark]

@@ -4,13 +4,16 @@
   `more lines: 3 above · 9 below` does not fit, and `↑3 ↓9` if that does not either. Before, the text was cut under 37 columns or so, the lines below first.
 - HEALTH, `fleet status` and `fleet context` say `ollama did not answer: its loaded models are not known` if so, as MODELS does. Before, HEALTH
   said `loaded: none`, `fleet status` listed nothing and `fleet context` said `None`, as for an ollama that has none loaded. A sidecar is still
-  listed, with that line under it. The JSON of both commands is as before: an empty `loaded_models` stands for both.
+  listed, with that line under it. If ollama answered only with rows that name no model, HEALTH and `fleet context` say how many could not be used
+  and no longer `loaded: none` or `None` above that. The JSON of both commands is as before: a sidecar stays in `loaded_models`, and a list without
+  a model of ollama stands for an ollama that has none loaded and for one that did not answer.
 - `true` and `false` are no longer taken for the numbers 1 and 0. A download row with such a `ts` is left out and counted, as one with a text
   there; a job whose `minutes` are `true` is shown as `every Truem` and not as `every 1m`; a rating with such a `speed_s` keeps its vote and
   adds nothing to the average speed.
 - The help window (`?`) names only what the monitor has. Before, it listed four tabs where there is one, and keys of an Ops tab (`F`, `/`, `j`/`k`, `Enter`)
   that do nothing. It now also says that `Ctrl+Q` asks first, that a click on POSTURE opens the pending items and one on a playlist asks for
-  its check, and gives the address `./serve.sh` listens on unless `FLEET_TUI_SERVE_HOST` is set.
+  its check, that `Shift+Tab` goes back a panel and `?` closes the window again, and gives the address `./serve.sh` listens on unless
+  `FLEET_TUI_SERVE_HOST` or `FLEET_TUI_SERVE_PORT` is set.
 - MODELS says `ollama did not answer: its models are not known` if so, or only of the loaded ones or those on disk. Before, it said `(no models)`.
   Nor does it say that any more above a line that a row of ollama could not be used.
 - HEALTH, `fleet status` and `fleet context` leave out a row of ollama's loaded models without a usable name and say how many there are. Before,

@@ -96,13 +96,41 @@ def test_control_an_ollama_that_answers_is_shown_as_before(ollama, capsys, monke
     assert _under(_said(capsys, monkeypatch, "context"), "### Loaded models", "### GPU usage") == context
 
 
+KEYS = ["services", "loaded_models", "gpu", "gpu_unread", "cpu_temp", "ssd_temp", "uptime", "disk_free_gb", "disk_total_gb",
+        "running_jobs_count", "jobs_file_unread", "active_cloud_legs_count"]   # of both commands, in this order
+
+
 @pytest.mark.parametrize("how", sorted(ANSWERS))
+@pytest.mark.parametrize("sidecar", [False, True])
 @pytest.mark.parametrize("verb", ["status", "context"])
-def test_control_the_json_of_both_commands_has_the_keys_it_had(ollama, capsys, monkeypatch, how, verb):
-    ollama(how)
+def test_control_the_json_of_both_commands_has_the_keys_and_the_models_it_had(ollama, capsys, monkeypatch, how, sidecar, verb):
+    """No key more and none less, and a sidecar stays in the list whatever ollama says: without a model of ollama the list
+    does not say whether it has none loaded or did not answer."""
+    ollama(how, sidecar=sidecar)
     answer = json.loads(_said(capsys, monkeypatch, verb, "--json"))
-    assert answer["loaded_models"] == ([{"name": "big", "gb": 9.0}] if how == "one" else [])
-    assert [key for key in answer if "loaded" in key or "ollama" in key] == ["loaded_models"]
+    assert list(answer) == KEYS
+    assert answer["loaded_models"] == [{"name": "big", "gb": 9.0}] * (how == "one") + [{"name": "vision (:8336)", "gb": 1.0}] * sidecar
+
+
+ROWS = "ollama: 2 loaded-model rows could not be used"
+
+
+def test_rows_that_name_no_model_are_not_none_loaded(ollama, capsys, monkeypatch):
+    """ollama answered with two rows and neither could be used: that is not an ollama that has none loaded."""
+    monkeypatch.setitem(ANSWERS, "two rows", '{"models": [5, {}]}')
+    ollama("two rows")
+    lines = [line for line in format_health(health.snapshot()).split("\n") if "loaded" in line]
+    assert lines == [f"[yellow]⚠ {ROWS}[/]"]   # before: "loaded: none" above it
+    assert _under(_said(capsys, monkeypatch, "context"), "### Loaded models", "### GPU usage") == ["- " + ROWS, ""]   # before: "- None" above it
+    assert _under(_said(capsys, monkeypatch, "status"), "Loaded models:", "GPU usage:") == ["  " + ROWS]   # control: as before
+
+
+def test_control_rows_that_name_no_model_stand_under_a_sidecar_and_under_the_words(ollama, capsys, monkeypatch):
+    monkeypatch.setitem(ANSWERS, "two rows", '{"models": [5, {}]}')
+    ollama("two rows", sidecar=True)
+    lines = [line for line in format_health(health.snapshot()).split("\n") if "loaded" in line]
+    assert lines == ["loaded: [magenta]vision (:8336)[/] 1.0GB", f"[yellow]⚠ {ROWS}[/]"]
+    assert _under(_said(capsys, monkeypatch, "context"), "### Loaded models", "### GPU usage") == ["- vision (:8336) (1.0 GB)", "- " + ROWS, ""]
 
 
 def test_control_a_snapshot_made_without_the_new_field_says_none():
