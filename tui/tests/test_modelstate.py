@@ -282,6 +282,9 @@ ON_CPU = {   # `size_vram` of a model of 5 GB, the load of the card, what is kno
     "part-idle": (2 * GB, 0, None, "? big not known, runs partly on the CPU"), "part-below-the-limit": (5 * GB - 1, 19, None, "? big not known, runs partly on the CPU"),
     "part-busy": (2 * GB, 20, True, "▶ big busy"), "part-unread": (2 * GB, None, None, "? big not known, runs partly on the CPU"),
     "control-all-idle": (5 * GB, 0, False, "◍ big idle"), "control-all-busy": (5 * GB, 95, True, "▶ big busy"), "control-all-unread": (5 * GB, None, None, "? big could not be checked (nvidia-smi)"),
+    "a-text-idle": ("x", 0, None, "? big not known, may run on the CPU"), "null-busy": (None, 95, None, "? big not known, may run on the CPU"), "true-idle": (True, 0, None, "? big not known, may run on the CPU"),
+    "below-zero-idle": (-1, 0, None, "? big not known, may run on the CPU"), "a-list-idle": ([], 0, None, "? big not known, may run on the CPU"), "control-zero-as-text": ("0", 0, None, "? big not known, runs on the CPU"),
+    "control-all-as-text": (str(5 * GB), 0, False, "◍ big idle"),
     "not-told-idle": ("", 0, None, "? big not known, may run on the CPU"), "not-told-busy": ("", 95, None, "? big not known, may run on the CPU"),
     "not-told-unread": ("", None, None, "? big not known, may run on the CPU")}
 CPU_WHY = "runs at least partly on the CPU, so the GPU load does not say if it is idle"
@@ -325,7 +328,7 @@ async def test_an_idle_card_does_not_make_a_model_on_the_cpu_idle(monkeypatch, h
         await pilot.pause()
     on_cpu = "on the CPU" in row
     assert lines[lines.index("local MODELS") + 1] == row
-    why = CPU_WHY if on_card != "" else "may run on the CPU, as ollama does not say how much of it is on a card"
+    why = CPU_WHY if "may run" not in row else "may run on the CPU, as ollama does not say how much of it is on a card"
     assert (f"1 loaded model (?) {why}" in lines) is on_cpu and ("could not be checked for GPU load" in "\n".join(lines)) is ("nvidia-smi" in row)
     assert sent == [["ollama", "stop", "big"]] * (busy is False) and len(notes) == 1
     assert notes[0].endswith(f" 1 left loaded: {why}") is on_cpu
@@ -362,9 +365,9 @@ def key_u(monkeypatch):
         said, sent = [], []
 
         def web(url, **kw):
-            if answer is None or not str(url).endswith("/api/ps"):
+            if answer is None or not str(url).endswith(("/api/ps", "/api/tags")):
                 raise OSError("nobody")
-            return io.BytesIO(answer.encode())
+            return io.BytesIO(answer.encode() if str(url).endswith("/api/ps") else b'{"models": []}')
         monkeypatch.setattr(modelstate.urllib.request, "urlopen", web)
         monkeypatch.setattr(modelstate, "read_sidecars", lambda: [{"name": "s", "port": 1, "busy": busy} for busy in sidecars])
         monkeypatch.setattr(modelstate, "_util_cache", {})
@@ -401,6 +404,57 @@ def test_a_row_of_ollama_without_a_name_is_no_model(key_u, row):
     rows = modelstate.list_models()
     assert ([model.name for model in rows], rows.unusable) == (["a"], 1) and format_models(rows).split("\n")[-1] == line
     assert line not in format_models(modelstate.build_model_states([{"name": "?", "size_vram": 9}], [], 0))   # CONTROL: a name that ollama does give
+
+
+@pytest.fixture
+def ollama(monkeypatch):
+    """What ollama answers to /api/ps and to /api/tags; None for no answer. The one card is idle, and no sidecar runs."""
+    def make(ps, tags):
+        def web(url, **kw):
+            answer = {"ps": ps, "tags": tags}.get(str(url).rsplit("/", 1)[1])
+            if answer is None:
+                raise OSError("nobody")
+            return io.BytesIO(answer.encode())
+        monkeypatch.setattr(modelstate, "_util_cache", {})
+        monkeypatch.setattr(modelstate.subprocess, "run", lambda args, **kw: SimpleNamespace(stdout=_asked(args, "0, 0\n"), returncode=0))
+        monkeypatch.setattr(modelstate.urllib.request, "urlopen", web)
+    return make
+
+
+NONE, ONE_ON_DISK = '{"models": []}', '{"models": [{"name": "a"}]}'
+
+
+@pytest.mark.parametrize("ps,tags,first,last", [
+    (None, None, "", "ollama did not answer: its models are not known"), (NONE, None, "", "ollama did not answer: its models on disk are not known"),
+    (NONE, '{"models": 5}', "", "ollama did not answer: its models on disk are not known"), (None, NONE, "", "ollama did not answer: its loaded models are not known"),
+    (None, ONE_ON_DISK, "[b]▶ IN-FLIGHT (0)[/b]", "ollama did not answer: its loaded models are not known"), (NONE, NONE, "(no models)", ""), (NONE, ONE_ON_DISK, "[b]▶ IN-FLIGHT (0)[/b]", "")],
+    ids=["silent", "no-list-on-disk", "a-number-for-the-list", "no-list-of-the-loaded", "only-the-disk", "control-none", "control-one"])
+def test_no_models_is_said_only_if_ollama_said_so(ollama, ps, tags, first, last):
+    """It was `(no models)`, or a table with 0 loaded ones, whoever answered."""
+    from fleet_tui.widgets.format import format_models
+    ollama(ps, tags)
+    lines = format_models(modelstate.list_models()).split("\n")
+    assert ("did not answer" in lines[-1]) is bool(last) and (not last or lines[-1] == f"[dim]{last}[/]")
+    assert lines[0].startswith(first) if first else len(lines) == 1
+
+
+@pytest.mark.parametrize("row", [*('{%s, "size": 5}' % name for name in NAMELESS.values()), "5", "null", "[]"], ids=[*NAMELESS, "no-object", "no-row", "a-list"])
+async def test_a_row_of_the_models_on_disk_without_a_name_is_counted(ollama, row):
+    """A name that is a list stopped the refresh and `u`, and one row that is no object took all models on disk with it, and the window of `m` too."""
+    app_module = pytest.importorskip("fleet_tui.app")
+    from fleet_tui.widgets.format import format_models
+    ollama('{"models": [{"name": "big", "size": 5, "size_vram": 5}]}', '{"models": [%s, {"name": "a"}, {"name": "b", "details": "x"}, {"name": "big"}]}' % row)
+    rows, line = modelstate.list_models(), "⚠ ollama: 1 on-disk row could not be used"
+    assert [(model.name, model.loaded) for model in rows] == [("big", True), ("a", False), ("b", False)] and (rows.unusable, rows.disk_unusable) == (0, 1)
+    table = format_models(rows).split("\n")
+    assert "○ 2 on disk" in table[1] and table[-1] == f"[yellow]{line}[/]"
+    app = app_module.FleetTUI()
+    app.refresh_panels = lambda: None
+    async with app.run_test(size=(120, 40)) as pilot:
+        app.action_models_list()
+        await pilot.pause()
+        said = [str(widget.render()) for widget in app.screen.query("#modalbody Static")]
+    assert [text.split()[1] for text in said[:-1]] == ["a", "b", "big"] and said[-1] == line
 
 
 def test_the_unload_key_names_the_sidecars_also_if_ollama_did_not_answer(key_u):

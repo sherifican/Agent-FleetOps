@@ -1,5 +1,12 @@
 ## Unreleased
 
+- MODELS says `ollama did not answer: its models are not known` if so, or only of the loaded ones or those on disk. Before, it said `(no models)`.
+- HEALTH, `fleet status` and `fleet context` leave out a row of ollama's loaded models without a usable name and say how many there are. Before,
+  they listed it as `?` or `[]`, and a row that is no object stopped all three.
+- A row of ollama's models on disk without a usable name is left out and counted. Before, a name that is a list stopped the refresh and `u`, and
+  a row that is no object took all models on disk with it.
+- A model whose `size_vram` is no amount, such as a text, `may run on the CPU`. Before, the panel said that it runs there.
+- A variable such as `FLEET_TUI_STALE_SECS` that stops the start of `python -m fleet_tui` is no longer printed in a form that a CI log reads as a command.
 - The JSON of `fleet status` and `fleet context` has one more key, `gpu_unread`: `true` if the list `gpu` is perhaps not complete, or a number in it not
   sure. Before, `"gpu": []` stood for a machine without a card and for cards that could not be read.
 - If `nvidia-smi` gives two cards the same number, or a card none, HEALTH, `fleet status`, `fleet context` and the window of the alerts say so, and the header

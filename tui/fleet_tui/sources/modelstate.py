@@ -5,7 +5,7 @@ safe-default to []. Loaded models come from /api/ps (with an idle-unload countdo
 the rest of the pulled models (/api/tags) are the cold/idle set.
 """
 from fleet_tui.models import ModelState, InstalledModel
-from fleet_tui.sources.health import card_value
+from fleet_tui.sources.health import card_value, is_model
 from fleet_tui.sources.receipts import Rows, amount, load_json
 import datetime
 import subprocess
@@ -91,19 +91,24 @@ def read_ps() -> list:
 
 
 def read_tags() -> list:
-    """All pulled model NAMES (on disk) from ollama /api/tags. Safe: [] on any error."""
+    """All pulled model NAMES (on disk) from ollama /api/tags, None for a row that names no model. Never raises: an empty Rows with
+    `unread` set if ollama does not answer with a list of models."""
     try:
         r = urllib.request.urlopen(f"{OLLAMA}/api/tags", timeout=5)
-        return [m.get("name", "?") for m in load_json(r.read().decode()).get("models", [])]
+        found = load_json(r.read().decode())["models"]
+        if isinstance(found, list):
+            return [m["name"] if is_model(m) else None for m in found]
     except Exception:
-        return []
+        pass
+    return Rows(unread=1)
 
 
 def read_tags_full() -> list:
     """Raw pulled-model records (name + size + details) from ollama /api/tags. Safe: [] on any error."""
     try:
         r = urllib.request.urlopen(f"{OLLAMA}/api/tags", timeout=5)
-        return load_json(r.read().decode()).get("models", [])
+        found = load_json(r.read().decode())["models"]
+        return found if isinstance(found, list) else []
     except Exception:
         return []
 
@@ -160,13 +165,14 @@ def read_sidecars() -> list:
 
 def build_installed(tag_models: list) -> list:
     """PURE composer: raw /api/tags records → InstalledModel inventory, sorted by size (largest first).
-    No I/O — the unit-test target. Missing fields degrade to safe defaults, never raise."""
-    out = []
-    for m in tag_models or []:
-        det = m.get("details") or {}
+    No I/O — the unit-test target. Missing fields degrade to safe defaults, never raise. A row that names no model is left out, and
+    `unusable` of the result counts it."""
+    out = Rows(unusable=sum(not is_model(m) for m in tag_models or []))
+    for m in filter(is_model, tag_models or []):
+        det = m.get("details") if isinstance(m.get("details"), dict) else {}
         modified = str(m.get("modified_at", "") or "")[:10]   # date portion of the RFC3339 stamp
         out.append(InstalledModel(
-            name=m.get("name", "?"),
+            name=m["name"],
             size_gb=round(amount(m.get("size")) / 1e9, 1),
             family=str(det.get("family", "") or ""),
             quant=str(det.get("quantization_level", "") or ""),
@@ -202,16 +208,12 @@ def _idle_in(expires_at, now_epoch: float) -> str:
 
 def _on_cpu(model: dict) -> str:
     """How much of a model of /api/ps is not in the memory of a card: "all", "part" or "". `size_vram` is as much as `size` if ollama has
-    put the whole model there. Without the key it is not known: "untold"."""
-    if "size_vram" not in model:
-        return "untold"
-    on_card = amount(model["size_vram"])
-    return "all" if not on_card else "part" if on_card < amount(model.get("size")) else ""
-
-
-def _is_model(row) -> bool:
-    """Whether a row of /api/ps names a model. One without a name cannot be shown as a model, nor stopped."""
-    return isinstance(row, dict) and isinstance(row.get("name"), str) and bool(row["name"].strip())
+    put the whole model there. If the key is missing or is no amount it is not known: "untold"."""
+    value = model.get("size_vram")
+    on_card = amount(value)   # 0 also for what is no amount
+    if not on_card:
+        return "untold" if isinstance(value, bool) or value not in (0, "0") else "all"
+    return "part" if on_card < amount(model.get("size")) else ""
 
 
 def build_model_states(ps_models: list, tag_names: list, now_epoch: float, gpu_busy: bool | None = False, sidecars=None) -> list:
@@ -222,10 +224,11 @@ def build_model_states(ps_models: list, tag_names: list, now_epoch: float, gpu_b
     
     New: sidecars parameter accepts a list of sidecar records from read_sidecars() and appends them
     as LOADED ModelStates after ollama-loaded models but before cold on-disk models.
-    A row of /api/ps that names no model is left out, and `unusable` of the result counts it."""
-    states = Rows(unusable=sum(not _is_model(m) for m in ps_models))
+    A row of /api/ps that names no model is left out, and `unusable` of the result counts it; so is a name on disk that is none, for
+    which `disk_unusable` is the count."""
+    states = Rows(unusable=sum(not is_model(m) for m in ps_models))
     loaded_names = set()
-    for m in filter(_is_model, ps_models):
+    for m in filter(is_model, ps_models):
         name = m["name"]
         loaded_names.add(name)
         on_cpu = _on_cpu(m)
@@ -248,19 +251,21 @@ def build_model_states(ps_models: list, tag_names: list, now_epoch: float, gpu_b
         states.append(ModelState(name=nm, loaded=True, gb=gb, idle_in="", busy=None if busy is None else bool(busy),   # None: not known
                                  sidecar=True))
     
-    for name in tag_names:
+    disk_names = [name for name in tag_names if isinstance(name, str) and name.strip()]
+    states.disk_unusable = len(tag_names) - len(disk_names)
+    for name in disk_names:
         if name not in loaded_names:
             states.append(ModelState(name=name, loaded=False))
     return states
 
 
 def list_models() -> list:
-    """Convenience: current fleet-model states (loaded + cold), with in-flight detection. `unread` is set as by read_ps(), and
-    `unusable` as by build_model_states()."""
+    """Convenience: current fleet-model states (loaded + cold), with in-flight detection. `unread` is set as by read_ps(),
+    `disk_unread` as by read_tags(), and `unusable` and `disk_unusable` as by build_model_states()."""
     ps, tags, now = read_ps(), read_tags(), time.time()
     # After the lists, which can take seconds: a request that starts meanwhile is still seen, unless the load comes from the cache.
     # The sidecars are asked after it, so for `u` the load is older by what they take.
     util = read_gpu_util()
     states = build_model_states(ps, tags, now, gpu_busy=None if util is None else util >= BUSY_UTIL, sidecars=read_sidecars())
-    states.unread = getattr(ps, "unread", 0)
+    states.unread, states.disk_unread = getattr(ps, "unread", 0), getattr(tags, "unread", 0)
     return states

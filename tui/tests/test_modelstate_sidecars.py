@@ -122,7 +122,7 @@ def sidecar(monkeypatch):
         def web(url, **kw):
             if ":8336/" in str(url):
                 return io.BytesIO(json.dumps({"data": [{"id": "[b] vision"}]}).encode())
-            if str(url).endswith("/api/ps"):
+            if str(url).endswith(("/api/ps", "/api/tags")):
                 return io.BytesIO(b'{"models": []}')
             raise OSError("nobody")
         for cache in ("_sidecar_busy_cache", "_sidecar_vram_cache", "_util_cache"):

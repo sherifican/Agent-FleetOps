@@ -1171,6 +1171,8 @@ class ModelsListModal(FleetModal):
                         yield Static(line, classes="itembody")
                 else:
                     yield Static("no models found (ollama unreachable?).", classes="itembody")
+                if getattr(self._installed, "unusable", 0):
+                    yield Static(fmt.format_unusable(self._installed.unusable, "on-disk ", "ollama"), classes="itembody")
             yield Static("read-only inventory · click anywhere or Esc to close", id="modalhint")
 
     def on_click(self) -> None:

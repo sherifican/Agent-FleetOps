@@ -86,6 +86,7 @@ class HealthSnapshot:
     swap_pct: int = 0                                           # Swap usage percentage
     caps_unread: bool = False                                    # fleet-doctor gave no answer, or one with a part missing
     no_doctor: bool = False                                      # fleet-doctor is not installed, so no capability was checked
+    loaded_unusable: int = 0                                     # rows of ollama's /api/ps that name no model; `loaded` leaves them out
 
 
 @dataclass

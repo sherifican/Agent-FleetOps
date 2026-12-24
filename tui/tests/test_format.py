@@ -742,9 +742,9 @@ def test_the_command_line_prints_through_say_only():
     assert seen["__main__.py"]["say"] > 80 and seen["__main__.py"]["say_json"] > 10 and seen["modes.py"]["say"] == 4   # control
 
 
-@pytest.mark.parametrize("module", ["fleet_tui.fleet_cli.__main__", "fleet_tui.serve"])
+@pytest.mark.parametrize("module", ["fleet_tui.fleet_cli.__main__", "fleet_tui.serve", "fleet_tui.__main__"])
 def test_a_variable_that_stops_an_import_is_printed_as_no_command(monkeypatch, capsys, module):
-    """The hook was set after the imports, so a bad FLEET_TUI_STALE_SECS was quoted as it is; the web server had no hook."""
+    """The hook was set after the imports, so a bad FLEET_TUI_STALE_SECS was quoted as it is; the web server and the monitor had no hook."""
     import runpy
     import sys
     from types import ModuleType
@@ -753,7 +753,8 @@ def test_a_variable_that_stops_an_import_is_printed_as_no_command(monkeypatch, c
     monkeypatch.setitem(sys.modules, "textual_serve.server", ModuleType("textual_serve.server"))
     sys.modules["textual_serve.server"].Server = object
     monkeypatch.delattr(sources, "dispatch", raising=False)   # so that it is imported again
-    for name in ("fleet_tui.sources.dispatch", module):
+    monkeypatch.delattr("fleet_tui.app", raising=False)
+    for name in ("fleet_tui.sources.dispatch", "fleet_tui.app", module):
         monkeypatch.delitem(sys.modules, name, raising=False)
     for name in ("FLEET_TUI_STALE_SECS", "FLEET_TUI_SERVE_PORT"):
         monkeypatch.setenv(name, f"5\n{HASH}error]w")

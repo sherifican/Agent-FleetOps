@@ -50,6 +50,12 @@ def cards_unread(gpu) -> str:
     return f"{said} (nvidia-smi)" if said else ""
 
 
+def loaded_unusable(snapshot) -> str:
+    """What stands under the loaded models if ollama listed a row that names none; "" if not."""
+    count = snapshot.loaded_unusable
+    return f"ollama: {count} loaded-model row{'s' * (count > 1)} could not be used" if count else ""
+
+
 def fleet_presets(args) -> None:
     """Handle 'fleet presets' command."""
     try:
@@ -219,6 +225,8 @@ def fleet_status(args) -> None:
             say("Loaded models:")
             for m in health_snapshot.loaded:
                 say(f"  {m.name} ({'memory could not be read' if m.gb is None else f'{m.gb} GB'})")
+            if loaded_unusable(health_snapshot):
+                say(f"  {loaded_unusable(health_snapshot)}")
             say("GPU usage:")
             for i, g in enumerate(health_snapshot.gpu):
                 say(f"  Card {i}: {card_text(g)}")
@@ -521,6 +529,8 @@ def fleet_context(args) -> None:
                     say(f"- {m.name} ({'memory could not be read' if m.gb is None else f'{m.gb} GB'})")
             else:
                 say("- None")
+            if loaded_unusable(health_snapshot):
+                say(f"- {loaded_unusable(health_snapshot)}")
                 
             say("")
             say("### GPU usage")

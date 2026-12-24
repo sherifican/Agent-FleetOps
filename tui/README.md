@@ -18,7 +18,7 @@ Also: `fleet_tui/fleet_cli/` (control-plane runners), `tests/` + `tests/fixtures
 
 A CI service reads some lines of a log as commands: `##[...]` and `##vso[...]` anywhere in a line, and `::name::` at its start. The command
 `fleet` quotes names, paths, arguments and the output of dispatches, which can hold such text. So it prints `##[` as `##\x5b` and a `::` at the
-start of a line as `\x3a:`, in an error message and a traceback too. The traceback of `python -m fleet_tui.serve` is printed in the same way. A name with a character that does not print is quoted as Python writes it if it is part of a
+start of a line as `\x3a:`, in an error message and a traceback too. The traceback of `python -m fleet_tui.serve` is printed in the same way, and so is that of `python -m fleet_tui` if it cannot start. A name with a character that does not print is quoted as Python writes it if it is part of a
 usage error. In JSON the `[` is `\u005b`, which is the same text to a JSON reader. All other text is printed as it is.
 
 ## Panels with more lines than fit
@@ -70,7 +70,7 @@ leaves such a model loaded and says so, as the model may be at work. It does so 
 The load of a card says nothing of a model that ollama runs on the CPU. So a model of which ollama has put nothing on a card (`size_vram` of
 its `/api/ps` is 0) is marked with `?` whatever the load is, and `u` leaves it loaded and says why. One that is partly on a card counts as at work
 from a load of 20%, and is marked with `?` below it, not `idle`: while it works, the card waits for the CPU most of the time, so its load
-can stay low. If ollama gives no `size_vram`, it is not known where the model runs: it is marked with `?` and stays loaded in the same way.
+can stay low. If ollama gives no `size_vram`, or one that is no amount, it is not known where the model runs: it is marked with `?` and stays loaded in the same way.
 `ollama stop <model>` unloads any of them.
 
 `u` asks ollama for the loaded models when it is pressed, but the GPU load it acts on can be older. A load is used for up to two
@@ -82,7 +82,9 @@ With a load that was 1.9 s old and three sidecars that took 1.5 s each, I measur
 command was sent, not that the model is unloaded; the MODELS panel shows that. If ollama does not answer, `u` says so and unloads nothing. A request that starts after the load was read is not seen, and `u` can cut it off.
 
 A row of `/api/ps` whose `name` is missing, empty or no text is no model to MODELS and `u`. It is left out, both say how many there are, and
-nothing is stopped for it. HEALTH, `fleet status` and `fleet context` list such a row as ollama gives it.
+nothing is stopped for it. HEALTH and the text of `fleet status` and `fleet context` leave it out and count it too; their JSON leaves it out without a
+count. A row of `/api/tags`, the models on disk, is treated the same way in MODELS and in the window of `m`. If ollama does not answer, MODELS says that
+its models are not known, also on a machine without ollama; `(no models)` stands there only if ollama answered that it has none. HEALTH says `loaded: none` in both cases.
 
 ## Boxes configuration
 

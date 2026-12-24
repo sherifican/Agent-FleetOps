@@ -478,6 +478,8 @@ def format_health(snap: HealthSnapshot, frame=None, hist=None, net=None) -> str:
         lines.append("loaded: " + ", ".join(loaded_lines))
     else:
         lines.append("loaded: none")
+    if snap.loaded_unusable:
+        lines.append(format_unusable(snap.loaded_unusable, "loaded-model ", "ollama"))
 
     # vram note
     if snap.vram_note:
@@ -752,11 +754,16 @@ def cpu_reasons(models) -> list:
 
 def format_models(states: list, frame=None) -> str:
     """KANBAN: models by state across 3 columns — IN-FLIGHT (busy) | LOADED (warm) | IDLE (on disk). A loaded model that could
-    not be checked stands under LOADED with a ?, and a line under the table says for what. So does one for the rows without a name.
+    not be checked stands under LOADED with a ?, and a line under the table says for what. So does one for the rows without a name,
+    and one if ollama did not answer.
     `frame` (int) pulses the IN-FLIGHT markers so busy models visibly 'work'; frame=None = static."""
-    left_out = list(filter(None, [format_unusable(getattr(states, "unusable", 0), "loaded-model ", "ollama")]))
+    left_out = list(filter(None, [format_unusable(getattr(states, "unusable", 0), "loaded-model ", "ollama"),
+                                  format_unusable(getattr(states, "disk_unusable", 0), "on-disk ", "ollama")]))
+    unread, disk_unread = getattr(states, "unread", 0), getattr(states, "disk_unread", 0)
+    if unread or disk_unread:   # dim: a machine can do without ollama
+        left_out.append(f"[dim]ollama did not answer: its {'models' if unread and disk_unread else 'loaded models' if unread else 'models on disk'} are not known[/]")
     if not states:
-        return "\n".join(["(no models)", *left_out])
+        return "\n".join(["(no models)"] * (not unread and not disk_unread) + left_out)
     flight = [s for s in states if s.loaded and s.busy]
     loaded = [s for s in states if s.loaded and not s.busy]
     idle = [s for s in states if not s.loaded]

@@ -372,7 +372,7 @@ def test_the_new_field_stands_behind_the_published_ones():
     published = """
         services loaded vram_note critical_caps reliability_tail gpu cpu_temp cpu_util ssd_temp ssd_ext_temp uptime
         xid disk_free_gb disk_total_gb ram_used_gb ram_total_gb ram_pct swap_used_gb swap_total_gb swap_pct""".split()
-    assert [field.name for field in dataclasses.fields(HealthSnapshot)] == published + ["caps_unread", "no_doctor"]
+    assert [field.name for field in dataclasses.fields(HealthSnapshot)] == published + ["caps_unread", "no_doctor", "loaded_unusable"]
 
 
 @pytest.mark.parametrize("answer,lines", [
@@ -410,6 +410,47 @@ def test_the_gpu_error_that_is_shown_names_its_marker(tmp_path, monkeypatch, lin
     monkeypatch.setenv("FLEET_TUI_GPU_FORENSICS_LOG", str(log))
     found = health.read_stability()["xid"]
     assert found == shown and len(found) <= 48
+
+
+# ---- a row of ollama's loaded models that names none ----
+
+GOOD = '{"name": "big", "size": 9000000000}'
+
+
+@pytest.mark.parametrize("answer,models,count", [
+    *((f'{{"models": [{row}, {GOOD}]}}', ["big"], 1) for row in ('{"size": 5}', '{"name": []}', '{"name": null}', '{"name": " "}', "5", "null", "[]")),
+    ('{"models": [5, {}]}', [], 2), ('{"models": null}', [], 0), ('{"models": 5}', [], 0), ("[]", [], 0), (f'{{"models": [{GOOD}]}}', ["big"], 0), ('{"models": []}', [], 0)],
+    ids=["no-name", "a-list", "null", "blank", "a-number", "no-row", "an-empty-list", "two", "models-null", "models-a-number", "control-no-object", "control-good", "control-none"])
+def test_a_row_of_ollama_without_a_name_is_counted_and_not_shown(monkeypatch, capsys, answer, models, count):
+    """HEALTH and the command line showed it as `?` or `[]`, and one that is no object stopped the refresh and both commands."""
+    import io
+    import sys
+    from fleet_tui.fleet_cli import __main__ as cli
+    from fleet_tui.widgets.format import format_health
+
+    def web(url, **kw):
+        if str(url).endswith("/api/ps"):
+            return io.BytesIO(answer.encode())
+        raise OSError("nobody")
+    monkeypatch.setattr(health.subprocess, "run", Mock(side_effect=FileNotFoundError(2, "No such file or directory")))
+    monkeypatch.setattr(health.urllib.request, "urlopen", web)
+    monkeypatch.setattr(cli.jobs, "list_jobs", lambda: [])
+    monkeypatch.setattr(cli.dispatch, "recent", lambda: [])
+    monkeypatch.setattr(cli.cloud_legs, "cloud_snapshot", lambda rows: [])
+    said = f"ollama: {count} loaded-model row{'s' * (count > 1)} could not be used"
+    lines = re.sub(r"\[[^]]*\]", "", format_health(snapshot())).split("\n")
+    at = next(number for number, line in enumerate(lines) if line.startswith("loaded: "))
+    assert lines[at] == "loaded: " + ("big 9.0GB" if models else "none") and (lines[at + 1:at + 2] == [f"⚠ {said}"]) is bool(count)
+    for verb, mark in (("status", "  "), ("context", "- ")):
+        capsys.readouterr()
+        monkeypatch.setattr(sys, "argv", ["fleet", verb])
+        cli.main()
+        block = capsys.readouterr().out.split("oaded models")[1].split("GPU usage")[0].strip(":\n# ").split("\n")
+        rows = ["big (9.0 GB)"] * bool(models) or ["None"] * (verb == "context")
+        assert [line.strip(" -") for line in block if line.strip()] == rows + [said] * bool(count)
+        monkeypatch.setattr(sys, "argv", ["fleet", verb, "--json"])
+        cli.main()
+        assert json.loads(capsys.readouterr().out)["loaded_models"] == [{"name": "big", "gb": 9.0}] * bool(models)
 
 
 # ---- a card that nvidia-smi could not read ----

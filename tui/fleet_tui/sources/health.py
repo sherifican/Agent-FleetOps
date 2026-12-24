@@ -146,10 +146,15 @@ def read_ollama_ps() -> list:
         try:
             response = urllib.request.urlopen("http://localhost:11434/api/ps", timeout=5)
             data = load_json(response.read().decode())
-            return data.get("models", [])
+            return data["models"] if isinstance(data["models"], list) else []
         except Exception:
             return []
     return _cached("ollama_ps", OLLAMA_PS_TTL, _do)
+
+
+def is_model(row) -> bool:
+    """Whether a row of ollama's /api/ps or /api/tags names a model. One without a name cannot be shown as a model, nor stopped."""
+    return isinstance(row, dict) and isinstance(row.get("name"), str) and bool(row["name"].strip())
 
 
 def configured_services() -> list:
@@ -426,9 +431,11 @@ def build_snapshot(doctor: dict, ps: list, services: dict, reliability_tail: str
                    cpu_util: int = None, sidecars: list = None, meminfo: dict = None) -> HealthSnapshot:
     """Compose a HealthSnapshot from parsed data. `sidecars` = llama-server sidecar records
     (modelstate.read_sidecars) — they're loaded local models too, so HEALTH's `loaded:` must
-    count them. Without this, HEALTH shows 'loaded: none' while a resident sidecar (gemma4-vision
+    count them. A row of `ps` that names no model is left out, and `loaded_unusable` counts it. Without the sidecars, HEALTH shows 'loaded: none' while a resident sidecar (gemma4-vision
     :8336 / GLM :8090) is holding VRAM — the HEALTH↔MODELS discrepancy the owner spotted."""
-    loaded = [LoadedModel(name=m.get("name", "?"), gb=round(amount(m.get("size")) / 1e9, 1)) for m in ps]
+    ps, rows = [m for m in ps if is_model(m)], len(ps)
+    loaded_unusable = rows - len(ps)
+    loaded = [LoadedModel(name=m["name"], gb=round(amount(m.get("size")) / 1e9, 1)) for m in ps]
     for sc in (sidecars or []):
         loaded.append(LoadedModel(name=f"{sc.get('name','?')} (:{sc.get('port','?')})", gb=sc.get("gb", 0.0)))
 
@@ -477,6 +484,7 @@ def build_snapshot(doctor: dict, ps: list, services: dict, reliability_tail: str
         caps_unread=not no_doctor and (not isinstance(capabilities, list)
                                        or not all(has(c, "capability") and has(c, "kind") for c in listed)),
         no_doctor=no_doctor,
+        loaded_unusable=loaded_unusable,
     )
 
 
