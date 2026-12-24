@@ -40,7 +40,8 @@ TERMINAL_REASONS = {'completed': None, **dict.fromkeys((
     'tool_deferred_unavailable', 'turn_setup_failed'), 'TURN_NOT_COMPLETED')}
 # The first of these that holds is the one that is named.
 END_CODES = ('TURN_REFUSED', 'API_ERROR', 'ANSWER_CUT', 'TURN_NOT_COMPLETED', 'END_REASON_UNKNOWN')
-END_FIELDS = ('stop_reason', 'terminal_reason', 'api_error_status')
+# What the receipt repeats. No code comes from api_error: it is what tells a cut answer of the real client from another error.
+END_FIELDS = ('stop_reason', 'terminal_reason', 'api_error_status', 'api_error')
 MAX_VALUE = 200     # characters of JSON text that the receipt repeats of one of these fields
 
 

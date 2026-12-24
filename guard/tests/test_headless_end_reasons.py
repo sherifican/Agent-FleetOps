@@ -17,6 +17,7 @@ REPO = Path(__file__).resolve().parents[2]
 SCRIPT = REPO / "guard/headless_turn_end.py"
 CLAIM = "The deploy is running."
 END = {"stop_reason": "end_turn", "terminal_reason": "completed", "api_error_status": None}
+FIELDS = [*END, "api_error"]          # what the receipt repeats; an ordinary capture has no api_error
 TERMINAL = ("max_turns tool_deferred aborted_streaming aborted_tools hook_stopped stop_hook_prevented background_requested blocking_limit "
             "rapid_refill_breaker prompt_too_long image_error model_error api_error malformed_tool_use_exhausted budget_exhausted "
             "structured_output_retry_exhausted tool_deferred_unavailable turn_setup_failed").split()
@@ -60,13 +61,20 @@ def test_a_reported_end(tmp_path, field, value, code):
     end = check(tmp_path, code, **{field: value})
     assert (end["coverage"], end["findings"]) == ("result-text-only", [])
     given = {k: v for k, v in {**END, field: value}.items() if v is not ...}
-    assert end["reported_end"] == {"given": given, "absent": [field] if value is ... else [], "cut": []}
+    assert end["reported_end"] == {"given": given, "absent": [k for k in FIELDS if k not in given], "cut": []}
     assert check(tmp_path, "UNBACKED_CLAIM", **{field: value}, result=CLAIM)["findings"]           # a claim comes first
+
+
+@pytest.mark.parametrize("value", ["max_output_tokens", "what", None, "", 7, False, ["x"], {}])
+def test_api_error_is_repeated_and_changes_no_code(tmp_path, value):
+    for code, worker, fields in (("PASS", 0, {}), ("TURN_REFUSED", 0, {"stop_reason": "refusal"}), ("WORKER_FAILED", 1, {}), ("TERMINAL_ERROR_FLAG", 0, {"is_error": True})):
+        end = check(tmp_path, code, worker=worker, api_error=value, **fields)["reported_end"]
+        assert end == {"given": {**END, **fields, "api_error": value} if "is_error" not in fields else {**END, "api_error": value}, "absent": [], "cut": []}
 
 
 def test_a_capture_that_says_nothing_of_its_end_passes_and_shows_it(tmp_path):
     end = check(tmp_path, "PASS", **dict.fromkeys(END, ...))
-    assert end["reported_end"] == {"given": {}, "absent": ["stop_reason", "terminal_reason", "api_error_status"], "cut": []}
+    assert end["reported_end"] == {"given": {}, "absent": FIELDS, "cut": []}
 
 
 @pytest.mark.parametrize("stop, terminal, api, code", [
@@ -190,7 +198,7 @@ def test_a_scan_that_fails_for_one_answer(adapter, tmp_path, capsys, monkeypatch
 
 def test_the_real_capture_shows_the_end_it_had(tmp_path):
     raw = (REPO / "guard/tests/fixtures/headless_turn_end/real-success.json").read_text()
-    assert check(tmp_path, "PASS", raw=raw)["reported_end"] == {"given": END, "absent": [], "cut": []}
+    assert check(tmp_path, "PASS", raw=raw)["reported_end"] == {"given": END, "absent": ["api_error"], "cut": []}
 
 
 # ---- what a real client writes -------------------------------------------------------------------------------------
@@ -204,8 +212,9 @@ MEASURED = {
     **dict.fromkeys(("compaction", "pause_turn"), (0, "TURN_NOT_COMPLETED", "TURN_NOT_COMPLETED")),
     **dict.fromkeys(("refusal", "refuse_after_tool", "max_tokens", "model_context_window_exceeded", "http400", "http529", "maxturns"),
                     (1, "WORKER_FAILED", "TERMINAL_ERROR_FLAG"))}
+CUT = "max_output_tokens"      # for the limit of the output and of the context alike; nothing else in the capture says that it was cut
 GIVEN = {"refusal": ("refusal", "api_error", None), "refuse_after_tool": ("refusal", "api_error", None),
-         "max_tokens": ("stop_sequence", "api_error", None), "model_context_window_exceeded": ("stop_sequence", "api_error", None),
+         "max_tokens": ("stop_sequence", "api_error", None, CUT), "model_context_window_exceeded": ("stop_sequence", "api_error", None, CUT),
          "http400": ("stop_sequence", "api_error", 400), "http529": ("stop_sequence", "api_error", 529), "maxturns": ("tool_use", "max_turns", ...),
          "schema": ("tool_use", "completed", None), "background": ("end_turn", "completed", None)}
 
@@ -227,7 +236,7 @@ def test_the_captures_of_a_real_client(tmp_path, mode, build, exited):
     if (mode, build) == ("background", OLD):
         code = "PASS"
     end = check(tmp_path, code, raw=json.dumps(row["capture"]), worker=status if exited != "0" else 0)
-    given = dict(zip(END, GIVEN.get(mode, (mode, "completed", None))))
+    given = dict(zip(FIELDS, (*GIVEN.get(mode, (mode, "completed", None)), ...)))
     assert end["reported_end"] == {"given": {k: v for k, v in given.items() if v is not ...}, "absent": [k for k, v in given.items() if v is ...], "cut": []}
     assert named(end) == ([("deploy is running", "earlier_results[0]")] if code == "UNBACKED_CLAIM" else [])
 
@@ -268,9 +277,9 @@ def test_a_failed_worker_without_a_readable_capture_reports_no_end(tmp_path, raw
 
 def test_a_failed_worker_with_a_readable_capture_reports_its_end_and_nothing_else(tmp_path):
     end = check(tmp_path, "WORKER_FAILED", worker=1, stop_reason="refusal", terminal_reason=..., result=CLAIM, earlier_results=3)
-    assert end["reported_end"] == {"given": {"stop_reason": "refusal", "api_error_status": None}, "absent": ["terminal_reason"], "cut": []}
+    assert end["reported_end"] == {"given": {"stop_reason": "refusal", "api_error_status": None}, "absent": ["terminal_reason", "api_error"], "cut": []}
     assert (end["coverage"], end["findings"], end["config_refusals"]) == ("none", [], [])
-    assert check(tmp_path, "WORKER_FAILED", worker=1, raw='{"x": 1}')["reported_end"]["absent"] == list(END)
+    assert check(tmp_path, "WORKER_FAILED", worker=1, raw='{"x": 1}')["reported_end"]["absent"] == FIELDS
 
 
 @pytest.mark.parametrize("worker", [0, 1])
