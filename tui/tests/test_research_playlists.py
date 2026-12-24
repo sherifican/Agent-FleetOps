@@ -106,6 +106,13 @@ def _script(tmp_path, monkeypatch):
     monkeypatch.setenv("FLEET_TUI_CURATION_DIR", str(tmp_path))
 
 
+def _raises(tmp_path, monkeypatch):
+    def fails(*args):
+        raise ValueError("no path")
+    _script(tmp_path, monkeypatch)
+    monkeypatch.setattr(rp, "request_check", fails)
+
+
 def _no_script(tmp_path, monkeypatch):
     monkeypatch.delenv("FLEET_TUI_CURATION_DIR", raising=False)
 
@@ -113,7 +120,7 @@ def _no_script(tmp_path, monkeypatch):
 REQUESTED = "▶ Requested check: [/b] talks — the orchestrator will stage any new videos"
 NOT_REQUESTED = "Check not requested: [/b] talks — the request could not be written"
 ASKED = {"in-the-way": (_in_the_way, _script, NOT_REQUESTED), "not-writable": (_not_writable, _script, NOT_REQUESTED),
-         "in-the-way-no-script": (_in_the_way, _no_script, NOT_REQUESTED),
+         "in-the-way-no-script": (_in_the_way, _no_script, NOT_REQUESTED), "raises": (lambda folder: None, _raises, NOT_REQUESTED),
          "control": (lambda folder: None, _script, REQUESTED), "control-no-script": (lambda folder: None, _no_script, "not configured: curation_dir")}
 
 
