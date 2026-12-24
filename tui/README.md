@@ -21,7 +21,7 @@ that run now, always a number. `jobs_file_unread` is `true` if `jobs.json` is th
 jobs; the count then leaves out every job of that file, so 0 does not say that none runs. Otherwise it is `false`, also without
 that file. `digest --json` has the same key in `counts`, for its `jobs_ok`, `jobs_fail` and `jobs_running`. `loaded_models` gives
 the name and size of each loaded model, not whether it is at work. The MODELS panel does, and marks a sidecar with `?` if `ss`,
-which it asks for open connections, is missing or fails.
+which it asks for open connections, gave no answer. A connection that `ss` lists counts as work, also if `ss` ended with an error.
 
 ## Boxes configuration
 

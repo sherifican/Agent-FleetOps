@@ -47,8 +47,8 @@ _sidecar_busy_cache = {}
 def _sidecar_busy(port) -> bool | None:
     """True iff the sidecar on `port` has an ACTIVE inbound request — i.e. an ESTABLISHED TCP
     connection whose LOCAL (source) port is the sidecar port (a client mid-request holds the
-    connection open during generation). None if `ss` is missing, fails or takes too long, so that this is not known.
-    Cached ~2s. Never raises.
+    connection open during generation). None if `ss` gave no answer, so that this is not known: it is missing, takes
+    too long, or lists nothing and ends with an error. A listed connection counts also if it ended with an error. Cached ~2s. Never raises.
 
     This REPLACES the old heuristic that marked a sidecar in-flight from GLOBAL gpu-busyness,
     which mislabeled an idle resident sidecar (e.g. gemma4-vision :8336) as 'in-flight' whenever
