@@ -136,7 +136,7 @@ ASKED = {"in-the-way": (_in_the_way, _script, NOT_REQUESTED), "not-writable": (_
          "in-the-way-no-script": (_in_the_way, _no_script, NOT_REQUESTED), "raises": (lambda folder: None, _raises, NOT_REQUESTED),
          "control": (lambda folder: None, _script, REQUESTED), "no-script": (lambda folder: None, _no_script, NO_MESSAGE + "(set FLEET_TUI_CURATION_DIR, or curation_dir in ~/.config/fleet_tui/paths.json)"),
          "no-script-own-folder": (lambda folder: None, _own_folder, NO_MESSAGE + "(set FLEET_TUI_CURATION_DIR, or curation_dir in /x/[b]/fleet_tui/paths.json)"),
-         "switched-off": (lambda folder: None, _switched_off, NO_MESSAGE + "(FLEET_TUI_CURATION_DIR has no usable value)")}
+         "switched-off": (lambda folder: None, _switched_off, NO_MESSAGE + "(FLEET_TUI_CURATION_DIR has no usable value; while it is set, paths.json is not read)")}
 
 
 @pytest.mark.parametrize("width", [80, 120, 200])

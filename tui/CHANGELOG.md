@@ -12,7 +12,8 @@
 - The rows under the name of a box in the MODELS panel say `busy` for a model or a sidecar that is at work. Before, they said `idle`,
   unless a relay file had a `state` of `busy`. A row of such a file with `"busy": true` and no `state` is `busy` too, and has its rate.
 - With an entry in `jobs.json` that could not be used, the header says, for example, `jobs.json: 1 row not used` in the place of
-  `✓clear`, the dot of HEALTH is yellow unless an alert makes it red, and the window of the alerts names the entry and does not say `all clear`.
+  `✓clear`, the dot of HEALTH is yellow unless an alert makes it red, and the window of the alerts names the file and
+  the number of such entries and does not say `all clear`.
 - A click on a playlist without a `curation_dir` says that the check is requested and no message was sent, and where to set the key.
   Before, it only said `not configured: curation_dir`, although the request had been written.
 - The `codex` bridge says `port could not be checked (ss -ltn)` if there is no `ss`, or if it fails, takes too long or prints
