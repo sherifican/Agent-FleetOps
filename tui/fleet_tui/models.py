@@ -128,7 +128,7 @@ class Playlist:
     name: str
     url: str = ""
     kind: str = "youtube"
-    last_checked: str | None = ""   # ISO ts of the last owner-requested check, "" if never, None if its entry could not be read
+    last_checked: str | None = ""   # ISO ts of the last owner-requested check, "" if never, None if it is not known
     last_result: str = ""    # short summary of the last stage pass, "" if none
 
 
