@@ -64,9 +64,9 @@ no_command() {
   printf '%s\n' "$out$text"
 }
 
-# A path in a command to copy: as before, or quoted by Bash when it cannot be shown as it is.
+# A path in a command to copy: between apostrophes, or quoted by Bash when it holds one or cannot be shown as it is.
 quoted() {
-  if [ "$(no_command "$1")" = "$1" ]; then printf "'%s'" "$1"; else no_command "$(printf '%q' "$1")"; fi
+  if [[ $1 != *\'* ]] && [ "$(no_command "$1")" = "$1" ]; then printf "'%s'" "$1"; else no_command "$(printf '%q' "$1")"; fi
 }
 
 usage_error() {

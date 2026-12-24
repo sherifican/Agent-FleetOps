@@ -584,7 +584,10 @@ refuses (`refused: a different hook already exists at ...; rerun with --pre-push
 ... Nothing was changed`). Decide what that hook is for before choosing between removing it
 yourself and `--replace`, which first backs it up (bytes and mode) to a file in
 `fleetops-hook-backups/` under the repository's Git common directory and prints two lines,
-`backup: <path>` and `restore: install -m <mode> '<backup>' '<hook>'`, and only then installs. A
+`backup: <path>` and `restore: install -m <mode> '<backup>' '<hook>'`, and only then installs. In the
+`restore:` line a path that holds an apostrophe, or a command for a CI log, is quoted by Bash (`printf %q`)
+instead, so the line can be copied. What Bash, `git`, `sed` or `tar` print by themselves is not changed: if such
+a message of the installer or of a hook quotes a path, a CI log can read a command in it. A
 symlinked destination or hooks directory is refused outright. The installer never edits
 `core.hooksPath`.
 

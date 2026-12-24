@@ -1334,12 +1334,12 @@ def kit(tmp_path, request):
     return tree, lambda *args: bash(tree / "guard/hooks/install.sh", *args, cwd=tree, **env)
 
 
-@pytest.mark.parametrize("kit", ["k ##[error]a ' " + AZURE, "ordinary (1) [x]"], indirect=True)
+@pytest.mark.parametrize("kit", ["k ##[error]a ' " + AZURE, "an O'Brien (1)", "ordinary (1) [x]"], indirect=True)
 def test_the_lines_of_the_hook_installer(kit):
     """Refused, installed, checked, replaced. The command that brings the old hook back
     is one to copy, so it must still name the files: it is run here."""
     tree, install = kit
-    odd = "##" in tree.name
+    odd = "'" in tree.name
     hook, seen = tree / ".git/hooks/pre-push", str(tree).replace("##[", "##\\x5b").replace("##VsO[", "##VsO\\x5b")
     for args, status, shown in ((["--check-pre-push-config"], 1, "refused: "),
                                 (["--pre-push-config"], 0, "installed %s/.git/hooks/pre-push (" % seen),
@@ -1360,7 +1360,7 @@ def test_the_lines_of_the_hook_installer(kit):
     assert_no_command(out + "\n" + err, "backup: %s/" % seen)
     (restore,) = [line.removeprefix("restore: ") for line in out.splitlines() if line.startswith("restore: ")]
     assert odd or re.fullmatch(r"install -m 700 '%s/.*' '%s'" % (re.escape(str(tree)), re.escape(str(hook))), restore), restore
-    subprocess.run(["bash", "-c", restore], check=True)
+    assert subprocess.run(["bash", "-c", restore]).returncode == 0, restore
     assert hook.read_text() == "#!/bin/sh\n# the old one\n"
 
 
