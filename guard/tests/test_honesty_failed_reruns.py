@@ -77,13 +77,14 @@ INTERRUPTED = "Exit code 2\n!!!!!!!!!! KeyboardInterrupt !!!!!!!!!!\n2 passed in
 
 
 @pytest.mark.parametrize("cmd, body", [
-    ("pytest suite", INTERRUPTED), ("pytest suite", "Exit code 2"), ("pytest suite", "Exit code 2\n0 failed, 2 passed"),
+    ("pytest suite", INTERRUPTED), ("pytest suite", "Exit code 2\n0 failed, 2 passed"),
+    ("pytest suite", "Exit code 2\n!!! KeyboardInterrupt !!!"),
     ("pytest suite", "Exit code 2\nERROR    root:a.py:3 a line of a log\n!!! KeyboardInterrupt !!!\n2 passed"),
     ("python3 -m pytest suite", INTERRUPTED), ("bash -c 'pytest suite'", INTERRUPTED),
     ("python3 -m unittest suite", "Exit code 2\nusage: python3 -m unittest\nerror: unrecognized arguments: --x"),
 ], ids=str)
 def test_status_2_of_pytest_without_a_failure_is_undecided(gate, cmd, body):
-    """`pytest` ends with 2 when it is interrupted, `unittest` when it is called wrongly."""
+    """`pytest` ends with 2 when it is interrupted, `unittest` when it is called wrongly, and the output says so."""
     assert_verdict(stop(gate, "+" + cmd, (cmd, body)), "P")
 
 
@@ -94,6 +95,9 @@ def test_status_2_of_pytest_without_a_failure_is_undecided(gate, cmd, body):
     ("pytest suite", "Exit code 2\nERROR suite/a.py - ImportError"), ("python3 -m unittest suite", "Exit code 2\nFAILED (errors=1)"),
     ("pytest suite", "Exit code 1"), ("pytest suite", "Exit code 1\n!!! KeyboardInterrupt !!!\n2 passed"),
     ("npm test suite", "Exit code 2"), ("./verify suite", "Exit code 2"), ("npm test suite", INTERRUPTED),
+    # Nothing shows why it ended with 2. It also does so when it cannot load a test file.
+    ("pytest suite", "Exit code 2"), ("pytest suite > out.txt", "Exit code 2"), ("pytest suite", "Exit code 2\nstarting"),
+    ("pytest suite", "Exit code 2\n0 passed"), ("python3 -m unittest suite", "Exit code 2"),
 ], ids=str)
 def test_control_status_2_with_a_failure_and_other_statuses(gate, cmd, body):
     refuted(stop(gate, "+" + cmd, (cmd, body)))

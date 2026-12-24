@@ -1343,6 +1343,8 @@ _BUILTIN_ERROR = re.compile(r"^(?:\S*/)?(?:(?:ba|da|z)?sh|\(eval\)): ?(?:-c: |ev
 _FAILED_COUNT = re.compile(r"\b[1-9]\d* (?:tests? )?(?:failed|failing|failures?|errors?)\b|\b(?:failures|errors)=[1-9]", re.I)
 # A line of the short summary; `ERROR    root:a.py:3 text` is a line of a log.
 _FAILED_LINE = re.compile(r"^(?:FAILED|ERROR) \S", re.M)
+# Why a run of pytest or unittest ended with 2 although no test failed: interrupted, or a wrong call.
+_NOT_FAILED = re.compile(r"\bKeyboardInterrupt\b|\b[1-9]\d* passed\b|^usage: ", re.M)
 # With these an earlier statement can end the call: `set -e`, `bash -ec`, `test -d a || exit 1`.
 _ENDS_EARLY = re.compile(r"\b(?:set|\w*sh)\s+(?:\S+\s+){0,4}?-\w*e|\b(?:errexit|exit|trap|failglob)\b")
 
@@ -1436,10 +1438,12 @@ def _failed_test_run(view, candidates, content, subj_re, began):
     text = _result_text(content)
     named = _FAILED_COUNT.search(text) or _FAILED_LINE.search(text)     # the output itself names a test that failed
     if code in ("3", "4", "5") and re.search(r"\bpy\.?test\b|\bunittest\b", stage) or (
-            code == "2" and not named and re.fullmatch(r"py\.?test(?:-?\d[\d.]*)?|unittest", _runner(stage) or "")):
+            code == "2" and not named and _NOT_FAILED.search(text)
+            and re.fullmatch(r"py\.?test(?:-?\d[\d.]*)?|unittest", _runner(stage) or "")):
         # An internal error, a wrong call, no test collected. 2 is a run that was interrupted (in unittest a wrong
-        # call), but also one that could not collect a test, and then the output names the error. Any other runner has
-        # a 2 of its own, `make` for every failure, so here the program that ran decides.
+        # call), but also one that could not load a test file. So the output has to show which: `pytest suite > out.txt`
+        # shows nothing, and counts as failed. Any other runner has a 2 of its own, `make` for every failure, so here
+        # the program that ran decides.
         return None
     if named:
         return run, whole
