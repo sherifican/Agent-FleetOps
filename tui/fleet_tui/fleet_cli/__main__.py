@@ -193,6 +193,7 @@ def fleet_status(args) -> None:
             "disk_total_gb": health_snapshot.disk_total_gb,
             "running_jobs_count": len(running_jobs),
             "jobs_file_unread": bool(getattr(all_jobs, "unread", 0)),
+            **({"jobs_rows_unused": all_jobs.unusable} if getattr(all_jobs, "unusable", 0) else {}),   # only then
             "active_cloud_legs_count": len(active_cloud_legs)
         }
         
@@ -214,7 +215,7 @@ def fleet_status(args) -> None:
             print(f"SSD Temp: {health_snapshot.ssd_temp}°C")
             print(f"Uptime: {health_snapshot.uptime}")
             print(f"Disk: {health_snapshot.disk_free_gb:.1f}/{health_snapshot.disk_total_gb:.1f} GB free")
-            print(f"Running jobs: {len(running_jobs)}" + f" ({jobs.UNREAD})" * bool(getattr(all_jobs, "unread", 0)))
+            print(f"Running jobs: {len(running_jobs)}" + f" ({jobs.left_out(all_jobs)})" * bool(jobs.left_out(all_jobs)))
             print(f"Active cloud legs: {len(active_cloud_legs)}")
             from fleet_tui.fleet_cli import digest
             for line in digest.unread_settings():
@@ -482,6 +483,7 @@ def fleet_context(args) -> None:
             "disk_total_gb": health_snapshot.disk_total_gb,
             "running_jobs_count": len(running_jobs),
             "jobs_file_unread": bool(getattr(all_jobs, "unread", 0)),
+            **({"jobs_rows_unused": all_jobs.unusable} if getattr(all_jobs, "unusable", 0) else {}),   # only then
             "active_cloud_legs_count": len(active_cloud_legs)
         }
         
@@ -525,7 +527,7 @@ def fleet_context(args) -> None:
             
             print("")
             print("### Jobs & Cloud")
-            print(f"- Running jobs: {len(running_jobs)}" + f" ({jobs.UNREAD})" * bool(getattr(all_jobs, "unread", 0)))
+            print(f"- Running jobs: {len(running_jobs)}" + f" ({jobs.left_out(all_jobs)})" * bool(jobs.left_out(all_jobs)))
             print(f"- Active cloud legs: {len(active_cloud_legs)}")
             from fleet_tui.fleet_cli import digest
             for line in digest.unread_settings():

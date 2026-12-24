@@ -12,6 +12,14 @@ HERMES_JOBS_PATH = resolve("hermes_cron_dir", "jobs.json")
 UNREAD = "jobs.json could not be read"   # what the views say if `unread` of list_jobs() is set
 
 
+def left_out(found) -> str:
+    """What is missing in the rows of list_jobs(), for the views without a line of its own for it; "" if nothing is."""
+    count = getattr(found, "unusable", 0)
+    if getattr(found, "unread", 0):
+        return UNREAD
+    return f"jobs.json: {count} row{'s' * (count > 1)} could not be used" if count else ""
+
+
 def read_hermes_jobs(path=HERMES_JOBS_PATH) -> list:
     """Read Hermes jobs from JSON file. Never raises: a missing file gives [], and one that is there and could not be read,
     or holds no list of jobs, an empty Rows with `unread` set.

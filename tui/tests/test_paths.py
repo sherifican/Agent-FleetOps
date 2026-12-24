@@ -780,6 +780,37 @@ def test_the_json_answers_say_that_the_jobs_could_not_be_read(files, monkeypatch
             assert found["running_jobs_count"] == running and type(found["running_jobs_count"]) is int and found["jobs_file_unread"] is unread
 
 
+UNUSED = {**JOBS_LEFT_OUT, "control-whole": ('[{"name": "a"}]', ["a"], 0), "control-none": ("[]", [], 0)}
+
+
+@pytest.mark.parametrize("text,left_out", [(text, left_out) for text, _, left_out in UNUSED.values()], ids=UNUSED)
+def test_the_command_line_says_that_a_row_of_the_jobs_could_not_be_used(files, monkeypatch, capsys, text, left_out):
+    """The monitor says it; these three gave a count that was too low and no word. The key is there only then: ordinary JSON is as before."""
+    import sys
+    from fleet_tui.fleet_cli import __main__ as cli
+    files["cron/jobs.json"].write_text('{"jobs": %s}' % text)
+
+    def run(*args):
+        capsys.readouterr()
+        monkeypatch.setattr(sys, "argv", ["fleet", *args])
+        cli.main()
+        return capsys.readouterr().out
+    note = f" (jobs.json: {left_out} row{'s' * (left_out > 1)} could not be used)" * bool(left_out)
+    for verb, line in (("status", "Running jobs: 0"), ("context", "- Running jobs: 0")):
+        shown = run(verb).split("\n")
+        assert [one for one in shown if "jobs" in one] == [line + note], shown
+        assert sum("jobs.json" in one for one in shown) == bool(left_out)
+    line, = (one for one in run("digest").split("\n") if one.startswith("jobs: ok="))
+    assert line == "jobs: ok=0 fail=0 running=0" + note
+    for verb in ("status", "context", "digest"):
+        found = json.loads(run(verb, "--json"))
+        counts = found["counts"] if verb == "digest" else found
+        keys = list(counts)
+        assert counts["jobs_file_unread"] is False and counts.get("jobs_rows_unused", 0) == left_out
+        assert ("jobs_rows_unused" in keys) is bool(left_out) and (not left_out or keys.index("jobs_rows_unused") == keys.index("jobs_file_unread") + 1)
+        assert ("jobs.json" in json.dumps(found)) is bool(verb == "digest" and left_out)   # its lines are there as text too
+
+
 # ---- what a collapsed panel and the command line say of an unreadable settings file ----
 
 @pytest.mark.parametrize("width", [80, 120, 200])

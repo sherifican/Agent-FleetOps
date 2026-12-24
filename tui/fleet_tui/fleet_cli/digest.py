@@ -33,11 +33,13 @@ def build_digest() -> dict:
     other = {"queued": 0, "cancelled": 0, "unrecognised": 0, "overdue": 0, "unread": 0}
     job_running: list[str] = []
     failed_jobs: list[str] = []
-    jobs_unread = 0
+    jobs_unread = jobs_unused = 0
+    jobs_left_out = ""
     try:
         now = time.time()
         found_jobs = jobs.list_jobs()
-        jobs_unread = getattr(found_jobs, "unread", 0)
+        jobs_unread, jobs_unused = getattr(found_jobs, "unread", 0), getattr(found_jobs, "unusable", 0)
+        jobs_left_out = jobs.left_out(found_jobs)
         for j in found_jobs:
             if getattr(j, "running", False):
                 job_running.append(getattr(j, "name", "unnamed"))
@@ -98,6 +100,7 @@ def build_digest() -> dict:
         "jobs_fail": job_fail,
         "jobs_running": len(job_running),
         "jobs_file_unread": bool(jobs_unread),
+        **({"jobs_rows_unused": jobs_unused} if jobs_unused else {}),   # only then
         "dispatches_recent": recent_count,
         "dispatches_running": running_dispatches,
         "open_feedback_debts": open_feedback,
@@ -109,7 +112,7 @@ def build_digest() -> dict:
         "=== Fleet fleet state (24h) ===",
         f"jobs: ok={job_ok} fail={job_fail} running={len(job_running)}"
         + "".join(f" {name}={n}" for name, n in other.items() if n)
-        + f" ({jobs.UNREAD})" * bool(jobs_unread),
+        + f" ({jobs_left_out})" * bool(jobs_left_out),
     ]
     if failed_jobs:
         lines.append("failed jobs: " + ", ".join(sorted(set(failed_jobs))))

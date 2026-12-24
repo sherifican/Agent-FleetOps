@@ -19,10 +19,11 @@ Also: `fleet_tui/fleet_cli/` (control-plane runners), `tests/` + `tests/fixtures
 `python -m fleet_tui.fleet_cli status --json` and `context --json` print one object. `running_jobs_count` is the number of jobs
 that run now, always a number. `jobs_file_unread` is `true` if `jobs.json` is there and could not be read, or holds no list of
 jobs; the count then leaves out every job of that file, so 0 does not say that none runs. Otherwise it is `false`, also without
-that file. `digest --json` has the same key in `counts`, for its `jobs_ok`, `jobs_fail` and `jobs_running`. `loaded_models` gives
-the name and size of each loaded model, not whether it is at work. The size, `gb`, is `null` for a sidecar whose memory could not be read;
-the panels then show `?GB`. The MODELS panel does, and marks a sidecar with `?` if `ss`,
+that file. `jobs_rows_unused` is there only if entries of that file could not be used, such as a number in the place of a job, and is how many;
+the counts leave them out. `digest --json` has the same keys in `counts`, for its `jobs_ok`, `jobs_fail` and `jobs_running`. `loaded_models` gives
+the name and size of each loaded model, not whether it is at work. The MODELS panel does, and marks a sidecar with `?` if `ss`,
 which it asks for open connections, gave no answer. A connection that `ss` lists counts as work, also if `ss` ended with an error.
+The size, `gb`, is `null` for a sidecar whose memory could not be read, and `?GB` in the panels.
 
 `gpu` has one object for each card, with `used` and `total` (MiB), `temp` (°C) and `util` (the load in percent). Each is a number, or
 `null` if `nvidia-smi` gave none for this card, so a card that has fallen off the bus is an object with four `null`. The place in the list is the

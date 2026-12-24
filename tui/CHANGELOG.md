@@ -13,6 +13,8 @@
 - A model that ollama runs on the CPU, all or in part, is no longer `idle` because the GPU is, and `u` no longer stops it at work: the
   MODELS panel marks it with `?` and says `runs on the CPU` or `runs partly on the CPU`. A model that is partly on a card is still at
   work if the load is 20% or more; one with nothing there is `?` then too. A model that is wholly on a card is shown as before.
+- `fleet status`, `fleet context` and `fleet digest` say how many entries of `jobs.json` could not be used, as the monitor does. Their
+  JSON has the number as `jobs_rows_unused`, only if there are any.
 - `u` says that ollama did not answer, if so. Before, it said `No idle models to unload.`, also if `ollama stop` could not be started; it
   now names the models for which it could not. On success it says ``Sent `ollama stop` for idle models`` and no longer `Unloaded`, as it
   does not wait for the outcome.
