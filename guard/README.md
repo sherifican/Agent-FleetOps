@@ -608,7 +608,23 @@ git-config identity and scanner preflight. A failed preflight writes no hooks. U
 Legacy mode checks every destination before copying any hook. A differing existing file or a
 symlink is refused with exit 1 and its path on stderr; the existing hook is preserved. Identical
 existing hooks permit an idempotent rerun. To replace only a differing pre-push hook with a backup,
-use `--pre-push-config --replace`; decide the disposition of any other conflicting hook yourself.
+use `--pre-push-config --replace`.
+
+After an update of this package the plain route refuses if a hook that it installed earlier, such as
+`commit-msg`, has changed since. To replace it:
+
+    bash guard/hooks/install.sh --replace-all
+
+This installs the same hooks as the plain route, after the same preflight. Each hook in place that
+differs is backed up first, bytes and mode, in the folder and with the `backup:` and `restore:` lines of
+step 4. It does not matter whose hook it is, so look at the old one before: a `commit-msg` of your
+own is replaced too, and only the backup keeps it. A symlinked destination or hooks directory, and a
+destination that is no regular file, are refused before anything is written. The hooks are replaced
+together: if one cannot be put in place, or a signal ends the installer, those already replaced are put
+back from their backups and the exit status is not 0. The backups stay in either case. Only a run that
+is killed outright (`kill -9`, a power cut) between two hooks can leave one new and one old; both are
+whole, and the `restore:` lines have been printed by then. The option stands alone: `--replace` without
+`--pre-push-config` stays a usage error, so that a forgotten word does not replace every hook.
 
 ### 5. Check before every push
 

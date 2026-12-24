@@ -341,7 +341,8 @@ file. A `presets.json` that cannot be read, or that holds a list or another valu
 as it is, and the built-in presets are offered. Inbox hand-off rewrites the action-request queue: it drops blank lines and prior
 entries with the same source and title, and keeps a line it cannot read. The dispatch wrapper template truncates its output
 file before the worker runs. The hook installer's legacy route refuses differing existing
-hooks; `--pre-push-config --replace` backs up a differing pre-push hook before replacing it.
+hooks; `--pre-push-config --replace` backs up a differing pre-push hook before replacing it, and `--replace-all`
+does so for every hook of this package.
 Review the operation and destination before invoking a file-changing command.
 
 ### Activate the publication hook

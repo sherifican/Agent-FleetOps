@@ -7,6 +7,9 @@
 #   install.sh                                  legacy: install every guard/hooks/* (except this
 #                                               script) after the identity-config and scanner self-test preflight
 #                                               Refuse differing existing hooks; identical reruns are allowed.
+#   install.sh --replace-all                    the same set after the same preflight, but a differing
+#                                               pre-existing hook is backed up (bytes + mode) and
+#                                               replaced; every hook is installed, or none
 #   install.sh --pre-push-config [--replace]    install ONLY guard/hooks/pre-push at Git's
 #                                               effective hook path via the git-config identity
 #                                               route; --replace backs up and replaces a
@@ -35,6 +38,11 @@ scanner="$root/_tools/scan_gate.py"
 mode=legacy
 replace=0
 tmp_copy=""
+staged=()          # --replace-all: per hook the staged copy, its destination, its backup ("" if none) and its old mode ("" if new)
+dests=()
+backups=()
+old_modes=()
+swapped=-1         # the last hook that was put in place while the others are not yet; -1: nothing to undo
 backup_path=""
 tracked_digest=""
 dest_abs=""
@@ -43,13 +51,21 @@ n_local=0
 
 cleanup() {
   # A staged copy that never passed parity must not outlive the run.
-  if [ -n "$tmp_copy" ] && { [ -e "$tmp_copy" ] || [ -L "$tmp_copy" ]; }; then
-    rm -f "$tmp_copy"
-  fi
+  local f
+  undo_all
+  for f in "$tmp_copy" ${staged[@]+"${staged[@]}"}; do
+    if [ -n "$f" ] && { [ -e "$f" ] || [ -L "$f" ]; }; then
+      rm -f "$f"
+    fi
+  done
 }
 trap cleanup EXIT
 
-usage_line="usage: install.sh [--pre-push-config [--replace] | --check-pre-push-config]"
+usage_line="usage: install.sh [--pre-push-config [--replace] | --check-pre-push-config | --replace-all]"
+usage_more="  (no option)               install every hook of guard/hooks; refuse if a different one is in place
+  --replace-all             the same, but back up each different hook (bytes and mode) and replace it
+  --pre-push-config         install only pre-push; with --replace back up and replace a different one
+  --check-pre-push-config   compare the installed pre-push with guard/hooks/pre-push; write nothing"
 
 # A path is somebody else's text: with a line break in it one message is two lines, and a CI log reads a line that begins
 # with `::error::`, or holds `##[error]` or `##vso[...]`, as a command. So a line break is shown as \n, and `[` as \x5b.
@@ -91,7 +107,7 @@ mode_of() {
 }
 
 # verify_parity <installed>: succeeds only when <installed> is a regular, executable file that is
-# byte-identical to the tracked pre-push by BOTH sha256sum and cmp -s. Prints the reason and
+# byte-identical to the tracked hook ($tracked) by BOTH sha256sum and cmp -s. Prints the reason and
 # returns 1 otherwise; never writes.
 verify_parity() {
   local f=$1 d
@@ -105,10 +121,10 @@ verify_parity() {
     no_command "parity: cannot hash $f" >&2; return 1
   fi
   if [ "$d" != "$tracked_digest" ]; then
-    no_command "parity: sha256 of $f differs from guard/hooks/pre-push" >&2; return 1
+    no_command "parity: sha256 of $f differs from guard/hooks/${tracked##*/}" >&2; return 1
   fi
   if ! cmp -s "$tracked" "$f"; then
-    no_command "parity: cmp reports $f differs from guard/hooks/pre-push" >&2; return 1
+    no_command "parity: cmp reports $f differs from guard/hooks/${tracked##*/}" >&2; return 1
   fi
   return 0
 }
@@ -117,14 +133,14 @@ verify_parity() {
 # directory). Two forms: the absolute one FOLLOWS symlinks (measured: a symlinked destination
 # resolves to its target), so the symlink test below is made on the unresolved form.
 resolve_dest() {
-  local rel
-  rel=$(git rev-parse --git-path hooks/pre-push) ||
+  local rel name=${1:-pre-push}
+  rel=$(git rev-parse --git-path "hooks/$name") ||
     refuse "cannot resolve the hook path with git rev-parse (not a git repository?)"
   case "$rel" in
     /*) dest_unresolved=$rel ;;
     *)  dest_unresolved="$root/$rel" ;;
   esac
-  dest_abs=$(git rev-parse --path-format=absolute --git-path hooks/pre-push 2>/dev/null) ||
+  dest_abs=$(git rev-parse --path-format=absolute --git-path "hooks/$name" 2>/dev/null) ||
     dest_abs=$dest_unresolved
 }
 
@@ -239,7 +255,7 @@ make_backup() {
   bdir="$common/fleetops-hook-backups"
   mkdir -p "$bdir"
   old_mode=$(mode_of "$dest_abs")
-  backup_path="$bdir/pre-push.$(date -u +%Y%m%dT%H%M%SZ).$$.bak"
+  backup_path="$bdir/${dest_abs##*/}.$(date -u +%Y%m%dT%H%M%SZ).$$.bak"
   cat "$dest_abs" > "$backup_path"
   chmod "$old_mode" "$backup_path"
   if [ "$(digest "$backup_path")" != "$1" ]; then
@@ -313,6 +329,8 @@ do_install() {
   no_command "installed $dest_abs (guard/hooks/pre-push, mode 755, parity verified by sha256sum and cmp; identity route: git-config)"
 }
 
+inputs_note="note: the hooks need _tools/identity_terms.txt and an approved-identity source; both refuse rather than pass when absent"
+
 do_legacy() {
   local hooks_rel hooks_unresolved hooks_abs h n d
   hooks_rel=$(git rev-parse --git-path hooks) ||
@@ -332,7 +350,7 @@ do_legacy() {
     fi
     if [ -e "$hooks_abs/$n" ]; then
       if [ ! -f "$hooks_abs/$n" ] || ! cmp -s "$h" "$hooks_abs/$n"; then
-        refuse "a different hook already exists at $hooks_abs/$n; legacy mode preserves it. Use --pre-push-config --replace to back up and replace only pre-push; handle any other hook yourself. No hooks were copied"
+        refuse "a different hook already exists at $hooks_abs/$n; legacy mode preserves it. Use --replace-all to back up (bytes + mode) and replace every hook that differs, or --pre-push-config --replace for pre-push alone. No hooks were copied"
       fi
     fi
   done
@@ -350,31 +368,113 @@ do_legacy() {
   # _tools/identity_terms.txt (gitignored; see _tools/identity_terms.example.txt) for the scan gate,
   # and the approved-identity list — _tools/approved_identities.txt, FLEETOPS_APPROVED_IDENTITIES, or
   # `git config --add fleetops.approvedIdentity <identity>` — for the pre-push identity check.
-  echo "note: the hooks need _tools/identity_terms.txt and an approved-identity source; both refuse rather than pass when absent"
+  echo "$inputs_note"
+}
+
+# Put every hook back that this run has replaced, unless all of them are in place. Runs at every exit, so also after a
+# signal or a command that failed.
+undo_all() {
+  local i=$swapped
+  swapped=-1
+  while [ "$i" -ge 0 ]; do
+    dest_abs=${dests[$i]}
+    backup_path=${backups[$i]}
+    if [ -n "$backup_path" ]; then
+      restore_backup || true
+    elif [ -z "${old_modes[$i]}" ]; then
+      rm -f "$dest_abs" || true
+    else
+      chmod "${old_modes[$i]}" "$dest_abs" || true      # it had the same bytes
+    fi
+    i=$((i - 1))
+  done
+}
+
+# The set of the legacy mode, but a differing hook is backed up and replaced. In four steps, each for all hooks before the
+# next begins: look at every destination, back up, stage and verify the copies, rename them over the destinations.
+do_replace_all() {
+  local h n i old_digest
+  local -a sources=()
+  for h in guard/hooks/*; do
+    n=${h##*/}; [ "$n" = "install.sh" ] && continue
+    resolve_dest "$n"
+    refuse_symlink_dest
+    if [ -e "$dest_abs" ] && [ ! -f "$dest_abs" ]; then
+      refuse "destination exists and is not a regular file: $dest_abs. Nothing was changed"
+    fi
+    sources+=("$root/$h")
+    dests+=("$dest_abs")
+  done
+  for i in "${!sources[@]}"; do
+    dest_abs=${dests[$i]}
+    backup_path=""
+    old_modes[$i]=""
+    if [ -e "$dest_abs" ]; then
+      old_modes[$i]=$(mode_of "$dest_abs")
+      if ! cmp -s "${sources[$i]}" "$dest_abs"; then
+        old_digest=$(digest "$dest_abs") || refuse "cannot hash the existing hook at $dest_abs; no hook was replaced"
+        make_backup "$old_digest"
+      fi
+    fi
+    backups[$i]=$backup_path
+  done
+  mkdir -p "${dest_abs%/*}"
+  for i in "${!sources[@]}"; do
+    tracked=${sources[$i]}
+    n=${tracked##*/}
+    staged[$i]=$(mktemp "${dests[$i]%/*}/.$n.install.XXXXXX")
+    if ! install -m 755 "$tracked" "${staged[$i]}"; then
+      refuse "parity: copying guard/hooks/$n failed; no hook was replaced"
+    fi
+    tracked_digest=$(digest "$tracked")
+    if ! verify_parity "${staged[$i]}"; then
+      refuse "parity check of the copy of guard/hooks/$n failed; no hook was replaced"
+    fi
+  done
+  for i in "${!sources[@]}"; do
+    tracked=${sources[$i]}
+    n=${tracked##*/}
+    tracked_digest=$(digest "$tracked")
+    swapped=$i
+    if ! mv -f "${staged[$i]}" "${dests[$i]}" || ! verify_parity "${dests[$i]}"; then
+      refuse "guard/hooks/$n could not be put at ${dests[$i]}; the hooks of before are put back"
+    fi
+  done
+  swapped=-1
+  for i in "${!sources[@]}"; do
+    no_command "installed ${dests[$i]}"
+  done
+  echo "$inputs_note"
 }
 
 for arg in "$@"; do
   case "$arg" in
     --pre-push-config)
+      [ "$mode" != replace-all ] || usage_error "--pre-push-config conflicts with --replace-all"
       [ "$mode" = legacy ] || [ "$mode" = install ] || usage_error "--pre-push-config conflicts with --check-pre-push-config"
       mode=install ;;
     --check-pre-push-config)
+      [ "$mode" != replace-all ] || usage_error "--check-pre-push-config conflicts with --replace-all"
       [ "$mode" = legacy ] || [ "$mode" = check ] || usage_error "--check-pre-push-config conflicts with --pre-push-config"
       mode=check ;;
+    --replace-all)
+      [ "$mode" = legacy ] || [ "$mode" = replace-all ] || usage_error "--replace-all takes no other option"
+      mode=replace-all ;;
     --replace)
       replace=1 ;;
     -h|--help)
-      echo "$usage_line"; exit 0 ;;
+      printf '%s\n' "$usage_line" "$usage_more"; exit 0 ;;
     *)
       usage_error "unknown argument: $arg" ;;
   esac
 done
 if [ "$replace" -eq 1 ] && [ "$mode" != install ]; then
-  usage_error "--replace is only valid with --pre-push-config"
+  usage_error "--replace is only valid with --pre-push-config; for every hook of guard/hooks use --replace-all"
 fi
 
 case "$mode" in
   install) do_install ;;
   check)   do_check ;;
   legacy)  preflight || exit 1; do_legacy ;;
+  replace-all) preflight || exit 1; do_replace_all ;;
 esac

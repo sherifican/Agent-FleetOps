@@ -70,6 +70,8 @@ change `planned_steps` in `guard/run_guards.sh`.
 ## Step 4 — do not silently install the commit hook
 
 The repository contains `guard/hooks/install.sh`. It can change the adopter's Git hook configuration. Present the script, its target path, and its proposed diff to the human before any invocation.
+Without an option it installs every hook of `guard/hooks` and refuses if a different one is in place. With `--replace-all` it backs up and
+replaces each different one, whoever wrote it: run that only after the human has seen the old hooks.
 
 **ADOPTER COMMAND:**
 

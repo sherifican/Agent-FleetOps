@@ -14,6 +14,8 @@ pins the installer's contract (design §8) as behaviour, not syntax:
                              (bytes + mode) to a path printed as `backup: <abs path>` and only then
                              replaced; without it the differing hook is preserved and the run refuses.
   no arguments               the legacy all-hooks route; differing existing hooks are refused.
+  --replace-all              the hooks of that route, but a differing existing one is backed up and
+                             replaced; every hook is installed, or the old ones stand as before.
   anything else              usage error, exit 2, nothing written.
 
 Exit codes pinned here: 0 success · 1 every designed refusal · 2 usage. A refusal never prints a
@@ -919,6 +921,167 @@ def test_replace_and_restore(tmp_path, case):
     restore_from_backup(backup, dest)
     assert sha256(dest) == old_hash and mode_of(dest) == OLD_MODE, "old state must be recoverable"
     assert_no_identity_printed(r)
+
+
+# ================================================================================================
+# 7b. --replace-all: every hook of the kit, each different one backed up first, all of them or none
+# ================================================================================================
+
+OLD_COMMIT_MSG = "#!/bin/sh\n# the commit-msg of an earlier version of this kit\nexit 0\n"
+RESTORE_LINE = re.compile(r"^restore: (.+)$", re.M)
+
+
+def hook_paths(fx):
+    folder = os.path.dirname(fx.effective_hook())
+    return {name: os.path.join(folder, name) for name in ("commit-msg", "pre-push")}
+
+
+def plant(fx, **old):
+    """`commit_msg=(text, mode)` and `pre_push=...` at the effective hook path; "tracked" stands for the bytes of the kit."""
+    paths = hook_paths(fx)
+    os.makedirs(os.path.dirname(paths["pre-push"]), exist_ok=True)
+    for key, (text, mode) in old.items():
+        name = key.replace("_", "-")
+        if text == "tracked":
+            text = (fx.repo / "guard" / "hooks" / name).read_text()
+        with open(paths[name], "w") as f:
+            f.write(text)
+        os.chmod(paths[name], mode)
+    return paths
+
+
+def standing(paths):
+    """Bytes and mode of each hook in place, and the names of everything else in the folder."""
+    folder = os.path.dirname(paths["pre-push"])
+    found = {name: (open(p).read(), mode_of(p)) for name, p in paths.items() if os.path.isfile(p)}
+    return found, sorted(n for n in os.listdir(folder) if n not in paths and not n.endswith(".sample")) if os.path.isdir(folder) else []
+
+
+@pytest.mark.parametrize("layout", ["default", "hooks-path"])
+@pytest.mark.parametrize("old", [
+    {"commit_msg": (OLD_COMMIT_MSG, 0o755)}, {"commit_msg": (OLD_COMMIT_MSG, 0o755), "pre_push": ("tracked", 0o755)},
+    {"commit_msg": (OLD_COMMIT_MSG, OLD_MODE), "pre_push": (OLD_HOOK, 0o700)}, {"commit_msg": ("tracked", 0o755), "pre_push": (OLD_HOOK, 0o644)},
+    {"commit_msg": ("tracked", 0o755), "pre_push": ("tracked", 0o755)}, {}],
+    ids=["old-commit-msg", "old-commit-msg-beside-a-current-pre-push", "both-old", "old-pre-push", "control-current", "control-none"])
+def test_replace_all_backs_up_and_replaces_every_hook_that_differs(tmp_path, old, layout):
+    """Whoever used the plain install could not install a new commit-msg over the one of an earlier version: no option did it."""
+    fx = make_fixture(tmp_path)
+    if layout == "hooks-path":
+        fx.git("config", "core.hooksPath", str(tmp_path / "my hooks"))
+    paths = plant(fx, **old)
+    before, _ = standing(paths)
+    different = [name for name in paths if name in before and before[name][0] != (fx.repo / "guard" / "hooks" / name).read_text()]
+    plain = fx.installer()
+    if different:                                                   # the plain way still refuses, and names the option
+        assert_refused(plain, "--replace-all")
+        assert standing(paths) == (before, []) and not BACKUP_LINE.search(plain.stdout)
+    else:
+        assert plain.returncode == EXIT_OK, combined(plain)
+
+    r = fx.installer("--replace-all")
+    assert r.returncode == EXIT_OK, combined(r)
+    tracked = {name: ((fx.repo / "guard" / "hooks" / name).read_text(), 0o755) for name in paths}
+    assert standing(paths) == (tracked, []), "all hooks are those of the kit, and no staged copy is left"
+    assert success_lines(r) == [f"installed {paths[name]}" for name in sorted(paths)]
+    assert r.stdout.split("\n")[-2] == plain.stdout.split("\n")[-2] if not different else True    # the note at the end
+    backups = BACKUP_LINE.findall(r.stdout)
+    assert [os.path.basename(b).split(".")[0] for b in backups] == different and len(set(backups)) == len(different)
+    common = fx.git("rev-parse", "--path-format=absolute", "--git-common-dir").stdout.strip()
+    for name, backup in zip(different, backups):
+        assert os.path.dirname(backup) == os.path.join(common, "fleetops-hook-backups")
+        assert (open(backup).read(), mode_of(backup)) == before[name]
+    for line in RESTORE_LINE.findall(r.stdout):                     # the printed commands bring the old state back
+        subprocess.run(["bash", "-c", line], check=True, env=fx.env())
+    assert standing(paths)[0] == {**tracked, **{name: before[name] for name in different}}
+    assert_no_identity_printed(r)
+    if not different:
+        assert not BACKUP_LINE.search(r.stdout) and not os.path.exists(os.path.join(common, "fleetops-hook-backups"))
+
+
+def failing_mv_shim(tmp_path, how):
+    """`mv` that does its work for commit-msg, and for pre-push fails, or has the installer ended by a signal."""
+    d = _shim_dir(tmp_path)
+    real = shutil.which("mv")
+    act = {"fails": "echo 'injected: mv failed' >&2; exit 1", "signal": "kill -TERM $PPID; exit 0",
+           "half": f"printf half > \"$last\"; exit 0"}[how]
+    (d / "mv").write_text(f"#!/bin/bash\nlast=${{@: -1}}\ncase \"$last\" in */pre-push) {act} ;; esac\nexec {real} \"$@\"\n")
+    os.chmod(d / "mv", 0o755)
+    return d
+
+
+@pytest.mark.parametrize("old", [{"commit_msg": (OLD_COMMIT_MSG, OLD_MODE), "pre_push": (OLD_HOOK, 0o700)}, {"commit_msg": (OLD_COMMIT_MSG, 0o755)},
+                                 {"commit_msg": ("tracked", 0o600), "pre_push": (OLD_HOOK, 0o755)}, {}], ids=["both-old", "no-pre-push", "same-bytes-other-mode", "none"])
+@pytest.mark.parametrize("fault", ["corrupt-copy", "mv-fails", "mv-signal", "mv-half"])
+def test_replace_all_installs_every_hook_or_none(tmp_path, old, fault):
+    """commit-msg is the first of the two; what goes wrong with pre-push must not leave the new one in place."""
+    fx = make_fixture(tmp_path)
+    paths = plant(fx, **old)
+    before = standing(paths)
+    prefix = corrupting_copy_shims(tmp_path) if fault == "corrupt-copy" else failing_mv_shim(tmp_path, fault.removeprefix("mv-"))
+    r = fx.installer("--replace-all", path_prefix=prefix)
+    assert r.returncode not in (EXIT_OK, EXIT_USAGE) and not success_lines(r), combined(r)
+    assert standing(paths) == before, combined(r)
+    assert len(BACKUP_LINE.findall(r.stdout)) == sum(text != "tracked" for text, _ in old.values())
+    assert "WARNING" not in combined(r)
+    assert_no_identity_printed(r)
+    assert fx.installer("--replace-all").returncode == EXIT_OK      # CONTROL: without the fault
+
+
+@pytest.mark.parametrize("name", ["commit-msg", "pre-push"])
+@pytest.mark.parametrize("case", ["link", "dangling-link", "folder", "linked-folder", "no-identity"])
+def test_replace_all_refuses_before_any_backup(tmp_path, case, name):
+    fx = make_fixture(tmp_path, config_identity=None if case == "no-identity" else IDENTITY_A)
+    paths = plant(fx, commit_msg=(OLD_COMMIT_MSG, 0o755), pre_push=(OLD_HOOK, 0o755))
+    folder = os.path.dirname(paths[name])
+    if case in ("link", "dangling-link", "folder"):
+        os.unlink(paths[name])
+        os.mkdir(paths[name]) if case == "folder" else os.symlink(tmp_path / "mine", paths[name])
+        if case == "link":
+            (tmp_path / "mine").write_text(OLD_HOOK)
+    elif case == "linked-folder":
+        os.rename(folder, tmp_path / "elsewhere")
+        os.symlink(tmp_path / "elsewhere", folder)
+    before = standing(paths), os.listdir(fx.repo / ".git")
+    r = fx.installer("--replace-all")
+    assert_refused(r, {"folder": "not a regular file", "no-identity": TOKEN_CONFIG}.get(case, TOKEN_SYMLINK))
+    assert (standing(paths), os.listdir(fx.repo / ".git")) == before and not BACKUP_LINE.search(r.stdout)
+    assert os.path.islink(paths[name]) is (case in ("link", "dangling-link"))
+
+
+@pytest.mark.parametrize("args", [["--replace-all", "--replace"], ["--replace-all", "--pre-push-config"], ["--pre-push-config", "--replace-all"], ["--replace-all", "--check-pre-push-config"],
+                                  ["--check-pre-push-config", "--replace-all"], ["--pre-push-config", "--replace", "--replace-all"], ["--replace"]])
+def test_replacing_every_hook_is_asked_for_by_name_alone(tmp_path, args):
+    """--replace without --pre-push-config stays a usage error: a word that was forgotten must not replace every hook."""
+    fx = make_fixture(tmp_path)
+    paths = plant(fx, commit_msg=(OLD_COMMIT_MSG, 0o755))
+    before = standing(paths)
+    r = fx.installer(*args)
+    assert_refused(r, TOKEN_USAGE, EXIT_USAGE)
+    assert "--replace-all" in r.stderr and standing(paths) == before
+
+
+@pytest.mark.parametrize("name", ["k ##[" + "error]a", "an O'Brien ##VsO" + "[task.x]y", "a\n::error::b", "ordinary (1) [x]"],
+                         ids=["a-command", "an-apostrophe-and-a-command", "a-line-break", "control"])
+def test_what_replace_all_prints_of_a_path_is_no_command_for_a_ci_log(tmp_path, name):
+    """And the restore lines can still be copied: they are run here."""
+    fx = make_fixture(tmp_path, name)
+    paths = {hook: str(fx.repo / ".git" / "hooks" / hook) for hook in ("commit-msg", "pre-push")}
+    plant(fx, commit_msg=(OLD_COMMIT_MSG, OLD_MODE), pre_push=(OLD_HOOK, 0o700))
+    before = standing(paths)
+    refused, r = fx.installer(), fx.installer("--replace-all")
+    assert (refused.returncode, r.returncode) == (EXIT_REFUSED, EXIT_OK), combined(r)
+    assert not re.search(r"(?i)##(vso)?\[|^\s*::", combined(refused) + combined(r), re.M)
+    assert len(success_lines(r)) == 2 and standing(paths) != before
+    for line in RESTORE_LINE.findall(r.stdout):
+        subprocess.run(["bash", "-c", line], check=True, env=fx.env())
+    assert standing(paths) == before
+
+
+def test_the_help_names_every_option(tmp_path):
+    r = make_fixture(tmp_path).installer("--help")
+    assert (r.returncode, r.stderr) == (EXIT_OK, "")
+    for option in ("--pre-push-config", "--replace ", "--check-pre-push-config", "--replace-all"):
+        assert option in r.stdout.split("\n", 1)[1], option
 
 
 # ================================================================================================
