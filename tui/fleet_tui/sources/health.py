@@ -431,8 +431,9 @@ def build_snapshot(doctor: dict, ps: list, services: dict, reliability_tail: str
                    cpu_util: int = None, sidecars: list = None, meminfo: dict = None) -> HealthSnapshot:
     """Compose a HealthSnapshot from parsed data. `sidecars` = llama-server sidecar records
     (modelstate.read_sidecars) — they're loaded local models too, so HEALTH's `loaded:` must
-    count them. A row of `ps` that names no model is left out, and `loaded_unusable` counts it. Without the sidecars, HEALTH shows 'loaded: none' while a resident sidecar (gemma4-vision
-    :8336 / GLM :8090) is holding VRAM — the HEALTH↔MODELS discrepancy the owner spotted."""
+    count them. Without this, HEALTH shows 'loaded: none' while a resident sidecar (gemma4-vision
+    :8336 / GLM :8090) is holding VRAM — the HEALTH↔MODELS discrepancy the owner spotted.
+    A row of `ps` that names no model is left out, and `loaded_unusable` counts it."""
     ps, rows = [m for m in ps if is_model(m)], len(ps)
     loaded_unusable = rows - len(ps)
     loaded = [LoadedModel(name=m["name"], gb=round(amount(m.get("size")) / 1e9, 1)) for m in ps]

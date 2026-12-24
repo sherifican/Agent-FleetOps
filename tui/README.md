@@ -26,7 +26,8 @@ usage error. In JSON the `[` is `\u005b`, which is the same text to a JSON reade
 A panel whose text is longer than its place has a bar on the right, and its bottom border says how many lines are out of sight, for example
 `more lines: 3 above · 9 below`. The wheel scrolls the panel under the pointer. For the keys a panel needs the focus: `Tab` and `Shift+Tab` go from
 one panel to the next, and the one that has it has a thick border. Then `↑`, `↓`, `PgUp`, `PgDn`, `Home` and `End` scroll it. All other keys do what they
-do without it. A click does not give a panel the focus, so what is typed after one still goes to the embedded terminal if that is open.
+do without it. A click still does what it does in that panel and does not give it the focus. If it opens a window, the keys go to the window until that
+is closed; otherwise what is typed still goes to the embedded terminal if that is open.
 
 A refresh leaves the place as it is. It counts lines from the top, so if a row is added above, the text moves down by it. If the text gets shorter than the place,
 the panel shows its last lines. A click takes the row under the pointer, also in a panel that is scrolled. A panel that is closed and opened again begins
@@ -47,17 +48,19 @@ The size, `gb`, is `null` for a sidecar whose memory could not be read, and `?GB
 `gpu` has one object for each card, with `used` and `total` (MiB), `temp` (°C) and `util` (the load in percent). Each is a number, or
 `null` if `nvidia-smi` gave none for this card, so a card that has fallen off the bus is an object with four `null`. The place in the list is the
 number of the card: the one that `nvidia-smi` gives in its row, or else the place of the row. An error message or an empty row that has no
-number stands for the first number that no row has. `gpu_unread` is `false` if this list can be relied on: every
-card is in it under its own number, or there is no `nvidia-smi` on `PATH` and it is empty. It is `true` if `nvidia-smi` gave no list, so that an empty `gpu`
-does not say that there is no card, if it ended with an error or printed a line that is no row, so that a card can be missing, and if a number is
-there twice or missing. The text form of both commands says which. A card that is in the list with four `null` does not make it `true`.
+number stands for the first number that no row has. `gpu_unread` is `true` if `nvidia-smi` gave no list, so that an empty `gpu`
+does not say that there is no card, if it ended with an error or printed a line that is no row, so that a card can be missing, and if two rows have
+the same number or a row with a value has none. The text form of both commands says which; an error comes before the numbers. Otherwise it is `false`, also
+if there is no `nvidia-smi` on `PATH` and `gpu` is empty. An object with four `null` does not make it `true`. It can be a card whose row has no
+value, and also a lower number that no row gave, which may be a card that was not listed.
 
 The same holds in the monitor. HEALTH shows such a card as `could not be read (nvidia-smi)`, a single value as `?`, and an answer of
 `nvidia-smi` that is no list of cards, or ended with an error, in a row of its own. A card whose temperature is not known raises no heat alert, and
 nor does one that is not listed. So the header then says, for example, `gpu0 temp not read` and not `✓clear`, the dot of HEALTH is yellow
 unless an alert makes it red, and the window of the alerts names the card. If two rows have the same number, or a row with a value has none, every
 card is still shown and raises its alert, but the second one stands in the next free place, so its number can be wrong. HEALTH, the
-window of the alerts and the text of both commands say so, and the header says `gpu numbers not sure`. The memory and the load, which some cards never tell, do not
+window of the alerts and the text of both commands say so, and the header says `gpu numbers not sure`, unless a temperature is not known, which comes
+first there. If `nvidia-smi` ended with an error too, HEALTH, the window and the text say that perhaps not every card is listed, and nothing of the numbers. The memory and the load, which some cards never tell, do not
 change the header. Without an `nvidia-smi` on `PATH` nothing is said of cards at all; if there is one and it cannot be started, it counts as one that fails.
 
 An ollama model counts as at work while a card has a load of 20% or more. If the load is not known, because `nvidia-smi` is missing,
