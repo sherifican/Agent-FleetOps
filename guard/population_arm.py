@@ -803,6 +803,13 @@ def _no_log_command(line):
     return line[:len(line) - len(head)] + "\\x3a" + head[1:] if head.startswith("::") else line
 
 
+class Parser(argparse.ArgumentParser):
+    """Its error quotes what was typed, which can hold a command for a CI log."""
+
+    def error(self, message):
+        super().error(_no_log_command(_shown(message)))
+
+
 def _join_ceiling_value(argv):
     """Rewrite `--max-share <v>` as `--max-share=<v>` so a value that LOOKS like an option
     (-inf, -1) reaches review() and is refused there as CANNOT CHECK, instead of argparse
@@ -819,7 +826,7 @@ def _join_ceiling_value(argv):
 
 
 def main():
-    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap = Parser(description=__doc__.splitlines()[0])
     ap.add_argument("--corpus", help="manifest: one corpus path per line (# comments) — PINNED")
     ap.add_argument("--checker", help="candidate command; {} is replaced by each corpus path")
     ap.add_argument("--max-share", type=float, default=0.5,

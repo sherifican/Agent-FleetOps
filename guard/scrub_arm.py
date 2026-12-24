@@ -88,6 +88,7 @@ import re
 import stat
 import subprocess
 import sys
+import traceback
 import urllib.parse
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -439,6 +440,20 @@ def display_value(value):
     return re.sub(r"(?ai)(##(?:vso)?)\[", r"\1\\x5b", value if value.isprintable() else repr(value))
 
 
+class Parser(argparse.ArgumentParser):
+    """Its error quotes what was typed, which can hold a command for a CI log."""
+
+    def error(self, message):
+        super().error(display_value(message))
+
+
+def show_crash(kind, error, trace):
+    """sys.excepthook: the traceback as Python prints it, but no line of it is a command for a CI log, as in
+    display_value. A message can quote a path, and a path can hold a line break."""
+    text = re.sub(r"(?ai)(##(?:vso)?)\[", r"\1\\x5b", "".join(traceback.format_exception(kind, error, trace)))
+    sys.stderr.write(re.sub(r"(?:^|(?<=[\r\n]))(\s*)::", r"\1\\x3a:", text))
+
+
 def scan(root, rules, unlisted=None):
     entries, mode = corpus(root, unlisted)
     compiled = _compile(rules)
@@ -569,7 +584,7 @@ def _selftest_name_arm():
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(description="no private material in public-bound bytes")
+    ap = Parser(description="no private material in public-bound bytes")
     ap.add_argument("--root", default=os.path.dirname(HERE), help="tree to scan (default: repo root)")
     ap.add_argument("--profile", default=os.environ.get("SCRUB_PROFILE", "adopter"),
                     choices=("adopter", "maintainer"))
@@ -584,8 +599,8 @@ def main(argv=None):
 
     rules = list(BASELINE)
     if args.overlay and args.profile != "maintainer":
-        print("CANNOT_CHECK — an overlay was supplied but the profile is %r, and overlay rules "
-              "load only under maintainer." % args.profile)
+        print(no_command("CANNOT_CHECK — an overlay was supplied but the profile is %r, and overlay rules "
+                         "load only under maintainer." % args.profile))
         print("Ignoring it would print a green for the BASELINE while the caller believes their")
         print("private patterns ran — the runner defaults to adopter, so exporting the overlay")
         print("and forgetting the profile is the easy mistake. Re-run with --profile maintainer.")
@@ -620,7 +635,7 @@ def main(argv=None):
     unlisted = {}
     hits, scanned, exempt, unreadable, mode = scan(args.root, rules, unlisted)
     print("scrub arm — profile=%s · %s · %d file(s) scanned, %d exempt by name (committed plant)"
-          % (args.profile, mode, scanned, exempt))
+          % (display_value(args.profile), mode, scanned, exempt))
     for rel, n, cls, name, surface, frag in hits:
         # The CONTENT line keeps its exact shape: guard/tests/test_scrub_arm.py pins it, and that
         # gate is asserting the old format for a reason that A11 does not change. The name arm is
@@ -647,11 +662,12 @@ def main(argv=None):
               % (len(unlisted), "y" if len(unlisted) == 1 else "ies"))
         return 2
     print("clean for the %s profile's %d rule(s) — a negative only as wide as its patterns"
-          % (args.profile, len(rules)))
+          % (display_value(args.profile), len(rules)))
     return 0
 
 
 if __name__ == "__main__":
+    sys.excepthook = show_crash
     if hasattr(sys.stdout, "reconfigure"):      # what the output cannot encode is shown escaped
         sys.stdout.reconfigure(errors="backslashreplace")
     sys.path.insert(0, HERE)  # python3 -I leaves it out

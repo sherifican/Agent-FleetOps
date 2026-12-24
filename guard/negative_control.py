@@ -90,8 +90,15 @@ def no_command(text):
     return re.sub(r"(?ai)(##(?:vso)?)\[", r"\1\\x5b", text)
 
 
+class Parser(argparse.ArgumentParser):
+    """Its error quotes what was typed, which can hold a command for a CI log."""
+
+    def error(self, message):
+        super().error(no_command(message if message.isprintable() else repr(message)))
+
+
 def main(argv=None):
-    ap = argparse.ArgumentParser(description="the runner's standing negative control")
+    ap = Parser(description="the runner's standing negative control")
     ap.add_argument("--config", default=FIXTURE, help="the deliberately broken config")
     args = ap.parse_args(argv)
 

@@ -8,6 +8,7 @@ from pathlib import Path
 import os
 import re
 import sys
+import warnings
 
 
 # Repo-root-anchored ABSOLUTE paths, computed at runtime — the unit gate asserts isabs()
@@ -160,6 +161,15 @@ def display_value(value):
     return re.sub(r"(?ai)(##(?:vso)?)\[", r"\1\\x5b", value if value.isprintable() else repr(value))
 
 
+_format_warning = warnings.formatwarning
+
+
+def format_warning(*args, **kwargs):
+    """warnings.formatwarning: Python can warn about a surface, and quotes its path and its line. See display_value."""
+    text = re.sub(r"(?ai)(##(?:vso)?)\[", r"\1\\x5b", _format_warning(*args, **kwargs))
+    return re.sub(r"(?:^|(?<=[\r\n]))(\s*)::", r"\1\\x3a:", text)
+
+
 def _pair_differences(vocab: str, left: Reading, right: Reading) -> list[str]:
     left_values, right_values = _normalised(left), _normalised(right)
     messages = []
@@ -242,6 +252,7 @@ def main(argv=None) -> int:
 
 
 if __name__ == "__main__":
+    warnings.formatwarning = format_warning
     if hasattr(sys.stdout, "reconfigure"):      # what the output cannot encode is shown escaped
         sys.stdout.reconfigure(errors="backslashreplace")
     sys.exit(main())

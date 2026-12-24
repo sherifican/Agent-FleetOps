@@ -51,6 +51,7 @@ import argparse
 import os
 import re
 import sys
+import traceback
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -136,6 +137,20 @@ def display_value(value):
     begins with `::error::` as a command, and `##[error]` or `##vso[...]` wherever it stands. So a value with
     a character that does not print is shown by repr(), and `##[` and `##vso[`, in any letter case, never as such."""
     return re.sub(r"(?ai)(##(?:vso)?)\[", r"\1\\x5b", value if value.isprintable() else repr(value))
+
+
+class Parser(argparse.ArgumentParser):
+    """Its error quotes what was typed, which can hold a command for a CI log."""
+
+    def error(self, message):
+        super().error(display_value(message))
+
+
+def show_crash(kind, error, trace):
+    """sys.excepthook: the traceback as Python prints it, but no line of it is a command for a CI log, as in
+    display_value. A message can quote a path, and a path can hold a line break."""
+    text = re.sub(r"(?ai)(##(?:vso)?)\[", r"\1\\x5b", "".join(traceback.format_exception(kind, error, trace)))
+    sys.stderr.write(re.sub(r"(?:^|(?<=[\r\n]))(\s*)::", r"\1\\x3a:", text))
 
 
 def _not_text(name, exc):
@@ -240,7 +255,7 @@ def selftest():
 
 
 def main():
-    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap = Parser(description=__doc__.splitlines()[0])
     ap.add_argument("--root", default=os.environ.get("ORG_LINT_ROOT") or REPO,
                     help="tree to lint (default: this repository, or $ORG_LINT_ROOT)")
     ap.add_argument("--selftest", action="store_true")
@@ -263,6 +278,7 @@ def main():
 
 
 if __name__ == "__main__":
+    sys.excepthook = show_crash
     if hasattr(sys.stdout, "reconfigure"):      # what the output cannot encode is shown escaped
         sys.stdout.reconfigure(errors="backslashreplace")
     sys.exit(main())

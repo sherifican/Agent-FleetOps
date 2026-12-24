@@ -241,8 +241,15 @@ def display_value(value):
     return re.sub(r"(?ai)(##(?:vso)?)\[", r"\1\\x5b", value if value.isprintable() else repr(value))
 
 
+class Parser(argparse.ArgumentParser):
+    """Its error quotes what was typed, which can hold a command for a CI log."""
+
+    def error(self, message):
+        super().error(display_value(message))
+
+
 def main():
-    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap = Parser(description=__doc__.splitlines()[0])
     ap.add_argument("record", nargs="?", help="reconcile record (JSON file)")
     ap.add_argument("--selftest", action="store_true")
     args = ap.parse_args()

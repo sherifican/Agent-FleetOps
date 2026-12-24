@@ -221,6 +221,13 @@ def display_value(value):
     return re.sub(r"(?ai)(##(?:vso)?)\[", r"\1\\x5b", value if value.isprintable() else repr(value))
 
 
+class Parser(argparse.ArgumentParser):
+    """Its error quotes what was typed, which can hold a command for a CI log."""
+
+    def error(self, message):
+        super().error(display_value(message))
+
+
 def scan_text(text, source="<brief>"):
     shown = display_value(source)
     if shown.lstrip().startswith("::"):         # the name is the first thing on its line
@@ -330,7 +337,7 @@ def selftest():
 
 
 def main():
-    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap = Parser(description=__doc__.splitlines()[0])
     ap.add_argument("briefs", nargs="*", help="brief file(s) to scan before dispatch")
     ap.add_argument("--selftest", action="store_true")
     args = ap.parse_args()

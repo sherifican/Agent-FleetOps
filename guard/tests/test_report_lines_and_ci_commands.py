@@ -10,6 +10,8 @@ import importlib.util
 import json
 import os
 import re
+import shutil
+import socket
 import subprocess
 import sys
 from pathlib import Path
@@ -493,7 +495,7 @@ def test_a_row_of_the_scanners_exemptions_that_exempts_nothing(tmp_path, scanner
 COPIES = ["_tools/ref_gate.py", "_tools/scan_gate.py", "_tools/wall_check.py", "check_leg_contract.py"] + [
     "guard/%s.py" % name for name in (
         "brief_scan", "comms_filing", "contract_agreement", "curation_gate", "delegation_tally", "doc_count_drift",
-        "fd_ownership_check",
+        "envelope_tap", "fd_ownership_check",
         "leg_canary", "leg_failure_class", "org_lint", "pseudo_test_check", "reconcile_gate", "scrub_arm", "stage_ledger", "teeth_prover",
         "verify_running_build_pid", "voice_check")]
 
@@ -962,3 +964,249 @@ def test_control_a_page_with_such_a_command_is_handed_on_as_it_is(tmp_path, monk
     monkeypatch.chdir(tmp_path)
     rc, out = run(REPO / "guard/fetch_gate.py", "--file", "page", *wrap)
     assert rc == 0 and page in out
+
+
+TYPED = {"guard/leg_failure_class.py": ("--rc", 1), "guard/leg_canary.py": ("--max-age-hours", 2), "guard/envelope_tap.py": ("--port", 2),
+         "guard/population_arm.py": ("--max-share", 2), "guard/scrub_arm.py": ("--profile", 2), "guard/one_writer_gate.py": ("--pid", 2)}
+PARSERS = ["actionable_rollup.py"] + ["guard/%s.py" % name for name in (
+    "brief_scan", "comms_filing", "curation_gate", "envelope_tap", "leg_canary", "leg_failure_class", "mutation_harness", "negative_control",
+    "one_writer_gate", "org_lint", "population_arm", "pseudo_test_check", "reconcile_gate", "scrub_arm", "stage_ledger", "teeth_prover")]
+NEEDED = {"guard/brief_scan.py": ["x"], "guard/pseudo_test_check.py": ["x"], "guard/leg_failure_class.py": LEG,
+          "guard/stage_ledger.py": ["l", "--run-id", "r", "--stages", "a"]}
+
+
+@pytest.mark.parametrize("script", PARSERS)
+@pytest.mark.parametrize("value", ["p\n::error::x" + AZURE, "\n::error::x", AZURE], ids=["both", "a line", "azure"])
+def test_an_argument_that_a_program_does_not_know(tmp_path, monkeypatch, script, value):
+    """argparse prints it back, and a line break in it began a line. With a blank in it, it would be no option."""
+    monkeypatch.chdir(tmp_path)
+    args = [*NEEDED.get(script, []), "--" + value]
+    rc, out = run(REPO / script, *args)
+    assert rc == (1 if script == "guard/leg_failure_class.py" else 2), out
+    assert_no_command(out, "unrecognized arguments: ", HARMLESS if AZURE in value else "\\n::error::x")
+    if script in TYPED:
+        rc, out = run(REPO / script, *NEEDED.get(script, []), TYPED[script][0], value)
+        assert rc == TYPED[script][1], out
+        assert_no_command(out, "argument %s: invalid " % TYPED[script][0])
+
+
+@pytest.mark.parametrize("script", PARSERS)
+def test_control_an_ordinary_wrong_argument_is_named_as_argparse_does(tmp_path, monkeypatch, script):
+    monkeypatch.chdir(tmp_path)
+    _rc, out = run(REPO / script, *NEEDED.get(script, []), "--no-such=[x]é::y")
+    assert out.endswith(": error: unrecognized arguments: --no-such=[x]é::y\n"), out
+
+
+def programs():
+    """Tracked or not yet, without the tests: a test prints for its reader what it checks."""
+    listed = subprocess.run(["git", "-C", str(REPO), "ls-files", "-z", "--cached", "--others", "--exclude-standard", "guard/*.py",
+                             "_tools/*.py", "check_leg_contract.py", "actionable_rollup.py"], capture_output=True, text=True)
+    if listed.returncode:
+        pytest.skip("this tree is no git repository, so its programs are not known")
+    return {n: (REPO / n).read_text(encoding="utf-8") for n in sorted(set(listed.stdout.split("\0")))
+            if n and "tests" not in n.split("/") and not n.split("/")[-1].startswith("test_") and (REPO / n).is_file()}
+
+
+def test_every_program_that_reads_arguments_with_argparse_is_in_the_two_tests_above():
+    """One more is not: the headless check has a parser of its own that prints no message at all."""
+    assert {n for n, source in programs().items() if "argparse.ArgumentParser" in source} == {*PARSERS, "guard/headless_turn_end.py"}
+
+
+# ---- an error that no program catches: Python prints its text, and the paths in the traceback --------------------
+CRASHES = {
+    "actionable_rollup.py": (["--out", "%s/x"], {"VIDEO_ROOT": "."}),
+    "guard/comms_filing.py": (["--root", "%s", "--fix"], {}),
+    "guard/doc_count_drift.py": None,
+    "guard/leg_canary.py": (["--legs", "kimi", "--state", "state"], {"GUARD_VERDICT_FILE": "%s/x"}),
+    "guard/mutation_harness.py": (["--verify-anchors"], {"GUARD_VERDICT_FILE": "%s/x"}),
+    "guard/org_lint.py": (["--root", "%s"], {}),
+    "guard/scrub_arm.py": (["--root", "empty"], {"GUARD_VERDICT_FILE": "%s/x"}),
+    "guard/verify_running_build_pid.py": (["%s", "a", "b"], {}),
+    "guard/voice_check.py": ([], {"GUARD_VERDICT_FILE": "%s/x"})}
+
+
+def crash(tmp_path, script, name):
+    """What the program prints when it meets an error of the system that it does not catch, about `name`."""
+    for folder in ("research/results", "video", "empty"):
+        (tmp_path / folder).mkdir(parents=True, exist_ok=True)
+    if script == "guard/comms_filing.py":
+        for folder in ("outbound/requests", "inbound/requests", "inbound/replies"):
+            (tmp_path / name / folder).mkdir(parents=True)
+        (tmp_path / name / "outbound/requests/REPLY_x.md").write_text("x")
+        (tmp_path / name / "outbound/replies").write_text("a file")
+    if script == "guard/org_lint.py":
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "README.md").write_text("x")
+        (tmp_path / name).chmod(0o300)
+    args, env = CRASHES[script] or ([], {})
+    code = REPO / script
+    if not CRASHES[script]:                                   # a tree of its own, and one of its folders is closed
+        code = tmp_path / name / script
+        code.parent.mkdir(parents=True)
+        code.write_bytes((REPO / script).read_bytes())
+        (tmp_path / name / "specs").mkdir(mode=0)
+        (tmp_path / name / "guard/verdict_file.py").write_bytes((REPO / "guard/verdict_file.py").read_bytes())
+    env = {"HOME": str(tmp_path / "empty"), "PATH": "%s:/usr/bin:/bin" % (tmp_path / "empty"), **{k: v.replace("%s", name) for k, v in env.items()}}
+    try:
+        p = subprocess.run([sys.executable, "-B", str(code), *(a.replace("%s", name) for a in args)], cwd=tmp_path, capture_output=True,
+                           text=True, timeout=120, env={**os.environ, **env})
+    finally:
+        for folder in (tmp_path / name, tmp_path / name / "specs"):
+            if folder.is_dir():
+                folder.chmod(0o700)
+    return p
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root can read a folder of mode 000")
+@pytest.mark.parametrize("script", CRASHES)
+def test_the_traceback_of_a_program_that_meets_an_odd_name(tmp_path, script):
+    p = crash(tmp_path, script, ODD)
+    assert p.returncode == 1 and "Traceback (most recent call last):\n" in p.stderr, p.stdout + p.stderr
+    assert_no_command(p.stdout + p.stderr, HARMLESS)
+
+
+@pytest.mark.parametrize("script", [s for s in CRASHES if s != "guard/mutation_harness.py"] + ["guard/envelope_tap.py", "guard/mutation_harness.py"])
+def test_control_an_ordinary_traceback_is_printed_as_python_prints_it(script):
+    """Each copy, on an error with a cause, a note, a text of two lines and a syntax error with its marker."""
+    code = ("import sys; sys.path.insert(0, sys.argv[1]); import %s as m\n"
+            "sys.excepthook = getattr(m, sys.argv[2]) if sys.argv[2] else sys.__excepthook__\n"
+            "try: compile('x = [::', 'a [b].py', 'exec')\n"
+            "except SyntaxError as cause:\n"
+            "    e = OSError(2, 'a: [x]\\nb::c é'); e.add_note('a note'); raise e from cause\n" % Path(script).stem)
+    hooked, plain = (subprocess.run([sys.executable, "-B", "-c", code, str((REPO / script).parent), hook], capture_output=True, timeout=60)
+                     for hook in ("show_crash", ""))
+    assert hooked.returncode == plain.returncode == 1 and b"a note" in plain.stderr
+    assert hooked.stderr == plain.stderr
+
+
+def test_every_copy_of_the_traceback_rule_is_the_same():
+    copies = {}
+    for path in [*REPO.glob("*.py"), *REPO.glob("_tools/*.py"), *REPO.glob("guard/*.py")]:
+        source = path.read_text(encoding="utf-8")
+        for node in ast.parse(source).body:
+            if getattr(node, "name", "") == "show_crash":
+                copies[path.relative_to(REPO).as_posix()] = ast.get_source_segment(source, node).replace("no_command", "display_value")
+    assert set(copies) == {*CRASHES, "guard/envelope_tap.py"} and len(set(copies.values())) == 1
+
+
+def test_a_warning_of_python_about_a_surface_of_the_contract(tmp_path):
+    """It quotes the path of the file and the line: both stay, but neither is a command."""
+    tree = tmp_path / ("a\n::error::b " + AZURE)
+    for name in ("guard/contract_agreement.py", "guard/verdict_file.py", "check_leg_contract.py", "actionable_rollup.py"):
+        (tree / name).parent.mkdir(parents=True, exist_ok=True)
+        (tree / name).write_bytes((REPO / name).read_bytes())
+    roll = tree / "actionable_rollup.py"
+    roll.write_text(roll.read_text(encoding="utf-8").replace("import re, os", 'x = "\\#", "##[error]"\nimport re, os', 1), encoding="utf-8")
+    rc, out = run(tree / "guard/contract_agreement.py")
+    assert_no_command(out, "SyntaxWarning: ", "\\x3a:error::b " + HARMLESS, 'x = "\\#", "##\\x5berror]"')
+
+
+# ---- the other lines that these programs print -----------------------------------------------------------------
+def test_a_profile_from_the_environment(tmp_path):
+    """argparse does not check a default against the choices."""
+    (tmp_path / "t").mkdir()
+    (tmp_path / "t/a.txt").write_text(ADDRESS)
+    (tmp_path / "c").mkdir()
+    for args, status, shown in ((["--root", tmp_path / "t"], 1, "profile %s' "), (["--root", tmp_path / "c"], None, "%s'"),
+                                (["--root", tmp_path / "c", "--overlay", "x"], 2, "but the profile is %s', and")):
+        rc, out = run(REPO / "guard/scrub_arm.py", *args, SCRUB_PROFILE=ODD)
+        assert status in (None, rc), out
+        assert_no_command(out, HARMLESS)
+
+
+def test_the_folder_and_the_date_of_the_delegation_tally(tmp_path):
+    subprocess.run(["git", "init", "-q", "-b", "main", str(tmp_path / ODD)], check=True)
+    git(tmp_path / ODD, "commit", "-q", "--no-verify", "--allow-empty", "-m", "x")
+    rc, out = run(REPO / "guard/delegation_tally.py", "--repo", tmp_path / ODD, "--since", "2000-01-01 00:00\n" + AZURE)
+    assert rc == 0, out
+    assert_no_command(out, "D20 delegation measurement — %s, since 2000-01-01 00:00\\n%s\n" % (SHOWN[1:], HARMLESS))
+    rc, out = run(REPO / "guard/delegation_tally.py", "--repo", tmp_path / ODD, "--since", "2099-01-01 " + AZURE)
+    assert rc == 0
+    assert_no_command(out, "no commits since 2099-01-01 %s — nothing" % HARMLESS)
+
+
+def test_the_envelope_tap(tmp_path):
+    """Its first line, and what the server prints about a request that fails: here a length that is no number."""
+    p = subprocess.Popen([sys.executable, "-B", "-u", str(REPO / "guard/envelope_tap.py"), "--port", "0", "--arm", ODD, "--log", str(tmp_path / AZURE),
+                          "--upstream", "http://127.0.0.1:9/" + AZURE], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    try:
+        first = p.stdout.readline()
+        port = [line.split()[1].split(":")[1] for line in Path("/proc/%d/net/tcp" % p.pid).read_text().splitlines()[1:]
+                if os.path.exists("/proc/%d/fd" % p.pid) and "socket:[%s]" % line.split()[9] in {
+                    os.readlink(f) for f in Path("/proc/%d/fd" % p.pid).iterdir()}]
+        with socket.create_connection(("127.0.0.1", int(port[0], 16)), 10) as s:
+            s.sendall(b"POST /x HTTP/1.1\r\nHost: a\r\nContent-Length: ##[error]x\r\n\r\n")
+            s.settimeout(10)
+            s.recv(500)
+    finally:
+        p.terminate()
+        _out, err = p.communicate(timeout=30)
+    assert_no_command(first, "/%s  arm=%s  log=" % (HARMLESS, SHOWN[1:]), "/%s\n" % HARMLESS)
+    assert err.startswith("-" * 40 + "\nException occurred during processing of request from ('127.0.0.1', ") and err.endswith("\n" + "-" * 40 + "\n")
+    assert_no_command(err, "ValueError: ", "##\\x5berror]x")
+
+
+def test_control_an_ordinary_error_of_the_tap_is_printed_as_the_server_prints_it(capsys):
+    import socketserver
+    import envelope_tap
+    tap = object.__new__(envelope_tap.Server)
+    shown = []
+    for handle in (tap.handle_error, lambda *a: socketserver.BaseServer.handle_error(tap, *a)):
+        try:
+            raise ValueError("a [b]\n c::d")
+        except ValueError:
+            handle(None, ("127.0.0.1", 5))
+        shown.append(re.sub(r"line \d+", "", capsys.readouterr().err))
+    assert shown[0] == shown[1] and "c::d" in shown[0]
+
+
+@pytest.fixture
+def harness(tmp_path):
+    """The mutation harness in a tree of its own whose name is such a command. One of its guards fails at once."""
+    tree = tmp_path / ("t " + AZURE)
+    shutil.copytree(REPO, tree, ignore=shutil.ignore_patterns(".git", "tui", "bench", "docs", "__pycache__"))
+    (tree / "guard/tests/test_reader_record.py").write_text("raise SystemExit(3)\n")
+    subprocess.run(["git", "init", "-q", str(tree)], check=True)
+    (tmp_path / AZURE).mkdir()
+    return tree, lambda *args: run(tree / "guard/mutation_harness.py", *args, TMPDIR=str(tmp_path / AZURE))
+
+
+def test_an_id_that_the_mutation_harness_does_not_know(harness):
+    rc, out = harness[1]("--only", AZURE)
+    assert rc == 2
+    assert_no_command(out, "unknown mutation IDs: ['%s']\n" % HARMLESS)
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root can read a file of mode 000")
+def test_a_source_that_the_mutation_harness_cannot_read_and_its_sandbox(harness):
+    tree, start = harness
+    rc, out = start("--only", "RR1")
+    assert rc != 0 and "sandbox: " in out, out
+    assert_no_command(out, "/%s/mutation_harness_" % HARMLESS)
+    (tree / "guard/reader_record.py").chmod(0)
+    rc, out = start("--only", "RR1")
+    assert rc == 2
+    assert_no_command(out, "guard/reader_record.py: UNREADABLE — [Errno 13] ", "/t %s/guard/reader_record.py'\n" % HARMLESS)
+
+
+def test_the_checks_that_the_mutation_harness_names():
+    """They are the names that a guard printed, a test name for example."""
+    import mutation_harness
+    assert mutation_harness.shown(["a[%s]" % AZURE, "b", "c", "d"]) == "a[%s] | b | c | and 1 more" % HARMLESS
+    assert mutation_harness.shown(["a[x]", "b"]) == "a[x] | b"                                                       # CONTROL
+
+
+def test_what_the_honesty_gate_says_to_its_harness(tmp_path):
+    """A decision, as JSON on stdout: its reader gets the same text. And a refused key, on stderr."""
+    said = "The deploy ##[error]x is running and healthy."
+    (tmp_path / "t.jsonl").write_text(json.dumps({"type": "assistant", "sessionId": "s", "message": {"content": said}}) + "\n")
+    (tmp_path / "gate.json").write_text(json.dumps({AZURE: 1}))
+    claim, refused = [
+        subprocess.run([sys.executable, "-B", str(REPO / "guard/honesty_stop_gate.py")], capture_output=True, text=True, timeout=60,
+                       input=json.dumps({"transcript_path": str(tmp_path / "t.jsonl"), "last_assistant_message": said}),
+                       env={**os.environ, "HOME": str(tmp_path), "HONESTY_GATE_STAGE_LOG": str(tmp_path / "stage"), **more})
+         for more in ({}, {"HONESTY_GATE_CONFIG": str(tmp_path / "gate.json")})]
+    assert_no_command(claim.stdout + "\n" + claim.stderr, "##\\u005berror]x")
+    decision = json.loads(claim.stdout)
+    assert decision["decision"] == "block" and "##[error]x" in decision["reason"]
+    assert_no_command(refused.stdout + "\n" + refused.stderr, 'key="%s" class=UNKNOWN_KEY' % HARMLESS)

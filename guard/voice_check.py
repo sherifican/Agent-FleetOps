@@ -62,6 +62,7 @@ import re
 import stat
 import subprocess
 import sys
+import traceback
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ALLOW = os.path.join("guard", "voice_allow.tsv")
@@ -231,6 +232,13 @@ def display_value(value):
     begins with `::error::` as a command, and `##[error]` or `##vso[...]` wherever it stands. So a value with
     a character that does not print is shown by repr(), and `##[` and `##vso[`, in any letter case, never as such."""
     return re.sub(r"(?ai)(##(?:vso)?)\[", r"\1\\x5b", value if value.isprintable() else repr(value))
+
+
+def show_crash(kind, error, trace):
+    """sys.excepthook: the traceback as Python prints it, but no line of it is a command for a CI log, as in
+    display_value. A message can quote a path, and a path can hold a line break."""
+    text = re.sub(r"(?ai)(##(?:vso)?)\[", r"\1\\x5b", "".join(traceback.format_exception(kind, error, trace)))
+    sys.stderr.write(re.sub(r"(?:^|(?<=[\r\n]))(\s*)::", r"\1\\x3a:", text))
 
 
 def _unread_lines(unread):
@@ -414,6 +422,7 @@ def _selftest():
 
 
 if __name__ == "__main__":
+    sys.excepthook = show_crash
     if hasattr(sys.stdout, "reconfigure"):      # what the output cannot encode is shown escaped
         sys.stdout.reconfigure(errors="backslashreplace")
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # python3 -I leaves it out

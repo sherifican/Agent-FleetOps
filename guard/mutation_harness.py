@@ -78,6 +78,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import traceback
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 GUARDS = {
@@ -216,6 +217,26 @@ def names_written_in(source):
 def no_command(text):
     """`text` as printed: a CI log reads `##[error]` or `##vso[...]` as a command, wherever it stands."""
     return re.sub(r"(?ai)(##(?:vso)?)\[", r"\1\\x5b", text)
+
+
+def in_line(name):
+    """`name` within a line, where a line break in it would begin another: no command for a CI log. Unlike a value that
+    repr() shows, a byte of a name that is not UTF-8 stays what it is, for an output that can pass it on."""
+    return re.sub(r"(?ai)(##(?:vso)?)\[", r"\1\\x5b", re.sub(r"[\r\n]", lambda end: repr(end[0])[1:-1], name))
+
+
+class Parser(argparse.ArgumentParser):
+    """Its error quotes what was typed, which can hold a command for a CI log."""
+
+    def error(self, message):
+        super().error(no_command(message if message.isprintable() else repr(message)))
+
+
+def show_crash(kind, error, trace):
+    """sys.excepthook: the traceback as Python prints it, but no line of it is a command for a CI log, as in
+    no_command. A message can quote a path, and a path can hold a line break."""
+    text = re.sub(r"(?ai)(##(?:vso)?)\[", r"\1\\x5b", "".join(traceback.format_exception(kind, error, trace)))
+    sys.stderr.write(re.sub(r"(?:^|(?<=[\r\n]))(\s*)::", r"\1\\x3a:", text))
 
 
 def verify_anchors():
@@ -1156,12 +1177,12 @@ def finding(r):
 
 
 def shown(failed):
-    """The first failed checks, and how many more there were."""
-    return " | ".join(failed[:3]) + (f" | and {len(failed) - 3} more" if len(failed) > 3 else "")
+    """The first failed checks, named as the guard printed them, and how many more there were."""
+    return no_command(" | ".join(failed[:3])) + (f" | and {len(failed) - 3} more" if len(failed) > 3 else "")
 
 
 def main():
-    ap = argparse.ArgumentParser()
+    ap = Parser()
     ap.add_argument("-v", "--verbose", action="store_true")
     ap.add_argument("--verify-anchors", action="store_true",
                     help="check every needle still binds exactly once (fast; no mutating)")
@@ -1174,7 +1195,7 @@ def main():
     muts = [m for m in MUTATIONS if not args.only or m["id"] in args.only]
     ids = {m["id"] for m in MUTATIONS}
     if args.only and set(args.only) - ids:
-        print(f"unknown mutation IDs: {sorted(set(args.only) - ids)}"); return 2
+        print(no_command(f"unknown mutation IDs: {sorted(set(args.only) - ids)}")); return 2
 
     try:
         observation = sh(GIT_STATUS, cwd=REPO)
@@ -1208,12 +1229,12 @@ def main():
             pristine[rel] = content
         if unreadable:
             for rel, e in unreadable:
-                print(f"  ? {rel}: UNREADABLE — {e}")
+                print(no_command(f"  ? {rel}: UNREADABLE — {e}"))
             print("2 UNMEASURED — a file could not be read, so no mutation was run")
             return 2
 
         # ── control: every guard must be green in the sandbox before any mutation ──────────
-        print(f"sandbox: {sandbox}")
+        print("sandbox: " + in_line(sandbox))
         print("baseline (control) — every guard must pass from the sandbox before any mutation:")
         for key in GUARDS:
             rc, out = run_guard(sandbox, key)
@@ -1357,6 +1378,7 @@ def main():
 
 
 if __name__ == "__main__":
+    sys.excepthook = show_crash
     # What the output cannot encode is shown escaped. Under LC_ALL=C it prints the bytes of a name as they are.
     if hasattr(sys.stdout, "reconfigure") and (
             sys.stdout.encoding, sys.stdout.errors) != ("utf-8", "surrogateescape"):

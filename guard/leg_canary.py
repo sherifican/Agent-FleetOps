@@ -13,8 +13,10 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import sys
 import tempfile
 import time
+import traceback
 from typing import Callable
 
 
@@ -234,9 +236,23 @@ def display_value(value):
     return re.sub(r"(?ai)(##(?:vso)?)\[", r"\1\\x5b", value if value.isprintable() else repr(value))
 
 
+class Parser(argparse.ArgumentParser):
+    """Its error quotes what was typed, which can hold a command for a CI log."""
+
+    def error(self, message):
+        super().error(display_value(message))
+
+
+def show_crash(kind, error, trace):
+    """sys.excepthook: the traceback as Python prints it, but no line of it is a command for a CI log, as in
+    display_value. A message can quote a path, and a path can hold a line break."""
+    text = re.sub(r"(?ai)(##(?:vso)?)\[", r"\1\\x5b", "".join(traceback.format_exception(kind, error, trace)))
+    sys.stderr.write(re.sub(r"(?:^|(?<=[\r\n]))(\s*)::", r"\1\\x3a:", text))
+
+
 def main(argv=None) -> int:
     prepend_local_bin()
-    parser = argparse.ArgumentParser()
+    parser = Parser()
     parser.add_argument("--state", default="leg_canary_state.json")
     parser.add_argument("--legs")
     parser.add_argument("--max-age-hours", type=int, default=26)
@@ -345,7 +361,7 @@ def main(argv=None) -> int:
 
 
 if __name__ == "__main__":
-    import sys
+    sys.excepthook = show_crash
     if hasattr(sys.stdout, "reconfigure"):      # what the output cannot encode is shown escaped
         sys.stdout.reconfigure(errors="backslashreplace")
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # python3 -I leaves it out

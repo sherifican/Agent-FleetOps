@@ -32,6 +32,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import traceback
 
 
 def _derive_boot_epoch_once():
@@ -266,6 +267,13 @@ def display_value(value):
     return re.sub(r"(?ai)(##(?:vso)?)\[", r"\1\\x5b", value if value.isprintable() else repr(value))
 
 
+def show_crash(kind, error, trace):
+    """sys.excepthook: the traceback as Python prints it, but no line of it is a command for a CI log, as in
+    display_value. A message can quote a path, and a path can hold a line break."""
+    text = re.sub(r"(?ai)(##(?:vso)?)\[", r"\1\\x5b", "".join(traceback.format_exception(kind, error, trace)))
+    sys.stderr.write(re.sub(r"(?:^|(?<=[\r\n]))(\s*)::", r"\1\\x3a:", text))
+
+
 def main(argv):
     if argv and argv[0] == "--selftest":
         return selftest()
@@ -280,6 +288,7 @@ def main(argv):
 
 
 if __name__ == "__main__":
+    sys.excepthook = show_crash
     # What the output cannot encode is shown escaped. Under LC_ALL=C it prints the bytes of a name as they are.
     if hasattr(sys.stdout, "reconfigure") and (
             sys.stdout.encoding, sys.stdout.errors) != ("utf-8", "surrogateescape"):

@@ -39,6 +39,12 @@ def display_value(value):
     return re.sub(r"(?ai)(##(?:vso)?)\[", r"\1\\x5b", value if value.isprintable() else repr(value))
 
 
+def in_line(name):
+    """`name` within a line, where a line break in it would begin another: no command for a CI log. Unlike a value that
+    repr() shows, a byte of a name that is not UTF-8 stays what it is, for an output that can pass it on."""
+    return re.sub(r"(?ai)(##(?:vso)?)\[", r"\1\\x5b", re.sub(r"[\r\n]", lambda end: repr(end[0])[1:-1], name))
+
+
 def main():
     since = HOOK_START
     repo = "."
@@ -84,11 +90,11 @@ def main():
             (delegated if kind == "Delegated-to" else direct)[val] += 1
 
     if not total and not merges:
-        print(f"no commits since {since} — nothing measured yet (this is not a result)")
+        print(f"no commits since {in_line(since)} — nothing measured yet (this is not a result)")
         return 0
 
     tagged = total - untagged
-    print(f"D20 delegation measurement — {repo.split('/')[-1]}, since {since}")
+    print(f"D20 delegation measurement — {in_line(repo.split('/')[-1])}, since {in_line(since)}")
     print(f"  commits: {total}   tagged: {tagged}   UNTAGGED: {untagged}")
     if untagged:
         print(f"    ⚠ {untagged} untagged — these predate the hook or got past it. NOT counted as either;"

@@ -22,7 +22,7 @@ Sources scanned (recursive):
 
 Usage: python3 actionable_rollup.py [--out <path>]
 """
-import re, os, glob, argparse, collections
+import re, os, sys, glob, argparse, collections, traceback
 
 from check_leg_contract import BANNED, display_value, find_tables, is_blank, report_lines
 
@@ -261,8 +261,23 @@ def render(items):
     return "\n".join(out) + "\n"
 
 
+class Parser(argparse.ArgumentParser):
+    """Its error quotes what was typed, which can hold a command for a CI log."""
+
+    def error(self, message):
+        super().error(display_value(message))
+
+
+def show_crash(kind, error, trace):
+    """sys.excepthook: the traceback as Python prints it, but no line of it is a command for a CI log, as in
+    display_value. A message can quote a path, and a path can hold a line break."""
+    text = re.sub(r"(?ai)(##(?:vso)?)\[", r"\1\\x5b", "".join(traceback.format_exception(kind, error, trace)))
+    sys.stderr.write(re.sub(r"(?:^|(?<=[\r\n]))(\s*)::", r"\1\\x3a:", text))
+
+
 if __name__ == "__main__":
-    ap = argparse.ArgumentParser()
+    sys.excepthook = show_crash
+    ap = Parser()
     ap.add_argument("--out", default=OUT_DEFAULT)
     a = ap.parse_args()
     left_out = []

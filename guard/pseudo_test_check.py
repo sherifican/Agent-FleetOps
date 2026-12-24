@@ -416,8 +416,15 @@ def display_value(value):
     return re.sub(r"(?ai)(##(?:vso)?)\[", r"\1\\x5b", value if value.isprintable() else repr(value))
 
 
+class Parser(argparse.ArgumentParser):
+    """Its error quotes what was typed, which can hold a command for a CI log."""
+
+    def error(self, message):
+        super().error(display_value(message))
+
+
 def main(argv=None):
-    ap = argparse.ArgumentParser(description="List the tests that read a source file as text and run nothing.")
+    ap = Parser(description="List the tests that read a source file as text and run nothing.")
     ap.add_argument("paths", nargs="+", metavar="PATH")
     ap.add_argument("--strict", action="store_true", help="status 1 when a listed test has no marker with a reason")
     args = ap.parse_args(argv)

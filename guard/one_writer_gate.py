@@ -444,6 +444,13 @@ def shown(name):
     return no_command(name if name.isprintable() else repr(os.fsencode(name)))
 
 
+class Parser(argparse.ArgumentParser):
+    """Its error quotes what was typed, which can hold a command for a CI log."""
+
+    def error(self, message):
+        super().error(shown(message))
+
+
 def quoted(name):
     """A name inside a sentence, always in quotes: `'x'` for printable text and `b'x'` for
     bytes. The `b` stands outside the quotes, where no printable name can put one."""
@@ -883,7 +890,7 @@ def _selftest():
 
 
 def main():
-    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap = Parser(description=__doc__.splitlines()[0])
     ap.add_argument("--repo", default=".")
     ap.add_argument("--claim", nargs="*", default=[],
                     help="files this job owns (dirty inside the claim does not refuse)")

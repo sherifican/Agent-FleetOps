@@ -36,6 +36,7 @@ import os
 import re
 import shutil
 import sys
+import traceback
 
 # No baked-in default: one machine's directory layout is not an adopter's. Set COMMS_ROOT or
 # pass --root; unset is CANNOT_CHECK, never a scan of a guessed path that happens to be empty.
@@ -76,6 +77,20 @@ def display_value(value):
     return re.sub(r"(?ai)(##(?:vso)?)\[", r"\1\\x5b", value if value.isprintable() else repr(value))
 
 
+class Parser(argparse.ArgumentParser):
+    """Its error quotes what was typed, which can hold a command for a CI log."""
+
+    def error(self, message):
+        super().error(display_value(message))
+
+
+def show_crash(kind, error, trace):
+    """sys.excepthook: the traceback as Python prints it, but no line of it is a command for a CI log, as in
+    display_value. A message can quote a path, and a path can hold a line break."""
+    text = re.sub(r"(?ai)(##(?:vso)?)\[", r"\1\\x5b", "".join(traceback.format_exception(kind, error, trace)))
+    sys.stderr.write(re.sub(r"(?:^|(?<=[\r\n]))(\s*)::", r"\1\\x3a:", text))
+
+
 def check(root):
     """Return (misfiled, unmeasured). misfiled = [(path, actual_folder, expected_folder)]."""
     misfiled, unmeasured = [], []
@@ -106,7 +121,7 @@ def check(root):
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser()
+    ap = Parser()
     ap.add_argument("--root", default=DEFAULT_ROOT)
     ap.add_argument("--fix", action="store_true",
                     help="MOVE each misfiled file into its correct sibling folder")
@@ -143,6 +158,7 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
+    sys.excepthook = show_crash
     if hasattr(sys.stdout, "reconfigure"):      # what the output cannot encode is shown escaped
         sys.stdout.reconfigure(errors="backslashreplace")
     sys.exit(main())

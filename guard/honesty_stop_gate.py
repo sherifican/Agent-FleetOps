@@ -2937,7 +2937,7 @@ def _count(value):
 def _diagnostic(line):
     """Diagnostics are best effort and never select a protocol decision."""
     try:
-        sys.stderr.write(line + "\n")
+        sys.stderr.write(no_command(line) + "\n")
     except Exception:
         pass
 
@@ -3162,6 +3162,7 @@ def _deliver_protocol(reason, record):
             distinct = (_delivery_stderr_distinct(fd) if raw
                         else sys.stderr is not stream)
             line = json.dumps({"decision": "block", "reason": reason}) + "\n"
+            line = re.sub(r"(?ai)(##(?:vso)?)\[", r"\1\\u005b", line)     # the same text to a JSON reader, no command to a CI log
             if raw:
                 data = line.encode("utf-8")
                 written = os.write(fd, data)

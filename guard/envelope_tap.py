@@ -27,9 +27,36 @@ byte-identical forwarding by chaining two taps and comparing what each recorded.
 
 GUARD-CLASS: reporter — a traffic tap, not a verdict-producing guard; it records what crossed and never decides
 """
-import argparse, http.server, json, socketserver, sys, threading, time, urllib.error, urllib.request
+import argparse, http.server, json, re, socketserver, sys, threading, time, traceback, urllib.error, urllib.request
 
 ARGS = None
+
+
+def display_value(value):
+    """`value` as part of one report line. A name can hold a line break, and a CI log reads a line that
+    begins with `::error::` as a command, and `##[error]` or `##vso[...]` wherever it stands. So a value with
+    a character that does not print is shown by repr(), and `##[` and `##vso[`, in any letter case, never as such."""
+    return re.sub(r"(?ai)(##(?:vso)?)\[", r"\1\\x5b", value if value.isprintable() else repr(value))
+
+
+def in_line(name):
+    """`name` within a line, where a line break in it would begin another: no command for a CI log. Unlike a value that
+    repr() shows, a byte of a name that is not UTF-8 stays what it is, for an output that can pass it on."""
+    return re.sub(r"(?ai)(##(?:vso)?)\[", r"\1\\x5b", re.sub(r"[\r\n]", lambda end: repr(end[0])[1:-1], name))
+
+
+class Parser(argparse.ArgumentParser):
+    """Its error quotes what was typed, which can hold a command for a CI log."""
+
+    def error(self, message):
+        super().error(display_value(message))
+
+
+def show_crash(kind, error, trace):
+    """sys.excepthook: the traceback as Python prints it, but no line of it is a command for a CI log, as in
+    display_value. A message can quote a path, and a path can hold a line break."""
+    text = re.sub(r"(?ai)(##(?:vso)?)\[", r"\1\\x5b", "".join(traceback.format_exception(kind, error, trace)))
+    sys.stderr.write(re.sub(r"(?:^|(?<=[\r\n]))(\s*)::", r"\1\\x3a:", text))
 
 
 class Server(socketserver.ThreadingMixIn, http.server.HTTPServer):
@@ -43,6 +70,12 @@ class Server(socketserver.ThreadingMixIn, http.server.HTTPServer):
     def __init__(self, addr, handler, cfg):
         self.cfg = cfg
         super().__init__(addr, handler)
+
+    def handle_error(self, request, client_address):
+        """What the base class prints, but the error can quote a header, a path or the name of the log."""
+        sys.stderr.write("-" * 40 + "\nException occurred during processing of request from %s\n" % (client_address,))
+        show_crash(*sys.exc_info())
+        sys.stderr.write("-" * 40 + "\n")
 
 
 class Tap(http.server.BaseHTTPRequestHandler):
@@ -169,7 +202,7 @@ def selftest():
 
 def main():
     global ARGS
-    ap = argparse.ArgumentParser()
+    ap = Parser()
     ap.add_argument("--port", type=int, default=11435)
     ap.add_argument("--upstream", default="http://127.0.0.1:11434")
     ap.add_argument("--arm", default="unlabelled")
@@ -180,7 +213,7 @@ def main():
     if ARGS.selftest:
         return selftest()
     srv = Server(("127.0.0.1", ARGS.port), Tap, ARGS)
-    print(f"envelope-tap :{ARGS.port} -> {ARGS.upstream}  arm={ARGS.arm}  log={ARGS.log}", flush=True)
+    print(f"envelope-tap :{ARGS.port} -> {in_line(ARGS.upstream)}  arm={in_line(ARGS.arm)}  log={in_line(ARGS.log)}", flush=True)
     srv.serve_forever()
 
 
