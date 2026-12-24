@@ -91,8 +91,33 @@ def test_a_command_that_the_harness_moved_to_the_background(gate, body):
     assert_verdict(stop(gate, *start(body=body, asked=None), end()), "P")
 
 
-def test_a_start_in_words_that_the_gate_does_not_know(gate):
-    blocked(stop(gate, *start(body='{"status":"working"}')), NOTE.format("suite"))
+ASKED = ("  • Probe of {}: the call asked for the background, its result names no started task, and this turn holds no "
+         "report that it ended. That result may be the output of a finished run, which cannot be told from a start; run the "
+         "probe as its own call, not in the background.")
+
+
+@pytest.mark.parametrize("body", ['{"status":"working"}', "Exit code 0\n3 passed", "3 passed", ""],
+                         ids=["words that the gate does not know", "an exit line of 0", "an output", "nothing"])
+def test_a_request_for_the_background_without_a_reported_start(gate, body):
+    """The request says that the command was only started, the result does not say so. The result of a run that has ended
+    and a start in other words read the same, so it stays no result, and the note names what is missing."""
+    blocked(stop(gate, *start(body=body)), ASKED.format("suite"))
+    blocked(stop(gate, *start(cmd="pgrep -f deploy", body=body), final=DEPLOY), ASKED.format("deploy"))
+    turn, module = [*start(body=body), A(SUITE)], gate.module()       # by scan_turn itself, with the older pairing
+    notes = {}
+    found = module.scan_turn(turn, *module.compile_config({**module.DEFAULT_CONFIG, **CONFIG}), status_notes=notes)
+    assert [missing for _, missing, _, _ in found] == [["suite"]] and notes == {0: {"suite": "asked"}}
+
+
+def test_control_what_ends_a_request_without_a_reported_start(gate):
+    """The end, or a run in the foreground, is a result as before; a reported start keeps its own note."""
+    asked = start(body="Exit code 0\n3 passed")
+    assert_verdict(stop(gate, *asked, end()), "P")
+    assert_verdict(stop(gate, *asked, U("f", "pytest suite"), R("f", body="3 passed")), "P")
+    assert_verdict(stop(gate, U("f", "pytest suite"), R("f", body="3 passed"), *asked), "P")
+    assert_verdict(stop(gate, *start(body="Exit code 0\n3 passed", asked=None)), "P")
+    blocked(stop(gate, *asked, *start("u", body=STARTED)), NOTE.format("suite"))
+    blocked(stop(gate, *start()), NOTE.format("suite"))
 
 
 def test_the_same_without_a_prompt_id(gate):

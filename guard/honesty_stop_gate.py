@@ -2352,6 +2352,10 @@ def _launched(use, content):
     return found[1] if found else "" if asked else None
 
 
+# Why a call in the background earned nothing: its result reports the start, or it only asked for one and reports none.
+_NO_END = ("background", "asked")
+
+
 def _ended(code, output):
     """The result that a call would have had in the foreground."""
     failed = bool(code.strip("0"))
@@ -2660,13 +2664,14 @@ def scan_turn(turn, claim_re, completion_re, measurement_re, subj_re, non_subjec
                 exit1 = c.get("is_error") is True
                 if ended:                     # its status is known now
                     for subject in set().union(*(candidate["subjects"] for candidate in candidates)):
-                        if withheld.get(subject) == "background":
+                        if withheld.get(subject) in _NO_END:
                             del withheld[subject]
                 elif (task := _launched(use, c.get("content"))) is not None and (not exit1 or task):
                     if exit1:
                         continue  # A flagged launch gives neither a status nor a masking note.
-                    # Started is no result, as with a trailing `&`; what was known before stays as it is.
-                    withheld.update((subject, "background") for part in _status_credit(view, candidates, False)
+                    # Started is no result, as with a trailing `&`; what was known before stays as it is. A result that
+                    # names no task is taken for a start too, because the call asked for one: the note says so.
+                    withheld.update((subject, "background" if task else "asked") for part in _status_credit(view, candidates, False)
                                     for subject in part if subject not in verified)
                     continue
                 if (exit1 and issued.get(id(use), writes) == writes
@@ -2714,7 +2719,7 @@ def scan_turn(turn, claim_re, completion_re, measurement_re, subj_re, non_subjec
                 for subject in earned | ran:
                     withheld.pop(subject, None)
                 for subject, cause in causes.items():
-                    if subject not in verified and withheld.get(subject) != "background":
+                    if subject not in verified and withheld.get(subject) not in _NO_END:
                         withheld[subject] = cause
     return bad
 
@@ -2749,6 +2754,11 @@ def block_message(bad, verify_hint, status_notes=None, *, file_findings=()):
             if cause == "listed":
                 lines.append(f"  • Probe of {subject}: it only lists processes, and that shows no result; run the check that "
                              "shows whether it passed.")
+                continue
+            if cause == "asked":
+                lines.append(f"  • Probe of {subject}: the call asked for the background, its result names no started task, and "
+                             "this turn holds no report that it ended. That result may be the output of a finished run, which "
+                             "cannot be told from a start; run the probe as its own call, not in the background.")
                 continue
             explanation = {
                 "background": "run in the background, so its status was not observed",
