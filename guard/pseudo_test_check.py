@@ -337,7 +337,7 @@ class _Script:
                 found |= self._by_caller(inner - {"argument"}, n, scope)
                 if "argument" in inner or getattr(n.func, "attr", "").startswith("assert"):
                     # `msg=` of an assert... call is what a failure prints. A helper of this file may judge its own `msg`.
-                    for a in n.args + [k.value for k in n.keywords if inner or k.arg != "msg"]:
+                    for a in n.args + ([k.value for k in n.keywords] if inner else _without_msg(n.keywords)):
                         found |= self.text_in(a, scope, texts)
         return found
 
@@ -345,6 +345,21 @@ class _Script:
         """True when this test asserts on the text of a file and runs nothing."""
         scope = _bindings(function)
         return not self.runs(function, scope) and "file" in self.judged(function, scope, self.texts(function, scope, {}))
+
+
+def _without_msg(keywords):
+    """The values of the keyword arguments except `msg`, also where `**{"msg": ...}` gives it. Any other `**` counts whole."""
+    values = []
+    for k in keywords:
+        if k.arg is None and isinstance(k.value, ast.Dict):
+            for key, value in zip(k.value.keys, k.value.values):
+                if not isinstance(key, ast.Constant) or not isinstance(key.value, str):
+                    values += [value] if key is None else [key, value]
+                elif key.value != "msg":
+                    values.append(value)
+        elif k.arg != "msg":
+            values.append(k.value)
+    return values
 
 
 def _markers(data):

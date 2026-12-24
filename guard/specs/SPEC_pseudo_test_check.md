@@ -46,7 +46,8 @@ three hold:
 2. The text, or a name that is made from it, stands in an `assert`, in a `self.assert...()` call, or in the
    condition of an `if` that raises or calls `pytest.fail`; or the test calls a helper that does this with the text.
    A keyword argument of a `self.assert...()` call counts like a positional one, except `msg=`: it is what a failure
-   prints, and nothing compares it. A message that is given by position counts, because the call does not say which one it is.
+   prints, and nothing compares it. `**{"msg": ...}` is the same, if the key is a literal string.
+   A message that is given by position counts, because the call does not say which one it is.
    A name is also an attribute (`self.text`); an entry (`box[i]`) counts as its container.
 3. It runs nothing. A started process runs something, and so does a call of any module that is neither of the
    standard library nor a test tool (`pytest`, `hypothesis`, `yaml`), also by another name (`run = subprocess.run`) or

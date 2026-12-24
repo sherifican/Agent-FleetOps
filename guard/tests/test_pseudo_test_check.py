@@ -54,6 +54,12 @@ LISTED = {
                                       "        self.assertIn(**{'member': 'retry', 'container': (HERE / 'prog.py').read_text()})\n",
     "unittest-by-keyword-with-a-message": "class T:\n    def test_x(self):\n        t = (HERE / 'prog.py').read_text()\n"
                                           "        self.assertIn(member='retry', container=t, msg='no retry')\n",
+    "unittest-dict-with-a-text-and-a-message": "class T:\n    def test_x(self):\n        t = (HERE / 'prog.py').read_text()\n        self.assertIn(**{'member': 'retry', 'container': t, 'msg': 'no'})\n",
+    "unittest-dict-with-a-name-for-a-key": "class T:\n    def test_x(self):\n        t = (HERE / 'prog.py').read_text()\n        self.assertIn('a', 'a', **{KEY: t})\n",
+    "unittest-dict-in-a-dict": "class T:\n    def test_x(self):\n        t = (HERE / 'prog.py').read_text()\n        self.assertIn('a', 'a', **{**{'msg': t}})\n",
+    "unittest-dict-with-the-text-as-a-key": "class T:\n    def test_x(self):\n        t = (HERE / 'prog.py').read_text()\n        self.assertIn('a', 'a', **{t: 1})\n",
+    "unittest-dict-by-name": "class T:\n    def test_x(self):\n        t = (HERE / 'prog.py').read_text()\n        kw = {'msg': t}\n        self.assertIn('a', 'a', **kw)\n",
+    "helper-that-judges-its-msg-from-a-dict": "def look(msg):\n    assert 'retry' in msg\ndef test_x():\n    look(**{'msg': (HERE / 'prog.py').read_text()})\n",
     "helper-that-judges-its-msg": "def look(msg):\n    assert 'retry' in msg\ndef test_x():\n    look(msg=(HERE / 'prog.py').read_text())\n",
     "in-an-else": "if os.name == 'nt':\n    pass\nelse:\n    def test_x():\n        assert 'retry' in (HERE / 'prog.py').read_text()\n",
     "in-an-except": "try:\n    pass\nexcept OSError:\n    def test_x():\n        assert 'retry' in (HERE / 'prog.py').read_text()\n",
@@ -135,6 +141,8 @@ NOT_LISTED = {
                                              "    look(0)\n",
     "text-only-in-the-message": "class T:\n    def test_x(self):\n        t = (HERE / 'prog.py').read_text()\n"
                                 "        self.assertEqual(first=1 + 1, second=2, msg=t)\n",
+    "text-only-in-the-message-of-a-dict": "class T:\n    def test_x(self):\n        t = (HERE / 'prog.py').read_text()\n        self.assertEqual(**{'first': 2, 'second': 2, 'msg': t})\n",
+    "text-only-in-the-message-of-a-second-dict": "class T:\n    def test_x(self):\n        t = (HERE / 'prog.py').read_text()\n        self.assertEqual(2, **{'second': 2}, **{'msg': t})\n",
     "file-of-the-test-by-keyword": "class T:\n    def test_x(self, tmp_path):\n        (tmp_path / 'a').write_text('x')\n"
                                    "        self.assertEqual(first='x', second=(tmp_path / 'a').read_text())\n",
     "module-called-in-a-keyword": "class T:\n    def test_x(self):\n        t = (HERE / 'log').read_text()\n"
