@@ -608,8 +608,9 @@ def test_gradient_accepts_number_tokens_with_outer_xml_whitespace(tmp_path, attr
 
 # =============================================================================================
 # The layout of the shipped banner. The README shows it at 100% of a column that is about 830 px
-# wide on a desktop and 360 px or less on a phone, so a size in the SVG says little by itself:
-# 10 units in a 1200 unit picture were 3 px high letters on a phone, and nothing here noticed.
+# wide on a desktop and 360 px or less on a phone: a unit is 0.69 px there and 0.3 px here. In 1200 x 320
+# units not everything can be large enough for a phone. The name, the tagline and the counts can be read
+# at 360 px, the motto and the labels with effort, the rest cannot. At 830 px all of it can.
 #
 # `_faults` works on the SVG alone: each text and each shape becomes a box, and boxes may stand
 # apart or lie well inside one another. `_picture_faults` then holds those boxes against the PNG,
@@ -619,8 +620,22 @@ def test_gradient_accepts_number_tokens_with_outer_xml_whitespace(tmp_path, attr
 SHIPPED = MODULE_PATH.parents[1] / "docs" / "banner.svg"
 MAIN = ("Agent-FleetOps", "A Harness for Multi-Agent Fleets:", "Operational Tooling & Verification")
 GITHUB_PAGES = ("#ffffff", "#0d1117")          # light and dark
-MARGIN, APART, LABEL_GAP = 42, 3, 10           # units; 3 units are 2 px at 830 px. The margin is 44, and a
+SIZE = (1200, 320)                             # the owner wants it no taller, on any page
+MARGIN, APART, LABEL_GAP = 24, 3, 10           # units; 3 units are 2 px at 830 px. The margin is 26, and a
                                                # box is up to 2 units larger than the letters in it
+
+# (which text, its font size in the banner of v0.1.20, the smallest it may have now). The last column is
+# just below what the banner has: a text that is not in this table may not be smaller than 14 units.
+SMALLEST = (
+    (r">_", 30, 36), (MAIN[0], 54, 72), (MAIN[1], 16, 31), (MAIN[2], 16, 31),
+    (r"A check that cannot .*|from a check .*", 12.5, 22),
+    (r"MUTATION-PROVEN CORE|FAIL-STOP CONCURRENCY|HASH-VERIFIED PASSBACK", 9.5, 14),
+    (r"WHAT'S INSIDE", 11, 16), (r"MIT · .*", 10, 15.5),
+    (r"[0-9][0-9,]*", 15, 29),
+    (r"protocol specs|guards|skills|tests|measured rows|adoption steps", 11, 22),
+    (r"lock, .*|mutation proofs .*|generalized .*|[0-9]+ guard .*|throughput, .*|user-gated, .*", 11, 17),
+    (r"no pattern becomes .*", 10.5, 15),
+)
 
 # Advance widths in 1/1000 em of the fonts the PNG is rendered with: Liberation Sans, and DejaVu Sans
 # Mono for the monospaced lines, where every character has the same.
@@ -763,6 +778,13 @@ def _drawn(svg):
     return drawn
 
 
+def _smallest(text):
+    for pattern, _before, now in SMALLEST:
+        if banner_render.re.fullmatch(pattern, text):
+            return now
+    return 14
+
+
 def _is_count(s):
     return s["tag"] == "text" and banner_render.re.fullmatch(r"[0-9][0-9,]*", s["text"]) is not None
 
@@ -779,7 +801,11 @@ def _contrast(a, b):
 def _faults(svg):
     """One sentence for each thing a reader could not read, or could not tell from its neighbour."""
     shapes, drawn, faults = _shapes(svg), _drawn(svg), []
-    width = banner_render._svg_viewbox(banner_render.ET.fromstring(svg))[2]
+    view = tuple(banner_render._svg_viewbox(banner_render.ET.fromstring(svg)))
+    outside = tuple(_number(shapes[0], side) for side in ("width", "height"))
+    for what, size in (("viewBox", view[2:]), ("width and height", outside)):
+        if size != SIZE or view[:2] != (0, 0):
+            faults.append("the %s is not %d x %d" % ((what,) + SIZE))
     gradients, current = {}, None
     for s in shapes:
         if s["tag"] == "linearGradient":
@@ -801,11 +827,9 @@ def _faults(svg):
         if s["tag"] == "text":
             if not s["text"]:
                 _refuse("an empty <text>", "remove it")
-            size = _number(s, "font-size") / width
-            if size * 830 < 13:
-                faults.append("%s is too small on a page 830 px wide" % name)
-            if s["text"] in MAIN and size * 360 < 13:
-                faults.append("%s is too small on a page 360 px wide" % name)
+            smallest = _smallest(s["text"])
+            if _number(s, "font-size") < smallest:
+                faults.append("%s is smaller than %g units" % (name, smallest))
             if min(_contrast(c, g) for c in colours(s.get("fill")) for g in grounds) < 4.5:
                 faults.append("%s is too faint" % name)
         if s.get("stroke") and min(_contrast(c, g) for c in colours(s["stroke"]) for g in grounds) < 3:
@@ -883,13 +907,27 @@ def test_the_shipped_banner_can_be_read():
     assert _faults(svg) == []
 
 
+def test_the_banner_keeps_its_size(shipped_picture):
+    """A taller layout was easier to read and was turned down: the banner stays as tall as it was."""
+    svg = banner_render.ET.fromstring(SHIPPED.read_text(encoding="utf-8"))
+    assert (svg.get("viewBox"), svg.get("width"), svg.get("height")) == ("0 0 1200 320", "1200", "320")
+    assert shipped_picture[:2] == (2400, 640)
+
+
+def test_no_text_may_become_smaller_than_it_was_in_v0_1_20():
+    assert [pattern for pattern, before, now in SMALLEST if now <= before] == []
+    texts = [s["text"] for s in _shapes(SHIPPED.read_text(encoding="utf-8")) if s["tag"] == "text"]
+    for text in texts:
+        assert any(banner_render.re.fullmatch(p, text) for p, _b, _n in SMALLEST), "not in the table: %r" % text
+
+
 def test_the_picture_of_the_shipped_banner_has_its_text_where_the_svg_says(shipped_picture):
     assert _picture_faults(SHIPPED.read_text(encoding="utf-8"), shipped_picture) == []
 
 
 @pytest.mark.parametrize("old,new,fault", [
-    ('y="258"', 'y="308"', "where the SVG has nothing"),
-    (">skills<", ">skills and more<", "'skills and more' does not end in the picture where the SVG says"),
+    ('y="240"', 'y="290"', "where the SVG has nothing"),
+    (">skills<", ">skills here<", "'skills here' does not end in the picture where the SVG says"),
 ])
 def test_a_picture_that_shows_something_else_is_named(shipped_picture, old, new, fault):
     assert any(fault in found for found in _picture_faults(_changed(old, new), shipped_picture))
@@ -899,53 +937,81 @@ TAGLINES = "'%s' and '%s' touch or overlap" % MAIN[1:]
 
 
 @pytest.mark.parametrize("old,new,fault", [
-    ('font-size="46"', 'font-size="42"', "'%s' is too small on a page 360 px wide" % MAIN[1]),
-    ('font-size="20"', 'font-size="18"', "'mutation proofs are scoped' is too small on a page 830 px wide"),
+    ('viewBox="0 0 1200 320"', 'viewBox="0 0 1200 684"', "the viewBox is not 1200 x 320"),
+    ('width="1200" height="320"', 'width="1200" height="684"', "the width and height is not 1200 x 320"),
+    ('font-size="73"', 'font-size="70"', "'Agent-FleetOps' is smaller than 72 units"),
+    ('font-size="32"', 'font-size="30"', "'%s' is smaller than 31 units" % MAIN[1]),
+    ('font-size="30"', 'font-size="28"', "'28' is smaller than 29 units"),
+    ('font-size="23" fill="#f1f5f9"', 'font-size="21" fill="#f1f5f9"', "'guards' is smaller than 22 units"),
+    ('font-size="17.5"', 'font-size="16"', "'mutation proofs are scoped' is smaller than 17 units"),
+    ('font-size="14.3"', 'font-size="13"', "'MUTATION-PROVEN CORE' is smaller than 14 units"),
     ('fill="#aab3c7"', 'fill="#70788a"', "'mutation proofs are scoped' is too faint"),
-    ('height="44" rx="22" fill="#0b1a12"', 'height="44" rx="22" fill="#2f9e58"',
+    ('height="30" rx="15" fill="#0b1a12"', 'height="30" rx="15" fill="#2f9e58"',
      "'HASH-VERIFIED PASSBACK' is too faint"),
-    ('stroke="#6f7894"', 'stroke="#232a3b"', "the line of the path at 44,442 is too faint"),
+    ('stroke="#6f7894"', 'stroke="#232a3b"', "the line of the path at 686,48 is too faint"),
     ('stroke="#6f7894"', 'stroke="#232a3b"', "the border is too faint on a page of #0d1117"),
     ('stroke="#6f7894"', 'stroke="#c3cad9"', "the border is too faint on a page of #ffffff"),
     ('stroke="#b388ff"', 'stroke="#b388ff" stroke-opacity="0.55"',
-     "the rect at 423,340 is translucent (stroke-opacity)"),
-    # text on text, text on a line, text on a badge, badge on badge
-    ('y="258"', 'y="208"', TAGLINES),
-    ('y="258"', 'y="240"', TAGLINES),
-    ('y="157" width="757"', 'y="146" width="757"', "'%s' and the rect at 272,146 touch or overlap" % MAIN[0]),
-    ('y="316"', 'y="336"', "'A check that cannot fail is indistinguishable from a check that passes.'"
-     " and the rect at 45,340 touch or overlap"),
-    ('x="0" y="22"', 'x="0" y="36"', "\"WHAT'S INSIDE\" and the path at 44,442 touch or overlap"),
-    ('x="379" width="354"', 'x="379" width="384"', "the rect at 423,340 and the rect at 801,340 touch or overlap"),
+     "the rect at 234,263 is translucent (stroke-opacity)"),
+    # text on text, text on a line, text on a badge, badge on badge, the left half on the right half
+    ('y="174"', 'y="139"', TAGLINES),
+    ('y="174"', 'y="162"', TAGLINES),
+    ('y="102.5" width="512.5"', 'y="92" width="512.5"', "'%s' and the rect at 146,92 touch or overlap" % MAIN[0]),
+    ('y="240"', 'y="262"', "'from a check that passes.' and the rect at 27,263 touch or overlap"),
+    ('x="0" y="38.4"', 'x="0" y="46"', "\"WHAT'S INSIDE\" and the path at 686,48 touch or overlap"),
+    ('x="208" y="1" width="201"', 'x="208" y="1" width="212"',
+     "the rect at 234,263 and the rect at 447,263 touch or overlap"),
     (">FAIL-STOP CONCURRENCY<", ">FAIL-STOP CONCURRENCY FOR ALL<",
-     "the rect at 423,340 and 'FAIL-STOP CONCURRENCY FOR ALL' touch or overlap"),
-    ("proofs are scoped", "proofs are scoped, each with a stated limit",
-     "'mutation proofs are scoped, each with a stated limit' and 'generalized agent procedures' touch or overlap"),
-    ('x="44" y="316"', 'x="60" y="316"',
-     "'A check that cannot fail is indistinguishable from a check that passes.' stands in the margin"),
+     "the rect at 234,263 and 'FAIL-STOP CONCURRENCY FOR ALL' touch or overlap"),
+    ("throughput, limits stated", "throughput, limits stated, sizes and devices stated",
+     "'measured rows' and 'throughput, limits stated, sizes and devices stated' touch or overlap"),
+    ('font-size="73"', 'font-size="79"', "'Agent-FleetOps' and \"WHAT'S INSIDE\" touch or overlap"),
+    ('x="26" y="213"', 'x="16" y="213"', "'A check that cannot fail is indistinguishable' stands in the margin"),
 ])
 def test_a_layout_that_cannot_be_read_is_named(old, new, fault):
     assert fault in _faults(_changed(old, new))
 
 
-@pytest.mark.parametrize("label", ["protocol specs", "guards", "skills", "tests", "measured rows", "adoption steps"])
-def test_a_count_with_more_digits_is_told_where_its_label_has_to_go(label):
-    """The count is taken from the banner, so stamping a new one does not break this test."""
-    longer = banner_render.re.sub(r">([0-9]+)(</text>\s*<text x=\"[0-9.]+\"[^>]*>%s<)" % label, r">\g<1>00\2",
-                                  SHIPPED.read_text(encoding="utf-8"))
-    faults = _faults(longer)
-    assert len(faults) == 1
+LABELS = ("protocol specs", "guards", "skills", "tests", "measured rows", "adoption steps")
+
+
+def _longer(label, digits):
+    """The banner with a count of DIGITS digits before LABEL. The count is found by its label, so
+    stamping a new one does not break a test."""
+    svg, found = banner_render.re.subn(r">[0-9]+(</text>\s*<text [^>]*>%s<)" % label, r">%s\1" % ("8" * digits),
+                                       SHIPPED.read_text(encoding="utf-8"))
+    assert found == 1, "CONTROL: no count before %s" % label
+    return svg
+
+
+@pytest.mark.parametrize("label", LABELS)
+def test_a_count_may_grow_to_six_digits(label):
+    """Counts end at one line and grow to the left, so no label has to move."""
+    assert _faults(_longer(label, 6)) == []
+
+
+def test_a_count_that_runs_into_the_left_half_is_named():
+    assert "'%s' and '88888888' touch or overlap" % MAIN[2] in _faults(_longer("tests", 8))
+
+
+@pytest.mark.parametrize("label", LABELS)
+def test_a_label_too_near_to_its_count_is_told_where_to_go(label):
+    place = r'x="([0-9.]+)"([^>]*>%s<)' % label
+    svg = SHIPPED.read_text(encoding="utf-8")
+    near = banner_render.re.sub(place, lambda m: 'x="%g"%s' % (float(m[1]) - 8, m[2]), svg)
+    faults = _faults(near)
+    assert near != svg and len(faults) == 1
     told = banner_render.re.fullmatch(
-        r"'[0-9]+00' has no room before its label: move '%s' to the right by [0-9]+, to (x=\"[0-9.]+\"), "
+        r"'[0-9]+' has no room before its label: move '%s' to the right by [0-9]+, to (x=\"[0-9.]+\"), "
         r"and render again" % label, faults[0])
     assert told, faults
-    assert _faults(banner_render.re.sub(r'x="[0-9.]+"([^>]*>%s<)' % label, told.group(1) + r"\1", longer)) == []
+    assert _faults(banner_render.re.sub(place, told[1] + r"\2", near)) == []
 
 
 @pytest.mark.parametrize("old,new", [
-    ("translate(44, 406)", "translate(44,406)"), ("translate(44, 406)", "translate(44 406)"),
-    ("translate(44, 406)", " translate( 44.0 , 406 ) "),
-    ('<text x="272" y="208"', '<text opacity="1" x="272" y="208"'),
+    ("translate(686, 0)", "translate(686,0)"), ("translate(686, 0)", "translate(686 0)"),
+    ("translate(686, 0)", " translate( 686.0 , 0 ) "),
+    ('<text x="146" y="139"', '<text opacity="1" x="146" y="139"'),
 ])
 def test_control_another_spelling_of_the_same_layout_is_no_fault(old, new):
     assert _faults(_changed(old, new)) == []
@@ -957,7 +1023,7 @@ def test_control_a_new_count_of_the_same_length_is_no_fault():
     assert nines != svg and _faults(nines) == []
 
 
-FIRST = '<text x="272" y="208"'
+FIRST = '<text x="146" y="139"'
 
 
 @pytest.mark.parametrize("old,new,named", [
@@ -967,8 +1033,8 @@ FIRST = '<text x="272" y="208"'
     (FIRST, FIRST + ' visibility="hidden"', 'visibility="hidden" on a <text>'),
     ("<defs>", "<style>text{font-size:8px}</style><defs>", "a <style>"),
     (">A Harness for", "><tspan>A</tspan> Harness for", "an element inside a <text>"),
-    ("translate(44, 406)", "translate(44, 406) scale(0.5)", 'transform="translate(44, 406) scale(0.5)"'),
-    ('font-size="46"', 'font-size="46px"', 'font-size="46px"'),
+    ("translate(686, 0)", "translate(686, 0) scale(0.5)", 'transform="translate(686, 0) scale(0.5)"'),
+    ('font-size="32"', 'font-size="32px"', 'font-size="32px"'),
     ('fill="#e2e8f0"', 'fill="lightgray"', "the colour 'lightgray'"),
     ("A Harness for", "À Harness for", "the character 'À'"),
 ])
