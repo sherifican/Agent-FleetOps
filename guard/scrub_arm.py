@@ -267,7 +267,8 @@ _PATTERN_FAULTS = (
     "conditional backref with more than two branches", "unknown extension", "unexpected end of pattern",
     "missing -, : or )", "missing :", "missing <", "missing >", "missing {", "missing flag", "unknown flag", "bad inline flags",
     "global flags not at the start of the expression", "ASCII and UNICODE flags are incompatible",
-    "look-behind requires fixed-width pattern", "looks too much behind", "maximum recursion depth exceeded")
+    "look-behind requires fixed-width pattern", "looks too much behind", "maximum recursion depth exceeded",
+    "Exceeds the limit (4300 digits) for integer string conversion")          # a repeat count that long, for example
 
 
 def _pattern_fault(pattern):

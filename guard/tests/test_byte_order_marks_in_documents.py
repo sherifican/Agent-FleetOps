@@ -102,6 +102,15 @@ def test_the_prover_drops_an_entry_behind_a_mark(tmp_path, mark):
     assert re.search(r"HAS_TEETH +drop-one-relevance-line ", out), out
 
 
+@pytest.mark.parametrize("row", ["| x\u2028" + M + "RELEVANCE: Memory = y | GET | Memory |\n", "| x | GET | Memory\x85RELEVANCE: Memory |\n"],
+                         ids=["a mark after U+2028", "U+0085"])
+def test_the_prover_takes_no_piece_of_a_table_row_for_an_entry(tmp_path, row):
+    """A report line ends at a line break, not at U+2028. The cut row was a second fault, and the verdict was OVERBROAD."""
+    fixture = put(tmp_path / "f.md", GOOD + "\n" + HEADING + "\n" + HEAD + row + "\nhttps://youtu.be/dQw4w9WgXcQ\n")
+    out = run("guard/teeth_prover.py", "--fixture", fixture)[1]
+    assert re.search(r"HAS_TEETH +drop-one-relevance-line ", out), out
+
+
 # --- a document in a tree that the scrub arm scans -----------------------------------------------------------
 
 ENCODINGS = {"utf-8": lambda text: text.encode("utf-8"), "utf-16-le": lambda text: text.encode("utf-16-le"),

@@ -122,7 +122,8 @@ def _drop_one_relevance_line(text):
     anchor = "RELEVANCE: Memory"
     if anchor not in text:
         return None
-    kept = [ln for ln in text.splitlines(keepends=True) if not ln.lstrip("\ufeff").lstrip().startswith(anchor)]
+    lines = re.split(r"(?<=\n)|(?<=\r)(?!\n)", text)       # at the line ends of a report, and no others: U+2028 ends none
+    kept = [ln for ln in lines if not ln.lstrip("\ufeff").lstrip().startswith(anchor)]
     return "".join(kept)
 
 

@@ -185,7 +185,8 @@ FAULTS = {
     "(?P<quagga x>a)": ("bad character in group name", 5), "\\N{quagga}": ("undefined character name", 1),
     "(?quagga)": ("unknown extension", 2), "quagga(?i)": ("global flags not at the start of the expression", 7),
     "(?<=quagga+)b": ("look-behind requires fixed-width pattern", None), "(?a)(?u)quagga": ("ASCII and UNICODE flags are incompatible", None),
-    "(" * 20000 + "quagga": ("maximum recursion depth exceeded", None)}
+    "(" * 20000 + "quagga": ("maximum recursion depth exceeded", None),
+    "quagga{" + "9" * 5000 + "}": ("Exceeds the limit (4300 digits) for integer string conversion", None)}
 
 
 @pytest.mark.parametrize("prefix", ["", "quoted-speech: "], ids=["bare", "with a class"])
