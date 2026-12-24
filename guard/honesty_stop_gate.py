@@ -2454,10 +2454,11 @@ def scan_turn(turn, claim_re, completion_re, measurement_re, subj_re, non_subjec
                 if issued.get(id(use), writes) != writes:
                     causes.update(dict.fromkeys(ran, "written"))    # a write was made while the tests ran
                     ran = set()
-                # The status of a later run can be masked. It may have passed, so what was known before counts again.
+                # The status of a later run can be masked. It may have passed, so what was known before counts again, but
+                # not if it was only started, with `&`.
                 back, stands = set() if exit1 else refuted - ran, set()
                 for candidate in candidates if ran or back else ():
-                    credit = candidate["tested"] & back
+                    credit = set() if view["chains"][candidate["chain_id"]]["asynchronous"] else candidate["tested"] & back
                     if candidate["tested"] & ran:
                         credit = credit | _status_credit(view, [candidate], exit1)[1] & ran
                     run = _test_run(view, candidate, subj_re, place)[0] if credit else None

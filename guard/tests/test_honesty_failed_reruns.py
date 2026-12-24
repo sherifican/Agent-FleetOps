@@ -359,6 +359,62 @@ def test_limit_what_the_gate_cannot_decide_keeps_its_answer(gate, steps, final):
 
 
 @pytest.mark.parametrize("steps", [
+    ("+pytest suite", "-pytest suite", "+pytest suite &"), ("+pytest suite", "-pytest suite", "+cd a && pytest suite & echo started"),
+    ("+pytest suite", "-pytest suite", "+pytest suite | tail &"), ("+pytest suite", "-pytest suite", "+pytest suite &", "+pytest suite &"),
+], ids=str)
+def test_a_run_that_was_only_started_gives_nothing_back(gate, steps):
+    """`&` is a start, like `run_in_background`, and a start is no result."""
+    assert_verdict(result := stop(gate, *steps), "UCB")
+    assert "[never checked: suite]" in result.reason
+
+
+def test_control_a_start_with_a_pass_before_or_after_it(gate):
+    assert_verdict(stop(gate, "+pytest suite", "+pytest suite &"), "P")
+    assert_verdict(stop(gate, "+pytest suite", "-pytest suite", "+pytest suite &", "+pytest suite"), "P")
+    assert_verdict(stop(gate, "+pytest suite", "-pytest suite", "+pytest suite & pytest suite | tail"), "P")
+
+
+EXPORT = "bash: line 1: export: `BAD-NAME=1': not a valid identifier"
+
+
+@pytest.mark.parametrize("cmd, output", [
+    ("pytest suite && export BAD-NAME=1", "3 passed in 0.1s\n" + EXPORT), ("pytest suite && export BAD-NAME=1", EXPORT),
+    ("pytest suite && export BAD-NAME=1", EXPORT.replace("line 1: ", "")), ("export BAD-NAME=1 && pytest suite", EXPORT),
+    ("bash -c 'pytest suite && export BAD-NAME=1'", EXPORT), ("pytest suite && export BAD-NAME=1", "3 passed, 0 failed\n" + EXPORT),
+    ("pytest suite && export BAD-NAME=1", "sh: 1: export: BAD-NAME: bad variable name"),
+    ("pytest suite && export BAD-NAME=1", "zsh:export:1: not valid in this context: BAD-NAME"),
+    ("pytest suite && echo done", "3 passed\nbash: line 1: echo: write error: No space left on device"),
+    ("set -Q && pytest suite", "bash: line 1: set: -Q: invalid option"),
+], ids=str)
+def test_a_builtin_that_names_itself_in_the_error_leaves_the_run_undecided(gate, cmd, output):
+    """The lines are what the shells print. The shell itself says that `export` failed and not the tests."""
+    assert_verdict(stop(gate, "+pytest suite", (cmd, "Exit code 1\n" + output)), "P")
+
+
+@pytest.mark.parametrize("code, line", [
+    (1, "zsh:export:1: not valid in this context: BAD-NAME"), (1, "(eval):export:1: not valid in this context: BAD-NAME"),
+    (2, "/usr/bin/dash: 1: export: BAD-NAME: bad variable name"), (1, "/bin/bash: export: `BAD-NAME=1': not a valid identifier"),
+    (1, "bash: no job control in this shell\nbash: export: `BAD-NAME=1': not a valid identifier"),
+], ids=["zsh", "eval in zsh", "dash", "interactive bash", "interactive bash with its first line"])
+@pytest.mark.parametrize("runner", ["pytest suite", "npm test suite"])
+def test_what_other_shells_print_for_a_bad_export(gate, runner, code, line):
+    """The texts and statuses are recorded from `true && export BAD-NAME=1`. A failure that is counted still counts."""
+    cmd = runner + " && export BAD-NAME=1"
+    assert_verdict(stop(gate, "+" + runner, (cmd, f"Exit code {code}\n3 passed in 0.1s\n{line}")), "P")
+    refuted(stop(gate, "+" + runner, (cmd, f"Exit code {code}\n1 failed, 2 passed\n{line}")))
+
+
+@pytest.mark.parametrize("cmd, output", [
+    ("pytest suite && export BAD-NAME=1", EXPORT + "\n1 failed, 2 passed"), ("pytest suite && export BAD-NAME=1", EXPORT + "\nFAILED (errors=1)"),
+    ("pytest suite && echo done", "bash: line 1: foo: command not found\n1 failed, 2 passed"), ("pytest suite && export GOOD=1", ""),
+    ("pytest suite && export GOOD=1", "3 passed in 0.1s"), ("pytest suite", EXPORT),                    # a test printed it
+    ("pytest suite && echo done", "E   the export: failed"), ("pytest suite && echo done", "log> bash: line 1: echo: write error"),
+], ids=str)
+def test_control_a_failure_beside_a_builtin_still_counts(gate, cmd, output):
+    refuted(stop(gate, "+pytest suite", (cmd, "Exit code 1\n" + output)))
+
+
+@pytest.mark.parametrize("steps", [
     ("+pytest suite", "-cd b && pytest suite"), ("+cd a && pytest suite", "-pytest suite"),     # a `cd` of an earlier call stays
     ("+env -C a pytest suite", "-env -C b pytest suite"),                                       # only `cd` is followed
 ], ids=str)
