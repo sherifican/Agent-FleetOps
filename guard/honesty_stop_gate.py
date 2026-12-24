@@ -1277,8 +1277,18 @@ def _commands(stage):
     return [command for piece in pieces if piece for command in _commands(piece)]
 
 
+def _runner(command):
+    """The word that makes a command a test run, without its folder: `pytest` for `.venv/bin/python -m pytest suite`,
+    `test` for `npm test`; None for any other command. A word behind it (`make check LABEL=pytest`) says nothing."""
+    for line in _command_lines(command):
+        if found := _TEST_RUN.match(line):
+            word = found[0].split()[-1] + re.match(r"\S*", line[found.end():])[0]
+            return _unquote(word).rsplit("/", 1)[-1]
+    return None
+
+
 def _runs_tests(commands):
-    return any(_TEST_RUN.match(line) for command in commands for line in _command_lines(command))
+    return any(_runner(command) is not None for command in commands)
 
 
 def _tested(stage, named):
@@ -1325,7 +1335,7 @@ def _status_credit(view, candidates, exit1):
 
 
 # Commands that stand beside a test run in an `&&` chain and do not fail; `cd` does, and then the shell says so.
-_BESIDE = re.compile(r"(?:cd|echo|export|set|true|:)(?=\s|$)")
+_BESIDE = re.compile(r"(cd|echo|export|set|true|:)(?=\s|$)")
 _SHELL_ERROR = re.compile(r"^(?:\S*/)?(?:(?:ba|da|z)?sh|\(eval\)):(?: ?cd:| ?(?:-c: |eval: )?(?:line )?\d+:(.*(?:syntax|parse) error)?)",
                           re.M | re.I)
 # Or one of the builtins above names itself in it: `bash: export: 'A-B=1': not a valid identifier`, `zsh:export:1: ...`.
@@ -1355,6 +1365,11 @@ def _inside(folder, path):
     return os.path.normpath(os.path.join(folder, path)) if path else folder
 
 
+def _deciding(view, call):
+    """The indexes of the statements whose failure can give the call its status."""
+    return range(len(view["statements"])) if _ENDS_EARLY.search(call) else view["chains"][-1]["statement_indexes"]
+
+
 def _may_have_failed(view, call):
     """The index of the one statement that a failure can come from, or None if there are several. CALL is the text of
     the whole call: an option that a shell is started with holds for the string that it runs."""
@@ -1363,7 +1378,7 @@ def _may_have_failed(view, call):
     chain, statements = view["chains"][-1], view["statements"]
     if chain["asynchronous"] or "||" in chain["operators"]:
         return None
-    left = [i for i in (range(len(statements)) if _ENDS_EARLY.search(call) else chain["statement_indexes"])
+    left = [i for i in _deciding(view, call)
             if len(statements[i]["stages"]) > 1 or not _BESIDE.match(statements[i]["raw"])]
     return left[0] if len(left) == 1 and not (len(statements[left[0]]["stages"]) > 1 and "pipefail" in call) else None
 
@@ -1419,18 +1434,22 @@ def _failed_test_run(view, candidates, content, subj_re, began):
     if stage is None or re.match(_NO_RUNNER, re.sub(r"^/\S*/", "", " ".join(_started(stage))) + " ", re.I):
         return None                           # `grep FAILED suite.log` ends with 1 when it finds nothing
     text = _result_text(content)
-    if re.search(r"\bpy\.?test\b|\bunittest\b", stage) and (code in ("3", "4", "5") or code == "2" and not (
-            _FAILED_COUNT.search(text) or _FAILED_LINE.search(text))):
+    named = _FAILED_COUNT.search(text) or _FAILED_LINE.search(text)     # the output itself names a test that failed
+    if code in ("3", "4", "5") and re.search(r"\bpy\.?test\b|\bunittest\b", stage) or (
+            code == "2" and not named and re.fullmatch(r"py\.?test(?:-?\d[\d.]*)?|unittest", _runner(stage) or "")):
         # An internal error, a wrong call, no test collected. 2 is a run that was interrupted (in unittest a wrong
-        # call), but also one that could not collect a test, and then the output names the error.
+        # call), but also one that could not collect a test, and then the output names the error. Any other runner has
+        # a 2 of its own, `make` for every failure, so here the program that ran decides.
         return None
+    if named:
+        return run, whole
     error = _SHELL_ERROR.search(text)
-    if error and not _FAILED_COUNT.search(text) and (
-            error[1] or any(_can_fail_first(statement) for each in views for statement in each["statements"])):
+    if error and (error[1] or any(_can_fail_first(statement) for each in views for statement in each["statements"])):
         return None
-    call = " ".join(statement["raw"] for statement in view["statements"])
-    if not _FAILED_COUNT.search(text) and any(
-            re.search(rf"(?<![\w-]){name}(?![\w-])", call) for name in set(_BUILTIN_ERROR.findall(text))):
+    # Of the commands beside the run only one that can give the call its status: not `export A-B=1; pytest suite`.
+    beside = {found[1] for each in views for i in _deciding(each, _once(view)[0])
+              if (found := _BESIDE.match(each["statements"][i]["raw"]))}
+    if not beside.isdisjoint(_BUILTIN_ERROR.findall(text)):
         return None
     return run, whole
 

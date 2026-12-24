@@ -374,6 +374,46 @@ def test_control_a_start_with_a_pass_before_or_after_it(gate):
     assert_verdict(stop(gate, "+pytest suite", "-pytest suite", "+pytest suite & pytest suite | tail"), "P")
 
 
+RUNNERS = {**CONFIG, "verification_commands": [r"(?:pytest(?:-3)?|py\.test|npm|make|bash|(?:\.venv/bin/)?python3?|uv|poetry|coverage|env|timeout|\./\S+)(?=\s)"]}
+
+
+@pytest.mark.parametrize("cmd", [
+    "make pytest suite", "make check suite LABEL=pytest", "npm run pytest suite", "npm test suite -- pytest", "unittest=skip npm test suite",
+    "npm test suite > pytest.log", "bash -c 'npm test suite -k unittest'", "./pytest-all.sh suite"])
+def test_status_2_of_another_runner_is_a_failure_whatever_it_is_given(gate, cmd):
+    """`make` ends with 2 whenever a target fails. The program that ran decides, not a word in its arguments."""
+    refuted(gate.run(calls("+" + cmd, (cmd, INTERRUPTED)), final=SUITE, config=RUNNERS))
+
+
+@pytest.mark.parametrize("cmd", [
+    "python3 -m pytest suite", ".venv/bin/python -W ignore -m pytest suite", "py.test suite", "/usr/bin/pytest-3 suite", "X=1 pytest suite",
+    "timeout 60 pytest suite", "env X=1 pytest suite", "uv run pytest suite", "poetry run pytest suite", "coverage run -m pytest suite",
+    "python3 -m unittest suite", "bash -c 'cd a && pytest suite'"])
+def test_control_status_2_of_pytest_however_it_is_started(gate, cmd):
+    """Behind a launcher, a path or an option it is still pytest that ran."""
+    assert_verdict(gate.run(calls("+" + cmd, (cmd, INTERRUPTED)), final=SUITE, config=RUNNERS), "P")
+    refuted(gate.run(calls("+" + cmd, (cmd, "Exit code 2\nERROR suite/a.py - ImportError")), final=SUITE, config=RUNNERS))
+
+
+@pytest.mark.parametrize("cmd, line", [
+    ("pytest suite && export OK=1", "bash: export: `x-y': not a valid identifier"), ("cd a; pytest suite", "bash: line 1: cd: a: No such file or directory"),
+    ("pytest suite > /nodir/out.txt", "bash: line 1: /nodir/out.txt: No such file or directory")], ids=str)
+@pytest.mark.parametrize("summary", ["ERROR suite/test_x.py - ImportError", "FAILED suite/test_x.py::test_a - assert 0"])
+def test_a_failed_test_that_the_output_names_counts_beside_an_error_of_the_shell(gate, cmd, line, summary):
+    """What names a failed test is the same for status 2 and beside a line of the shell."""
+    for code in (1, 2):
+        refuted(stop(gate, "+pytest suite", (cmd, f"Exit code {code}\n{line}\n{summary}")))
+
+
+@pytest.mark.parametrize("cmd, line", [
+    ("pytest suite/set/test_app.py", "bash: line 1: set: -Q: invalid option"), ("pytest suite/cd/test_app.py", "bash: line 1: cd: nope: No such file or directory"),
+    ("pytest suite -k export", "bash: line 1: export: `x-y': not a valid identifier"), ("bash -c 'pytest suite -k \"echo\"'", "bash: line 1: echo: write error"),
+    ("export A-B=1; pytest suite", "bash: line 1: export: `A-B=1': not a valid identifier")], ids=str)
+def test_a_builtin_counts_only_as_a_command_that_can_end_the_call(gate, cmd, line):
+    """A word or a part of a path is no command, and behind `;` the status is the one of the tests."""
+    refuted(stop(gate, "+" + cmd, (cmd, "Exit code 1\n" + line)))
+
+
 EXPORT = "bash: line 1: export: `BAD-NAME=1': not a valid identifier"
 
 
@@ -384,7 +424,7 @@ EXPORT = "bash: line 1: export: `BAD-NAME=1': not a valid identifier"
     ("pytest suite && export BAD-NAME=1", "sh: 1: export: BAD-NAME: bad variable name"),
     ("pytest suite && export BAD-NAME=1", "zsh:export:1: not valid in this context: BAD-NAME"),
     ("pytest suite && echo done", "3 passed\nbash: line 1: echo: write error: No space left on device"),
-    ("set -Q && pytest suite", "bash: line 1: set: -Q: invalid option"),
+    ("set -Q && pytest suite", "bash: line 1: set: -Q: invalid option"), ("set -e; export BAD-NAME=1; pytest suite", EXPORT),
 ], ids=str)
 def test_a_builtin_that_names_itself_in_the_error_leaves_the_run_undecided(gate, cmd, output):
     """The lines are what the shells print. The shell itself says that `export` failed and not the tests."""
