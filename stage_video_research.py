@@ -14,7 +14,32 @@ put your own --known and --source files in their place (adopt-scratch/ is gitign
 Writes: a shared _DISPATCH_PREAMBLE.md (the video-research method), one brief
 per video (specifics + transcript path), and STAGING_QUEUE.md (tiered dispatch list).
 Transcripts: parses the fetched VTTs in _staging_transcripts/ -> clean transcript_<slug>_<id>.txt."""
-import re, glob, os, sys
+import re, glob, os, sys, traceback
+
+
+def in_line(value):
+    """Keep a field on its report line and escape commands for CI logs."""
+    return re.sub(r"(?ai)(##(?:vso)?)\[", r"\1\\x5b", value.replace("\r", "\\r").replace("\n", "\\n"))
+
+
+def show_crash(kind, error, trace):
+    """sys.excepthook: the traceback as Python prints it, but no line of it is a command for a CI log, as in
+    display_value. A message can quote a path, and a path can hold a line break. When this fails, Python would print both
+    errors as they are, so one line without a word of theirs says that there was one. run_guards.sh knows it by its start."""
+    try:
+        text = re.sub(r"(?ai)(##(?:vso)?)\[", r"\1\\x5b", "".join(traceback.format_exception(kind, error, trace)))
+        sys.stderr.write(re.sub(r"(?:^|(?<=[\r\n]))([^\S\r\n]*)::", r"\1\\x3a:", text))
+    except BaseException:
+        try:
+            name = kind.__name__
+            name = ": " + name if name.isascii() and name.isidentifier() else ""
+            sys.stderr.write("Traceback (most recent call last) could not be shown%s\n" % name)
+        except BaseException:
+            pass
+
+
+if __name__ == "__main__":
+    sys.excepthook = show_crash
 
 BASE = os.path.expanduser(os.environ.get("VIDEO_ROOT", "./video-research"))  # EDIT ME or set VIDEO_ROOT
 VTT_DIR = f"{BASE}/_staging_transcripts"
@@ -68,7 +93,7 @@ try:
     with open(PREAMBLE_TEMPLATE, encoding="utf-8") as template_file:
         preamble = template_file.read()
 except OSError:
-    print(f"error: missing dispatch preamble template: {PREAMBLE_TEMPLATE}")
+    print(f"error: missing dispatch preamble template: {in_line(PREAMBLE_TEMPLATE)}")
     sys.exit(1)
 open(f"{OUT}/_DISPATCH_PREAMBLE.md", "w", encoding="utf-8").write(preamble)
 
@@ -119,8 +144,8 @@ for t, vid, title, sl, words in rows:
     star = " ⭐" if vid == PRIORITY_PIN else ""
     q.append(f"| {t}{star} | [{title}](https://youtu.be/{vid}) | `{sl}_{vid}.md` | {words} |")
 open(f"{OUT}/STAGING_QUEUE.md", "w").write("\n".join(q) + "\n")
-print(f"staged {len(rows)} briefs + transcripts -> {OUT}")
+print(f"staged {len(rows)} briefs + transcripts -> {in_line(OUT)}")
 print("HIGH:", sum(1 for r in rows if r[0] == "HIGH"), "| MED:", sum(1 for r in rows if r[0] == "MED"),
       "| LOW:", sum(1 for r in rows if r[0] == "LOW"))
 miss = [r[1] for r in rows if r[4] == 0]
-print("transcripts parsed:", sum(1 for r in rows if r[4] > 0), "| empty:", miss)
+print("transcripts parsed:", sum(1 for r in rows if r[4] > 0), "| empty:", in_line(str(miss)))

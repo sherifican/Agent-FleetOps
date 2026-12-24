@@ -103,19 +103,23 @@ stderr_pipe() {
 run_guard_step() {
   local verdict='' stated=''
   if [ "$1" = --verdict ]; then verdict=1; shift; fi
-  local step=$1 capture errors rc tee_rc scan_rc
+  local step=$1 capture errors rc tee_rc scan_rc quoted
   local -a statuses
   shift
-  if ! capture=$(mktemp "${TMPDIR:-/tmp}/guard-step.XXXXXXXX") ||
-     { errors=$capture.stderr; [ -z "$verdict" ] && ! stderr_pipe "$errors"; }; then
+  # A utility's own error can quote TMPDIR. Report the failed operation here.
+  if ! capture=$(mktemp "${TMPDIR:-/tmp}/guard-step.XXXXXXXX" 2>/dev/null) ||
+     { errors=$capture.stderr; [ -z "$verdict" ] && ! stderr_pipe "$errors" 2>/dev/null; }; then
     printf '   UNMEASURED — %s capture creation failed; child not run\n' "$step"
     roll 2 "$step"
     return
   fi
-  printf 'capture: step=%q path=%q\n' "$step" "$capture"
+  # As for an unknown option, protect brackets in Bash's $'...' form only.
+  printf -v quoted '%q' "$capture"
+  [[ $quoted != "$'"* ]] || quoted=${quoted//\[/\\x5b}
+  printf 'capture: step=%q path=%s\n' "$step" "$quoted"
   if [ -n "$verdict" ]; then
     case "$capture" in /*) verdict=$capture.verdict ;; *) verdict=$PWD/$capture.verdict ;; esac
-    if ! mkdir -m 700 "$verdict"; then
+    if ! mkdir -m 700 "$verdict" 2>/dev/null; then
       printf '   UNMEASURED — %s verdict directory creation failed; child not run\n' "$step"
       roll 2 "$step"
       return
@@ -199,8 +203,10 @@ sys.exit(len(bad))
            roll 2 "$step"
          fi ;;
       1) IFS= read -r -n 16 -d '' stated 2>/dev/null <"$verdict"
-         printf '   UNMEASURED — %s exited %s; verdict file starts with %q, not that status and a newline\n' \
-           "$step" "$rc" "$stated"
+         printf -v quoted '%q' "$stated"
+         [[ $quoted != "$'"* ]] || quoted=${quoted//\[/\\x5b}
+         printf '   UNMEASURED — %s exited %s; verdict file starts with %s, not that status and a newline\n' \
+           "$step" "$rc" "$quoted"
          roll 2 "$step" ;;
       *) printf '   UNMEASURED — %s exited %s; verdict file could not be read (cmp %s)\n' \
            "$step" "$rc" "${statuses[1]}"
@@ -238,7 +244,7 @@ pytest_receipt() {
 # write to the same file.
 run_pytest_step() {
   local step="pytest guard/tests/" report rc
-  if ! report=$(mktemp -d "${TMPDIR:-/tmp}/guard-pytest.XXXXXXXX"); then
+  if ! report=$(mktemp -d "${TMPDIR:-/tmp}/guard-pytest.XXXXXXXX" 2>/dev/null); then
     printf '   UNMEASURED — %s report directory creation failed; child not run\n' "$step"
     roll 2 "$step"
     return

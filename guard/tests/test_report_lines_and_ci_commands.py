@@ -1026,12 +1026,10 @@ def test_the_name_of_a_program_in_its_usage(tmp_path, script, name, shown):
         assert ": error: " in out and out.count(shown) == 2, out
 
 
-def programs(*more):
-    """Tracked or not yet, without the tests: a test prints for its reader what it checks. Of the root and
-    of bench only the programs that are named here, and what MORE names."""
+def programs():
+    """Tracked or not yet, without the tests: a test prints for its reader what it checks."""
     listed = subprocess.run(["git", "-C", str(REPO), "ls-files", "-z", "--cached", "--others", "--exclude-standard", "guard/*.py",
-                             "_tools/*.py", "check_leg_contract.py", "actionable_rollup.py", "video_backlog_diff.py", "vision_ingest.py",
-                             "bench/gpu_bench.py", "bench/device_split_bench.py", *more], capture_output=True, text=True)
+                             "_tools/*.py", ":(glob)*.py", "bench/*.py"], capture_output=True, text=True)
     if listed.returncode:
         pytest.skip("this tree is no git repository, so its programs are not known")
     return {n: (REPO / n).read_text(encoding="utf-8") for n in sorted(set(listed.stdout.split("\0")))
@@ -1040,7 +1038,7 @@ def programs(*more):
 
 def test_every_program_that_reads_arguments_with_argparse_is_in_the_two_tests_above():
     """One more is not: the headless check has a parser of its own that prints no message at all."""
-    assert {n for n, source in programs(":(glob)*.py", "bench/*.py").items() if "argparse.ArgumentParser" in source} == {*PARSERS, "guard/headless_turn_end.py"}
+    assert {n for n, source in programs().items() if "argparse.ArgumentParser" in source} == {*PARSERS, "guard/headless_turn_end.py"}
 
 
 # ---- an error that no program catches: Python prints its text, and the paths in the traceback --------------------
@@ -1185,7 +1183,9 @@ def test_every_copy_of_the_traceback_rule_is_the_same():
         for node in ast.parse(source).body:
             if getattr(node, "name", "") == "show_crash":
                 copies[path.relative_to(REPO).as_posix()] = ast.get_source_segment(source, node).replace("no_command", "display_value")
-    assert set(copies) == {*CRASHES, "guard/envelope_tap.py"} and len(set(copies.values())) == 1
+    # These three run at import or need an optional package. Their CLI tests exercise the hook.
+    assert set(copies) == {*HOOKS, "bench/make_charts.py", "stage_video_research.py", "vision_semantic.py"}
+    assert len(set(copies.values())) == 1
 
 
 def test_a_warning_of_python_about_a_surface_of_the_contract(tmp_path):
@@ -1711,6 +1711,8 @@ REVIEWED = {
         'kind.__name__'),
     "bench/gpu_bench.py": (
         'kind.__name__'),
+    "bench/make_charts.py": (                      # fixed source and chart names, and the labels of ab
+        "LOG ; kind.__name__ ; name ; r['change'] ; source_name"),
     "guard/banner_render.py": (
         'code'),
     "guard/brief_scan.py": (
@@ -1766,6 +1768,10 @@ REVIEWED = {
         "f ; kind.__name__ ; rec['status'].upper()"),
     "guard/voice_check.py": (
         'kind.__name__ ; ln ; report[0]'),
+    "stage_video_research.py": (
+        'kind.__name__'),
+    "vision_semantic.py": (
+        'V.shape ; __doc__ ; kind.__name__'),
     "video_backlog_diff.py": (
         'kind.__name__'),
     "vision_ingest.py": (
@@ -1802,3 +1808,173 @@ RULED = "import argparse, re, sys\ndef display_value(v):\n    return re.sub(%r, 
     ("print(re.sub(%r, 'x', a))" % RULE, [])])
 def test_control_what_a_program_prints_is_seen(line, found):
     assert sorted(printed_raw(RULED + line + "\n")) == found
+
+# ---- the other programs in the root and bench, and the runner's own lines ----------------------------
+@pytest.mark.parametrize("value,shown", [("a [x]", "a [x]"), (ODD, SHOWN[1:])], ids=["control", "commands"])
+def test_staging_paths_and_missing_transcripts(tmp_path, monkeypatch, value, shown):
+    monkeypatch.chdir(tmp_path)
+    script = REPO / "stage_video_research.py"
+    vid = value.split("\n")[-1]
+    Path("list").write_text(vid + "|title\n")
+    rc, out = run(script, VIDEO_ROOT=value, VIDEO_NEWVIDS="list")
+    assert rc == 0, out
+    assert_no_command(out, "staged 1 briefs + transcripts -> %s/_staged_briefs\n" % shown,
+                      "transcripts parsed: 0 | empty: ['%s']\n" % shown.split("\\n")[-1])
+    assert vid in (Path(value) / "_staged_briefs/STAGING_QUEUE.md").read_text()
+
+
+@pytest.mark.parametrize("value,shown", [("a [x]", "a [x]"), (ODD, SHOWN[1:])], ids=["control", "commands"])
+def test_staging_paths_without_a_template(tmp_path, value, shown):
+    script = REPO / "stage_video_research.py"
+    copy = tmp_path / value / script.name
+    copy.parent.mkdir()
+    copy.write_bytes(script.read_bytes())
+    rc, out = run(copy, VIDEO_ROOT=str(tmp_path / "out"))
+    assert rc == 1
+    assert_no_command(out, "error: missing dispatch preamble template: ", "/%s/templates/" % shown)
+
+
+@pytest.mark.parametrize("value,shown", [("a [x]", "a [x]"), (ODD, SHOWN[1:])], ids=["control", "commands"])
+def test_embedding_destination(tmp_path, monkeypatch, capsys, value, shown):
+    """The encoder and the writer are stand-ins. The name handed to the writer stays as given."""
+    from types import SimpleNamespace
+    saved = []
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setitem(sys.modules, "numpy", SimpleNamespace(save=lambda path, v: saved.append((path, v.shape))))
+    spec = importlib.util.spec_from_file_location("semantic", REPO / "vision_semantic.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    monkeypatch.setattr(module, "embed_paths", lambda paths: SimpleNamespace(shape=(len(paths), 2)))
+    Path("frames").write_text('[{"frame": "f"}]')
+    monkeypatch.setattr(sys, "argv", ["x", "embed", "frames", value])
+    assert module.main() == 0 and saved == [(value, (1, 2))]
+    assert capsys.readouterr() == ("embedded 1 frames -> %s shape=(1, 2)\n" % shown, "")
+
+
+@pytest.mark.parametrize("script", ["stage_video_research.py", "vision_semantic.py"])
+@pytest.mark.parametrize("name,shown", [("a [x]", "a [x]"), (AZURE, HARMLESS)], ids=["control", "commands"])
+def test_video_tracebacks(tmp_path, script, name, shown):
+    (tmp_path / "numpy.py").write_text("")                     # only the manifest is read
+    rc, out = run(REPO / script, "embed", tmp_path / name, "out", VIDEO_ROOT=str(tmp_path / "v"),
+                  VIDEO_NEWVIDS=str(tmp_path / name), PYTHONPATH=str(tmp_path))
+    assert rc == 1 and "FileNotFoundError:" in out, out
+    assert_no_command(out, "Traceback (most recent call last):", "/%s'" % shown)
+
+
+@pytest.mark.parametrize("folder,statement,preview", [
+    ("a [x]", "7\n", r"$'7\n'"), (ODD, "7\n", r"$'7\n'"), ("t", "##[x]##VsO[y]\n", r"$'##\x5bx]##VsO\x5by]\n'")],
+    ids=["control", "capture", "verdict"])
+def test_runner_capture_and_verdict(tmp_path, folder, statement, preview):
+    from test_verdict_file import step, UNMEASURED
+    directory = tmp_path / folder
+    directory.mkdir()
+    command = ["bash", "-c", 'printf %s "$1" > "$GUARD_VERDICT_FILE"', "x", statement]
+    counts, out = step(command, True, env=dict(os.environ, TMPDIR=str(directory)))
+    assert counts == UNMEASURED
+    assert_no_command(out, "probe exited 0; verdict file starts with %s," % preview)
+    word = out.splitlines()[0].removeprefix("capture: step=probe path=")
+    (capture,) = [p for p in directory.iterdir() if p.is_file()]
+    assert subprocess.check_output(["bash", "-c", "printf %s " + word]) == os.fsencode(capture)
+
+
+@pytest.mark.parametrize("folder", ["", "bench", "guard", "_tools"])
+def test_program_without_a_rule(tmp_path, monkeypatch, folder):
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    monkeypatch.setitem(globals(), "REPO", tmp_path)
+    path = tmp_path / folder / "new.py"
+    path.parent.mkdir(exist_ok=True)
+    path.write_text("import sys\nprint(sys.argv[1])\nsys.stderr.write(sys.argv[2])\nprint('ok', 1)\n")
+    assert {name: printed_raw(source) for name, source in programs().items()} == {
+        path.relative_to(tmp_path).as_posix(): {"sys.argv[1]", "sys.argv[2]"}}
+
+
+# ---- calls of display_value that print other fields ------------------------------------------------
+def test_clean_comms_root(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    for direction in ("outbound", "inbound"):
+        (Path(ODD) / direction).mkdir(parents=True)
+    rc, out = run(REPO / "guard/comms_filing.py", "--root", ODD)
+    assert rc == 0
+    assert_no_command(out, "comms filing: clean", "(%s')\n" % SHOWN)
+
+
+def test_rollup_destination(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    rc, out = run(REPO / "actionable_rollup.py", "--out", ODD, VIDEO_ROOT=".")
+    assert rc == 0 and Path(ODD).is_file()
+    assert_no_command(out, "rollup: 0 rows -> 0 distinct items -> %s'\n" % SHOWN)
+
+
+def test_auditor_model(video, capsys, monkeypatch):
+    v, root = video
+    monkeypatch.setattr(v, "AUDITOR_MODEL", ODD)
+    v.audit(str(root))
+    assert_no_command(capsys.readouterr().out, "audit: 1 frames re-checked by %s' · " % SHOWN)
+
+
+def test_text_only_path(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    path = "test_" + ODD + ".py"
+    Path(path).write_text("def test_x():\n    assert 'x' in open('a.py').read()\n")
+    rc, out = run(REPO / "guard/pseudo_test_check.py", "--strict", path)
+    assert rc == 1
+    assert_no_command(out, "TEXT ONLY  'test_%s.py':1 test_x\n" % SHOWN[1:])
+
+
+def test_text_only_name(monkeypatch, tmp_path, capsys):
+    """A Python identifier cannot hold the command. Supply a finding to the reporter."""
+    import pseudo_test_check
+    path = tmp_path / "test_x.py"
+    path.write_text("")
+    monkeypatch.setattr(pseudo_test_check, "scan", lambda data: [(3, ODD, None)])
+    assert pseudo_test_check.main(["--strict", str(path)]) == 1
+    assert_no_command(capsys.readouterr().out, "test_x.py:3 %s'\n" % SHOWN)
+
+
+def test_unprovable_name(monkeypatch, capsys):
+    """The actual gaps have fixed names."""
+    import teeth_prover
+    monkeypatch.setattr(teeth_prover, "coverage", lambda *a, **kw: (ODD,))
+    assert teeth_prover.main([]) == 1
+    assert_no_command(capsys.readouterr().out, "UNPROVABLE: %s'\n" % SHOWN, "INCOMPLETE (1 unprovable)")
+
+
+def test_scrub_profile_on_both_lines(monkeypatch, tmp_path, capsys):
+    """The parser accepts only the two built-in profiles. Supply the name after parsing."""
+    import argparse
+    monkeypatch.setattr(scrub_arm.Parser, "parse_args", lambda *a: argparse.Namespace(
+        root=str(tmp_path), profile=ODD, selftest=False, overlay=None))
+    (tmp_path / "a").write_text("ordinary")
+    assert scrub_arm.main([]) == 0
+    assert_no_command(capsys.readouterr().out, "scrub arm — profile=%s' · " % SHOWN, "clean for the %s' profile" % SHOWN)
+
+
+def test_gpu_parser_program_name():
+    """The CLI passes a fixed name. Exercise the parser itself, as with the profile above."""
+    spec = importlib.util.spec_from_file_location("gpu", REPO / "bench/gpu_bench.py")
+    gpu = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(gpu)
+    assert gpu.Parser(prog=ODD).prog == SHOWN + "'"
+    assert gpu.Parser(prog="gpu_bench.py").prog == "gpu_bench.py"
+
+
+@pytest.mark.parametrize("folder", ["a [x]", ODD], ids=["control", "commands"])
+@pytest.mark.parametrize("command,collision,why", [
+    ("run_guard_step probe echo ran", "", "probe capture"),
+    ("run_pytest_step absent", "", "pytest guard/tests/ report directory"),
+    ("run_guard_step probe echo ran", ".stderr", "probe capture"),
+    ("run_guard_step --verdict probe echo ran", ".verdict", "probe verdict directory")],
+    ids=["capture", "report", "pipe", "verdict"])
+def test_runner_scratch_error(tmp_path, folder, command, collision, why):
+    from test_run_guards_runner import _prologue, COUNTERS
+    directory = tmp_path / folder
+    script = _prologue() + "\n"
+    if collision:
+        directory.mkdir()
+        (directory / "step").touch()
+        (directory / ("step" + collision)).mkdir()
+        script += 'mktemp() { echo "$TMPDIR/step"; }\n'
+    p = subprocess.run(["bash", "-c", script + command + "\n" + COUNTERS], capture_output=True, text=True,
+                       env=dict(os.environ, TMPDIR=str(directory)), timeout=20)
+    assert p.returncode == 0 and "WRAP worst=2 ok=0 violations=0 unmeasured=1" in p.stdout
+    assert_no_command(p.stdout + p.stderr, "UNMEASURED — %s creation failed; child not run" % why)

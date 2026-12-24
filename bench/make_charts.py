@@ -1,9 +1,36 @@
 #!/usr/bin/env python3
 """Fleet throughput composite via Vega-Lite + vl-convert. MEASURED DATA ONLY."""
-import json, math, vl_convert as vlc
+import json, math, traceback
 import csv, os, re, sys, time
 from collections import Counter
 from decimal import Decimal, ROUND_HALF_UP
+
+
+def in_line(value):
+    """Keep a field on its report line and escape commands for CI logs."""
+    return re.sub(r"(?ai)(##(?:vso)?)\[", r"\1\\x5b", value.replace("\r", "\\r").replace("\n", "\\n"))
+
+
+def show_crash(kind, error, trace):
+    """sys.excepthook: the traceback as Python prints it, but no line of it is a command for a CI log, as in
+    display_value. A message can quote a path, and a path can hold a line break. When this fails, Python would print both
+    errors as they are, so one line without a word of theirs says that there was one. run_guards.sh knows it by its start."""
+    try:
+        text = re.sub(r"(?ai)(##(?:vso)?)\[", r"\1\\x5b", "".join(traceback.format_exception(kind, error, trace)))
+        sys.stderr.write(re.sub(r"(?:^|(?<=[\r\n]))([^\S\r\n]*)::", r"\1\\x3a:", text))
+    except BaseException:
+        try:
+            name = kind.__name__
+            name = ": " + name if name.isascii() and name.isidentifier() else ""
+            sys.stderr.write("Traceback (most recent call last) could not be shown%s\n" % name)
+        except BaseException:
+            pass
+
+
+if __name__ == "__main__":
+    sys.excepthook = show_crash
+
+import vl_convert as vlc
 
 # Check every required source before the module-level silicon lookup or rendering.
 SOURCE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -19,7 +46,7 @@ PLAIN_NUMBER = r'[0-9]{1,9}(?:\.[0-9]{1,6})?'
 
 
 def _invalid(name, message):
-    sys.stderr.write(f'make_charts: {name} invalid: {message}; images not refreshed\n')
+    sys.stderr.write(f'make_charts: {name} invalid: {in_line(message)}; images not refreshed\n')
     sys.exit(1)
 
 
@@ -464,7 +491,7 @@ def _verify_against_csv():
                        f"measurement ({r['condition'][:60]}...) — prefill is not decode")
     if bad:
         sys.stderr.write("make_charts: chart table DISAGREES with the CSV record:\n")
-        for b in bad: sys.stderr.write(f"  - {b}\n")
+        for b in bad: sys.stderr.write(f"  - {in_line(b)}\n")
         sys.exit(1)
     print(f"consistency gate: OK — {len(peak)} peak rows and {len(p4) + len(p5)} two-box rows match the CSV record")
 
@@ -482,7 +509,7 @@ NO_UNDERVOLT = 'undervolt: not yet measured'
 
 
 def _power_error(message):
-    sys.stderr.write(f'make_charts: power CSV invalid: {message}; images not refreshed\n')
+    sys.stderr.write(f'make_charts: power CSV invalid: {in_line(message)}; images not refreshed\n')
     sys.exit(1)
 
 

@@ -83,6 +83,32 @@ def only(rows, **cells):
 
 # ---------------------------------------------------------------- what the script refuses
 
+@pytest.mark.parametrize("name,field,prefix,reason", [
+    (LOG, "tok_per_sec", "", "row 1: tok_per_sec="),
+    (LOG, "condition", "prefill ", "condition names a prompt-processing measurement"),
+    ("power_undervolt.csv", "box", "", "power CSV invalid: unknown box"),
+    (VARIANTS, "box", "", "is no published device")])
+@pytest.mark.parametrize("value,shown", [
+    ("odd [x]", "odd [x]"), ("p\n::error::x ##[y] ##VsO[z]", r"p\n::error::x ##\x5by] ##VsO\x5bz]")], ids=["control", "commands"])
+def test_chart_diagnostics_quote_cells(bench, name, field, prefix, reason, value, shown):
+    edit(bench, name, lambda rows: rows[0].update({field: prefix + value}))
+    result = run(bench)
+    assert result.returncode == 1 and reason in result.stderr, result.stderr
+    assert prefix + shown in result.stderr, result.stderr
+    assert not re.search(r"(?aim)^\s*::|##(?:vso)?\[", result.stdout + result.stderr)
+    assert "Traceback" not in result.stderr and not list(bench.glob("*.png"))
+
+
+@pytest.mark.parametrize("name,shown", [("a [x]", "a [x]"), ("a\n::error::b ##[x]", r"##\x5bx]")], ids=["control", "commands"])
+def test_chart_traceback_names_the_directory(bench, name, shown):
+    path = bench.parent / name
+    path.symlink_to(bench, target_is_directory=True)
+    (bench / "01_peak_throughput.png").mkdir()
+    result = run(path)
+    assert result.returncode == 1 and "IsADirectoryError" in result.stderr and "01_peak_throughput.png" in result.stderr
+    assert shown in result.stderr and not re.search(r"(?aim)^\s*::|##(?:vso)?\[", result.stderr), result.stderr
+
+
 def test_control_the_shipped_records_pass_and_eight_images_are_written(bench):
     result = run(bench)
     assert result.returncode == 0, result.stderr
