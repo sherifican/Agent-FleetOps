@@ -86,8 +86,9 @@ def test_the_first_of_several_reasons_is_named(tmp_path, stop, terminal, api, co
 
 
 @pytest.mark.parametrize("field, value, shown", [
-    ("stop_reason", "x" * 198, None), ("stop_reason", "x" * 199, '"' + "x" * 199), ("terminal_reason", ["y" * 50] * 1000, '["yyy'),
-    ("api_error_status", 10 ** 300, "1000")], ids=["not too long", "one too long", "a list", "a number"])
+    ("stop_reason", "x" * 200, None), ("stop_reason", "\u00e9\n" * 100, None), ("stop_reason", "x" * 200 + "y", "x" * 200),
+    ("stop_reason", 'a "b" \u00e9' * 100, 'a "b" \u00e9a "b"'), ("terminal_reason", ["y" * 50] * 1000, '["yyy'),
+    ("api_error_status", 10 ** 300, "1000")], ids=["not too long", "not too long either", "one too long", "quotes in it", "a list", "a number"])
 def test_a_long_value_is_cut_and_named(tmp_path, field, value, shown):
     code = "API_ERROR" if field == "api_error_status" else "END_REASON_UNKNOWN"
     end = check(tmp_path, code, **{field: value})["reported_end"]

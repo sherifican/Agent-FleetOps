@@ -42,7 +42,7 @@ TERMINAL_REASONS = {'completed': None, **dict.fromkeys((
 END_CODES = ('TURN_REFUSED', 'API_ERROR', 'ANSWER_CUT', 'TURN_NOT_COMPLETED', 'END_REASON_UNKNOWN')
 # What the receipt repeats. No code comes from api_error: it is what tells a cut answer of the real client from another error.
 END_FIELDS = ('stop_reason', 'terminal_reason', 'api_error_status', 'api_error')
-MAX_VALUE = 200     # characters of JSON text that the receipt repeats of one of these fields
+MAX_VALUE = 200     # characters that the receipt repeats of one of these fields: of a string itself, of another value as JSON
 
 
 class InvocationError(ValueError):
@@ -86,13 +86,13 @@ def reject_constant(value):
 
 
 def reported_end(obj):
-    """What the capture says of the end of the turn, as given. A value with a longer text than MAX_VALUE is replaced by the
-    start of its JSON text and named in `cut`."""
+    """What the capture says of the end of the turn, as given. A longer value than MAX_VALUE is replaced by its start, a
+    string by its own and another value by the one of its JSON text, and named in `cut`."""
     given, cut = {}, []
     for name in END_FIELDS:
         if name in obj:
             try:
-                text = json.dumps(obj[name], allow_nan=False)
+                text = obj[name] if isinstance(obj[name], str) else json.dumps(obj[name], allow_nan=False)
             except (RecursionError, ValueError):            # nested too deep, or 1e999
                 text = 'no JSON text could be made of it'
                 cut.append(name)
