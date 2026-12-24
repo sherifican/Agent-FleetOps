@@ -366,6 +366,7 @@ def _caller_settings(name, tmp_path, repo):
     base = {"PYTHONUSERBASE": str(tmp_path / "base")} if name == "PYTHONUSERBASE" else {}
     site = subprocess.run(["python3", "-m", "site", "--user-site"], env={**os.environ, **base}, capture_output=True,
                           text=True).stdout.strip()
+    assert pathlib.Path(site).is_relative_to(tmp_path), site
     _marking_module(pathlib.Path(site) / "usercustomize.py", ran)
     return base, ran
 
@@ -379,6 +380,7 @@ def test_a_setting_of_the_caller_changes_no_verdict_and_runs_no_module(tmp_path,
     leak = _commit(repo, "docs/leak.md", "key = " + PLANTED_SECRET + "\n")
     monkeypatch.delenv("PYTHONNOUSERSITE", raising=False)
     monkeypatch.delenv("PYTHONSAFEPATH", raising=False)
+    monkeypatch.delenv("PYTHONUSERBASE", raising=False)     # with it the module would go to the real user site
     if name == BESIDE and sys.version_info < (3, 11):
         pytest.skip("UNMEASURED: this Python has no PYTHONSAFEPATH")
     settings, ran = _caller_settings(name, tmp_path, repo)

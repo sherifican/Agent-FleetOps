@@ -36,6 +36,7 @@ symlink replaced — never merely "unknown flag".
 import hashlib
 import json
 import os
+import pathlib
 import re
 import shutil
 import stat
@@ -1115,7 +1116,8 @@ def test_red_the_placeholder_is_not_an_identity(tmp_path, args, beside):
 
 @pytest.mark.parametrize("name", ["PYTHONPATH", "PYTHONUSERBASE", "user site in HOME", "CDPATH",
                                   "a module beside the scanner"])
-def test_a_setting_of_the_caller_does_not_decide_what_the_installer_runs(tmp_path, name):
+def test_a_setting_of_the_caller_does_not_decide_what_the_installer_runs(tmp_path, monkeypatch, name):
+    monkeypatch.delenv("PYTHONUSERBASE", raising=False)     # with it the module would go to the real user site
     fx = make_fixture(tmp_path)
     ran = tmp_path / "ran"
     module = f"open({str(ran)!r}, 'w').close()\n"
@@ -1133,6 +1135,7 @@ def test_a_setting_of_the_caller_does_not_decide_what_the_installer_runs(tmp_pat
     if name in ("PYTHONUSERBASE", "user site in HOME"):
         site = subprocess.run(["python3", "-m", "site", "--user-site"], env=fx.env(extra), capture_output=True,
                               text=True).stdout.strip()
+        assert pathlib.Path(site).is_relative_to(tmp_path), site
         os.makedirs(site)
         with open(os.path.join(site, "usercustomize.py"), "w") as fh:
             fh.write(module)
