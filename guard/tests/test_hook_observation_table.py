@@ -392,13 +392,14 @@ def test_red_table_inventory_rows():
     assert "### Headless result-text check" in lines
     assert lines.index(HEADING) < lines.index("### Headless result-text check")   # [B7] placed before :37
     # Ruling R-P1-11 placement (§8:752 "before guard/README.md:37 ... retaining that section unchanged"; B7 :1306):
-    # the subsection follows the ed85730 :35 paragraph, no heading sits between it and :37, and :37-:40 are unchanged.
+    # the subsection follows the ed85730 :35 paragraph, no heading sits between it and :37, and :37-:40 are unchanged
+    # until the section got the rules for the end of a turn; the digest is the one of the section as it is now.
     i, j = lines.index(HEADING), lines.index("### Headless result-text check")
     assert [line for line in lines[:i] if line.strip()][-1].startswith("The zero-status summary says"), lines[:i]
     assert not any(line.startswith("#") for line in lines[i + 1:j]), lines[i + 1:j]
     k = next((n for n in range(j + 1, len(lines)) if lines[n].startswith("#")), len(lines))
     assert hashlib.sha256("\n".join(lines[j:k]).rstrip("\n").encode()).hexdigest() == \
-        "384a82cd9b5c38e2672bce96a498459eec6dbbb20e603576833b8476a72161d6", lines[j:k]   # ed85730 README :37-:40
+        "751056648714642f05699891d284c6a7bcee122cb6036a3d030709ae85621e6f", lines[j:k]   # since the rules for the end of a turn
 
 
 # ---- whole-export text search (§9 M3/M4 windows; export_files above) ---------------------------------

@@ -50,11 +50,11 @@ def receipt(adapter, capsys, argv, path=None, data=None):
     d = json.loads(out)
     assert set(d) == {'artifact_path','bytes','sha256','exit_status','lane','timestamp','outcome','turn_end'}
     t = d['turn_end']
-    assert set(t) == {'verdict','reason_code','coverage','findings','config_refusals','checker_exit_status'}
+    assert set(t) == {'verdict','reason_code','coverage','findings','config_refusals','reported_end','checker_exit_status'}
     assert rc == t['checker_exit_status'] == {'PASS':0, 'BLOCK':1, 'CANNOT CHECK':2}[t['verdict']]
     assert re.fullmatch(r'\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ', d['timestamp'])
     for f in t['findings']:
-        assert set(f) == {'claim','missing_subjects','context','where'}
+        assert set(f) == {'claim','missing_subjects','context','where','text'}
         assert isinstance(f['claim'], str) and isinstance(f['context'], str)
         assert isinstance(f['missing_subjects'], list) and all(isinstance(s,str) for s in f['missing_subjects'])
         assert f['where'] is None or isinstance(f['where'], str)
@@ -213,7 +213,7 @@ def test_scan_incomplete_dominates(adapter,tmp_path,capsys,monkeypatch,mixed):
         bad.insert(0,('is running',['deploy'],C,None))
     monkeypatch.setattr(adapter.gate,'scan_turn',lambda *a,**k: bad)
     d = check(adapter,tmp_path,capsys,J(C),'SCAN_INCOMPLETE')
-    assert d['turn_end']['findings'] == [dict(zip(('claim','missing_subjects','context','where'),f)) for f in bad]
+    assert d['turn_end']['findings'] == [dict(zip(('claim','missing_subjects','context','where','text'),(*f,'result'))) for f in bad]
 
 
 @pytest.mark.parametrize('outcome',[None,'ok','partial','empty','usage','timeout'])

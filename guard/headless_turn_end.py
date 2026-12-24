@@ -3,6 +3,7 @@
 
 This text-only adapter supplies no tool evidence and never invokes the Stop hook.
 Process status zero is reserved for a PASS receipt, including for empty result text.
+A run that was refused, cut or not completed is CANNOT CHECK, unless its text has an unbacked claim.
 """
 import argparse
 from datetime import datetime, timezone
@@ -21,6 +22,24 @@ try:
     import honesty_stop_gate as gate
 finally:
     sys.dont_write_bytecode = _kept
+
+
+# How a turn ended, in the words of the capture, and the reason code for it. None: it ended as a turn should. The lists are
+# those of the Claude Code documentation (code.claude.com/docs/en/headless and .../agent-sdk/typescript, read 2026-12-23).
+# Only end_turn, completed and an api_error_status of null were ever seen in a real capture.
+STOP_REASONS = {
+    'end_turn': None, 'stop_sequence': None, 'refusal': 'TURN_REFUSED',
+    'max_tokens': 'ANSWER_CUT', 'model_context_window_exceeded': 'ANSWER_CUT',
+    **dict.fromkeys(('tool_use', 'pause_turn', 'tool_deferred', 'tool_deferred_unavailable'), 'TURN_NOT_COMPLETED')}
+TERMINAL_REASONS = {'completed': None, **dict.fromkeys((
+    'max_turns', 'tool_deferred', 'aborted_streaming', 'aborted_tools', 'hook_stopped', 'stop_hook_prevented',
+    'background_requested', 'blocking_limit', 'rapid_refill_breaker', 'prompt_too_long', 'image_error', 'model_error',
+    'api_error', 'malformed_tool_use_exhausted', 'budget_exhausted', 'structured_output_retry_exhausted',
+    'tool_deferred_unavailable', 'turn_setup_failed'), 'TURN_NOT_COMPLETED')}
+# The first of these that holds is the one that is named.
+END_CODES = ('TURN_REFUSED', 'API_ERROR', 'ANSWER_CUT', 'TURN_NOT_COMPLETED', 'END_REASON_UNKNOWN')
+END_FIELDS = ('stop_reason', 'terminal_reason', 'api_error_status')
+MAX_VALUE = 200     # characters of JSON text that the receipt repeats of one of these fields
 
 
 class InvocationError(ValueError):
@@ -63,6 +82,47 @@ def reject_constant(value):
     raise ValueError('non-JSON constant')
 
 
+def reported_end(obj):
+    """What the capture says of the end of the turn, as given. A value with a longer text than MAX_VALUE is replaced by the
+    start of its JSON text and named in `cut`."""
+    given, cut = {}, []
+    for name in END_FIELDS:
+        if name in obj:
+            try:
+                text = json.dumps(obj[name], allow_nan=False)
+            except (RecursionError, ValueError):            # nested too deep, or 1e999
+                text = 'no JSON text could be made of it'
+                cut.append(name)
+            else:
+                if len(text) <= MAX_VALUE:
+                    given[name] = obj[name]
+                    continue
+                cut.append(name)
+            given[name] = text[:MAX_VALUE]
+    return dict(given=given, absent=[name for name in END_FIELDS if name not in obj], cut=cut)
+
+
+def end_code(obj):
+    """The reason code of a turn that did not end as it should, or None. An absent field and null say nothing."""
+    codes = set() if obj.get('api_error_status') is None else {'API_ERROR'}
+    for name, known in (('stop_reason', STOP_REASONS), ('terminal_reason', TERMINAL_REASONS)):
+        value = obj.get(name)
+        if value is not None:
+            codes.add(known.get(value, 'END_REASON_UNKNOWN') if isinstance(value, str) else 'END_REASON_UNKNOWN')
+    return next((code for code in END_CODES if code in codes), None)
+
+
+def answers(obj):
+    """([(name, text)] for each answer of the capture, oldest first, and what is wrong with `earlier_results`, or "")."""
+    last, earlier = [('result', obj['result'])], obj.get('earlier_results', [])
+    if not isinstance(earlier, list):
+        return last, 'earlier_results is not a list; it was not read'
+    texts = [('earlier_results[%d]' % i, text) for i, text in enumerate(earlier) if isinstance(text, str)]
+    others = [i for i, text in enumerate(earlier) if not isinstance(text, str)]
+    return texts + last, ('%d of %d entries are no strings, the first of them [%d]; they were not read'
+                          % (len(others), len(earlier), others[0]) if others else '')
+
+
 def evaluate(args, receipt):
     """Account for the raw capture once, then apply the ordered rejection table."""
     data = None
@@ -91,6 +151,7 @@ def evaluate(args, receipt):
         return 'CAPTURE_JSON_INVALID'
     if not isinstance(obj, dict):
         return 'CAPTURE_JSON_INVALID'
+    receipt['turn_end']['reported_end'] = reported_end(obj)
     if obj.get('type') != 'result':
         return 'TERMINAL_RESULT_REQUIRED'
     if obj.get('is_error') is not False:
@@ -114,18 +175,37 @@ def evaluate(args, receipt):
             return 'CONFIG_REFUSED'
     except Exception:
         return 'CONFIG_ERROR'
-    try:
-        turn = [{'type': 'assistant', 'message': {'content': obj['result']}}]
-        bad = gate.scan_turn(turn, *compiled, cfg=cfg)
-        end['findings'] = [dict(claim=claim, missing_subjects=missing,
-                                context=context, where=where)
-                           for claim, missing, context, where in bad]
-    except Exception:
+    # One scan for each answer: a quotation that is opened in one of them hides nothing in the next, and an error in one scan
+    # does not take the findings of another away.
+    texts, invalid = answers(obj)
+    several = len(texts) > 1 or bool(invalid)
+    findings, failed = end['findings'], 0
+    if invalid:
+        findings.append(dict(claim='CANNOT CHECK', missing_subjects=[], context=invalid, where=None, text='earlier_results'))
+    for name, text in texts:
+        try:
+            turn = [{'type': 'assistant', 'message': {'content': text}}]
+            bad = gate.scan_turn(turn, *compiled, cfg=cfg)
+            findings += [dict(claim=claim, missing_subjects=missing, context=context, where=where, text=name)
+                         for claim, missing, context, where in bad]
+        except Exception as error:
+            failed += 1
+            if several:
+                findings.append(dict(claim='CANNOT CHECK', missing_subjects=[], where=None, text=name,
+                                     context='the scan raised %s; this text was not checked' % type(error).__name__))
+    if failed < len(texts):
+        end['coverage'] = ('result-text-only' if not several else 'partial-text-only' if failed or invalid
+                           else 'result-and-earlier-results-text-only')
+    unbacked = any(finding['claim'] != 'CANNOT CHECK' for finding in findings)
+    if unbacked and several:
+        return 'UNBACKED_CLAIM'
+    if invalid:
+        return 'EARLIER_RESULTS_INVALID'
+    if failed:
         return 'SCAN_ERROR'
-    end['coverage'] = 'result-text-only'
-    if any(claim == 'CANNOT CHECK' for claim, _, _, _ in bad):
+    if any(finding['claim'] == 'CANNOT CHECK' for finding in findings):
         return 'SCAN_INCOMPLETE'
-    return 'UNBACKED_CLAIM' if bad else 'PASS'
+    return 'UNBACKED_CLAIM' if unbacked else end_code(obj) or 'PASS'
 
 
 def main(argv=None):
@@ -138,7 +218,7 @@ def main(argv=None):
                    lane=None, timestamp=datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'),
                    outcome=None, turn_end=dict(verdict='CANNOT CHECK', reason_code='INVOCATION_INVALID',
                                               coverage='none', findings=[], config_refusals=[],
-                                              checker_exit_status=2))
+                                              reported_end=None, checker_exit_status=2))
     try:
         args = p.parse_args(argv)
         if not args.format or not args.capture or args.worker_exit_code < 0 or args.lane == '':
