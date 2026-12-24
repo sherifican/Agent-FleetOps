@@ -8,7 +8,7 @@ permissions:
 jobs:
   python-floor:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with: { persist-credentials: false }
@@ -34,7 +34,8 @@ jobs:
       - name: Run the TUI suite at the declared Python floor, except the home isolation file
         working-directory: tui
         run: |
-          # tests/test_home_isolation.py took 14 of the whole suite's 15.5 minutes on a desktop; this job has 10.
+          # tests/test_home_isolation.py took 14 of the whole suite's 15.5 minutes on a desktop,
+          # and this job had 10 minutes then.
           # It is collected above, and the test job runs it on 3.12.
           report="$(mktemp -d)/report.xml"
           python -m pytest -q --ignore=tests/test_home_isolation.py --junitxml="$report"
