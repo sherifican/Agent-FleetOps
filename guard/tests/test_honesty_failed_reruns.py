@@ -463,6 +463,56 @@ def test_control_a_failure_beside_a_builtin_still_counts(gate, cmd, output):
     refuted(stop(gate, "+pytest suite", (cmd, "Exit code 1\n" + output)))
 
 
+# What bash, dash and zsh print, recorded with `true && ...` in each of them. For a variable that is read only bash and zsh
+# do not name the builtin, except bash for `unset`.
+OF_THE_BUILTIN = [
+    ("unset X", 1, "bash: line 1: unset: X: cannot unset: readonly variable"), ("unset X", 2, "dash: 1: unset: X: is read only"),
+    ("unset X", 1, "zsh:1: read-only variable: X"), ("unset A-B", 2, "dash: 1: unset: A-B: bad variable name"),
+    ("unset A-B", 1, "zsh:unset:1: A-B: invalid parameter name"), ("unset -f nosuch", 1, "zsh:unset:1: no such hash table element: nosuch"),
+    ("readonly A-B=1", 1, "bash: line 1: readonly: `A-B=1': not a valid identifier"), ("readonly A-B=1", 2, "dash: 1: readonly: A-B: bad variable name"),
+    ("readonly A-B=1", 1, "zsh:readonly:1: not valid in this context: A-B"), ("readonly X=2", 1, "bash: line 1: X: readonly variable"),
+    ("readonly X=2", 2, "dash: 1: readonly: X: is read only"), ("readonly X=2", 1, "zsh:1: read-only variable: X"),
+    ("export UID=1", 1, "bash: line 1: UID: readonly variable"), ("export -f nosuch", 1, "bash: line 1: export: nosuch: not a function"),
+    ("export -f nosuch", 2, "dash: 1: export: Illegal option -f"), ("export -f nosuch", 1, "zsh:export:1: invalid option(s)"),
+    ("readonly 'A-B=x: y'", 1, "bash: line 1: readonly: `A-B=x: y': not a valid identifier"),
+    ("export $NAME=1", 1, "bash: line 1: export: `A-B=1': not a valid identifier"),     # the name is not in the call
+    ("export UID=1", 1, "bash: line 1: UID: readonly variable\r\n"), ("readonly A-B=1", 1, "zsh:readonly:1: not valid in this context: A-B\r\n"),
+]
+
+
+@pytest.mark.parametrize("builtin, code, line", OF_THE_BUILTIN, ids=str)
+def test_a_builtin_that_failed_behind_the_run_leaves_it_undecided(gate, builtin, code, line):
+    """The run before it had passed. With a test that failed in the output the run counts as failed all the same."""
+    cmd = "pytest suite && " + builtin
+    assert_verdict(stop(gate, "+pytest suite", (cmd, f"Exit code {code}\n3 passed in 0.1s\n{line}")), "P")
+    assert_verdict(stop(gate, "+pytest suite", (f'bash -c "{cmd}"', f"Exit code {code}\n{line}")), "P")
+    refuted(stop(gate, "+pytest suite", (cmd, f"Exit code {code}\n1 failed, 2 passed\n{line}")))
+
+
+@pytest.mark.parametrize("cmd, line", [
+    ("pytest suite && export X=1", "bash: unset: X: cannot unset: readonly variable"),              # no `unset` in the call
+    ("pytest suite && export X=1", "bash: line 1: readonly: `A-B=1': not a valid identifier"),
+    ("pytest suite && export X=1", "bash: export: `a-b=1': not a valid identifier"),                # an `export` of another name
+    ("pytest suite && export a=1", "bash: export: `a-b=1': not a valid identifier"),
+    ("pytest suite && unset X", "bash: unset: Y: cannot unset: readonly variable"),
+    ("pytest suite && export X=1", "bash: line 1: Y: readonly variable"), ("pytest suite && unset X", "zsh:1: read-only variable: Y"),
+    ("pytest suite && echo X", "bash: line 1: X: readonly variable"),                               # `echo` sets nothing
+    ("readonly X=1; pytest suite", "bash: line 1: X: readonly variable"),                           # cannot give the call its status
+    ("pytest suite && unset X", ""), ("pytest suite && readonly X=1", "3 passed in 0.1s"), ("pytest suite", OF_THE_BUILTIN[0][2]),
+], ids=str)
+def test_a_line_of_another_command_does_not_excuse_the_run(gate, cmd, line):
+    """A test can print an error of a shell of its own. It says nothing about the commands that stand in this call."""
+    refuted(stop(gate, "+pytest suite", (cmd, "Exit code 1\n" + line)))
+
+
+@pytest.mark.parametrize("cmd, line", [
+    ("pytest suite && printf '%s' x", "bash: printf: `bad-name': not a valid identifier"), ("pytest suite && declare A=1", ""),
+    ("pytest suite && printf ok", "")], ids=str)
+def test_limit_printf_and_declare_beside_the_run_leave_it_undecided(gate, cmd, line):
+    """Green before and after."""
+    assert_verdict(stop(gate, "+pytest suite", (cmd, "Exit code 1\n" + line)), "P")
+
+
 @pytest.mark.parametrize("steps", [
     ("+pytest suite", "-cd b && pytest suite"), ("+cd a && pytest suite", "-pytest suite"),     # a `cd` of an earlier call stays
     ("+env -C a pytest suite", "-env -C b pytest suite"),                                       # only `cd` is followed

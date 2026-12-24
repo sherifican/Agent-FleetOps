@@ -1335,11 +1335,15 @@ def _status_credit(view, candidates, exit1):
 
 
 # Commands that stand beside a test run in an `&&` chain and do not fail; `cd` does, and then the shell says so.
-_BESIDE = re.compile(r"(cd|echo|export|set|true|:)(?=\s|$)")
+_BESIDE = re.compile(r"(cd|echo|export|readonly|set|unset|true|:)(?=\s|$)")
 _SHELL_ERROR = re.compile(r"^(?:\S*/)?(?:(?:ba|da|z)?sh|\(eval\)):(?: ?cd:| ?(?:-c: |eval: )?(?:line )?\d+:(.*(?:syntax|parse) error)?)",
                           re.M | re.I)
 # Or one of the builtins above names itself in it: `bash: export: 'A-B=1': not a valid identifier`, `zsh:export:1: ...`.
-_BUILTIN_ERROR = re.compile(r"^(?:\S*/)?(?:(?:ba|da|z)?sh|\(eval\)): ?(?:-c: |eval: )?(?:(?:line )?\d+: ?)?(cd|echo|export|set):", re.M)
+_SHELL_NAME = r"^(?:\S*/)?(?:(?:ba|da|z)?sh|\(eval\)): ?(?:-c: |eval: )?(?:(?:line )?\d+: ?)?"
+_BUILTIN_ERROR = re.compile(_SHELL_NAME + r"(cd|echo|export|readonly|set|unset):(?:\d+:)?(.*)", re.M)
+# Of a variable that is read only most shells name just the variable: `bash: line 1: X: readonly variable`.
+_READ_ONLY = re.compile(_SHELL_NAME + r"(?:(\w+): readonly variable|read-only variable: (\w+))\r?$", re.M)
+_OF_VARIABLES = ("export", "readonly", "unset")
 _FAILED_COUNT = re.compile(r"\b[1-9]\d* (?:tests? )?(?:failed|failing|failures?|errors?)\b|\b(?:failures|errors)=[1-9]", re.I)
 # A line of the short summary; `ERROR    root:a.py:3 text` is a line of a log.
 _FAILED_LINE = re.compile(r"^(?:FAILED|ERROR) \S", re.M)
@@ -1423,6 +1427,31 @@ def _can_fail_first(statement):
         head == "cd" or any(not target.startswith("/dev/") for target in targets) for head, _, targets, _ in heads)
 
 
+def _variable(word):
+    """The variable in a word that `export` was given, or that its error quotes: A-B for `A-B=1'."""
+    return word.strip(" `'\r").partition("=")[0].removesuffix("+")
+
+
+def _builtin_failed(commands, text):
+    """Whether the shell says in TEXT that one of these commands beside the run failed. A test can print such a line too, so
+    it has to be about a command that stands here: the builtin, and one that is about variables has to name one that it was
+    given. What the shell fills in cannot be compared (`export $NAME=1`), nor can an option that is not repeated."""
+    given = {}
+    for command in commands:
+        if found := _BESIDE.match(command):
+            given.setdefault(found[1], []).extend(_stage_head(command)[1] if found[1] in _OF_VARIABLES else [])
+    named = {name: {_variable(word) for word in words} for name, words in given.items()}
+    filled_in = {name for name, words in given.items() if name not in _OF_VARIABLES or any(re.search(r"[$`*?]", word) for word in words)}
+    options = {name for name, words in given.items() if any(word.startswith("-") for word in words)}
+    for name, said in _BUILTIN_ERROR.findall(text):
+        # The name comes first, as in "X: is read only", or last: "not valid in this context: X".
+        first, *_, last = said.split(": ") if ": " in said else (said, said)
+        if name in filled_in or name in options and "option" in said or not {_variable(first), _variable(last)}.isdisjoint(named.get(name, ())):
+            return True
+    variables = set().union(*(named.get(name, ()) for name in _OF_VARIABLES))
+    return any((first or last) in variables for first, last in _READ_ONLY.findall(text))
+
+
 def _failed_test_run(view, candidates, content, subj_re, began):
     """(run, whole) for a call whose error says that its test run ran and did not pass, else None."""
     code = (_exit_code(content) or "").lstrip("0")
@@ -1453,9 +1482,7 @@ def _failed_test_run(view, candidates, content, subj_re, began):
     if error and (error[1] or any(_can_fail_first(statement) for each in views for statement in each["statements"])):
         return None
     # Of the commands beside the run only one that can give the call its status: not `export A-B=1; pytest suite`.
-    beside = {found[1] for each in views for i in _deciding(each, _once(view)[0])
-              if (found := _BESIDE.match(each["statements"][i]["raw"]))}
-    if not beside.isdisjoint(_BUILTIN_ERROR.findall(text)):
+    if _builtin_failed((each["statements"][i]["raw"] for each in views for i in _deciding(each, _once(view)[0])), text):
         return None
     return run, whole
 
