@@ -49,7 +49,7 @@ after every step.
 
 ## How the pieces fit
 
-![How the pieces fit: fleet activity flows into the read-only monitor, the guard lane and the curation loop](docs/anim/how-the-pieces-fit.gif)
+![How the pieces fit: the driver lock gates writes into fleet activity. Three lanes hang off fleet activity. fleet-tui observes: its refresh loop is read-only, its controls are owner-triggered, nothing is autonomous. guard/ verifies: teeth_prover proves that each judging check can fail, and the verdict is 0 clean, 1 violation or 2 UNMEASURED, where 2 dominates 1. The curation loop evolves the rules: a review panel, a deterministic apply that exact-matches or refuses, a second-model diff audit, then git.](docs/anim/how-the-pieces-fit.gif)
 
 *In this diagram, "teeth_prover" checks the 10 judging checks in `research_properties`, not every guard; see [guard/README.md](guard/README.md).*
 
@@ -936,7 +936,7 @@ The laws are the same; consequence and reversibility decide the rung count. See 
 
 **A report is not an artifact** (from the dispatch/verification skills — both directions):
 
-![A report is not an artifact: read the artifact on success and on failure, in both directions](docs/anim/report-is-not-an-artifact.gif)
+![A report is not an artifact: when a delegated leg finishes, the artifact is read whatever the report says. Success with a confirming artifact is trusted. Success with an absent or wrong artifact means the report lied: flag the leg, keep the evidence. Failure with work that landed is a false failure: keep it, correct the routing record. Failure with nothing there is a real failure: now retry.](docs/anim/report-is-not-an-artifact.gif)
 
 <details><summary>diagram source (mermaid)</summary>
 
@@ -971,7 +971,7 @@ and [`fleet-model-routing`](skills/fleet-model-routing/SKILL.md); use the [routi
 
 **Audit the test before trusting it** (from `skills/eval-integrity`):
 
-![Audit the test before trusting it: leak, control and eyeball questions decide whether a PASS is evidence](docs/anim/audit-the-test.gif)
+![Audit the test before trusting it: an eval says PASS, and three questions follow. If ground truth could leak into input or scoring, the result is inflated: fix the leak first. If the control was never seen failing, the check is decoration, not evidence. If the raw inputs and outputs were not eyeballed, the PASS is still a claim. Only a yes to the third question leads to trusting the result.](docs/anim/audit-the-test.gif)
 
 <details><summary>diagram source (mermaid)</summary>
 
@@ -983,6 +983,7 @@ flowchart TD
     Q2 -->|no| DEC["a check nobody watched fail <br/>is decoration, not evidence"]
     Q2 -->|yes| Q3{"eyeballed raw inputs <br/>and outputs?"}
     Q3 -->|yes| T([trust the result])
+    Q3 -->|no| NC["still a claim <br/>look at the raw data first"]
     style DEC fill:#3a1a1a,stroke:#e63946
     style INF fill:#3a1a1a,stroke:#e63946
 ```
