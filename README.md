@@ -1,15 +1,17 @@
 <p align="center">
-  <img src="docs/banner.png" alt="Agent-FleetOps — operational tooling and verification infrastructure for multi-agent fleets" width="100%">
+  <img src="docs/banner.png" alt="Agent-FleetOps — a harness for multi-agent fleets: operational tooling and verification" width="100%">
 </p>
 
 # Agent-FleetOps
+
+Agent-FleetOps is a harness for people who run several AI agents at once. A harness is the code around a model, not the model itself. This one has a hook that can send an agent back when it says a job is running or done without having checked, guards that test what the agents hand in, templates for giving them work, and a terminal monitor that shows what is running. The agents themselves come from the programs you already use, such as Claude Code or Codex.
 
 This is custom multi-agent orchestration, built from scratch (no CrewAI, LangGraph, or any framework). Counters off-the-shelf failure modes — error cascades, argument loops, unverified agent trust — with mutation-proven drift guards, deterministic apply, driver-lock serialization, and verifier-first review panels. Routing decisions are made against real measured throughput per hardware tier, via a multi-box telemetry pipeline whose data is in the repo — not vendor benchmarks. The [teeth-prover](guard/teeth_prover.py) proves the research-property guards can fail. **13315 tests collected in `guard/tests/`**, none of them needing a live fleet, a network or a credential; [guard/README.md](guard/README.md) explains which arms skip and why. It is validated in production via [ParaKit](https://github.com/sherifican/ParaKit-Open_Source).
 
 ---
 >**So you wanna run an AI Fleet without it turning into a hallucination circus? I've put together a generalized version of my collection of skills and tools, please use as you see fit. This is not prompt engineering, more like automatic babysitting. I hope it helps, if you like what I've put together, throw me a star and I'll keep updating as I improve on the design, thanks!**
 ---
-Pattern library for agent fleets: bind every check, count, and claim to a live target that can go red (fail).
+I publish the harness as a pattern library: take the parts you need, and bind every check, count, and claim to a live target that can go red (fail).
 It works on one box; the two-workstation setup that produced it is provenance, not a requirement.
 
 The organizing idea, applied everywhere here:
@@ -80,6 +82,10 @@ their own first hour (a JSON-style key pattern gap; a hardcoded test that could 
 another machine). The commit history tells that story.
 
 ## What's here
+
+The harness is split by directory. `tui/` shows what the agents are doing, `guard/` checks what they produce and claim, and
+`skills/`, `specs/` and `templates/` describe how they should work. `bench/` holds measurements, and `_tools/` checks this
+repository before I publish it.
 
 | Dir | Contents |
 |---|---|
@@ -263,7 +269,7 @@ and invalid evaluation signals—not capabilities automatically granted by copyi
 
 ## Set it up with your own AI
 
-Clone this repository, then point your orchestrator at `adopt/README.md`. The agent will inventory the host, propose a local configuration from those observations, show the user the plan and diffs before any service, cron entry, or shell hook, and run the available verification steps. The adoption path degrades to a single box with no GPU or cloud CLI; absent capabilities are recorded rather than guessed. The `adopt/` documents are written for an agent with shell access.
+To put this harness around your own agents, clone this repository and point your orchestrator at `adopt/README.md`. The agent will inventory the host, propose a local configuration from those observations, show the user the plan and diffs before any service, cron entry, or shell hook, and run the available verification steps. The adoption path degrades to a single box with no GPU or cloud CLI; absent capabilities are recorded rather than guessed. The `adopt/` documents are written for an agent with shell access.
 
 ```text
 Read adopt/README.md and follow it in order. Inventory this host before prescribing configuration. Show me the plan and diffs before installing any cron entry, service, or shell hook, then retain the literal verification output.
