@@ -205,8 +205,9 @@ def evaluate(args, receipt):
             if several:
                 findings.append(dict(claim='CANNOT CHECK', missing_subjects=[], where=None, text=name,
                                      context='the scan raised %s; this text was not checked' % type(error).__name__))
+    unread = any(finding['claim'] == 'CANNOT CHECK' for finding in findings)
     if failed < len(texts):
-        end['coverage'] = ('result-text-only' if not several else 'partial-text-only' if failed or invalid
+        end['coverage'] = ('result-text-only' if not several else 'partial-text-only' if unread
                            else 'result-and-earlier-results-text-only')
     unbacked = any(finding['claim'] != 'CANNOT CHECK' for finding in findings)
     if unbacked and several:
@@ -215,7 +216,7 @@ def evaluate(args, receipt):
         return 'EARLIER_RESULTS_INVALID'
     if failed:
         return 'SCAN_ERROR'
-    if any(finding['claim'] == 'CANNOT CHECK' for finding in findings):
+    if unread:
         return 'SCAN_INCOMPLETE'
     return 'UNBACKED_CLAIM' if unbacked else end_code(obj) or 'PASS'
 

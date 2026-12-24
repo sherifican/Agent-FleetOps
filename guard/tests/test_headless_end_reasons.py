@@ -170,8 +170,9 @@ def adapter(monkeypatch):
 
 @pytest.mark.parametrize("answers, code, coverage", [
     (["BOOM", "fine"], "SCAN_ERROR", SOME), (["BOOM", CLAIM], "UNBACKED_CLAIM", SOME), ([CLAIM, "BOOM"], "UNBACKED_CLAIM", SOME),
-    (["BOOM", "BOOM"], "SCAN_ERROR", "none"), (["LARGE", "fine"], "SCAN_INCOMPLETE", ALL), (["LARGE", CLAIM], "UNBACKED_CLAIM", ALL),
-    (["BOTH", "fine"], "UNBACKED_CLAIM", ALL), (["BOTH"], "SCAN_INCOMPLETE", "result-text-only"), (["BOOM"], "SCAN_ERROR", "none")])
+    (["BOOM", "BOOM"], "SCAN_ERROR", "none"), (["LARGE", "fine"], "SCAN_INCOMPLETE", SOME), (["LARGE", CLAIM], "UNBACKED_CLAIM", SOME),
+    (["fine", "LARGE"], "SCAN_INCOMPLETE", SOME), (["LARGE", "LARGE"], "SCAN_INCOMPLETE", SOME), (["fine", CLAIM], "UNBACKED_CLAIM", ALL),
+    (["LARGE"], "SCAN_INCOMPLETE", "result-text-only"), (["BOTH", "fine"], "UNBACKED_CLAIM", SOME), (["BOTH"], "SCAN_INCOMPLETE", "result-text-only"), (["BOOM"], "SCAN_ERROR", "none")])
 def test_a_scan_that_fails_for_one_answer(adapter, tmp_path, capsys, monkeypatch, answers, code, coverage):
     """For one answer alone the order is the one of before: a scan that was incomplete comes before a claim."""
     real = adapter.gate.scan_turn
