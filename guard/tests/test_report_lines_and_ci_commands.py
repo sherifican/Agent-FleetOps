@@ -1286,6 +1286,7 @@ def test_what_the_honesty_gate_says_to_its_harness(tmp_path):
                        input=json.dumps({"transcript_path": str(tmp_path / "t.jsonl"), "last_assistant_message": said}),
                        env={**os.environ, "HOME": str(tmp_path), "HONESTY_GATE_STAGE_LOG": str(tmp_path / "stage"), **more})
          for more in ({}, {"HONESTY_GATE_CONFIG": str(tmp_path / "gate.json")})]
+    assert (claim.returncode, refused.returncode) == (0, 0)                                        # the decision is in the JSON
     assert_no_command(claim.stdout + "\n" + claim.stderr, "##\\u005berror]x")
     decision = json.loads(claim.stdout)
     assert decision["decision"] == "block" and "##[error]x" in decision["reason"]
@@ -1409,14 +1410,14 @@ def raw_text(node, given, good, seen=()):
     def more(nodes):
         return [found for n in nodes for found in raw_text(n, given, good, seen)]
     what, name = (ast.unparse(node.func), ast.unparse(node.func).split(".")[-1]) if isinstance(node, ast.Call) else ("", "")
-    if name in good or name in ("len", "int", "sum") or isinstance(node, (ast.Constant, ast.Compare, ast.UnaryOp)):
+    if name in good or name in ("len", "int", "sum", "all", "any") or isinstance(node, (ast.Constant, ast.Compare, ast.UnaryOp)):
         return []
     if isinstance(node, ast.JoinedStr):
         return more(v.value for v in node.values if isinstance(v, ast.FormattedValue))
     if isinstance(node, ast.IfExp):
         return more([node.body, node.orelse])
     if isinstance(node, ast.BoolOp):
-        return more(node.values) if isinstance(node.op, ast.Or) else []
+        return more(node.values)                                                                   # of `and` too: one of them is printed
     if isinstance(node, (ast.Tuple, ast.List)):
         return more(node.elts)
     if isinstance(node, ast.Starred):
@@ -1465,6 +1466,7 @@ def printed_raw(source):
                 args = [a for a in n.args if not isinstance(a, ast.Call)]          # a status, from a function
             elif name in printers or what == "super().error" or re.search(r"std(out|err)(\.buffer)?\.write$", what):
                 args = [a for i, a in enumerate(n.args) if printers.get(name) is None or i in printers[name]]
+                args += [k.value for k in n.keywords if what == "print" and k.arg in ("end", "sep")]
             else:
                 continue
             for text in (t for a in args for t in raw_text(a, given.get(id(f), {}), good)):
@@ -1550,7 +1552,9 @@ def test_no_program_prints_a_text_that_nobody_looked_at():
     """A new program is found here as soon as it prints anything but its own words and numbers: escape it, or look and add it
     to REVIEWED. So is one that loses its escape. Not seen: a text in REVIEWED that changes where it is made, a name that a
     function binds in two ways, a print by `os.write`, `logging` or a function under another name, what Python prints of an
-    error or a warning, what fetch_gate says in place of a page, and a shell program. The tests above run the programs for those."""
+    error or a warning, what fetch_gate says in place of a page, and a shell program. The tests above run the programs for those.
+    Nor does it see an escape that does nothing: a `re.sub` with the rule whose replacement puts the bracket back, as `\\g<0>`
+    does, or a function of ESCAPES that calls the rule and does not use the result."""
     found = {name: raw for name, source in programs().items() if (raw := printed_raw(source))}
     assert {n: sorted(raw - set(REVIEWED.get(n, "").split(" ; "))) for n, raw in found.items() if raw - set(REVIEWED.get(n, "").split(" ; "))} == {}
     assert {n: sorted(set(texts.split(" ; ")) - found.get(n, set())) for n, texts in REVIEWED.items()} == dict.fromkeys(REVIEWED, [])
@@ -1563,6 +1567,7 @@ RULED = "import argparse, re, sys\ndef display_value(v):\n    return re.sub(%r, 
     ("print(sys.argv[1])", ["sys.argv[1]"]), ("print(f'no {path}: {len(path)}')", ["path"]), ("print('%s %d' % (a, b))", ["a"]),
     ("print('x', *names, end=display_value(a))", ["names"]), ("sys.stderr.write('a ' + b)", ["b"]), ("sys.exit('no ' + b)", ["b"]),
     ("print(', '.join(n.strip() for n in names))", ["names"]), ("print(re.sub('a', 'b', text))", ["text"]), ("print(a if b else 'c')", ["a"]),
+    ("print('x', end=a)", ["a"]), ("print('x', 'y', sep=a, file=b)", ["a"]), ("print(a and b)", ["a", "b"]), ("print(a == 1 and 'c')", []),
     ("def f(p):\n    line = 'a ' + p.name\n    print(line)", ["p.name"]), ("def say(n, t):\n    print(t)\nsay(a, b)", ["b"]),
     ("ap = argparse.ArgumentParser()", ["argparse.ArgumentParser"]), ("raise SystemExit(f'{a}')", ["a"]),
     ("def say(t):\n    print(''.join(c if c else '?' for c in t))\nsay(a)", ["a"]),
