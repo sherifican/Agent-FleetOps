@@ -194,6 +194,8 @@ def files(tmp_path, monkeypatch):
         monkeypatch.setattr(module, constant, str(tmp_path / name))
     monkeypatch.setattr(jobs.read_hermes_jobs, "__defaults__", (str(where["cron/jobs.json"]),))
     monkeypatch.setattr(health.read_reliability_tail, "__defaults__", (str(where["health.txt"]), 6))
+    sensors = health.read_sensors
+    monkeypatch.setattr(health, "read_sensors", lambda: {**sensors(), "cpu_temp": 40})   # a hot machine raised an alert of its own
 
     monkeypatch.setattr("subprocess.run", Mock(side_effect=FileNotFoundError("fixture")))
     monkeypatch.setattr("urllib.request.urlopen", Mock(side_effect=OSError("fixture")))
@@ -694,6 +696,43 @@ async def test_the_header_is_not_clear_while_the_jobs_are_not_known(files, how, 
         shown = [str(widget.render()) for widget in app.screen.query("#modalbody Static")]
     assert header == f"Fleet TUI — v{app_module.VERSION}{chips} · {app.theme}"
     assert (dot, shown, data["alerts"]) == ([colour], window, ["⚠ job failed: nightly"] * ("failed" in how))
+
+
+@pytest.mark.parametrize("width", [80, 120, 200])
+@pytest.mark.parametrize("load,row", [(None, "? big could not be checked (nvidia-smi)"), (0, "◍ big idle"), (95, "▶ big busy")], ids=["not-known", "idle", "busy"])
+async def test_the_gpu_load_goes_from_the_real_gather_to_the_panel_and_the_animation(files, monkeypatch, load, row, width):
+    """None from the reader, in the data, in the panel and in the timer of the animation, which compares it with a number."""
+    import io
+    from types import SimpleNamespace
+    from fleet_tui.sources import modelstate
+    app_module = pytest.importorskip("fleet_tui.app")
+
+    def run(args, **kw):
+        if args[0] == "nvidia-smi" and load is not None:
+            return SimpleNamespace(stdout=f"{load}\n", returncode=0)
+        raise FileNotFoundError(args[0])
+
+    def web(url, **kw):
+        if str(url).endswith("/api/ps"):
+            return io.BytesIO(b'{"models": [{"name": "big", "size": 5000000000}]}')
+        raise OSError("nobody")
+    files["boxes.json"].unlink()   # one box, `local`, with the models of this machine
+    monkeypatch.setattr(modelstate, "_util_cache", {})
+    monkeypatch.setattr("subprocess.run", run)
+    monkeypatch.setattr("urllib.request.urlopen", web)
+    data = {**files["gather"](), "inbox": [], "passback": [], "dispatches": []}
+    assert data["util"] is load
+    app = app_module.FleetTUI()
+    app.refresh_panels = lambda: None
+    async with app.run_test(size=(width, 80)) as pilot:
+        await pilot.pause()
+        app._cos = {"cats": {"health": False, "posture": False}}   # these two are always animated
+        app._apply(data)
+        assert app._anything_active() is (load == 95)
+        app._cosmetic_tick()
+        await pilot.pause()
+        lines = str(app.query_one("#models").render()).split("\n")
+    assert lines[lines.index("local MODELS") + 1] == row and app.sub_title.split(" · ")[0].endswith("✓clear")
 
 
 async def test_the_window_of_the_alerts_names_the_file_above_older_alerts(files):
