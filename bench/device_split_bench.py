@@ -16,12 +16,37 @@ this whole benchmark exists to detect.
 Reported figure is decode (eval) rate only: eval_count / eval_duration. Prompt-processing is
 excluded because it is a different bottleneck and mixing them hides the decode difference.
 """
-import argparse, json, subprocess, sys, time, urllib.request
+import argparse, json, re, subprocess, sys, time, urllib.request
 
 API = "http://127.0.0.1:11434/api"
 DEVICES = {0: "dgpu-b", 1: "igpu"}
 PROMPT = ("Explain, in careful detail, how a write-ahead log keeps a database consistent "
           "across an unclean shutdown. Cover the ordering guarantees it relies on.")
+
+
+def display_value(value):
+    """`value` as part of one report line. A name can hold a line break, and a CI log reads a line that
+    begins with `::error::` as a command, and `##[error]` or `##vso[...]` wherever it stands. So a value with
+    a character that does not print is shown by repr(), and `##[` and `##vso[`, in any letter case, never as such."""
+    return re.sub(r"(?ai)(##(?:vso)?)\[", r"\1\\x5b", value if value.isprintable() else repr(value))
+
+
+def no_command(text):
+    """`text` as printed, with its line breaks: what a CI log reads as a command, as in display_value, is escaped in it."""
+    text = re.sub(r"(?ai)(##(?:vso)?)\[", r"\1\\x5b", text)
+    return re.sub(r"(?:^|(?<=[\r\n]))([^\S\r\n]*)::", r"\1\\x3a:", text)
+
+
+class Parser(argparse.ArgumentParser):
+    """Its error quotes what was typed, and its usage the name of the file: both can hold a command for a CI log."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        # The line of an error begins with it.
+        self.prog = re.sub(r"^(\s*)::", r"\1\\x3a:", display_value(self.prog))
+
+    def error(self, message):
+        super().error(display_value(message))
 
 
 def post(path, body, timeout):
@@ -50,7 +75,7 @@ def one_rep(model, device, num_ctx, num_predict, timeout):
 
 
 def main():
-    ap = argparse.ArgumentParser()
+    ap = Parser()
     ap.add_argument("models", nargs="+")
     ap.add_argument("--reps", type=int, default=2)
     ap.add_argument("--num-ctx", type=int, default=32768)
@@ -66,19 +91,20 @@ def main():
             # Warm-up is DISCARDED: the first request pays model load from disk, which is not
             # decode rate. Including it would understate whichever device loaded cold.
             if one_rep(model, dev, a.num_ctx, a.num_predict, a.timeout) is None:
-                print(f"{model}@{label}: WARMUP FAILED", flush=True); out[model][label] = None; continue
+                print(no_command(f"{model}@{label}: WARMUP FAILED"), flush=True); out[model][label] = None; continue
             reps = [one_rep(model, dev, a.num_ctx, a.num_predict, a.timeout) for _ in range(a.reps)]
             if any(r is None for r in reps):
-                print(f"{model}@{label}: REP FAILED {reps}", flush=True); out[model][label] = None; continue
+                print(no_command(f"{model}@{label}: REP FAILED {reps}"), flush=True); out[model][label] = None; continue
             mean = round(sum(reps) / len(reps), 2)
             out[model][label] = {"reps": reps, "mean": mean}
-            print(f"{model}@{label}: decode {reps} tok/s | mean {mean}", flush=True)
+            print(no_command(f"{model}@{label}: decode {reps} tok/s | mean {mean}"), flush=True)
         unload(model)
         c = out[model]
         if c.get("dgpu-b") and c.get("igpu"):
-            print(f"{model}: RATIO dGPU/iGPU = "
-                  f"{round(c['dgpu-b']['mean'] / c['igpu']['mean'], 2)}x", flush=True)
-    print("JSON " + json.dumps(out), flush=True)
+            print(no_command(f"{model}: RATIO dGPU/iGPU = "
+                             f"{round(c['dgpu-b']['mean'] / c['igpu']['mean'], 2)}x"), flush=True)
+    # The same text to a JSON reader, no command to a CI log.
+    print("JSON " + re.sub(r"(?ai)(##(?:vso)?)\[", r"\1\\u005b", json.dumps(out)), flush=True)
 
 
 if __name__ == "__main__":

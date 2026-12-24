@@ -492,18 +492,19 @@ def test_a_row_of_the_scanners_exemptions_that_exempts_nothing(tmp_path, scanner
     assert_no_command(out, "'gone ##\\x5berror]x.txt'")
 
 
-COPIES = ["_tools/ref_gate.py", "_tools/scan_gate.py", "_tools/wall_check.py", "check_leg_contract.py"] + [
+COPIES = ["_tools/ref_gate.py", "_tools/scan_gate.py", "_tools/wall_check.py", "bench/device_split_bench.py", "bench/gpu_bench.py",
+          "check_leg_contract.py"] + [
     "guard/%s.py" % name for name in (
         "brief_scan", "comms_filing", "contract_agreement", "curation_gate", "delegation_tally", "doc_count_drift",
         "envelope_tap", "fd_ownership_check",
         "leg_canary", "leg_failure_class", "org_lint", "pseudo_test_check", "reconcile_gate", "scrub_arm", "stage_ledger", "teeth_prover",
-        "verify_running_build_pid", "voice_check")]
+        "verify_running_build_pid", "voice_check")] + ["video_backlog_diff.py", "vision_ingest.py"]
 
 
 def test_every_copy_of_the_display_rule_is_the_same():
     """The guards are copied out one by one, so each carries the function."""
     copies = {}
-    for path in [*REPO.glob("*.py"), *REPO.glob("_tools/*.py"), *REPO.glob("guard/*.py")]:
+    for path in [*REPO.glob("*.py"), *REPO.glob("_tools/*.py"), *REPO.glob("guard/*.py"), *REPO.glob("bench/*.py")]:
         source = path.read_text(encoding="utf-8")
         for node in ast.parse(source).body:
             if getattr(node, "name", "") == "display_value":
@@ -967,12 +968,16 @@ def test_control_a_page_with_such_a_command_is_handed_on_as_it_is(tmp_path, monk
 
 
 TYPED = {"guard/leg_failure_class.py": ("--rc", 1), "guard/leg_canary.py": ("--max-age-hours", 2), "guard/envelope_tap.py": ("--port", 2),
-         "guard/population_arm.py": ("--max-share", 2), "guard/scrub_arm.py": ("--profile", 2), "guard/one_writer_gate.py": ("--pid", 2)}
-PARSERS = ["actionable_rollup.py"] + ["guard/%s.py" % name for name in (
+         "guard/population_arm.py": ("--max-share", 2), "guard/scrub_arm.py": ("--profile", 2), "guard/one_writer_gate.py": ("--pid", 2),
+         "vision_ingest.py": ("--sample", 2), "bench/gpu_bench.py": ("--backend", 2), "bench/device_split_bench.py": ("--reps", 2)}
+PARSERS = ["actionable_rollup.py", "video_backlog_diff.py", "vision_ingest.py", "bench/gpu_bench.py", "bench/device_split_bench.py"] + ["guard/%s.py" % name for name in (
     "brief_scan", "comms_filing", "curation_gate", "envelope_tap", "leg_canary", "leg_failure_class", "mutation_harness", "negative_control",
     "one_writer_gate", "org_lint", "population_arm", "pseudo_test_check", "reconcile_gate", "scrub_arm", "stage_ledger", "teeth_prover")]
 NEEDED = {"guard/brief_scan.py": ["x"], "guard/pseudo_test_check.py": ["x"], "guard/leg_failure_class.py": LEG,
-          "guard/stage_ledger.py": ["l", "--run-id", "r", "--stages", "a"]}
+          "guard/stage_ledger.py": ["l", "--run-id", "r", "--stages", "a"],
+          "video_backlog_diff.py": ["--known", "k", "--source", "s"], "vision_ingest.py": ["gemma", "r"],
+          "bench/device_split_bench.py": ["m"],
+          "bench/gpu_bench.py": ["--backend", "amd", "--model", "m", "--label", "l", "--prompt-file", "p", "--host", "h"]}
 
 
 @pytest.mark.parametrize("script", PARSERS)
@@ -1000,10 +1005,11 @@ def test_control_an_ordinary_wrong_argument_is_named_as_argparse_does(tmp_path, 
 @pytest.mark.parametrize("name, shown", [
     ("t " + AZURE + "##[error]x.py", "t " + HARMLESS + "##\\x5berror]x.py"), ("p\n::error::x##[error]y.py", "p\\n::error::x##\\x5berror]y.py"),
     ("::error::x.py", "\\x3a:error::x.py"), ("ordinary (1) [x].py", "ordinary (1) [x].py")], ids=["text", "a line break", "a line", "CONTROL"])
-@pytest.mark.parametrize("script", [*PARSERS, "guard/headless_turn_end.py"])
+@pytest.mark.parametrize("script", [*(p for p in PARSERS if p != "bench/gpu_bench.py"), "guard/headless_turn_end.py"])
 def test_the_name_of_a_program_in_its_usage(tmp_path, script, name, shown):
-    """argparse prints the name of the file, and the line of an error begins with it."""
+    """argparse prints the name of the file, and the line of an error begins with it. gpu_bench gives argparse a fixed name."""
     (tmp_path / "guard").mkdir()
+    (tmp_path / "bench").mkdir()
     for path in [*REPO.glob("*.py"), *REPO.glob("guard/*.py")]:
         (tmp_path / path.relative_to(REPO)).symlink_to(path)
     program = (tmp_path / script).parent / name
@@ -1020,10 +1026,12 @@ def test_the_name_of_a_program_in_its_usage(tmp_path, script, name, shown):
         assert ": error: " in out and out.count(shown) == 2, out
 
 
-def programs():
-    """Tracked or not yet, without the tests: a test prints for its reader what it checks."""
+def programs(*more):
+    """Tracked or not yet, without the tests: a test prints for its reader what it checks. Of the root and
+    of bench only the programs that are named here, and what MORE names."""
     listed = subprocess.run(["git", "-C", str(REPO), "ls-files", "-z", "--cached", "--others", "--exclude-standard", "guard/*.py",
-                             "_tools/*.py", "check_leg_contract.py", "actionable_rollup.py"], capture_output=True, text=True)
+                             "_tools/*.py", "check_leg_contract.py", "actionable_rollup.py", "video_backlog_diff.py", "vision_ingest.py",
+                             "bench/gpu_bench.py", "bench/device_split_bench.py", *more], capture_output=True, text=True)
     if listed.returncode:
         pytest.skip("this tree is no git repository, so its programs are not known")
     return {n: (REPO / n).read_text(encoding="utf-8") for n in sorted(set(listed.stdout.split("\0")))
@@ -1032,12 +1040,13 @@ def programs():
 
 def test_every_program_that_reads_arguments_with_argparse_is_in_the_two_tests_above():
     """One more is not: the headless check has a parser of its own that prints no message at all."""
-    assert {n for n, source in programs().items() if "argparse.ArgumentParser" in source} == {*PARSERS, "guard/headless_turn_end.py"}
+    assert {n for n, source in programs(":(glob)*.py", "bench/*.py").items() if "argparse.ArgumentParser" in source} == {*PARSERS, "guard/headless_turn_end.py"}
 
 
 # ---- an error that no program catches: Python prints its text, and the paths in the traceback --------------------
 CRASHES = {
     "actionable_rollup.py": (["--out", "%s/x"], {"VIDEO_ROOT": "."}),
+    "bench/gpu_bench.py": ([*NEEDED["bench/gpu_bench.py"], "--prompt-file", "%s", "--dry"], {}),
     "guard/comms_filing.py": (["--root", "%s", "--fix"], {}),
     "guard/doc_count_drift.py": None,
     "guard/leg_canary.py": (["--legs", "kimi", "--state", "state"], {"GUARD_VERDICT_FILE": "%s/x"}),
@@ -1045,7 +1054,9 @@ CRASHES = {
     "guard/org_lint.py": (["--root", "%s"], {}),
     "guard/scrub_arm.py": (["--root", "empty"], {"GUARD_VERDICT_FILE": "%s/x"}),
     "guard/verify_running_build_pid.py": (["%s", "a", "b"], {}),
-    "guard/voice_check.py": ([], {"GUARD_VERDICT_FILE": "%s/x"})}
+    "guard/voice_check.py": ([], {"GUARD_VERDICT_FILE": "%s/x"}),
+    "video_backlog_diff.py": (["--known", "k", "--source", "k", "--out", "%s/x"], {}),
+    "vision_ingest.py": (["gemma", "%s"], {})}
 
 
 def crash(tmp_path, script, name):
@@ -1057,6 +1068,10 @@ def crash(tmp_path, script, name):
             (tmp_path / name / folder).mkdir(parents=True)
         (tmp_path / name / "outbound/requests/REPLY_x.md").write_text("x")
         (tmp_path / name / "outbound/replies").write_text("a file")
+    (tmp_path / "k").write_text("")
+    if script == "bench/gpu_bench.py":
+        (tmp_path / name).write_text("x")
+        (tmp_path / name).chmod(0)
     if script == "guard/org_lint.py":
         (tmp_path / name).mkdir()
         (tmp_path / name / "README.md").write_text("x")
@@ -1160,7 +1175,7 @@ def test_a_traceback_without_an_output_for_it(script):
 
 def test_every_copy_of_the_traceback_rule_is_the_same():
     copies = {}
-    for path in [*REPO.glob("*.py"), *REPO.glob("_tools/*.py"), *REPO.glob("guard/*.py")]:
+    for path in [*REPO.glob("*.py"), *REPO.glob("_tools/*.py"), *REPO.glob("guard/*.py"), *REPO.glob("bench/*.py")]:
         source = path.read_text(encoding="utf-8")
         for node in ast.parse(source).body:
             if getattr(node, "name", "") == "show_crash":
@@ -1190,6 +1205,194 @@ def test_a_profile_from_the_environment(tmp_path):
         rc, out = run(REPO / "guard/scrub_arm.py", *args, SCRUB_PROFILE=ODD)
         assert rc == 2, out
         assert_no_command(out, "variable SCRUB_PROFILE: invalid choice: ", HARMLESS)
+
+
+def test_a_folder_or_a_list_that_the_programs_of_the_root_do_not_find(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    rc, out = run(REPO / "video_backlog_diff.py", "--known", ODD, "--source", "s")
+    assert (rc, out) == (1, "error: missing input file: %s'\n" % SHOWN)
+    rc, out = run(REPO / "video_backlog_diff.py", "--known", "a (1) [x]", "--source", "s")
+    assert (rc, out) == (1, "error: missing input file: a (1) [x]\n")                                    # CONTROL
+    for command, says in (("transcript", "transcript: no .vtt in %s'/source/\n"), ("extract", "extract: no video in %s'/source/\n"),
+                          ("reprune", "reprune: no keeps in %s/vision/keeps'\n")):
+        rc, out = run(REPO / "vision_ingest.py", command, ODD)
+        assert_no_command(out, says % SHOWN)
+    (tmp_path / ODD / "vision/_temp").mkdir(parents=True)
+    (tmp_path / ODD / "vision/_temp/records.jsonl").write_text("")
+    rc, out = run(REPO / "vision_ingest.py", "assemble", ODD)
+    assert rc == 0, out
+    assert_no_command(out, "assemble: -> %s/" % SHOWN)
+
+
+def test_a_title_of_the_video_list(tmp_path, monkeypatch):
+    """On the screen it is no command. The file of --out is what the next program reads, and it keeps the title."""
+    monkeypatch.chdir(tmp_path)
+    rows = "abcdefghijk|a %s \U0001f468\u200d\U0001f469 ::error::x\nABCDEFGHIJK|b [x] \u00a0c::d\n" % AZURE
+    Path("k").write_text("")
+    Path("s").write_text(rows, encoding="utf-8")
+    assert run(REPO / "video_backlog_diff.py", "--known", "k", "--source", "s") == (0, rows.replace(AZURE, HARMLESS))
+    assert run(REPO / "video_backlog_diff.py", "--known", "k", "--source", "s", "--out", "o") == (0, "")
+    assert Path("o").read_text(encoding="utf-8") == rows
+
+
+def test_a_setting_of_the_video_program(tmp_path):
+    """It is read before the program reads its arguments, and Python prints the error."""
+    rc, out = run(REPO / "vision_ingest.py", "gc", tmp_path, VI_FLOOR_SECS=ODD)
+    assert rc == 1
+    assert_no_command(out, "Traceback (most recent call last):\n", "ValueError: ", HARMLESS)
+
+
+SAID = "p\n::error::x " + AZURE + "\n  a [b] c::d"                 # what a model or another program says: the lines stay
+QUOTED = "p\n\\x3a:error::x " + HARMLESS + "\n  a [b] c::d"
+
+
+@pytest.fixture
+def video(tmp_path, monkeypatch):
+    """vision_ingest as a module, a folder of a video with one frame, and models that say SAID."""
+    monkeypatch.syspath_prepend(str(REPO))
+    import vision_ingest as v
+    root = tmp_path / "v\n::error::v"                         # no bracket: glob would read it
+    for folder in ("vision/_temp", "vision/keeps", "source"):
+        (root / folder).mkdir(parents=True)
+    record = {"idx": 1, "tc": "00:01", "ts": 1, "frame": "f.jpg", "src": "scene", "on_screen": SAID, "keep": True, "companion_score": 9}
+    (root / "vision/_temp/f.jpg").write_bytes(b"x")
+    (root / "vision/_temp/manifest.json").write_text(json.dumps([record]))
+    (root / "vision/_temp/records.jsonl").write_text(json.dumps(record) + "\n")
+    (root / "source/transcript_clean.txt").write_text("x")
+    answer = json.dumps({"on_screen": SAID, "verbatim": "", "keep": True, "keep_reason": SAID, "note": SAID, "companion_score": 8, "verdict": SAID,
+                         "topical_coherence": SAID, "injected_segments": [{"quote": "q " + AZURE, "why": SAID}]})
+    for call in ("_gemma_call", "_ollama_text_call", "_ollama_audit_call"):
+        monkeypatch.setattr(v, call, lambda *a: answer)
+    return v, root
+
+
+@pytest.mark.parametrize("stage, shown", [
+    ("gemma", ["KEEP | " + QUOTED + "\n", "gemma: 1 frames -> '", "/v\\n::error::v/vision/_temp/records.jsonl'  ("]), ("audit", [" · " + QUOTED + "\n"]), ("gc", ["score 9 — " + QUOTED + "\n"]),
+    ("reprune", ["  KEEP %s.jpg': %s\n" % (SHOWN, QUOTED)]),
+    ("crossmodal", ["verdict=" + QUOTED + " · topical_coherence=" + QUOTED, "'q %s' — %s\n" % (HARMLESS, QUOTED)])])
+def test_what_a_model_says_of_a_video(video, capsys, stage, shown):
+    v, root = video
+    (root / "vision/keeps" / (ODD + ".jpg")).write_bytes(b"x")
+    getattr(v, stage)(str(root))
+    assert_no_command(capsys.readouterr().out, *shown)
+
+
+def test_what_another_program_says_of_a_video(video, capsys, monkeypatch):
+    v, root = video
+    (root / "source/a.mp4").write_bytes(b"x")
+    made = []
+
+    def other(cmd, **_kw):
+        for name in made if cmd[0] == "ffmpeg" else made[1:]:
+            (root / "source" / name).write_text("x")
+        return subprocess.CompletedProcess(cmd, 1, "", SAID)
+    monkeypatch.setattr(v, "_sh", other)
+    monkeypatch.setattr(v, "WHISPERX_MODEL", ODD)
+    for made[:], says in (([], "audio extract failed: " + QUOTED), (["_wx_audio.wav"], "FAILED (rc=1) — " + QUOTED),
+                          (["_wx_audio.wav", "_wx_audio.vtt"], "whisperx_local.vtt (%s')" % SHOWN)):
+        v.whisperx(str(root))
+        assert_no_command(capsys.readouterr().out, says + "\n")
+    (root / "source/whisperx_local.vtt").rename(root / "source" / ("auto_" + ODD + ".vtt"))
+    v.transcript(str(root))
+    assert_no_command(capsys.readouterr().out, "source = 'auto_%s.vtt' (auto/ASR)\n" % SHOWN[1:])
+
+
+def test_the_frames_of_a_video(video, capsys, monkeypatch):
+    v, root = video
+    (root / "source/a.mp4").write_bytes(b"x")
+
+    def ffmpeg(cmd, **_kw):
+        Path(cmd[-1] % 1).write_bytes(b"x")
+        return subprocess.CompletedProcess(cmd, 0, "", "pts_time:%d" % (90 if "_floor" in cmd[-1] else 1))
+    monkeypatch.setattr(v, "_sh", ffmpeg)
+    monkeypatch.setattr(v, "_dhash", lambda _path: None)
+    v.extract(str(root))
+    assert_no_command(capsys.readouterr().out, "extract: 2 frames (1 scene + 1 floor) -> '", "/v\\n::error::v/vision/_temp/manifest.json'\n")
+
+
+def test_the_archive_of_a_video(video, capsys, monkeypatch, tmp_path):
+    v, root = video
+    keep, there = root / "vision/keeps" / (ODD + ".jpg"), tmp_path / "b" / ODD / root.name / "companions" / (ODD + ".jpg")
+    monkeypatch.setattr(v, "BACKUP_MOUNT", str(tmp_path / "b"))
+    monkeypatch.setattr(v, "BACKUP_ROOT", str(tmp_path / "b" / ODD))
+    monkeypatch.setattr(v.os.path, "ismount", lambda _p: True)
+    keep.write_bytes(b"x")
+    there.mkdir(parents=True)
+    v.archive(str(root))
+    assert_no_command(capsys.readouterr().out, "configured mount for %s.jpg' — KEPT" % SHOWN, "/%s/v\\n::error::v/companions' (verified)" % SHOWN[1:])
+    there.rmdir()
+    monkeypatch.setattr(v.shutil, "copy2", lambda _a, b: Path(b).write_text("other"))
+    v.archive(str(root))
+    assert_no_command(capsys.readouterr().out, "backup drive?) for %s.jpg' — KEPT" % SHOWN)
+
+
+@pytest.fixture
+def ollama():
+    """A server of this test on a free port. Below /bad it answers with an error that quotes the model."""
+    import http.server
+    import threading
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_POST(self):
+            self.rfile.read(int(self.headers["Content-Length"]))
+            good = dict.fromkeys(("prompt_eval_count", "prompt_eval_duration", "eval_count", "eval_duration"), 1)
+            body = json.dumps({"error": SAID} if self.path.startswith("/bad") else {"response": "x", **good}).encode()
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *_args):
+            pass
+    with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        yield "http://127.0.0.1:%d" % server.server_port
+        server.shutdown()
+
+
+def test_the_lines_of_the_gpu_benchmark(tmp_path, monkeypatch, ollama):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "bin").mkdir()
+    smi = tmp_path / "bin/nvidia-smi"
+    smi.write_text("#!/bin/sh\necho '0, 100, 100, 50, 180, 40, 30, 90, 0x0'\n")
+    smi.chmod(0o755)
+    (tmp_path / "p").write_text("x")
+
+    def bench(*args, label=ODD, host=ollama, backend="nvidia"):
+        return run(REPO / "bench/gpu_bench.py", "--backend", backend, "--model", "m", "--label", label, "--prompt-file", "p", "--host", host,
+                   "--repeats", "1", "--warmup", "0", "--out", "r", *args, PATH="%s:/usr/bin:/bin" % (tmp_path / "bin"))
+    rc, out = bench("--dry")
+    assert rc == 0
+    assert_no_command(out, "'plan backend=nvidia model=m label=%s prompt=p " % SHOWN[1:])
+    rc, out = bench("--dry", label="a (1) [x] c::d")
+    assert out.startswith("plan backend=nvidia model=m label=a (1) [x] c::d prompt=p sha="), out                      # CONTROL
+    rc, out = bench("--prompt-file", ODD)
+    assert (rc, out) == (2, "prompt file not found: %s'\n" % SHOWN)
+    rc, out = bench("--sysfs-card", ODD, backend="amd")
+    assert (rc, out) == (2, "missing telemetry file: '/sys/class/drm/%s/device/pp_dpm_sclk'\n" % SHOWN[1:])
+    rc, out = bench(host=ollama + "/bad")
+    assert (rc, out) == (1, "ollama error: " + QUOTED + "\n")
+    rc, out = bench(label=SAID)
+    assert rc == 0, out
+    assert_no_command(out, QUOTED + " · m · n=1 · ")
+    assert (tmp_path / "r.summary.md").read_text(encoding="utf-8").startswith(SAID + " · m · n=1 · ")             # the record stays
+    smi.write_text("#!/bin/sh\nprintf 'p\\n::error::x %s' >&2\nexit 1\n" % AZURE)
+    rc, out = bench()
+    assert (rc, out) == (2, "p\n\\x3a:error::x %s\n" % HARMLESS)
+
+
+@pytest.mark.parametrize("answer, says", [({"eval_count": 1, "eval_duration": 10**9}, ": decode [1.0, 1.0] tok/s | mean 1.0\n"), ({}, ": WARMUP FAILED\n")])
+def test_the_lines_of_the_device_benchmark(monkeypatch, capsys, answer, says):
+    """In this process, with no request and no program: its address is the one of a real server."""
+    monkeypatch.syspath_prepend(str(REPO / "bench"))
+    import device_split_bench as bench
+    monkeypatch.setattr(bench, "post", lambda *_a: answer)
+    monkeypatch.setattr(bench, "unload", lambda _model: None)
+    monkeypatch.setattr(sys, "argv", ["x", ODD, "::error::m", "m:1b [x]"])
+    bench.main()
+    out = capsys.readouterr().out
+    assert_no_command(out, "\\x3a:error::x %s@dgpu-b%s" % (HARMLESS, says), "\n\\x3a:error::m@igpu" + says, "\nm:1b [x]@igpu" + says)
+    assert list(json.loads(out.split("\nJSON ")[1])) == [ODD, "::error::m", "m:1b [x]"], "the same text to a JSON reader"
 
 
 def test_the_folder_and_the_date_of_the_delegation_tally(tmp_path):
@@ -1490,6 +1693,8 @@ REVIEWED = {
         'action ; dict(bc) ; dict(pc) ; item ; kind.__name__ ; reason ; source ; video'),
     "check_leg_contract.py": (
         '__doc__ ; rows'),
+    "bench/gpu_bench.py": (
+        'kind.__name__'),
     "guard/banner_render.py": (
         'code'),
     "guard/brief_scan.py": (
@@ -1544,7 +1749,12 @@ REVIEWED = {
     "guard/verify_running_build_pid.py": (
         "f ; kind.__name__ ; rec['status'].upper()"),
     "guard/voice_check.py": (
-        'kind.__name__ ; ln ; report[0]'),}
+        'kind.__name__ ; ln ; report[0]'),
+    "video_backlog_diff.py": (
+        'kind.__name__'),
+    "vision_ingest.py": (
+        "COMPANION_MIN ; PHASH_DIST ; Q ; RESERVE_EXTRA ; cap ; corrected ; disagree ; dur_floor ; g[0] ; kind.__name__ ; ledger ; "
+        "n_dropped ; name ; pf_stats['unreadable'] ; target"),}
 
 
 def test_no_program_prints_a_text_that_nobody_looked_at():

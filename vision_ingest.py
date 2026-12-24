@@ -26,7 +26,53 @@ Design rules:
   - GC is streaming move-not-copy; _temp never holds the whole video's keeps.
   - Never trust the local model blind: `gemma --sample` first, ADJUDICATE, then full run.
 """
-import argparse, base64, glob, hashlib, json, math, os, re, shutil, subprocess, sys, urllib.request
+import argparse, base64, glob, hashlib, json, math, os, re, shutil, subprocess, sys, traceback, urllib.request
+
+
+def display_value(value):
+    """`value` as part of one report line. A name can hold a line break, and a CI log reads a line that
+    begins with `::error::` as a command, and `##[error]` or `##vso[...]` wherever it stands. So a value with
+    a character that does not print is shown by repr(), and `##[` and `##vso[`, in any letter case, never as such."""
+    return re.sub(r"(?ai)(##(?:vso)?)\[", r"\1\\x5b", value if value.isprintable() else repr(value))
+
+
+def no_command(text):
+    """`text` as printed, with its line breaks: what a CI log reads as a command, as in display_value, is escaped in it."""
+    text = re.sub(r"(?ai)(##(?:vso)?)\[", r"\1\\x5b", text)
+    return re.sub(r"(?:^|(?<=[\r\n]))([^\S\r\n]*)::", r"\1\\x3a:", text)
+
+
+class Parser(argparse.ArgumentParser):
+    """Its error quotes what was typed, and its usage the name of the file: both can hold a command for a CI log."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        # The line of an error begins with it.
+        self.prog = re.sub(r"^(\s*)::", r"\1\\x3a:", display_value(self.prog))
+
+    def error(self, message):
+        super().error(display_value(message))
+
+
+def show_crash(kind, error, trace):
+    """sys.excepthook: the traceback as Python prints it, but no line of it is a command for a CI log, as in
+    display_value. A message can quote a path, and a path can hold a line break. When this fails, Python would print both
+    errors as they are, so one line without a word of theirs says that there was one. run_guards.sh knows it by its start."""
+    try:
+        text = re.sub(r"(?ai)(##(?:vso)?)\[", r"\1\\x5b", "".join(traceback.format_exception(kind, error, trace)))
+        sys.stderr.write(re.sub(r"(?:^|(?<=[\r\n]))([^\S\r\n]*)::", r"\1\\x3a:", text))
+    except BaseException:
+        try:
+            name = kind.__name__
+            name = ": " + name if name.isascii() and name.isidentifier() else ""
+            sys.stderr.write("Traceback (most recent call last) could not be shown%s\n" % name)
+        except BaseException:
+            pass
+
+
+if __name__ == "__main__":
+    sys.excepthook = show_crash                  # up here: a bad VI_ value ends the program in the lines below
+
 
 # External paths have no default; docs/vision_ingest.example.json is the authors' instance.
 def _configured_path(key):
@@ -208,15 +254,15 @@ def whisperx(root):
     wav = f"{root}/source/_wx_audio.wav"
     a = _sh(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-i", src[0], "-vn", "-ac", "1", "-ar", "16000", wav])
     if not os.path.exists(wav):
-        print(f"whisperx: audio extract failed: {a.stderr[:200]}"); return 1
+        print(no_command(f"whisperx: audio extract failed: {a.stderr[:200]}")); return 1
     r = _sh([WHISPERX_BIN, wav, "--model", WHISPERX_MODEL, "--language", "en",
              "--compute_type", WHISPERX_COMPUTE, "--output_format", "vtt", "--output_dir", f"{root}/source"])
     os.remove(wav)
     out = f"{root}/source/_wx_audio.vtt"
     if not os.path.exists(out):
-        print(f"whisperx: FAILED (rc={r.returncode}) — {r.stderr[-200:]}"); return 1
+        print(no_command(f"whisperx: FAILED (rc={r.returncode}) — {r.stderr[-200:]}")); return 1
     os.rename(out, f"{root}/source/whisperx_local.vtt")   # named so `transcript` prefers it (after manual, before ASR)
-    print(f"whisperx: local ASR transcript → whisperx_local.vtt ({WHISPERX_MODEL})")
+    print(f"whisperx: local ASR transcript → whisperx_local.vtt ({display_value(WHISPERX_MODEL)})")
     return 0
 
 
@@ -233,10 +279,10 @@ def transcript(root):
     vtts = (manual or glob.glob(f"{root}/source/whisperx_*.vtt") or glob.glob(f"{root}/source/auto_*.vtt")
             or [f for f in glob.glob(f"{root}/source/*.vtt") if ".en" in f] or glob.glob(f"{root}/source/*.vtt"))
     if not vtts:
-        print(f"transcript: no .vtt in {root}/source/"); return
+        print(f"transcript: no .vtt in {display_value(root)}/source/"); return
     src = vtts[0]
     kind = "manual" if "manual_" in src else "whisperX-local" if "whisperx_" in src else "auto/ASR" if "auto_" in src else "legacy"
-    print(f"transcript: source = {os.path.basename(src)} ({kind})")
+    print(f"transcript: source = {display_value(os.path.basename(src))} ({kind})")
     lines = open(src, encoding="utf-8", errors="replace").read().splitlines()
     # Accept BOTH standard WebVTT (HH:MM:SS.mmm) and short-form (MM:SS.mmm — what WhisperX emits for
     # sub-hour videos). The hour group is OPTIONAL; without it a 2-component cue silently matched ZERO
@@ -277,7 +323,7 @@ def extract(root):
     """Two-pass extraction (scene-change UNION periodic floor) -> ordered frames + manifest.json."""
     src = glob.glob(f"{root}/source/*.mp4") + glob.glob(f"{root}/source/*.mkv") + glob.glob(f"{root}/source/*.webm")
     if not src:
-        sys.exit(f"extract: no video in {root}/source/")
+        sys.exit(f"extract: no video in {display_value(root)}/source/")
     video = src[0]
     tmp = f"{root}/vision/_temp"
     os.makedirs(tmp, exist_ok=True)
@@ -344,7 +390,7 @@ def extract(root):
     json.dump(manifest, open(f"{tmp}/manifest.json", "w"), indent=1)
     n_scene = sum(1 for m in manifest if m["src"] == "scene")
     print(f"extract: {len(manifest)} frames ({n_scene} scene + {len(manifest)-n_scene} floor) "
-          f"-> {tmp}/manifest.json")
+          f"-> {display_value(tmp + '/manifest.json')}")
     # coverage report: largest gap
     ts = [m["ts"] for m in manifest]
     gaps = [(ts[i+1]-ts[i], ts[i], ts[i+1]) for i in range(len(ts)-1)]
@@ -480,8 +526,8 @@ def gemma(root, sample=0):
             fh.write(json.dumps(rec) + "\n")
             tag = "KEEP" if rec.get("keep") else "drop"
             vb = (rec.get("verbatim") or "").replace("\n", " ")
-            print(f"  [{m['tc']}] {tag:4} | {rec.get('on_screen','')[:64]}" + (f" | vb:{vb[:40]}" if vb else ""))
-    print(f"gemma: {len(manifest)} frames -> {out_path}  ({kept} keep-flagged)")
+            print(no_command(f"  [{m['tc']}] {tag:4} | {rec.get('on_screen','')[:64]}" + (f" | vb:{vb[:40]}" if vb else "")))
+    print(f"gemma: {len(manifest)} frames -> {display_value(out_path)}  ({kept} keep-flagged)")
 
 
 def _dedup_companions(cands):
@@ -596,8 +642,8 @@ def audit(root):
             corrected += 1 if aud.get("correct") is False or (aud.get("missed") or "").strip() else 0
             out.append(rec); fh.write(json.dumps(rec) + "\n")
             d = "⚠DIFF" if rec["audit"].get("disagree") else "ok"
-            print(f"  [{r['tc']}] {d} keep {rec['audit']['keep_p']}→{rec['keep']} score {rec['audit']['score_p']}/{rec['audit']['score_a']} · {rec['audit'].get('note','')[:50]}")
-    print(f"audit: {len(out)} frames re-checked by {AUDITOR_MODEL} · {disagree} disagreements · {corrected} corrected/augmented → records_audited.jsonl")
+            print(no_command(f"  [{r['tc']}] {d} keep {rec['audit']['keep_p']}→{rec['keep']} score {rec['audit']['score_p']}/{rec['audit']['score_a']} · {rec['audit'].get('note','')[:50]}"))
+    print(f"audit: {len(out)} frames re-checked by {display_value(AUDITOR_MODEL)} · {disagree} disagreements · {corrected} corrected/augmented → records_audited.jsonl")
 
 
 def _load_records(root):
@@ -661,9 +707,9 @@ def crossmodal(root):
     r.setdefault("verdict", "clean"); r.setdefault("injected_segments", []); r.setdefault("topical_coherence", "?")
     json.dump(r, open(f"{root}/vision/crossmodal.json", "w"), indent=1)
     seg = r.get("injected_segments") or []
-    print(f"crossmodal: verdict={r['verdict']} · topical_coherence={r['topical_coherence']} · {len(seg)} suspect segment(s)")
+    print(no_command(f"crossmodal: verdict={r['verdict']} · topical_coherence={r['topical_coherence']} · {len(seg)} suspect segment(s)"))
     for s in seg[:5]:
-        print(f"    ⚠ {str(s.get('quote',''))[:70]!r} — {str(s.get('why',''))[:70]}")
+        print(no_command(f"    ⚠ {str(s.get('quote',''))[:70]!r} — {str(s.get('why',''))[:70]}"))
     # ⚠ CORROBORATION GUARD (2026-07-30). A confirmed_poison verdict CUTS the pipeline, so it must not rest
     # on topical divergence alone. Real case: a video whose VISUALS ran a sponsor's graphics (Airloak,
     # "sandboxed execution") for 8 minutes while narration continued on the video's actual subject was
@@ -812,9 +858,9 @@ def gc(root):
           f"→ SAVED {moved} companions (Q={Q} · {dur_min:.0f}min floor {dur_floor} → target {target}, cap {cap}) · "
           f"RESERVE {reserved}/{RESERVE_EXTRA} · deleted {deleted}")
     for r in sel_log:
-        print(f"    ✎ [{r['tc']}] score {r['companion_score']} — {r['on_screen']}")
+        print(no_command(f"    ✎ [{r['tc']}] score {r['companion_score']} — {r['on_screen']}"))
     for r in res_log:
-        print(f"    ⧗ RESERVE [{r['tc']}] score {r['companion_score']} — {r['on_screen']}")
+        print(no_command(f"    ⧗ RESERVE [{r['tc']}] score {r['companion_score']} — {r['on_screen']}"))
 
 
 def assemble(root):
@@ -878,7 +924,7 @@ def assemble(root):
     if transcript:
         body += "\n\n## Full transcript (timestamped)\n\n" + transcript
     open(out, "w").write(body)
-    print(f"assemble: -> {out}  ({len(recs)} frame records + transcript={'yes' if transcript else 'NO'})")
+    print(f"assemble: -> {display_value(out)}  ({len(recs)} frame records + transcript={'yes' if transcript else 'NO'})")
 
 
 def reprune(root):
@@ -887,7 +933,7 @@ def reprune(root):
     keeps = f"{root}/vision/keeps"
     frames = sorted(glob.glob(f"{keeps}/*.jpg"))
     if not frames:
-        print(f"reprune: no keeps in {keeps}"); return
+        print(f"reprune: no keeps in {display_value(keeps)}"); return
     kept = dropped = errored = 0
     log = []
     for fp in frames:
@@ -903,7 +949,7 @@ def reprune(root):
         else:
             os.remove(fp); dropped += 1; tag = "drop"
         log.append({"frame": base, "keep": keep, "reason": reason})
-        print(f"  {tag} {base}: {reason[:72]}")
+        print(no_command(f"  {tag} {display_value(base)}: {reason[:72]}"))
     json.dump(log, open(f"{root}/vision/reprune_log.json", "w"), indent=1)
     print(f"reprune: {kept} kept, {dropped} dropped (from {len(frames)}; {errored} errored→kept) under the current rule")
 
@@ -1014,7 +1060,7 @@ def archive(root):
         dst = f"{dest}/{os.path.basename(fp)}"
         if not _file_destination_ok(dst, mount):
             corrupt += 1
-            print(f"archive: ⚠ no usable destination inside the configured mount for {os.path.basename(fp)} — KEPT on primary")
+            print(f"archive: ⚠ no usable destination inside the configured mount for {display_value(os.path.basename(fp))} — KEPT on primary")
             continue
         src_h = hashlib.sha256(open(fp, "rb").read()).hexdigest()
         shutil.copy2(fp, dst)
@@ -1028,7 +1074,7 @@ def archive(root):
             os.remove(fp); moved.append(dst)                     # hash-verified read-back → safe to delete primary
         else:
             corrupt += 1
-            print(f"archive: ⚠ HASH MISMATCH (silent corruption on the backup drive?) for {os.path.basename(fp)} — KEPT on primary; backup copy is SUSPECT")
+            print(f"archive: ⚠ HASH MISMATCH (silent corruption on the backup drive?) for {display_value(os.path.basename(fp))} — KEPT on primary; backup copy is SUSPECT")
     if corrupt:
         c = _configured_path("VI_ALERT_SCRIPT")
         c is not None and os.path.exists(c) and subprocess.run([c, "--raise", "vision_archive_corrupt",
@@ -1065,7 +1111,7 @@ def archive(root):
         pass
     # Each clause states what THIS run did. The previous line asserted all three unconditionally,
     # so a refusal one line above was followed by a success report contradicting it.
-    parts = [f"archive: moved {len(moved)} companions → {dest} (verified)"]
+    parts = [f"archive: moved {len(moved)} companions → {display_value(dest)} (verified)"]
     if os.path.exists(cp):
         parts.append("manifest copied" if manifest_copied else "manifest NOT copied — refused")
     if syn:
@@ -1076,7 +1122,7 @@ def archive(root):
 
 
 if __name__ == "__main__":
-    ap = argparse.ArgumentParser()
+    ap = Parser()
     sub = ap.add_subparsers(dest="cmd", required=True)
     for c in ("transcript", "whisperx", "extract", "gc", "assemble", "reprune", "audit", "archive", "crossmodal"):
         sub.add_parser(c).add_argument("root")

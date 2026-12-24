@@ -5,6 +5,7 @@ import argparse
 import os
 import re
 import sys
+import traceback
 from urllib.parse import parse_qs, urlparse
 
 
@@ -52,24 +53,67 @@ def read_source(path, known):
     return rows
 
 
+def display_value(value):
+    """`value` as part of one report line. A name can hold a line break, and a CI log reads a line that
+    begins with `::error::` as a command, and `##[error]` or `##vso[...]` wherever it stands. So a value with
+    a character that does not print is shown by repr(), and `##[` and `##vso[`, in any letter case, never as such."""
+    return re.sub(r"(?ai)(##(?:vso)?)\[", r"\1\\x5b", value if value.isprintable() else repr(value))
+
+
+def no_command(text):
+    """`text` as printed, with its line breaks: what a CI log reads as a command, as in display_value, is escaped in it."""
+    text = re.sub(r"(?ai)(##(?:vso)?)\[", r"\1\\x5b", text)
+    return re.sub(r"(?:^|(?<=[\r\n]))([^\S\r\n]*)::", r"\1\\x3a:", text)
+
+
+class Parser(argparse.ArgumentParser):
+    """Its error quotes what was typed, and its usage the name of the file: both can hold a command for a CI log."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        # The line of an error begins with it.
+        self.prog = re.sub(r"^(\s*)::", r"\1\\x3a:", display_value(self.prog))
+
+    def error(self, message):
+        super().error(display_value(message))
+
+
+def show_crash(kind, error, trace):
+    """sys.excepthook: the traceback as Python prints it, but no line of it is a command for a CI log, as in
+    display_value. A message can quote a path, and a path can hold a line break. When this fails, Python would print both
+    errors as they are, so one line without a word of theirs says that there was one. run_guards.sh knows it by its start."""
+    try:
+        text = re.sub(r"(?ai)(##(?:vso)?)\[", r"\1\\x5b", "".join(traceback.format_exception(kind, error, trace)))
+        sys.stderr.write(re.sub(r"(?:^|(?<=[\r\n]))([^\S\r\n]*)::", r"\1\\x3a:", text))
+    except BaseException:
+        try:
+            name = kind.__name__
+            name = ": " + name if name.isascii() and name.isidentifier() else ""
+            sys.stderr.write("Traceback (most recent call last) could not be shown%s\n" % name)
+        except BaseException:
+            pass
+
+
 def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = Parser(description=__doc__)
     parser.add_argument("--known", required=True, help="one known id or URL per line")
     parser.add_argument("--source", required=True, help="one new id|title, URL, or ID per line")
     parser.add_argument("--out", help="write output here instead of stdout")
     args = parser.parse_args(argv)
     for path in (args.known, args.source):
         if not os.path.isfile(path):
-            print(f"error: missing input file: {path}", file=sys.stderr)
+            print(f"error: missing input file: {display_value(path)}", file=sys.stderr)
             return 1
     rows = read_source(args.source, read_known(args.known))
     if args.out:
         with open(args.out, "w", encoding="utf-8") as handle:
             handle.writelines(rows)
     else:
-        sys.stdout.writelines(rows)
+        # A title is text of a stranger. The file of --out, which the next program reads, has it as it is.
+        sys.stdout.write("".join(no_command(row) for row in rows))
     return 0
 
 
 if __name__ == "__main__":
+    sys.excepthook = show_crash
     raise SystemExit(main())

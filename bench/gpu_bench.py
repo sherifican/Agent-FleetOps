@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Read-only LLM inference benchmark + GPU telemetry harness (stdlib only)."""
-import argparse, glob, hashlib, json, os, statistics, subprocess, sys, threading, time
+import argparse, glob, hashlib, json, os, re, statistics, subprocess, sys, threading, time, traceback
 import urllib.error, urllib.request
 
 SAMPLES, TEL_ERR = [], []
@@ -8,8 +8,50 @@ LOCK, ABORT, STOP = threading.Lock(), threading.Event(), threading.Event()
 NVQ = ("index,clocks.sm,clocks.mem,power.draw,power.limit,temperature.gpu,"
        "fan.speed,utilization.gpu,clocks_event_reasons.active")
 
+
+def display_value(value):
+    """`value` as part of one report line. A name can hold a line break, and a CI log reads a line that
+    begins with `::error::` as a command, and `##[error]` or `##vso[...]` wherever it stands. So a value with
+    a character that does not print is shown by repr(), and `##[` and `##vso[`, in any letter case, never as such."""
+    return re.sub(r"(?ai)(##(?:vso)?)\[", r"\1\\x5b", value if value.isprintable() else repr(value))
+
+
+def no_command(text):
+    """`text` as printed, with its line breaks: what a CI log reads as a command, as in display_value, is escaped in it."""
+    text = re.sub(r"(?ai)(##(?:vso)?)\[", r"\1\\x5b", text)
+    return re.sub(r"(?:^|(?<=[\r\n]))([^\S\r\n]*)::", r"\1\\x3a:", text)
+
+
+class Parser(argparse.ArgumentParser):
+    """Its error quotes what was typed, and its usage the name of the file: both can hold a command for a CI log."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        # The line of an error begins with it.
+        self.prog = re.sub(r"^(\s*)::", r"\1\\x3a:", display_value(self.prog))
+
+    def error(self, message):
+        super().error(display_value(message))
+
+
+def show_crash(kind, error, trace):
+    """sys.excepthook: the traceback as Python prints it, but no line of it is a command for a CI log, as in
+    display_value. A message can quote a path, and a path can hold a line break. When this fails, Python would print both
+    errors as they are, so one line without a word of theirs says that there was one. run_guards.sh knows it by its start."""
+    try:
+        text = re.sub(r"(?ai)(##(?:vso)?)\[", r"\1\\x5b", "".join(traceback.format_exception(kind, error, trace)))
+        sys.stderr.write(re.sub(r"(?:^|(?<=[\r\n]))([^\S\r\n]*)::", r"\1\\x3a:", text))
+    except BaseException:
+        try:
+            name = kind.__name__
+            name = ": " + name if name.isascii() and name.isidentifier() else ""
+            sys.stderr.write("Traceback (most recent call last) could not be shown%s\n" % name)
+        except BaseException:
+            pass
+
+
 def die(msg, code=1):
-    print(msg, file=sys.stderr)
+    print(no_command(msg), file=sys.stderr)
     raise SystemExit(code)
 
 def _read(path):
@@ -364,7 +406,7 @@ def summarize(runs, args):
     return line
 
 def parse_args(argv=None):
-    p = argparse.ArgumentParser(prog="gpu_bench.py")
+    p = Parser(prog="gpu_bench.py")
     p.add_argument("--backend", required=True, choices=("nvidia", "amd"))
     p.add_argument("--model", required=True); p.add_argument("--label", required=True)
     p.add_argument("--prompt-file", required=True)
@@ -393,14 +435,14 @@ def main(argv=None):
     if args.dry:
         pf = args.prompt_file
         sha = hashlib.sha256(open(pf, "rb").read()).hexdigest() if os.path.isfile(pf) else "MISSING"
-        print(f"plan backend={args.backend} model={args.model} label={args.label} prompt={pf} sha={sha} "
+        print(display_value(f"plan backend={args.backend} model={args.model} label={args.label} prompt={pf} sha={sha} "
               f"gen={args.gen} repeats={args.repeats} warmup={args.warmup} host={args.host} "
               f"gpu-index={args.gpu_index} sysfs-card={args.sysfs_card} abort-temp={args.abort_temp} "
               f"sustain-minutes={args.sustain_minutes} nonce={args.nonce} out={args.out} "
-              f"POST {args.host.rstrip('/')}/api/generate think=false num_predict={args.gen} keep_alive=15m")
+              f"POST {args.host.rstrip('/')}/api/generate think=false num_predict={args.gen} keep_alive=15m"))
         return 0
     if not os.path.isfile(args.prompt_file):
-        die(f"prompt file not found: {args.prompt_file}", 2)
+        die(f"prompt file not found: {display_value(args.prompt_file)}", 2)
     prompt = open(args.prompt_file, encoding="utf-8").read()
     prompt_sha = hashlib.sha256(prompt.encode()).hexdigest()
     device = card = None
@@ -412,7 +454,7 @@ def main(argv=None):
                 die("no amdgpu card with pp_dpm_sclk", 2)
             card, device = cards[0], f"/sys/class/drm/{cards[0]}/device"
             if not os.path.isfile(os.path.join(device, "pp_dpm_sclk")):
-                die(f"missing telemetry file: {device}/pp_dpm_sclk", 2)
+                die(f"missing telemetry file: {display_value(device + '/pp_dpm_sclk')}", 2)
             sample_amd(device, card)
         else:
             sample_nvidia(args.gpu_index)
@@ -443,7 +485,7 @@ def main(argv=None):
                 STOP.wait(max(0.0, 1.0 - (time.time() - t0)))
         except Exception as e:
             TEL_ERR.append(str(e))
-            print(f"telemetry error: {e}", file=sys.stderr)
+            print(no_command(f"telemetry error: {e}"), file=sys.stderr)
             STOP.set()
     th = threading.Thread(target=telem, daemon=True)
     th.start()
@@ -500,7 +542,7 @@ def main(argv=None):
     if TEL_ERR and not ABORT.is_set():
         die(TEL_ERR[0], 1)
     text = summarize(runs, args)
-    print(text)
+    print(no_command(text))
     with open(args.out + ".summary.md", "a", encoding="utf-8") as sf:
         sf.write(text + "\n")
     if ABORT.is_set() or any(r.get("aborted") == "temp" for r in runs):
@@ -508,4 +550,5 @@ def main(argv=None):
     return 0
 
 if __name__ == "__main__":
+    sys.excepthook = show_crash
     raise SystemExit(main())
