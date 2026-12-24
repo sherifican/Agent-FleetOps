@@ -997,6 +997,29 @@ def test_control_an_ordinary_wrong_argument_is_named_as_argparse_does(tmp_path, 
     assert out.endswith(": error: unrecognized arguments: --no-such=[x]é::y\n"), out
 
 
+@pytest.mark.parametrize("name, shown", [
+    ("t " + AZURE + "##[error]x.py", "t " + HARMLESS + "##\\x5berror]x.py"), ("p\n::error::x##[error]y.py", "p\\n::error::x##\\x5berror]y.py"),
+    ("::error::x.py", "\\x3a:error::x.py"), ("ordinary (1) [x].py", "ordinary (1) [x].py")], ids=["text", "a line break", "a line", "CONTROL"])
+@pytest.mark.parametrize("script", [*PARSERS, "guard/headless_turn_end.py"])
+def test_the_name_of_a_program_in_its_usage(tmp_path, script, name, shown):
+    """argparse prints the name of the file, and the line of an error begins with it."""
+    (tmp_path / "guard").mkdir()
+    for path in [*REPO.glob("*.py"), *REPO.glob("guard/*.py")]:
+        (tmp_path / path.relative_to(REPO)).symlink_to(path)
+    program = (tmp_path / script).parent / name
+    try:
+        program.write_bytes((REPO / script).read_bytes())
+    except OSError as error:
+        pytest.skip("this file system takes no such name: %s" % error.strerror)
+    _rc, out = run(program, "--help")
+    assert out.startswith("usage: "), out
+    assert_no_command(out, shown)
+    _rc, out = run(program, "--no-such")
+    assert_no_command(out)
+    if "headless" not in script:                                                                       # that one answers in JSON
+        assert ": error: " in out and out.count(shown) == 2, out
+
+
 def programs():
     """Tracked or not yet, without the tests: a test prints for its reader what it checks."""
     listed = subprocess.run(["git", "-C", str(REPO), "ls-files", "-z", "--cached", "--others", "--exclude-standard", "guard/*.py",

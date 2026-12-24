@@ -226,7 +226,12 @@ def in_line(name):
 
 
 class Parser(argparse.ArgumentParser):
-    """Its error quotes what was typed, which can hold a command for a CI log."""
+    """Its error quotes what was typed, and its usage the name of the file: both can hold a command for a CI log."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        # The line of an error begins with it.
+        self.prog = re.sub(r"^(\s*)::", r"\1\\x3a:", no_command(self.prog if self.prog.isprintable() else repr(self.prog)))
 
     def error(self, message):
         super().error(no_command(message if message.isprintable() else repr(message)))

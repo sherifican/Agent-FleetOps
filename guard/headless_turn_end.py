@@ -28,6 +28,13 @@ class InvocationError(ValueError):
 
 
 class Parser(argparse.ArgumentParser):
+    """Its error prints nothing, but its usage names the file, and that can hold a command for a CI log."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        prog = gate.no_command(self.prog if self.prog.isprintable() else repr(self.prog))
+        self.prog = re.sub(r"^(\s*)::", r"\1\\x3a:", prog)
+
     def error(self, message):
         raise InvocationError(message)
 

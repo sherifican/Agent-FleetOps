@@ -78,7 +78,12 @@ def display_value(value):
 
 
 class Parser(argparse.ArgumentParser):
-    """Its error quotes what was typed, which can hold a command for a CI log."""
+    """Its error quotes what was typed, and its usage the name of the file: both can hold a command for a CI log."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        # The line of an error begins with it.
+        self.prog = re.sub(r"^(\s*)::", r"\1\\x3a:", display_value(self.prog))
 
     def error(self, message):
         super().error(display_value(message))

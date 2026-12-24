@@ -804,7 +804,12 @@ def _no_log_command(line):
 
 
 class Parser(argparse.ArgumentParser):
-    """Its error quotes what was typed, which can hold a command for a CI log."""
+    """Its error quotes what was typed, and its usage the name of the file: both can hold a command for a CI log."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        # The line of an error begins with it.
+        self.prog = re.sub(r"^(\s*)::", r"\1\\x3a:", _no_log_command(_shown(self.prog)))
 
     def error(self, message):
         super().error(_no_log_command(_shown(message)))
