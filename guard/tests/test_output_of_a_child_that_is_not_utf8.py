@@ -57,16 +57,26 @@ def test_the_program_itself_ends_without_a_traceback(tmp_path):
 
 
 # ---- mutation_harness: what git says -------------------------------------------------------------------------------
-def test_a_message_of_git_about_a_path_with_such_a_byte(tmp_path):
-    """The real git, in a tree whose .git names a folder that is not UTF-8. The run ends there, before any guard starts."""
+def test_a_message_of_git_about_a_path_with_such_a_byte(tmp_path, git_says):
+    """Once what the real git says here, in a tree whose .git names a folder that is not UTF-8. Its versions word that differently
+    and some leave the folder out, so the second time a planted git says it with the byte. Both runs end there, before any guard starts."""
     (tmp_path / "guard").mkdir()
     for name in ("mutation_harness.py", "verdict_file.py"):
         (tmp_path / "guard" / name).write_bytes((REPO / "guard" / name).read_bytes())
     (tmp_path / ".git").write_bytes(b"gitdir: /nowhere/\xff\n")
-    p = subprocess.run([sys.executable, "-B", str(tmp_path / "guard/mutation_harness.py")], capture_output=True, timeout=60,
-                       env={**os.environ, "PYTHONIOENCODING": "utf-8"})
-    assert (p.returncode, p.stderr) == (2, b""), p.stderr
-    assert p.stdout == b"UNMEASURED: initial Git status observation unavailable (exit 128)\nfatal: not a git repository: /nowhere/\\udcff\n"
+
+    def ends():
+        p = subprocess.run([sys.executable, "-B", str(tmp_path / "guard/mutation_harness.py")], capture_output=True, timeout=60,
+                           env={**os.environ, "PYTHONIOENCODING": "utf-8"})
+        assert (p.returncode, p.stderr) == (2, b""), p.stderr
+        return p.stdout
+    start = b"UNMEASURED: initial Git status observation unavailable (exit 128)\n"
+    git = subprocess.run(["git", "status"], cwd=tmp_path, capture_output=True, timeout=60,
+                         env={k: v for k, v in os.environ.items() if not k.startswith("GIT_")})
+    assert git.returncode == 128 and git.stderr.strip()
+    assert ends() == start + git.stderr.decode("utf-8", "surrogateescape").encode("utf-8", "backslashreplace")
+    git_says(" status ", b"", b"fatal: not a git repository: /nowhere/\xff\n", 128)
+    assert ends() == start + b"fatal: not a git repository: /nowhere/\\udcff\n"
 
 
 def test_two_observations_that_differ_in_one_such_byte_stay_two(tmp_path):
