@@ -11,6 +11,7 @@ a caller would.
 """
 import hashlib
 import importlib.util
+import math
 import os
 import pathlib
 import shutil
@@ -609,11 +610,161 @@ def test_gradient_accepts_number_tokens_with_outer_xml_whitespace(tmp_path, attr
 # The layout of the shipped banner. The README shows it at 100% of a column that is about 830 px
 # wide on a desktop and 360 px or less on a phone, so a size in the SVG says little by itself:
 # 10 units in a 1200 unit picture were 3 px high letters on a phone, and nothing here noticed.
+#
+# `_faults` works on the SVG alone: each text and each shape becomes a box, and boxes may stand
+# apart or lie well inside one another. `_picture_faults` then holds those boxes against the PNG,
+# because the width of a text depends on the font of the machine that rendered it.
 # =============================================================================================
 
 SHIPPED = MODULE_PATH.parents[1] / "docs" / "banner.svg"
 MAIN = ("Agent-FleetOps", "A Harness for Multi-Agent Fleets:", "Operational Tooling & Verification")
 GITHUB_PAGES = ("#ffffff", "#0d1117")          # light and dark
+MARGIN, APART, LABEL_GAP = 42, 3, 10           # units; 3 units are 2 px at 830 px. The margin is 44, and a
+                                               # box is up to 2 units larger than the letters in it
+
+# Advance widths in 1/1000 em of the fonts the PNG is rendered with: Liberation Sans, and DejaVu Sans
+# Mono for the monospaced lines, where every character has the same.
+MONO = 602
+REGULAR = {191: "'", 222: "ijl", 278: "ftI .,:;/!", 333: "r·-()", 500: "cksvxyzJ",
+           556: "abdeghnopquL0123456789_?", 584: "+>", 611: "FTZ", 667: "ABEKPSVXY&", 722: "wCDHNRU",
+           778: "GOQ", 833: "mM", 889: "%", 944: "W"}
+BOLD = {238: "'", 278: "ijlI .,/", 333: "ft:;·-()!", 389: "r", 500: "z", 556: "aceksvxyJ0123456789_",
+        584: "+>", 611: "bdghnopquFLTZ?", 667: "EPSVXY", 722: "ABCDHKNRU&", 778: "wGOQ", 833: "M",
+        889: "m%", 944: "W"}
+
+# Everything a banner may use. A form that is not listed could change what is drawn without a test
+# seeing it, so it is refused by name instead of being ignored.
+_PAINT = {"fill", "stroke", "stroke-width", "opacity", "fill-opacity", "stroke-opacity"}
+_FONT = {"font-family", "font-size", "font-weight", "letter-spacing", "text-anchor"}
+_KNOWN = {
+    "svg": {"viewBox", "width", "height", "role", "aria-label"}, "defs": set(),
+    "linearGradient": {"id", "x1", "y1", "x2", "y2"}, "stop": {"offset", "stop-color"},
+    "g": _PAINT | _FONT | {"transform"}, "text": _PAINT | _FONT | {"transform", "x", "y"},
+    "rect": _PAINT | {"transform", "x", "y", "width", "height", "rx"},
+    "polygon": _PAINT | {"transform", "points"}, "path": _PAINT | {"transform", "d"},
+}
+
+
+def _refuse(what, instead):
+    raise AssertionError("docs/banner.svg uses %s, which this test cannot read: %s" % (what, instead))
+
+
+def _number(node, name, default=None):
+    value = node.get(name, default)
+    if value is None:
+        _refuse("a <%s> without %s" % (node["tag"], name), "write it as an attribute")
+    try:
+        return banner_render.svg_number(value)
+    except ValueError:
+        _refuse('%s="%s"' % (name, value), "write a plain number without a unit")
+
+
+def _colour(value):
+    if not banner_render.re.fullmatch(r"#[0-9a-fA-F]{6}", value or ""):
+        _refuse("the colour %r" % value, "write it as #rrggbb in a fill or stroke attribute")
+    return value
+
+
+def _shift(transform):
+    number = r"([-+]?[0-9]*\.?[0-9]+)"
+    found = banner_render.re.fullmatch(
+        r"\s*translate\s*\(\s*%s(?:(?:\s*,\s*|\s+)%s)?\s*\)\s*" % (number, number), transform)
+    if found is None:
+        _refuse('transform="%s"' % transform, "write translate(x, y)")
+    return float(found.group(1)), float(found.group(2) or 0)
+
+
+def _shapes(svg):
+    """[one dict for each element] in document order: its tag, text and shift, and its attributes
+    with the inherited ones."""
+    found = []
+
+    def walk(node, inherited, dx, dy):
+        tag = node.tag.rsplit("}", 1)[-1]
+        if tag not in _KNOWN or (tag == "svg") != (not found):
+            _refuse("a <%s>" % tag, "use only " + ", ".join(sorted(_KNOWN)))
+        for name in node.attrib:
+            if name not in _KNOWN[tag]:
+                _refuse('%s="%s" on a <%s>' % (name, node.get(name), tag),
+                        "write size, colour and place as plain attributes")
+        if "transform" in node.attrib:
+            x, y = _shift(node.get("transform"))
+            dx, dy = dx + x, dy + y
+        own = {**inherited, **node.attrib}
+        own.pop("transform", None)
+        found.append({**own, "tag": tag, "dx": dx, "dy": dy, "text": " ".join((node.text or "").split())})
+        for child in node:
+            if tag == "text":
+                _refuse("an element inside a <text>", "write one <text> for each piece")
+            walk(child, own if tag in ("svg", "g") else {}, dx, dy)
+    walk(banner_render.ET.fromstring(svg), {}, 0, 0)
+    return found
+
+
+def _text_width(s):
+    size, text = _number(s, "font-size"), s["text"]
+    if "mono" in s.get("font-family", ""):
+        units = MONO * len(text)
+    else:
+        table = BOLD if s.get("font-weight") in ("bold", "600", "700", "800", "900") else REGULAR
+        width_of = {c: w for w, chars in table.items() for c in chars}
+        for c in text:
+            if c not in width_of:
+                _refuse("the character %r in %r" % (c, text), "add its width to the table of this test")
+        units = sum(width_of[c] for c in text)
+    return units * size / 1000 + _number(s, "letter-spacing", "0") * len(text)
+
+
+def _edge(s):
+    """How far the line of a shape reaches beyond its place."""
+    return _number(s, "stroke-width", "1") / 2 if s["tag"] != "text" and s.get("stroke") else 0
+
+
+def _box(s):
+    """(left, top, right, bottom) of what is drawn, in units of the picture, or None."""
+    if s["tag"] == "text":
+        size, wide = _number(s, "font-size"), _text_width(s)
+        mono = "mono" in s.get("font-family", "")
+        low = any(c in "gjpqy,;_()/" for c in s["text"])
+        anchor = s.get("text-anchor", "start")
+        if anchor not in ("start", "middle", "end"):
+            _refuse('text-anchor="%s"' % anchor, "write start, middle or end")
+        x = _number(s, "x", "0") - {"start": 0, "middle": wide / 2, "end": wide}[anchor]
+        y = _number(s, "y", "0")
+        box = (x, y - size * (0.76 if mono else 0.73), x + wide,
+               y + size * ((0.24 if mono else 0.215) if low else 0.015))
+    elif s["tag"] == "rect":
+        x, y = _number(s, "x", "0"), _number(s, "y", "0")
+        box = (x, y, x + _number(s, "width"), y + _number(s, "height"))
+    elif s["tag"] in ("polygon", "path"):
+        body, number = s.get("points" if s["tag"] == "polygon" else "d", ""), r"-?[0-9]*\.?[0-9]+"
+        if s["tag"] == "path" and not banner_render.re.fullmatch(
+                r"\s*M\s*{0}[\s,]+{0}\s*L\s*{0}[\s,]+{0}\s*".format(number), body):
+            _refuse('d="%s"' % body, "write one line as Mx,y Lx,y")
+        values = [float(v) for v in banner_render.re.findall(number, body)]
+        if not values or len(values) % 2:
+            _refuse("the points %r" % body, "write them as x,y x,y")
+        box = (min(values[::2]), min(values[1::2]), max(values[::2]), max(values[1::2]))
+    else:
+        return None
+    edge = _edge(s)
+    return (box[0] + s["dx"] - edge, box[1] + s["dy"] - edge, box[2] + s["dx"] + edge, box[3] + s["dy"] + edge)
+
+
+def _drawn(svg):
+    """[(name, box, element)] of all that is painted; the first is the ground."""
+    drawn = []
+    for s in _shapes(svg):
+        box = _box(s)
+        if box is not None:
+            name = repr(s["text"]) if s["tag"] == "text" else \
+                "the %s at %g,%g" % (s["tag"], box[0] + _edge(s), box[1] + _edge(s))
+            drawn.append((name, box, s))
+    return drawn
+
+
+def _is_count(s):
+    return s["tag"] == "text" and banner_render.re.fullmatch(r"[0-9][0-9,]*", s["text"]) is not None
 
 
 def _contrast(a, b):
@@ -625,97 +776,204 @@ def _contrast(a, b):
     return (high + 0.05) / (low + 0.05)
 
 
-def _shapes(svg):
-    """[(tag, text, attributes with the inherited ones)] in document order."""
-    found = []
-
-    def walk(node, inherited):
-        own = {k: v for k, v in {**inherited, **node.attrib}.items() if k != "transform"}
-        assert "scale" not in node.get("transform", ""), "a scale would make every size here wrong"
-        found.append((node.tag.rsplit("}", 1)[-1], node.text, own))
-        for child in node:
-            walk(child, own)
-    walk(banner_render.ET.fromstring(svg), {})
-    return found
-
-
-def _layout_faults(svg):
-    """{(kind, what)} for each text that is too small and each colour that is too faint."""
-    faults, shapes = set(), _shapes(svg)
+def _faults(svg):
+    """One sentence for each thing a reader could not read, or could not tell from its neighbour."""
+    shapes, drawn, faults = _shapes(svg), _drawn(svg), []
     width = banner_render._svg_viewbox(banner_render.ET.fromstring(svg))[2]
-    paints = {"url(#%s)" % a["id"]: [] for t, _x, a in shapes if t == "linearGradient"}
-    current = None
-    for tag, _text, a in shapes:
-        if tag == "linearGradient":
-            current = "url(#%s)" % a["id"]
-        elif tag == "stop":
-            paints[current].append(a["stop-color"])
+    gradients, current = {}, None
+    for s in shapes:
+        if s["tag"] == "linearGradient":
+            current = gradients.setdefault("url(#%s)" % s.get("id"), [])
+        elif s["tag"] == "stop":
+            current.append(_colour(s.get("stop-color")))
 
     def colours(paint):
-        return paints.get(paint, [paint])
-    boxes = [a for t, _x, a in shapes if t in ("rect", "polygon") and a.get("stroke")]
-    grounds = {c for a in boxes for c in colours(a["fill"])}
-    for tag, text, a in shapes:
-        faults |= {("opacity", tag) for key in a if key.endswith("opacity")}
-        if tag == "text":
-            size = float(a["font-size"]) / width
+        return gradients.get(paint) or [_colour(paint)]
+
+    _name, _ground_box, ground = drawn[0]
+    for i, (name, a, s) in enumerate(drawn):
+        # What lies under it, all of it, and the shape's own fill beside its line.
+        under = [t for _n, b, t in drawn[:i] if max(b[0] - a[2], a[0] - b[2], b[1] - a[3], a[1] - b[3]) < 0]
+        grounds = {c for t in under + [s] if t["tag"] in ("rect", "polygon") for c in colours(t.get("fill"))}
+        for key in ("opacity", "fill-opacity", "stroke-opacity"):
+            if _number(s, key, "1") != 1:
+                faults.append("%s is translucent (%s)" % (name, key))
+        if s["tag"] == "text":
+            if not s["text"]:
+                _refuse("an empty <text>", "remove it")
+            size = _number(s, "font-size") / width
             if size * 830 < 13:
-                faults.add(("small at 830 px", text))
-            if text in MAIN and size * 360 < 13:
-                faults.add(("small at 360 px", text))
-            faults |= {("faint text", text) for g in grounds if _contrast(a["fill"], g) < 4.5}
-        for line in colours(a["stroke"]) if a.get("stroke") else ():
-            faults |= {("faint line", line) for g in grounds if _contrast(line, g) < 3}
-    border = boxes[0]["stroke"]
-    return faults | {("faint border", page) for page in GITHUB_PAGES if _contrast(border, page) < 3}
+                faults.append("%s is too small on a page 830 px wide" % name)
+            if s["text"] in MAIN and size * 360 < 13:
+                faults.append("%s is too small on a page 360 px wide" % name)
+            if min(_contrast(c, g) for c in colours(s.get("fill")) for g in grounds) < 4.5:
+                faults.append("%s is too faint" % name)
+        if s.get("stroke") and min(_contrast(c, g) for c in colours(s["stroke"]) for g in grounds) < 3:
+            faults.append("the line of %s is too faint" % name)
+    for page in GITHUB_PAGES:
+        if min(_contrast(c, page) for c in colours(ground.get("stroke"))) < 3:
+            faults.append("the border is too faint on a page of %s" % page)
+
+    for i, (name, a, s) in enumerate(drawn):
+        for other, b, t in drawn[i + 1:]:
+            if i == 0:
+                if min(b[0] - a[0], b[1] - a[1], a[2] - b[2], a[3] - b[3]) < MARGIN:
+                    faults.append("%s stands in the margin" % other)
+                continue
+            if _is_count(s) and t["tag"] == "text" and s["dy"] + float(s["y"]) == t["dy"] + float(t["y"]) \
+                    and b[0] >= a[0] and not _is_count(t):
+                short = a[2] + LABEL_GAP - b[0]
+                if short > 0 and t.get("text-anchor", "start") == "start":
+                    more = math.ceil(short)
+                    faults.append('%s has no room before its label: move %s to the right by %d, to x="%g", '
+                                  'and render again' % (name, other, more, float(t["x"]) + more))
+                    continue
+            apart = max(b[0] - a[2], a[0] - b[2], b[1] - a[3], a[1] - b[3])
+            # Only what is painted later may lie inside: the other way round it would be covered.
+            inside = min(b[0] - a[0], b[1] - a[1], a[2] - b[2], a[3] - b[3]) if s["tag"] != "text" else -1
+            if apart < APART and inside < APART:
+                faults.append("%s and %s touch or overlap" % (name, other))
+    return faults
+
+
+def _picture_faults(svg, image):
+    """Where the PNG and the boxes computed from the SVG disagree."""
+    width, height, colortype, rows = image
+    bpp, scale, faults = banner_render.CHANNELS[colortype], banner_render.SCALE, []
+
+    def ink(row, left, right):
+        left, right = max(left, 0), min(right, width)
+        return left < right and any(max(rows[row][left * bpp + c:right * bpp:bpp]) > 60 for c in range(3))
+
+    drawn = _drawn(svg)[1:]
+    boxes = [[round(v * scale) for v in (b[0] - 2, b[1] - 2, b[2] + 2, b[3] + 2)] for _n, b, _s in drawn]
+    for y in range(4 * scale, height - 4 * scale):
+        x = side = (26 if min(y, height - y) < 26 * scale else 4) * scale     # the round corners
+        for left, right in sorted((b[0], b[2]) for b in boxes if b[1] <= y < b[3]) + [(width - side, width)]:
+            if ink(y, x, left):
+                return ["the picture has ink at y=%d where the SVG has nothing: is it from another font, "
+                        "or from another SVG?" % (y // scale)]
+            x = max(x, right)
+    for name, (left, top, right, bottom), s in drawn:
+        if s["tag"] != "text":
+            continue
+        end = 0.3 * float(s["font-size"])
+        for side, a, b in (("begin", left, left + end), ("end", right - end, right)):
+            if not any(ink(y, round(a * scale), round(b * scale))
+                       for y in range(round(top * scale), round(bottom * scale))):
+                faults.append("%s does not %s in the picture where the SVG says" % (name, side))
+    return faults
+
+
+def _changed(old, new):
+    svg = SHIPPED.read_text(encoding="utf-8")
+    assert old in svg, "CONTROL: the banner no longer has %s" % old
+    return svg.replace(old, new)
+
+
+@pytest.fixture(scope="module")
+def shipped_picture():
+    return banner_render.read_png(str(SHIPPED.with_suffix(".png")))
 
 
 def test_the_shipped_banner_can_be_read():
     svg = SHIPPED.read_text(encoding="utf-8")
-    assert [text for tag, text, _a in _shapes(svg) if tag == "text" and text in MAIN] == list(MAIN)
-    assert _layout_faults(svg) == set()
+    assert [s["text"] for s in _shapes(svg) if s["text"] in MAIN] == list(MAIN)
+    assert sum(_is_count(s) for s in _shapes(svg)) == 6
+    assert _faults(svg) == []
+
+
+def test_the_picture_of_the_shipped_banner_has_its_text_where_the_svg_says(shipped_picture):
+    assert _picture_faults(SHIPPED.read_text(encoding="utf-8"), shipped_picture) == []
 
 
 @pytest.mark.parametrize("old,new,fault", [
-    ('font-size="46"', 'font-size="42"', ("small at 360 px", MAIN[1])),
-    ('font-size="20"', 'font-size="18"', ("small at 830 px", "mutation proofs are scoped")),
-    ('fill="#aab3c7"', 'fill="#70788a"', ("faint text", "mutation proofs are scoped")),
-    ('stroke="#6f7894"', 'stroke="#232a3b"', ("faint line", "#232a3b")),
-    ('stroke="#6f7894"', 'stroke="#232a3b"', ("faint border", "#0d1117")),
-    ('stroke="#6f7894"', 'stroke="#c3cad9"', ("faint border", "#ffffff")),
-    ('stroke="#b388ff"', 'stroke="#b388ff" stroke-opacity="0.55"', ("opacity", "rect")),
+    ('y="258"', 'y="308"', "where the SVG has nothing"),
+    (">skills<", ">skills and more<", "'skills and more' does not end in the picture where the SVG says"),
+])
+def test_a_picture_that_shows_something_else_is_named(shipped_picture, old, new, fault):
+    assert any(fault in found for found in _picture_faults(_changed(old, new), shipped_picture))
+
+
+TAGLINES = "'%s' and '%s' touch or overlap" % MAIN[1:]
+
+
+@pytest.mark.parametrize("old,new,fault", [
+    ('font-size="46"', 'font-size="42"', "'%s' is too small on a page 360 px wide" % MAIN[1]),
+    ('font-size="20"', 'font-size="18"', "'mutation proofs are scoped' is too small on a page 830 px wide"),
+    ('fill="#aab3c7"', 'fill="#70788a"', "'mutation proofs are scoped' is too faint"),
+    ('height="44" rx="22" fill="#0b1a12"', 'height="44" rx="22" fill="#2f9e58"',
+     "'HASH-VERIFIED PASSBACK' is too faint"),
+    ('stroke="#6f7894"', 'stroke="#232a3b"', "the line of the path at 44,442 is too faint"),
+    ('stroke="#6f7894"', 'stroke="#232a3b"', "the border is too faint on a page of #0d1117"),
+    ('stroke="#6f7894"', 'stroke="#c3cad9"', "the border is too faint on a page of #ffffff"),
+    ('stroke="#b388ff"', 'stroke="#b388ff" stroke-opacity="0.55"',
+     "the rect at 423,340 is translucent (stroke-opacity)"),
+    # text on text, text on a line, text on a badge, badge on badge
+    ('y="258"', 'y="208"', TAGLINES),
+    ('y="258"', 'y="240"', TAGLINES),
+    ('y="157" width="757"', 'y="146" width="757"', "'%s' and the rect at 272,146 touch or overlap" % MAIN[0]),
+    ('y="316"', 'y="336"', "'A check that cannot fail is indistinguishable from a check that passes.'"
+     " and the rect at 45,340 touch or overlap"),
+    ('x="0" y="22"', 'x="0" y="36"', "\"WHAT'S INSIDE\" and the path at 44,442 touch or overlap"),
+    ('x="379" width="354"', 'x="379" width="384"', "the rect at 423,340 and the rect at 801,340 touch or overlap"),
+    (">FAIL-STOP CONCURRENCY<", ">FAIL-STOP CONCURRENCY FOR ALL<",
+     "the rect at 423,340 and 'FAIL-STOP CONCURRENCY FOR ALL' touch or overlap"),
+    ("proofs are scoped", "proofs are scoped, each with a stated limit",
+     "'mutation proofs are scoped, each with a stated limit' and 'generalized agent procedures' touch or overlap"),
+    ('x="44" y="316"', 'x="60" y="316"',
+     "'A check that cannot fail is indistinguishable from a check that passes.' stands in the margin"),
 ])
 def test_a_layout_that_cannot_be_read_is_named(old, new, fault):
+    assert fault in _faults(_changed(old, new))
+
+
+@pytest.mark.parametrize("label", ["protocol specs", "guards", "skills", "tests", "measured rows", "adoption steps"])
+def test_a_count_with_more_digits_is_told_where_its_label_has_to_go(label):
+    """The count is taken from the banner, so stamping a new one does not break this test."""
+    longer = banner_render.re.sub(r">([0-9]+)(</text>\s*<text x=\"[0-9.]+\"[^>]*>%s<)" % label, r">\g<1>00\2",
+                                  SHIPPED.read_text(encoding="utf-8"))
+    faults = _faults(longer)
+    assert len(faults) == 1
+    told = banner_render.re.fullmatch(
+        r"'[0-9]+00' has no room before its label: move '%s' to the right by [0-9]+, to (x=\"[0-9.]+\"), "
+        r"and render again" % label, faults[0])
+    assert told, faults
+    assert _faults(banner_render.re.sub(r'x="[0-9.]+"([^>]*>%s<)' % label, told.group(1) + r"\1", longer)) == []
+
+
+@pytest.mark.parametrize("old,new", [
+    ("translate(44, 406)", "translate(44,406)"), ("translate(44, 406)", "translate(44 406)"),
+    ("translate(44, 406)", " translate( 44.0 , 406 ) "),
+    ('<text x="272" y="208"', '<text opacity="1" x="272" y="208"'),
+])
+def test_control_another_spelling_of_the_same_layout_is_no_fault(old, new):
+    assert _faults(_changed(old, new)) == []
+
+
+def test_control_a_new_count_of_the_same_length_is_no_fault():
     svg = SHIPPED.read_text(encoding="utf-8")
-    assert old in svg
-    assert fault in _layout_faults(svg.replace(old, new))
+    nines = banner_render.re.sub(r">[0-9][^<]*<", lambda m: banner_render.re.sub("[0-9]", "9", m.group()), svg)
+    assert nines != svg and _faults(nines) == []
 
 
-def _ink(image, box):
-    """True when BOX (units: left, top, right, bottom) of the PNG holds anything but the dark ground."""
-    _w, _h, colortype, rows = image
-    bpp, (left, top, right, bottom) = banner_render.CHANNELS[colortype], (round(v * 2) for v in box)
-    return any(max(row[x * bpp:x * bpp + 3]) > 60 for row in rows[top:bottom] for x in range(left, right))
+FIRST = '<text x="272" y="208"'
 
 
-def test_no_text_of_the_shipped_banner_runs_into_the_next_or_into_the_margin():
-    """Read from the PNG: how wide a text is depends on the font of the machine that rendered it, and
-    the counts get longer. A count that no longer fits needs its label moved, not a new test."""
-    image = banner_render.read_png(str(SHIPPED.with_suffix(".png")))
-    width, height = (v / 2 for v in image[:2])
-    for box in ((4, 24, 42, height - 24), (width - 42, 24, width - 4, height - 24),
-                (24, 4, width - 24, 40), (24, height - 42, width - 24, height - 4)):
-        assert not _ink(image, box), ("margin", box)
-    svg = SHIPPED.read_text(encoding="utf-8")
-    left, top = map(float, banner_render.re.search(
-        r'translate\((\d+), (\d+)\)[^>]*>\s*<text[^>]*>WHAT&apos;S INSIDE<', svg).groups())
-    texts = [(t, float(a["x"]) + left, float(a["y"]) + top) for tag, t, a in _shapes(svg) if tag == "text"]
-    numbers = [i for i, (text, _x, _y) in enumerate(texts) if text.isdigit()]
-    assert len(numbers) == 6
-    for i in numbers:
-        (_n, x, y), (label, label_x, _y), (_note, _x, note_y) = texts[i:i + 3]
-        assert _ink(image, (x, y - 28, label_x - 8, y)), ("CONTROL: the number is not where it is looked for", label)
-        assert _ink(image, (label_x, y - 28, label_x + 20, y)), ("CONTROL: nor is the label", label)
-        assert not _ink(image, (label_x - 7, y - 28, label_x - 1, y + 4)), ("no room before the label", label)
-        if x > left:
-            assert not _ink(image, (x - 14, y - 28, x - 1, note_y + 6)), ("no room before the column", label)
+@pytest.mark.parametrize("old,new,named", [
+    (FIRST, FIRST + ' style="font-size:8px;fill:#12101e"', 'style="font-size:8px;fill:#12101e" on a <text>'),
+    (FIRST, FIRST + ' class="small"', 'class="small" on a <text>'),
+    (FIRST, FIRST + ' display="none"', 'display="none" on a <text>'),
+    (FIRST, FIRST + ' visibility="hidden"', 'visibility="hidden" on a <text>'),
+    ("<defs>", "<style>text{font-size:8px}</style><defs>", "a <style>"),
+    (">A Harness for", "><tspan>A</tspan> Harness for", "an element inside a <text>"),
+    ("translate(44, 406)", "translate(44, 406) scale(0.5)", 'transform="translate(44, 406) scale(0.5)"'),
+    ('font-size="46"', 'font-size="46px"', 'font-size="46px"'),
+    ('fill="#e2e8f0"', 'fill="lightgray"', "the colour 'lightgray'"),
+    ("A Harness for", "À Harness for", "the character 'À'"),
+])
+def test_a_form_the_layout_test_cannot_read_is_refused_by_name(old, new, named):
+    with pytest.raises(AssertionError) as refused:
+        _faults(_changed(old, new))
+    assert "docs/banner.svg uses " + named in str(refused.value)
+    assert "which this test cannot read: " in str(refused.value)
