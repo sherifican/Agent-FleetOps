@@ -1,5 +1,8 @@
 ## Unreleased
 
+- The help window (`?`) names only what the monitor has. Before, it listed four tabs where there is one, and keys of an Ops tab (`F`, `/`, `j`/`k`, `Enter`)
+  that do nothing. It now also says that `Ctrl+Q` asks first, that a click on POSTURE opens the pending items and one on a playlist asks for
+  its check, and gives the address `./serve.sh` listens on unless `FLEET_TUI_SERVE_HOST` is set.
 - MODELS says `ollama did not answer: its models are not known` if so, or only of the loaded ones or those on disk. Before, it said `(no models)`.
   Nor does it say that any more above a line that a row of ollama could not be used.
 - HEALTH, `fleet status` and `fleet context` leave out a row of ollama's loaded models without a usable name and say how many there are. Before,
