@@ -14,6 +14,7 @@ from test_text_that_cannot_be_read import REPO, put, run, scrub
 
 sys.path.insert(0, str(REPO))
 from check_leg_contract import PROJECTS  # noqa: E402
+from guard import teeth_prover  # noqa: E402
 from guard.research_properties import extract  # noqa: E402
 
 M = "﻿"
@@ -102,13 +103,25 @@ def test_the_prover_drops_an_entry_behind_a_mark(tmp_path, mark):
     assert re.search(r"HAS_TEETH +drop-one-relevance-line ", out), out
 
 
-@pytest.mark.parametrize("row", ["| x\u2028" + M + "RELEVANCE: Memory = y | GET | Memory |\n", "| x | GET | Memory\x85RELEVANCE: Memory |\n"],
-                         ids=["a mark after U+2028", "U+0085"])
+ROWS = pytest.mark.parametrize("row", ["| x\u2028" + M + "RELEVANCE: Memory = y | GET | Memory |\n",
+                                       "| x | GET | Memory\x85RELEVANCE: Memory |\n"], ids=["a mark after U+2028", "U+0085"])
+
+
+@ROWS
 def test_the_prover_takes_no_piece_of_a_table_row_for_an_entry(tmp_path, row):
     """A report line ends at a line break, not at U+2028. The cut row was a second fault, and the verdict was OVERBROAD."""
     fixture = put(tmp_path / "f.md", GOOD + "\n" + HEADING + "\n" + HEAD + row + "\nhttps://youtu.be/dQw4w9WgXcQ\n")
     out = run("guard/teeth_prover.py", "--fixture", fixture)[1]
     assert re.search(r"HAS_TEETH +drop-one-relevance-line ", out), out
+
+
+@ROWS
+@pytest.mark.parametrize("end", ["\n", "\r", "\r\n"], ids=["LF", "CR", "CRLF"])
+def test_the_prover_takes_the_entry_with_its_line_end_and_nothing_else(row, end):
+    """Asked directly: the command reads its fixture with every line end as LF."""
+    entry = "RELEVANCE: Memory = LOW\n"
+    whole, rest = (text.replace("\n", end) for text in (GOOD + TABLE + row, GOOD.replace(entry, "") + TABLE + row))
+    assert whole != rest and teeth_prover._drop_one_relevance_line(whole) == rest
 
 
 # --- a document in a tree that the scrub arm scans -----------------------------------------------------------
