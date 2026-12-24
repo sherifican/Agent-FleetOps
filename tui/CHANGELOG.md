@@ -4,6 +4,9 @@
   nothing. Before, it said `off`, as for a tunnel that is down.
 - It says `app-server could not be checked (curl)` if the port is listening and there is no `curl`, or if it hangs or
   prints no status. Before, it said `down`, as for an app-server that does not answer.
+- A llama-server sidecar that could not be checked for requests, because there is no `ss` or because it fails or takes too long, has
+  a `?` in the MODELS panel, which says `could not be checked`. Before, it was shown as loaded and `idle`, also while it was at
+  work. `u` leaves it loaded and says so. The `--json` answers do not say whether a model is at work, so they are as before.
 - The POSTURE panel says `upstream: no log` for an upstream log that is missing, empty or without a check in it. Before, it
   said `upstream: all current`, in green.
 - It says `upstream: 1 row could not be used` for a row of the last check that it cannot parse, and `upstream: the last check

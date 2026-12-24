@@ -1660,8 +1660,10 @@ class FleetTUI(App):
 
         models = modelstate.list_models()
         unloaded = []
+        unknown = sum(m.loaded and m.busy is None for m in models)   # perhaps at work, so it stays
+        left = f" {unknown} left loaded: could not be checked for requests (ss)" * bool(unknown)
         for m in models:
-            if m.loaded and not m.busy:
+            if m.loaded and m.busy is not None and not m.busy:
                 try:
                     # Run ollama stop <model_name> asynchronously — argv form (no shell, injection-proof)
                     subprocess.Popen(["ollama", "stop", m.name], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -1670,9 +1672,9 @@ class FleetTUI(App):
                     pass  # Continue with other models if one fails
 
         if unloaded:
-            self.notify(f"✅ Unloaded idle models: {_line(', '.join(unloaded))}", timeout=6)
+            self.notify(f"✅ Unloaded idle models: {_line(', '.join(unloaded))}" + f" ·{left}" * bool(left), timeout=6)
         else:
-            self.notify("No idle models to unload.", severity="warning", timeout=4)
+            self.notify("No idle models to unload." + left, severity="warning", timeout=4)
 
     def action_warm_model(self) -> None:
         """Open the warm picker — load a cold on-disk model into VRAM (counterpart to `u`)."""

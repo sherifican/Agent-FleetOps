@@ -702,7 +702,8 @@ def format_cloud_legs(cloud, frame=None) -> str:
 
 
 def format_models(states: list, frame=None) -> str:
-    """KANBAN: models by state across 3 columns — IN-FLIGHT (busy) | LOADED (warm) | IDLE (on disk).
+    """KANBAN: models by state across 3 columns — IN-FLIGHT (busy) | LOADED (warm) | IDLE (on disk). A loaded model that could
+    not be checked for requests stands under LOADED with a ?, and a line under the table says so.
     `frame` (int) pulses the IN-FLIGHT markers so busy models visibly 'work'; frame=None = static."""
     if not states:
         return "(no models)"
@@ -725,7 +726,9 @@ def format_models(states: list, frame=None) -> str:
         flight_cells = [cell(g, anim.glow(g, ifc, frame), s) for s in flight] or [("—", "—")]
     else:
         flight_cells = [cell("●", "●", s) for s in flight] or [("—", "—")]
-    loaded_cells = [cell("◍", "◍", s, f" ({s.idle_in})" if s.idle_in else "") for s in loaded] or [("—", "—")]
+    unknown = sum(s.busy is None for s in loaded)
+    loaded_cells = [cell(*(("?", "[yellow]?[/]") if s.busy is None else ("◍", "◍")), s, f" ({s.idle_in})" if s.idle_in else "")
+                    for s in loaded] or [("—", "—")]
     idle_cells = [(f"○ {len(idle)} on disk",) * 2] if idle else [("—", "—")]
 
     cols = [(f"▶ IN-FLIGHT ({len(flight)})", flight_cells),
@@ -736,6 +739,8 @@ def format_models(states: list, frame=None) -> str:
     for i in range(n):
         row = "".join(_pad_markup(c[1][i][0], c[1][i][1], W) if i < len(c[1]) else " " * W for c in cols)
         out.append(row.rstrip())
+    if unknown:
+        out.append(f"[yellow]⚠ {unknown} loaded model{'s' * (unknown > 1)} (?) could not be checked for requests[/] (ss)")
     return "\n".join(out)
 
 
@@ -767,6 +772,8 @@ def format_coding(dispatches: list, models: list, util: int, frame=None) -> str:
         for m in loaded:
             if m.busy:
                 state = anim.active("in-flight", anim.color("in_flight", "yellow"), frame) if frame is not None else "[yellow]▶ in-flight[/]"
+            elif m.busy is None:
+                state = "[yellow]? could not be checked for requests[/] (ss)"
             else:
                 state = "[green]◍ warm[/]    "
             tail = f"  idle in {m.idle_in}" if m.idle_in else ""
@@ -998,6 +1005,8 @@ def format_box_models(boxes, models_by_box, throughput=None):
                 mark, state_text = "[dim]◌[/]", "asleep"
             elif state == "down":
                 mark, state_text = "[red]×[/]", "down"
+            elif getattr(row, "busy", False) is None:
+                mark, state_text = "[yellow]?[/]", "could not be checked (ss)"
             else:
                 mark, state_text = "◍", "idle"
             rate = (rates.get(box.name, {}) or {}).get(getattr(row, "name", ""))

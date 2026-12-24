@@ -5,7 +5,8 @@ No I/O — it joins already-fetched data (ModelStates + the cloud snapshot + dis
 → []/safe defaults. Local busy models are matched to a RUNNING dispatch whose cmd targets them
 (`fleet-model-dispatch <model>` carries the model tag); a busy model with no linked TUI dispatch is reported
 HONESTLY (no fabricated title) — the gpu-busy flag is global, so a model can be busy without a TUI dispatch.
-Sidecars (loaded models ending in " (:<port>)") are labeled as services, never as unlinked tasks.
+Sidecars (loaded models ending in " (:<port>)") are labeled as services, never as unlinked tasks. One that could not be checked
+for requests (`busy` is None) is not listed: the MODELS panel itself says that it is not known.
 """
 
 import re

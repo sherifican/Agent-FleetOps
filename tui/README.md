@@ -19,7 +19,9 @@ Also: `fleet_tui/fleet_cli/` (control-plane runners), `tests/` + `tests/fixtures
 `python -m fleet_tui.fleet_cli status --json` and `context --json` print one object. `running_jobs_count` is the number of jobs
 that run now, always a number. `jobs_file_unread` is `true` if `jobs.json` is there and could not be read, or holds no list of
 jobs; the count then leaves out every job of that file, so 0 does not say that none runs. Otherwise it is `false`, also without
-that file. `digest --json` has the same key in `counts`, for its `jobs_ok`, `jobs_fail` and `jobs_running`.
+that file. `digest --json` has the same key in `counts`, for its `jobs_ok`, `jobs_fail` and `jobs_running`. `loaded_models` gives
+the name and size of each loaded model, not whether it is at work. The MODELS panel does, and marks a sidecar with `?` if `ss`,
+which it asks for open connections, is missing or fails.
 
 ## Boxes configuration
 

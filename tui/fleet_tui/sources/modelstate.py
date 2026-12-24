@@ -44,10 +44,11 @@ def read_gpu_util() -> int:
 _sidecar_busy_cache = {}
 
 
-def _sidecar_busy(port) -> bool:
+def _sidecar_busy(port) -> bool | None:
     """True iff the sidecar on `port` has an ACTIVE inbound request — i.e. an ESTABLISHED TCP
     connection whose LOCAL (source) port is the sidecar port (a client mid-request holds the
-    connection open during generation). Cached ~2s. Safe: False on any error.
+    connection open during generation). None if `ss` is missing, fails or takes too long, so that this is not known.
+    Cached ~2s. Never raises.
 
     This REPLACES the old heuristic that marked a sidecar in-flight from GLOBAL gpu-busyness,
     which mislabeled an idle resident sidecar (e.g. gemma4-vision :8336) as 'in-flight' whenever
@@ -56,13 +57,14 @@ def _sidecar_busy(port) -> bool:
     hit = _sidecar_busy_cache.get(port)
     if hit is not None and (now - hit[0]) < 2.0:
         return hit[1]
-    busy = False
+    busy = None
     try:
         r = subprocess.run(["ss", "-tnH", "state", "established", f"( sport = :{port} )"],
                            capture_output=True, text=True, timeout=3)
-        busy = bool(r.stdout.strip())
+        if r.stdout.strip() or r.returncode == 0:   # a connection in the list counts whatever the exit status
+            busy = bool(r.stdout.strip())
     except Exception:
-        busy = False
+        pass
     _sidecar_busy_cache[port] = (now, busy)
     return busy
 
@@ -214,7 +216,8 @@ def build_model_states(ps_models: list, tag_names: list, now_epoch: float, gpu_b
         gb = sc.get("gb", 0.0)  # Use the actual VRAM value from read_sidecars()
         # in-flight from the sidecar's OWN active request, NOT global gpu_busy (fixes the
         # gemma4-vision false-'in-flight' the owner spotted when the eval was using the GPUs).
-        states.append(ModelState(name=nm, loaded=True, gb=gb, idle_in="", busy=bool(sc.get("busy", False))))
+        busy = sc.get("busy", False)
+        states.append(ModelState(name=nm, loaded=True, gb=gb, idle_in="", busy=None if busy is None else bool(busy)))   # None: not known
     
     for name in tag_names:
         if name not in loaded_names:
