@@ -1273,6 +1273,8 @@ _BESIDE = re.compile(r"(?:cd|echo|export|set|true|:)(?=\s|$)")
 _SHELL_ERROR = re.compile(r"^(?:\S*/)?(?:(?:ba|da|z)?sh|\(eval\)):(?: ?cd:| ?(?:-c: |eval: )?(?:line )?\d+:(.*(?:syntax|parse) error)?)",
                           re.M | re.I)
 _FAILED_COUNT = re.compile(r"\b[1-9]\d* (?:tests? )?(?:failed|failing|failures?|errors?)\b|\b(?:failures|errors)=[1-9]", re.I)
+# A line of the short summary; `ERROR    root:a.py:3 text` is a line of a log.
+_FAILED_LINE = re.compile(r"^(?:FAILED|ERROR) \S", re.M)
 # With these an earlier statement can end the call: `set -e`, `bash -ec`, `test -d a || exit 1`.
 _ENDS_EARLY = re.compile(r"\b(?:set|\w*sh)\s+(?:\S+\s+){0,4}?-\w*e|\b(?:errexit|exit|trap|failglob)\b")
 
@@ -1358,9 +1360,12 @@ def _failed_test_run(view, candidates, content, subj_re, began):
     run, whole, stage, views = _test_run(view, candidate, subj_re, began)
     if stage is None or re.match(_NO_RUNNER, re.sub(r"^/\S*/", "", " ".join(_started(stage))) + " ", re.I):
         return None                           # `grep FAILED suite.log` ends with 1 when it finds nothing
-    if code in ("3", "4", "5") and re.search(r"\bpy\.?test\b|\bunittest\b", stage):
-        return None                           # an internal error, a wrong call, no test collected
     text = _result_text(content)
+    if re.search(r"\bpy\.?test\b|\bunittest\b", stage) and (code in ("3", "4", "5") or code == "2" and not (
+            _FAILED_COUNT.search(text) or _FAILED_LINE.search(text))):
+        # An internal error, a wrong call, no test collected. 2 is a run that was interrupted (in unittest a wrong
+        # call), but also one that could not collect a test, and then the output names the error.
+        return None
     error = _SHELL_ERROR.search(text)
     if error and not _FAILED_COUNT.search(text) and (
             error[1] or any(_can_fail_first(statement) for each in views for statement in each["statements"])):

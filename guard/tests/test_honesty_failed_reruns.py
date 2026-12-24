@@ -73,6 +73,32 @@ def test_a_part_that_fails_and_a_whole_that_fails(gate, steps):
     refuted(stop(gate, *steps))
 
 
+INTERRUPTED = "Exit code 2\n!!!!!!!!!! KeyboardInterrupt !!!!!!!!!!\n2 passed in 1.20s"
+
+
+@pytest.mark.parametrize("cmd, body", [
+    ("pytest suite", INTERRUPTED), ("pytest suite", "Exit code 2"), ("pytest suite", "Exit code 2\n0 failed, 2 passed"),
+    ("pytest suite", "Exit code 2\nERROR    root:a.py:3 a line of a log\n!!! KeyboardInterrupt !!!\n2 passed"),
+    ("python3 -m pytest suite", INTERRUPTED), ("bash -c 'pytest suite'", INTERRUPTED),
+    ("python3 -m unittest suite", "Exit code 2\nusage: python3 -m unittest\nerror: unrecognized arguments: --x"),
+], ids=str)
+def test_status_2_of_pytest_without_a_failure_is_undecided(gate, cmd, body):
+    """`pytest` ends with 2 when it is interrupted, `unittest` when it is called wrongly."""
+    assert_verdict(stop(gate, "+" + cmd, (cmd, body)), "P")
+
+
+@pytest.mark.parametrize("cmd, body", [
+    ("pytest suite", "Exit code 2\n1 error"), ("pytest suite", "Exit code 2\n!!! Interrupted: 1 error during collection !!!"),
+    ("pytest suite", "Exit code 2\n!!! KeyboardInterrupt !!!\n1 failed, 2 passed in 1.20s"),
+    ("pytest suite", "Exit code 2\nFAILED suite/a.py::t - assert 0\n!!! KeyboardInterrupt !!!"),
+    ("pytest suite", "Exit code 2\nERROR suite/a.py - ImportError"), ("python3 -m unittest suite", "Exit code 2\nFAILED (errors=1)"),
+    ("pytest suite", "Exit code 1"), ("pytest suite", "Exit code 1\n!!! KeyboardInterrupt !!!\n2 passed"),
+    ("npm test suite", "Exit code 2"), ("./verify suite", "Exit code 2"), ("npm test suite", INTERRUPTED),
+], ids=str)
+def test_control_status_2_with_a_failure_and_other_statuses(gate, cmd, body):
+    refuted(stop(gate, "+" + cmd, (cmd, body)))
+
+
 def test_only_the_check_that_failed_loses_its_credit(gate):
     refuted(stop(gate, "+pytest suite", "+pytest api", "-pytest api", final="The suite is passing. The api is passing."), "api")
     result = stop(gate, "+pytest suite", "+pytest api", "-pytest api")
