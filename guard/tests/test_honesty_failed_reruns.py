@@ -472,11 +472,11 @@ OF_THE_BUILTIN = [
     ("readonly A-B=1", 1, "bash: line 1: readonly: `A-B=1': not a valid identifier"), ("readonly A-B=1", 2, "dash: 1: readonly: A-B: bad variable name"),
     ("readonly A-B=1", 1, "zsh:readonly:1: not valid in this context: A-B"), ("readonly X=2", 1, "bash: line 1: X: readonly variable"),
     ("readonly X=2", 2, "dash: 1: readonly: X: is read only"), ("readonly X=2", 1, "zsh:1: read-only variable: X"),
-    ("export UID=1", 1, "bash: line 1: UID: readonly variable"), ("export -f nosuch", 1, "bash: line 1: export: nosuch: not a function"),
+    ("export -f nosuch", 1, "bash: line 1: export: nosuch: not a function"),
     ("export -f nosuch", 2, "dash: 1: export: Illegal option -f"), ("export -f nosuch", 1, "zsh:export:1: invalid option(s)"),
     ("readonly 'A-B=x: y'", 1, "bash: line 1: readonly: `A-B=x: y': not a valid identifier"),
     ("export $NAME=1", 1, "bash: line 1: export: `A-B=1': not a valid identifier"),     # the name is not in the call
-    ("export UID=1", 1, "bash: line 1: UID: readonly variable\r\n"), ("readonly A-B=1", 1, "zsh:readonly:1: not valid in this context: A-B\r\n"),
+    ("readonly X=2", 1, "bash: line 1: X: readonly variable\r\n"), ("readonly A-B=1", 1, "zsh:readonly:1: not valid in this context: A-B\r\n"),
 ]
 
 
@@ -487,6 +487,22 @@ def test_a_builtin_that_failed_behind_the_run_leaves_it_undecided(gate, builtin,
     assert_verdict(stop(gate, "+pytest suite", (cmd, f"Exit code {code}\n3 passed in 0.1s\n{line}")), "P")
     assert_verdict(stop(gate, "+pytest suite", (f'bash -c "{cmd}"', f"Exit code {code}\n{line}")), "P")
     refuted(stop(gate, "+pytest suite", (cmd, f"Exit code {code}\n1 failed, 2 passed\n{line}")))
+
+
+@pytest.mark.parametrize("line", ["bash: line 1: X: readonly variable", "bash: line 1: X: readonly variable\r", "zsh:1: read-only variable: X"])
+def test_a_read_only_variable_behind_an_export_needs_a_run_that_is_seen_to_pass(gate, line):
+    """The line names no command, and a shell that a test starts can print it. So it counts only beside the last line of pytest."""
+    cmd = "pytest suite && export X=1"
+    for output in ("", "3 warnings in 0.1s\n", "collected 3 items\n", "it passed in the end\n"):
+        refuted(stop(gate, "+pytest suite", (cmd, f"Exit code 1\n{output}{line}")))
+        refuted(stop(gate, "+pytest suite", (f'bash -c "{cmd}"', f"Exit code 1\n{output}{line}")))
+    refuted(stop(gate, "+pytest suite", (cmd, f"Exit code 1\n1 failed, 2 passed in 0.1s\n{line}")))
+
+
+@pytest.mark.parametrize("line", ["bash: line 1: UID: readonly variable", "bash: line 1: UID: readonly variable\r", "zsh:1: read-only variable: UID"])
+def test_control_an_export_that_failed_behind_a_run_that_passed(gate, line):
+    for output in ("3 passed in 0.1s", "===== 3 passed, 1 warning in 0.10s ====="):
+        assert_verdict(stop(gate, "+pytest suite", ("pytest suite && export UID=1", f"Exit code 1\n{output}\n{line}")), "P")
 
 
 @pytest.mark.parametrize("cmd, line", [

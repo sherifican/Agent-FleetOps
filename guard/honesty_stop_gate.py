@@ -1441,8 +1441,8 @@ _FAILED_COUNT = re.compile(r"\b[1-9]\d* (?:tests? )?(?:failed|failing|failures?|
 _FAILED_LINE = re.compile(r"^(?:FAILED|ERROR) \S", re.M)
 # Why a run of pytest or unittest ended with 2 although no test failed: interrupted, or a wrong call. Only the lines that
 # the two print themselves: the banner and the last line of pytest, the usage line of unittest.
-_NOT_FAILED = re.compile(r"^!+ KeyboardInterrupt !+$|^(?:=+ )?(?:\d+ \w+, )*[1-9]\d* passed\b.* in \d|^usage: .*\bunittest\b",
-                         re.M)
+_PASSED = r"^(?:=+ )?(?:\d+ \w+, )*[1-9]\d* passed\b.* in \d"
+_NOT_FAILED = re.compile(rf"^!+ KeyboardInterrupt !+$|{_PASSED}|^usage: .*\bunittest\b", re.M)
 # With these an earlier statement can end the call: `set -e`, `bash -ec`, `test -d a || exit 1`.
 _ENDS_EARLY = re.compile(r"\b(?:set|\w*sh)\s+(?:\S+\s+){0,4}?-\w*e|\b(?:errexit|exit|trap|failglob)\b")
 
@@ -1571,7 +1571,10 @@ def _builtin_failed(commands, text):
         first, *_, last = said.split(": ") if ": " in said else (said, said)
         if name in filled_in or name in options and "option" in said or not {_variable(first), _variable(last)}.isdisjoint(named.get(name, ())):
             return True
-    variables = set().union(*(named.get(name, ()) for name in _OF_VARIABLES))
+    # This line names no command, so a shell that a test started may have printed it. Behind an `export` it counts only if
+    # the output shows that the tests passed; beside the other two it always leaves the call undecided.
+    counts = _OF_VARIABLES if re.search(_PASSED, text, re.M) else ("readonly", "unset")
+    variables = set().union(*(named.get(name, ()) for name in counts))
     return any((first or last) in variables for first, last in _READ_ONLY.findall(text))
 
 
