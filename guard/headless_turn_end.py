@@ -3,7 +3,7 @@
 
 This text-only adapter supplies no tool evidence and never invokes the Stop hook.
 Process status zero is reserved for a PASS receipt, including for empty result text.
-A run that was refused, cut or not completed is CANNOT CHECK, unless its text has an unbacked claim.
+A run that was refused, cut or not completed is CANNOT CHECK, unless it was scanned and its text has an unbacked claim.
 """
 import argparse
 from datetime import datetime, timezone
