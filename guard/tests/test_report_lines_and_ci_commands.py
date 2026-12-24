@@ -1800,7 +1800,7 @@ REVIEWED = {
     "video_backlog_diff.py": (
         'kind.__name__'),
     "vision_ingest.py": (
-        "COMPANION_MIN ; PHASH_DIST ; Q ; RESERVE_EXTRA ; cap ; corrected ; disagree ; dur_floor ; g[0] ; kind.__name__ ; ledger ; "
+        "COMPANION_MIN ; PHASH_DIST ; Q ; RESERVE_EXTRA ; cap ; dur_floor ; g[0] ; kind.__name__ ; ledger ; "
         "n_dropped ; name ; pf_stats['unreadable'] ; target"),}
 
 

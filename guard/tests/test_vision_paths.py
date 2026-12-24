@@ -3,16 +3,16 @@ import importlib
 import io
 import json
 import os
-from unittest.mock import Mock
+import runpy
+import sys
+from unittest.mock import Mock, patch
 
 import pytest
 import vision_ingest as vi
 
 
-@pytest.mark.parametrize("stage", ["gemma", "audit", "crossmodal", "reprune"])
-@pytest.mark.parametrize("end", ["stop", "length"])
-def test_token_limit_even_with_valid_json(tmp_path, monkeypatch, capsys, stage, end):
-    """The same words can be a verdict or just the start of an answer."""
+@pytest.fixture
+def video(tmp_path):
     vision = tmp_path / "vision"
     work = vision / "_temp"
     work.mkdir(parents=True)
@@ -23,14 +23,29 @@ def test_token_limit_even_with_valid_json(tmp_path, monkeypatch, capsys, stage, 
     (work / "manifest.json").write_text(json.dumps([frame]))
     (work / "records.jsonl").write_text(json.dumps(frame) + "\n")
     (work / "f.jpg").write_bytes(b"x")
-    kept = vision / "keeps/f.jpg"
-    kept.write_bytes(b"x")
+    (vision / "keeps/f.jpg").write_bytes(b"x")
+    return tmp_path
+
+
+def _reply(monkeypatch, stage, end):
     answer = dict(keep=False, keep_reason="ordinary", correct=False, note="ordinary", verdict="clean")
     message = {"content": json.dumps(answer)}
     reply = ({"choices": [{"finish_reason": end, "message": message}]} if stage in ("gemma", "reprune")
              else {"done_reason": end, "message": message})
-    monkeypatch.setattr(vi.urllib.request, "urlopen", lambda *a, **kw: io.BytesIO(json.dumps(reply).encode()))
-    status = getattr(vi, stage)(str(tmp_path))
+    request = Mock(side_effect=lambda *a, **kw: io.BytesIO(json.dumps(reply).encode()))
+    monkeypatch.setattr(vi.urllib.request, "urlopen", request)
+    return request
+
+
+@pytest.mark.parametrize("stage", ["gemma", "audit", "crossmodal", "reprune"])
+@pytest.mark.parametrize("end", ["stop", "length"])
+def test_token_limit_even_with_valid_json(video, monkeypatch, capsys, stage, end):
+    """The same words can be a verdict or just the start of an answer."""
+    vision = video / "vision"
+    work = vision / "_temp"
+    kept = vision / "keeps/f.jpg"
+    _reply(monkeypatch, stage, end)
+    status = getattr(vi, stage)(str(video))
     out = capsys.readouterr().out
     path = {"gemma": work / "records.jsonl", "audit": work / "records_audited.jsonl",
             "crossmodal": vision / "crossmodal.json", "reprune": vision / "reprune_log.json"}[stage]
@@ -58,6 +73,63 @@ def test_token_limit_even_with_valid_json(tmp_path, monkeypatch, capsys, stage, 
             assert record["reason"] == "ordinary" and not kept.exists()
         else:
             assert not record["keep"] and record["keep_reason"] == "ordinary"
+
+
+@pytest.mark.parametrize("stage", ["gemma", "audit", "reprune", "crossmodal"])
+@pytest.mark.parametrize("end, status", [("length", 2), ("stop", 0)])
+def test_vision_command_exit(video, monkeypatch, stage, end, status):
+    request = _reply(monkeypatch, stage, end)
+    monkeypatch.setattr(sys, "argv", [vi.__file__, stage, str(video)])
+    with patch.object(sys, "excepthook"), pytest.raises(SystemExit) as exit_info:
+        runpy.run_path(vi.__file__, run_name="__main__")
+    request.assert_called_once()
+    code = exit_info.value.code
+    assert (0 if code is None else code) == status
+
+
+def test_crossmodal_keeps_last_measurement(video, monkeypatch):
+    path = video / "vision/crossmodal.json"
+    _reply(monkeypatch, "crossmodal", "length")
+    path.write_text("broken json")
+    assert vi.crossmodal(video) == 2
+    assert json.loads(path.read_text())["verdict"] == "unmeasured"
+
+    measured = {"verdict": "suspicious", "injected_segments": [{"quote": "earlier"}]}
+    path.write_text(json.dumps(measured))
+    for _ in range(2):
+        assert vi.crossmodal(video) == 2
+        report = json.loads(path.read_text())
+        assert report["verdict"] == "unmeasured" and report["truncated"] is True
+        assert "injected_segments" not in report
+        assert report["previous_measured"] == measured
+
+
+@pytest.mark.parametrize("end", ["stop", "length"])
+def test_audit_counts_only_its_own_cutoffs(video, monkeypatch, capsys, end):
+    work = video / "vision/_temp"
+    records = work / "records.jsonl"
+    primary = dict(json.loads(records.read_text()), truncated=True)
+    missing = dict(primary, frame="gone.jpg", tc="00:02")
+    other = dict(frame="other.jpg", tc="00:03", keep=True)
+    (work / "other.jpg").write_bytes(b"x")
+    records.write_text("".join(json.dumps(r) + "\n" for r in (primary, missing, other)))
+    replies = [io.BytesIO(json.dumps({"done_reason": reason, "message": {"content": '{"keep":true}'}}).encode())
+               for reason in ("stop", end)]
+    request = Mock(side_effect=replies)
+    monkeypatch.setattr(vi.urllib.request, "urlopen", request)
+    status = vi.audit(video)
+    assert request.call_count == 2
+    out = capsys.readouterr().out
+    first, passed, last = map(json.loads, (work / "records_audited.jsonl").read_text().splitlines())
+    assert first["truncated"] is True and passed == missing
+    assert "[00:01] ok " in out and "[00:02]" not in out
+    if end == "length":
+        assert status == 2 and last["truncated"] is True
+        assert "[00:03] UNMEASURED" in out and "audit: 1 UNMEASURED" in out
+        assert "audit: 1 frames re-checked" in out
+    else:
+        assert status in (None, 0) and "UNMEASURED" not in out
+        assert "audit: 2 frames re-checked" in out
 
 
 def test_archive_unconfigured_no_io(monkeypatch, capsys):

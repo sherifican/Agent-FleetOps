@@ -740,12 +740,10 @@ def test_a_long_hostile_line_is_read_in_bounded_time():
     assert time.monotonic() - started < 90
 
 
-ALL = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
-
-if __name__ == "__main__":
+def _run_checks(checks):
     failures = 0
     skipped = 0
-    for fn in ALL:
+    for fn in checks:
         try:
             fn()
             print("  ok    %s" % fn.__name__)
@@ -762,3 +760,26 @@ if __name__ == "__main__":
         print("RESULT: %d check(s) RED" % failures)
         sys.exit(1)
     print(MARKER)
+
+
+def test_runner_reports_a_skip_and_exits_two():
+    check = test_a_file_that_cannot_be_READ_is_still_unmeasured
+    output = io.StringIO()
+    with patch.object(os, "geteuid", return_value=0), contextlib.redirect_stdout(output):
+        try:
+            _run_checks([check])
+        except SystemExit as exc:
+            assert exc.code == 2
+        except SkipTest as exc:
+            raise AssertionError("skip escaped the runner") from exc
+        else:
+            raise AssertionError("runner returned after a skip")
+    out = output.getvalue()
+    assert "SKIP  %s: root can read a file of mode 000" % check.__name__ in out, out
+    assert "1 check(s) UNMEASURED" in out and MARKER not in out, out
+
+
+ALL = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
+
+if __name__ == "__main__":
+    _run_checks(ALL)
