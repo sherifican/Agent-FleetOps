@@ -607,3 +607,22 @@ def test_report_control_downgrade(video, monkeypatch):
     monkeypatch.setattr(vi, "_ollama_text_call", lambda prompt: '{"verdict":"confirmed_poison"}')
     assert vi.crossmodal(video) == 0
     assert json.loads((video / "vision/crossmodal.json").read_text())["verdict"] == "suspicious_topical_divergence_downgraded"
+
+
+def test_a_new_report_has_the_mode_that_open_gives(video):
+    path, plain = video / "vision/crossmodal.json", video / "vision/plain"
+    plain.write_text("")
+    with vi._report(str(path)) as fh:
+        fh.write("{}")
+    assert path.stat().st_mode == plain.stat().st_mode, "others can no longer read a new report"
+
+
+@pytest.mark.parametrize("target", ["there", "missing"])
+def test_a_report_that_is_a_link_stays_one(video, target):
+    path, real = video / "vision/crossmodal.json", video / "elsewhere.json"
+    if target == "there":
+        real.write_text("earlier")
+    path.symlink_to(real)
+    with vi._report(str(path)) as fh:
+        fh.write("{}")
+    assert path.is_symlink() and real.read_text() == "{}"

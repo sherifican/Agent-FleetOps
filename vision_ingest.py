@@ -28,7 +28,7 @@ Design rules:
 """
 import argparse, base64, glob, hashlib, json, math, os, re, shutil, subprocess, sys, traceback, urllib.request
 import stat
-import tempfile
+import uuid
 from contextlib import contextmanager, suppress
 
 
@@ -42,6 +42,7 @@ def display_value(value):
 @contextmanager
 def _report(path):
     """Publish one report only after the sibling file has closed successfully."""
+    shown, path = path, os.path.realpath(path)      # a link stays a link, and the file it names gets the report
     try:
         try:
             mode = os.lstat(path).st_mode
@@ -53,7 +54,7 @@ def _report(path):
             # Permission to replace a directory entry need not imply access to its contents.
             with open(path, "r+b") as old:
                 old.read(1)
-        tmp = tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=os.path.dirname(path), delete=False)
+        tmp = open(f"{path}.{uuid.uuid4().hex[:8]}.part", "x", encoding="utf-8")      # a new report gets the usual mode
         try:
             with tmp:
                 yield tmp
@@ -65,7 +66,7 @@ def _report(path):
                 os.unlink(tmp.name)
             raise
     except (OSError, UnicodeError) as exc:
-        print(f"vision_ingest: cannot publish {display_value(path)}: {display_value(str(exc))}", file=sys.stderr)
+        print(f"vision_ingest: cannot publish {display_value(shown)}: {display_value(str(exc))}", file=sys.stderr)
         raise SystemExit(2) from None
 
 

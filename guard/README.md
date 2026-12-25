@@ -867,7 +867,8 @@ alert script disables that optional notification only; it does not change the ve
 The JSON and JSONL reports under `vision/` and `synthesis_input.md` are each
 written beside the destination, closed and then renamed. A publication error
 leaves the previous file in place and exits with status 2. Check the status
-before using a report from a repeated run. A token cutoff can also return 2
+before using a report from a repeated run. A run that is killed can leave a
+file that ends in `.part`; nothing reads it. A token cutoff can also return 2
 with a newly published report marked as truncated.
 
 ### In-repository provenance
