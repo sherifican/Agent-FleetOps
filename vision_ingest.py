@@ -16,7 +16,7 @@ Stages (run in order; each is idempotent-ish and can be re-run):
 <root> layout (created by the caller / stage_video_research):
   <root>/source/<id>.mp4            the video (frames source)
   <root>/source/transcript_clean.txt  cleaned timestamped transcript
-  <root>/vision/_temp/              scratch frames (GC deletes from here, except frames without a first description)
+  <root>/vision/_temp/              scratch frames (GC deletes from here, except frames that no model could describe)
   <root>/vision/keeps/              kept frames (irreducible visuals only)
 
 Design rules:
@@ -914,7 +914,7 @@ def _companion_cap(cands, dur_min):
 def gc(root):
     """COMPANION SELECTION: save only a STRICT handful of info-rich companion images; delete the rest.
     If the first model call failed, was cut off or gave nothing readable, nobody turned the frame down:
-    its picture stays in _temp."""
+    its picture stays in _temp, unless an audit got it selected."""
     tmp = f"{root}/vision/_temp"; keeps = f"{root}/vision/keeps"
     os.makedirs(keeps, exist_ok=True)
     recs = _load_records(root)
