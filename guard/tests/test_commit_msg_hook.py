@@ -52,11 +52,13 @@ def test_tool_neutral_direct_trailer_is_accepted():
 def test_message_without_a_trailer_is_rejected():
     rc, out = _run("guards: a change with no attribution\n")
     assert rc != 0, out
+    assert "COMMIT REJECTED — no delegation trailer." in out, out
 
 
 def test_trailer_with_an_empty_value_is_rejected():
     rc, out = _run("guards: a change\n\nDelegated-to:   \n")
     assert rc != 0, "an empty value records nothing and must not pass —\n" + out
+    assert "COMMIT REJECTED — no delegation trailer." in out, out
 
 
 def test_commits_made_to_disappear_are_exempt():

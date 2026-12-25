@@ -93,6 +93,7 @@ def test_control_a_secret_in_the_tree_is_refused(repo):
     """Proves the scanner is wired and fires -- the arms below mean nothing otherwise."""
     done = repo.push(repo.commit("routine change", "leak.txt", "key = " + MARKER + "\n"))
     assert done.returncode != 0, "a secret in the tree must be refused: " + done.stdout
+    assert "'s archived tree (content violation or scanner error)." in done.stdout, done.stdout + done.stderr
 
 
 def test_a_secret_in_the_commit_message_is_refused(repo):
@@ -101,6 +102,7 @@ def test_a_secret_in_the_commit_message_is_refused(repo):
     assert done.returncode != 0, (
         "a secret in the commit message reached the destination unscanned:\n"
         + done.stdout + done.stderr)
+    assert "'s message (content violation or scanner error)." in done.stdout, done.stdout + done.stderr
 
 
 def test_an_unapproved_co_author_trailer_is_refused(repo):
@@ -108,6 +110,8 @@ def test_an_unapproved_co_author_trailer_is_refused(repo):
     done = repo.push(tip)
     assert done.returncode != 0, (
         "an unapproved address in a Co-authored-by trailer was admitted:\n" + done.stdout)
+    assert "carries a non-approved Co-authored-by or Signed-off-by trailer identity." in done.stdout, (
+        done.stdout + done.stderr)
 
 
 def test_a_non_identity_trailer_is_not_treated_as_an_identity(repo):

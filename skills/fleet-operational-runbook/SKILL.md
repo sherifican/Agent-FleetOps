@@ -23,6 +23,7 @@ Use a deployment's documented handoff channel for routine cross-machine or cross
 - Quote paths that can contain spaces or shell-special characters.
 - Do not directly control a remote environment when the deployment requires an auditable handoff instead.
 - Name research legs and artifacts according to the project convention so reconciliation can attribute them.
+- For unattended Claude Code runs with a Stop hook, use print mode with `--max-turns` and `--max-budget-usd`, leave headroom for estimated spend to overshoot, and set a wall-clock time limit around the process. Tool calls can reset the client's Stop-hook continuation count. See the [Stop gate specification](../../specs/honesty-stop-gate.md#the-two-failure-modes-it-holds-apart).
 
 ## Verification checklist
 - [ ] The destination was inspected after transfer.

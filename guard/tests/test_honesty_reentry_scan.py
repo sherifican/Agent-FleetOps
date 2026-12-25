@@ -15,6 +15,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from v0111_p1_support import A, C, Gate, H, OMIT, Q, R, T, U, W, assert_record, reentry  # noqa: E402
+from v0111_p1_support import ORDINARY_HEAD  # noqa: E402
 
 CASES = {
     "claim": (dict(records=[H()]), "UNBACKED_CLAIM", 1),
@@ -106,6 +107,19 @@ def test_it_never_blocks_again_and_keeps_nothing(gate):
     assert [(run.rc, run.out, run.err, run.stage["reason_code"]) for run in runs] == [(0, "", "", "UNBACKED_CLAIM")] * 3
     assert sorted(path for path in gate.root.rglob("*")) == before
     assert gate.run().reason is not None                                       # an ordinary stop blocks as before
+
+
+def test_growing_transcript_with_denied_calls_still_honors_reentry(gate):
+    records = [H()]
+    for call, flag in enumerate((OMIT, True) * 12, start=1):
+        tool_id = f"denied-{call}"
+        records.extend((U(id=tool_id), R(id=tool_id, body="PreToolUse hook denied this call.", err=True), A(C)))
+        stop = gate.run(records, final=OMIT, stop_hook_active=flag)
+        if flag is True:
+            assert (stop.rc, stop.out, stop.err) == (0, "", ""), f"re-entry stop {call}"
+        else:
+            reason = stop.reason
+            assert stop.rc == 0 and reason is not None and reason.startswith(ORDINARY_HEAD), (call, stop)
 
 
 @pytest.mark.parametrize("error", [ValueError, RecursionError, MemoryError, OSError])
