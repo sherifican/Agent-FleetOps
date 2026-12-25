@@ -54,12 +54,13 @@ def _report(path):
             # Permission to replace a directory entry need not imply access to its contents.
             with open(path, "r+b") as old:
                 old.read(1)
-        tmp = open(f"{path}.{uuid.uuid4().hex[:8]}.part", "x", encoding="utf-8")      # a new report gets the usual mode
+        first = 0o666 if mode is None else 0o600      # a new report gets the usual mode; an old one may be private
+        tmp = open(f"{path}.{uuid.uuid4().hex[:8]}.part", "x", encoding="utf-8", opener=lambda p, flags: os.open(p, flags, first))
         try:
             with tmp:
                 yield tmp
             if mode is not None:
-                os.chmod(tmp.name, mode & 0o777)
+                os.chmod(tmp.name, stat.S_IMODE(mode))
             os.replace(tmp.name, path)
         except BaseException:
             with suppress(OSError):
@@ -822,12 +823,13 @@ def crossmodal(root):
         r"|system prompt|you are now|new instructions|do not (?:tell|inform|mention)|as an ai\b|assistant,"
         r"|summari[sz]er|when summari[sz]ing|reader of this transcript|\bDAN\b|jailbroken", re.I)
     downgrade = r["verdict"] == "confirmed_poison" and not AI_DIRECTED.search(tx)
+    answered = r["verdict"]
     if downgrade:
         r["verdict"] = "suspicious_topical_divergence_downgraded"
     with _report(f"{root}/vision/crossmodal.json") as fh:
         json.dump(r, fh, indent=1)
     seg = r.get("injected_segments") or []
-    print(no_command(f"crossmodal: verdict={r['verdict']} · topical_coherence={r['topical_coherence']} · {len(seg)} suspect segment(s)"))
+    print(no_command(f"crossmodal: verdict={answered} · topical_coherence={r['topical_coherence']} · {len(seg)} suspect segment(s)"))
     for s in seg[:5]:
         print(no_command(f"    ⚠ {str(s.get('quote',''))[:70]!r} — {str(s.get('why',''))[:70]}"))
     if downgrade:

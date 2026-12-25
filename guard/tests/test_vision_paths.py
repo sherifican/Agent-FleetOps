@@ -4,6 +4,7 @@ import io
 import json
 import os
 import runpy
+import stat
 import sys
 from unittest.mock import Mock, patch
 
@@ -577,7 +578,7 @@ def test_report_publication(video, monkeypatch, stage, leaf, existing):
     _reply(monkeypatch, stage, "stop")
     if existing:
         path.write_text("[]" if stage == "archive" else "earlier report")
-        path.chmod(0o640)
+        path.chmod(0o2640)
         earlier = path.stat()
     assert getattr(vi, stage)(str(video)) in (None, 0)
     if stage == "archive" and not existing:
@@ -603,10 +604,24 @@ def test_report_publication(video, monkeypatch, stage, leaf, existing):
         assert path.stat().st_ino != earlier.st_ino, "the earlier report was written in place"
 
 
-def test_report_control_downgrade(video, monkeypatch):
+def test_report_control_downgrade(video, monkeypatch, capsys):
     monkeypatch.setattr(vi, "_ollama_text_call", lambda prompt: '{"verdict":"confirmed_poison"}')
     assert vi.crossmodal(video) == 0
     assert json.loads((video / "vision/crossmodal.json").read_text())["verdict"] == "suspicious_topical_divergence_downgraded"
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[0].startswith("crossmodal: verdict=confirmed_poison "), "the first line is the answer of the model"
+    assert "DOWNGRADED" in lines[-1]
+
+
+def test_nobody_else_can_read_a_private_report_while_it_is_written(video):
+    path = video / "vision/crossmodal.json"
+    path.write_text("earlier")
+    path.chmod(0o600)
+    with vi._report(str(path)) as fh:
+        fh.write("{}")
+        fh.flush()
+        assert stat.S_IMODE(os.stat(fh.name).st_mode) == 0o600
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600 and path.read_text() == "{}"
 
 
 def test_a_new_report_has_the_mode_that_open_gives(video):

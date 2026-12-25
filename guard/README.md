@@ -868,7 +868,9 @@ The JSON and JSONL reports under `vision/` and `synthesis_input.md` are each
 written beside the destination, closed and then renamed. A publication error
 leaves the previous file in place and exits with status 2. Check the status
 before using a report from a repeated run. A run that is killed can leave a
-file that ends in `.part`; nothing reads it. A token cutoff can also return 2
+file that ends in `.part`; nothing reads it. The directory of a report must be
+writable, also when the report exists, and a second hard link to an earlier
+report keeps the earlier text. A token cutoff can also return 2
 with a newly published report marked as truncated.
 
 ### In-repository provenance
