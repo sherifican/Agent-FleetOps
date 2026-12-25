@@ -269,7 +269,7 @@ def test_control_collector_error_or_partial_import_never_supplies_a_total(tmp_pa
     def fake(cmd, **kw):
         import json
         pathlib.Path(cmd[3]).write_text(json.dumps({
-            'collected': 12, 'deselected': 0, 'collection_finished': True,
+            'collected': 12, 'deselected': 0, 'collection_finished': True, 'modules_shown': True,
             'failures': fake.causes, 'skipped': [], 'skip_causes': []}))
         return subprocess.CompletedProcess(cmd, fake.status, stdout=fake.out, stderr="")
     monkeypatch.setattr(mod.subprocess, "run", fake)
@@ -1483,10 +1483,17 @@ def test_a_missing_declared_library_explains_a_module_that_skips_itself(tmp_path
     ("import pytest\ntry:\n    pytest.importorskip('r33_missing_dep', reason='not today')\n"
      "except pytest.skip.Exception:\n    pytest.skip('not today', allow_module_level=True)\n",
      "", "tests/test_other.py"),
+    ("import pytest, sys, types\nold = types.ModuleType('r33_old')\ndef version(name):\n"
+     "    if name != '__version__':\n        raise AttributeError(name)\n"
+     "    try:\n        import r33_missing_dep\n    except ImportError:\n        pass\n"
+     "    pytest.skip('not today', allow_module_level=True)\n"
+     "old.__getattr__ = version\nsys.modules['r33_old'] = old\n"
+     "pytest.importorskip('r33_old', minversion='1')\n", "", "tests/test_other.py"),
     ("def test_a(): pass\n", ONE_DESELECTED, "deselection"),
 ], ids=["an undeclared import", "a broken module", "an undeclared importorskip", "a version too old",
         "an explicit skip", "an explicit skip after a caught one",
-        "an explicit skip in the words of a caught one", "a deselected test"])
+        "an explicit skip in the words of a caught one", "an explicit skip in a version lookup",
+        "a deselected test"])
 @pytest.mark.parametrize("self_skip", [True, False], ids=["with a self-skip", "without"])
 def test_a_missing_declared_library_does_not_excuse_anything_else(
         tmp_path, other, conftest, said, self_skip):
@@ -1526,6 +1533,30 @@ def test_a_collection_that_stopped_early_is_not_explained_by_its_first_skip(tmp_
                                                "the total is a lower bound (the collector also reported an early stop)")
 
 
+def test_a_hook_that_stops_at_an_explained_failure_hides_the_modules_after_it(tmp_path):
+    _dependency_project(tmp_path, {"test_a.py": MISSING_LIBRARY, "test_z.py": "raise RuntimeError('broken')\n"})
+    (tmp_path / "conftest.py").write_text(
+        "import pytest\n@pytest.hookimpl(trylast=True)\ndef pytest_collectreport(report):\n"
+        "    if report.failed:\n        pytest.exit('enough')\n")
+    assert mod._collect(tmp_path, "tests") == (
+        None, "the collector reported errors, so its total is a floor")
+    # Control: pytest's own stop at the first failure is excused.
+    (tmp_path / "conftest.py").unlink()
+    (tmp_path / "pytest.ini").write_text("[pytest]\naddopts = -x\n")
+    assert mod._collect(tmp_path, "tests") == (None, mod.SKIP_DEPS)
+
+
+@pytest.mark.parametrize("hook", ["pytest_collection_modifyitems", "pytest_collection_finish"])
+def test_a_stop_after_the_last_module_hides_none_of_them(tmp_path, hook):
+    tests = _dependency_project(tmp_path, {"test_a.py": SELF_SKIP, "test_b.py": SELF_SKIP})
+    (tmp_path / "conftest.py").write_text(
+        f"import pytest\ndef {hook}():\n    pytest.exit('done', returncode=0)\n")
+    assert mod._collect(tmp_path, "tests") == (None, mod.SKIP_DEPS)
+    # Control: with the library there is no skip to explain, and a stopped collection gives no count.
+    (tests / "r33_missing_dep.py").write_text("")
+    assert mod._collect(tmp_path, "tests") == (None, "the collector did not finish collection")
+
+
 def test_once_the_library_is_there_the_tests_behind_importorskip_are_counted(tmp_path):
     bodies = {"test_plain.py": MISSING_LIBRARY + "def test_a(): pass\n", "test_self_skip.py": SELF_SKIP}
     tests = _dependency_project(tmp_path, bodies)
@@ -1546,7 +1577,7 @@ def test_a_skip_without_evidence_is_never_a_missing_library(tmp_path, monkeypatc
     for skip_causes, dependency in ((causes, False), ([missing], True)):
         def run(cmd, **kwargs):
             pathlib.Path(cmd[3]).write_text(json.dumps(dict(
-                collected=1, deselected=0, collection_finished=True, failures=[missing],
+                collected=1, deselected=0, collection_finished=True, modules_shown=True, failures=[missing],
                 skipped=["tests/test_a.py"], skip_causes=skip_causes)))
             return subprocess.CompletedProcess(cmd, 2, "", "")
         monkeypatch.setattr(mod.subprocess, "run", run)

@@ -37,7 +37,7 @@ def _fake_run(cmd, *args, **kwargs):
             return subprocess.CompletedProcess(cmd, 0, stdout=f"{count} tests collected in 0.01s\n",
                                                stderr="")
         pathlib.Path(parts[3]).write_text(
-            json.dumps({'collected': 0, 'deselected': 0, 'collection_finished': False,
+            json.dumps({'collected': 0, 'deselected': 0, 'collection_finished': False, 'modules_shown': True,
                         'skipped': [], 'skip_causes': [],
                         'failures': [{'name': 'textual', 'absent': True}]}), encoding="utf-8")
         return subprocess.CompletedProcess(

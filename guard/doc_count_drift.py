@@ -101,6 +101,7 @@ class Receipt:
         self.collected = None
         self.deselected = 0
         self.collection_finished = False
+        self.modules_shown = False
     def pytest_deselected(self, items):
         self.deselected += len(items)
     @pytest.hookimpl(hookwrapper=True)
@@ -108,6 +109,11 @@ class Receipt:
         # pytest_collection_finish also runs when a hook stops the collection early.
         outcome = yield
         self.collection_finished = outcome.excinfo is None
+        if not self.collection_finished and isinstance(outcome.excinfo[1], session.Failed):
+            self.modules_shown = True  # pytest's own stop at a failure (-x) is excused
+    @pytest.hookimpl(tryfirst=True)
+    def pytest_collection_modifyitems(self):
+        self.modules_shown = True  # pytest calls this once every module has been collected
     @pytest.hookimpl(hookwrapper=True)
     def pytest_make_collect_report(self, collector):
         # Read the cause from the very skip that ended this module, not from one it caught.
@@ -135,19 +141,21 @@ receipt = Receipt()
 def observed(importorskip):
     @functools.wraps(importorskip)
     def wrapper(modname, *args, **kwargs):
-        # The skip does not carry the import error, so watch the imports made in here. The last
-        # result is that of modname itself. A version too old has an import that succeeded.
-        last = [None]
+        # The skip does not carry the import error, so watch the import of modname made in here:
+        # the first one of that name. Others, such as those of a version lookup, explain nothing.
+        own = []
         def watched(load):
             @functools.wraps(load)
-            def call(*args, **kwargs):
+            def call(name, *args, **kwargs):
+                mine = name == modname and not own
+                if mine:
+                    own.append(None)
                 try:
-                    module = load(*args, **kwargs)
+                    return load(name, *args, **kwargs)
                 except BaseException as exc:
-                    last[0] = exc
+                    if mine:
+                        own[0] = exc
                     raise
-                last[0] = None
-                return module
             return call
         loaders = builtins.__import__, importlib.import_module
         builtins.__import__, importlib.import_module = map(watched, loaders)
@@ -156,17 +164,17 @@ def observed(importorskip):
         except pytest.skip.Exception as skipped:
             # The module can have skipped itself inside this import: that skip has its cause already.
             if not hasattr(skipped, 'missing_library'):
-                skipped.missing_library = missing(last[0]) if last[0] is not None else None
+                skipped.missing_library = missing(own[0]) if own and own[0] is not None else None
             raise
         finally:
             builtins.__import__, importlib.import_module = loaders
-            last[0] = None
+            own.clear()
     return wrapper
 pytest.importorskip = observed(pytest.importorskip)
 status = pytest.main(sys.argv[2:], plugins=[receipt])
 Path(sys.argv[1]).write_text(json.dumps(
     {'collected': receipt.collected, 'deselected': receipt.deselected,
-     'collection_finished': receipt.collection_finished,
+     'collection_finished': receipt.collection_finished, 'modules_shown': receipt.modules_shown,
      'failures': [receipt.causes.get(node) for node in sorted(receipt.failed)],
      'skipped': sorted(receipt.skipped),
      'skip_causes': [receipt.skipped[node] for node in sorted(receipt.skipped)]}),
@@ -274,9 +282,9 @@ def _collect(root, rel):
     failures, skip_causes = evidence['failures'], evidence.get('skip_causes')
     # A module can fail to import without a library, or skip itself (pytest.importorskip). The missing
     # library is the whole answer only if it explains every failure AND every skip, with nothing deselected.
-    # A collection that a hook stopped early has not shown every module; pytest's own stop at a
-    # failure (-x) is excused as before.
-    if ((p.returncode in (1, 2) if failures else p.returncode in (0, 5) and evidence['collection_finished'])
+    # A collection that a hook stopped before the last module has not shown them all; only pytest's own
+    # stop at a failure (-x) is excused.
+    if (p.returncode in ((1, 2) if failures else (0, 5)) and evidence.get('modules_shown') is True
             and not evidence['deselected']
             and isinstance(skip_causes, list) and len(skip_causes) == len(evidence['skipped'])
             and _external_missing_modules(root, failures + skip_causes, _declared_imports(root, rel))):

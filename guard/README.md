@@ -287,7 +287,8 @@ JSON receipt after `pytest.main` returns. Missing or malformed receipts, unfinis
 collection and collection failures cannot supply a count. A skip during collection
 leaves a lower bound. Both ordinary and release runs report the skipped paths and
 mark the count UNMEASURED (2). The exception is a suite in which a declared library that is
-not installed explains every failed module and every skipped one, with nothing deselected: the
+not installed explains every failed module and every skipped one, with nothing deselected and every
+module collected (or pytest's own `-x` stopped at such a failure): the
 missing library is reported instead, as a skipped check in an ordinary run and as UNMEASURED in
 a release run. For a skipped module the evidence is `pytest.importorskip`: the child wraps it and
 records the import error behind the skip that ended the module. A skip with
