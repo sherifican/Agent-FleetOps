@@ -216,6 +216,20 @@ def test_scan_incomplete_dominates(adapter,tmp_path,capsys,monkeypatch,mixed):
     assert d['turn_end']['findings'] == [dict(zip(('claim','missing_subjects','context','where','text'),(*f,'result'))) for f in bad]
 
 
+@pytest.fixture
+def invalid_defaults(monkeypatch, tmp_path):
+    """An omitted outcome must stay null even if an environment lookup supplies a bad choice."""
+    class Environment(dict):
+        def __missing__(self, key):
+            return 'not-a-choice'
+
+        def get(self, key, default=None):
+            return self[key]
+
+    monkeypatch.setattr('os.environ', Environment(HOME=str(tmp_path)))
+
+
+@pytest.mark.usefixtures('invalid_defaults')
 @pytest.mark.parametrize('outcome',[None,'ok','partial','empty','usage','timeout'])
 def test_receipt_metadata(adapter,tmp_path,capsys,outcome):
     more = [] if outcome is None else ['--lane','test-lane','--worker-outcome',outcome]

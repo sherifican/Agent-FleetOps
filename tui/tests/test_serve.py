@@ -1,6 +1,7 @@
 """Gate for the web-serve launcher — construct-only (never binds a socket)."""
 import importlib
 import importlib.util
+import runpy
 import sys
 from types import ModuleType
 
@@ -51,6 +52,15 @@ def test_main_builds_server_with_our_python_and_module(monkeypatch, serve, capsy
     assert captured["title"] == "Fleet TUI"
     assert captured["served"] is True                   # main() actually calls serve()
     assert "Serving the Fleet TUI on http://127.0.0.1:8011" in capsys.readouterr().out
+
+    # The launcher runs the module as __main__, which also installs an exception hook.
+    captured.clear()
+    with monkeypatch.context() as launch:
+        launch.delitem(sys.modules, "fleet_tui.serve")
+        launch.setattr(sys.modules["textual_serve.server"], "Server", _FakeServer)
+        launch.setattr(sys, "excepthook", sys.excepthook)
+        runpy.run_module("fleet_tui.serve", run_name="__main__", alter_sys=True)
+    assert (captured["host"], captured["port"], captured["served"]) == ("127.0.0.1", 8011, True)
 
 
 def test_env_overrides(monkeypatch, serve):

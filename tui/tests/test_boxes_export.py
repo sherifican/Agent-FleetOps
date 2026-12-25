@@ -1,6 +1,7 @@
 import json
 import sys
 import time
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -61,6 +62,12 @@ def test_the_shipped_example_finds_the_files_in_the_home_directory(tmp_path, mon
     assert [(row.name, row.box) for row in receipts.from_boxes(found)] == [("mine.md", "workstation")]
     assert [(lane.lane, lane.admits_by_box) for lane in lanes.read_lanes(found)] == [("coder", {"workstation": 2})]
     assert throughput.read_throughput(found)["workstation"]["model-alpha"].tok_s == 11
+
+    # Read the remote box's relay from the temporary home instead of a mount.
+    remote, = (box for box in found if box.kind == "remote")
+    (state / "models.json").write_text('{"models":[{"name":"one"},{"name":"two"}]}')
+    box = replace(remote, models_path=str(state / Path(remote.models_path).name))
+    assert [row.name for row in boxes.read_models(box)] == ["one", "two"]
 
 
 def test_receipts_have_two_columns_model_first_and_right_tail():

@@ -58,6 +58,18 @@ def test_control_the_argument_goes_before_the_variable(tree):
     assert rc == 2 and "the maintainer profile requires the private overlay" in out
 
 
+@pytest.mark.parametrize("program,variable,rc,message", [
+    ("guard/org_lint.py", "ORG_LINT_ROOT", 2, "no readable README.md"),
+    ("guard/comms_filing.py", "COMMS_ROOT", 2, "UNMEASURED"),
+    ("actionable_rollup.py", "VIDEO_ROOT", 0, "ACTIONABLE_ROLLUP.md"),
+])
+def test_a_path_default_uses_the_directory_in_the_environment(tree, program, variable, rc, message):
+    p = subprocess.run([sys.executable, "-B", str(REPO / program)], env={variable: str(tree), "PYTHONPATH": str(REPO)},
+                       capture_output=True, text=True, timeout=60)
+    assert (p.returncode, p.stderr) == (rc, "")
+    assert message in p.stdout and str(tree) in p.stdout
+
+
 def test_no_program_gives_argparse_a_default_from_the_environment_with_choices():
     """A default that is a string goes through `type`, and never through `choices`."""
     found = []
