@@ -10,8 +10,11 @@ from fleet_tui.sources import dispatch
 
 _TIMEOUT = re.compile(r"timed out|timeout", re.I)
 _ANSWER_BREAK = re.compile(r"(?<=[.!?])\s+|\r?\n[ \t]*\r?\n")
-# "This is because the operation timed out." gives the reason for the sentence before it.
-_CAUSE = re.compile(r"\b(?:because|due to|caused by|as a result of)\b", re.I)
+# "This is because the operation timed out." gives the reason for the sentence before it. "The outer operation failed
+# because the transport timed out." is a statement of its own.
+_CAUSE = re.compile(r"\s*(?:(?:this|that|it)(?:\s+(?:is|was|happened)|'s)\s+)?(?:because|since|due to|caused by|as a result of)\b", re.I)
+
+_SPACE = re.compile(r"\s*")
 
 
 def _opens_like_refusal(text: str) -> bool:
@@ -19,14 +22,27 @@ def _opens_like_refusal(text: str) -> bool:
             and refusal_words(text) is not None)
 
 
+def _last_record(text: str) -> dict | None:
+    """The last record at the start of `text` with an end reason or a result: a log can hold one record per attempt,
+    and a wrapper can add a line after it."""
+    last, place = None, 0
+    while text.startswith("{", place):
+        try:
+            record, place = json.JSONDecoder().raw_decode(text, place)
+        except (ValueError, RecursionError):
+            break
+        if last is None or any(isinstance(record.get(key), str) and record[key].strip()
+                               for key in ("stop_reason", "finish_reason", "result")):
+            last = record
+        place = _SPACE.match(text, place).end()
+    return last
+
+
 def _refusal_reason(text: str) -> str | None:
     answer = text
     start = text.lstrip("\ufeff \t\r\n")
     if start.startswith("{"):
-        try:
-            record = json.JSONDecoder().raw_decode(start)[0]     # a wrapper can add a line after it
-        except (ValueError, RecursionError):
-            record = None
+        record = _last_record(start)
         if isinstance(record, dict):
             ends = [record.get(key) for key in ("stop_reason", "finish_reason")]
             ends = [end.strip().lower() for end in ends if isinstance(end, str) and end.strip()]
@@ -43,7 +59,7 @@ def _refusal_reason(text: str) -> str | None:
     timeout = _TIMEOUT.search(answer)
     if timeout:
         cut = max((match.start() for match in _ANSWER_BREAK.finditer(answer, 0, timeout.start())), default=0)
-        if cut and not _CAUSE.search(answer, cut, timeout.start()) and _opens_like_refusal(answer[:cut]):
+        if cut and not _CAUSE.match(answer, cut, timeout.start()) and _opens_like_refusal(answer[:cut]):
             return "The dispatch output opens like a refusal"
     return None
 

@@ -65,6 +65,7 @@ def test_control_the_argument_goes_before_the_variable(tree):
 ])
 def test_a_path_default_uses_the_directory_in_the_environment(tree, tmp_path_factory, program, variable, rc, message):
     home = tmp_path_factory.mktemp("home")   # another directory than the tree: a program that reads HOME must fail
+    assert not (tree / message).exists()
     p = subprocess.run([sys.executable, "-B", str(REPO / program)],
                        env={variable: str(tree), "HOME": str(home), "PYTHONPATH": str(REPO)},
                        capture_output=True, text=True, timeout=60)
@@ -72,7 +73,7 @@ def test_a_path_default_uses_the_directory_in_the_environment(tree, tmp_path_fac
     assert message in p.stdout and str(tree) in p.stdout and str(home) not in p.stdout
     assert list(home.iterdir()) == []
     if rc == 0:
-        assert (tree / message).is_file()
+        assert (tree / message).read_text(encoding="utf-8").startswith("# ")
 
 
 def test_no_program_gives_argparse_a_default_from_the_environment_with_choices():

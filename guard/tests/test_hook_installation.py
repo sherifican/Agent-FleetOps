@@ -1405,7 +1405,9 @@ def test_pre_push_check_reports_other_registered_worktrees(tmp_path, other):
     assert run.returncode == 1 and "parity" not in run.stdout and run.stdout.count(told) == 1, combined(run)
 
 
-@pytest.mark.parametrize("shape, told", [("bare", "0"), ("bare with a tree", "0"), ("none", "count unavailable")])
+@pytest.mark.parametrize("shape, told", [
+    ("bare", "0"), ("bare with a tree, from the tree", "0"), ("bare with a tree, from the repository", "1"),
+    ("none", "count unavailable")])
 def test_the_count_of_other_worktrees_is_unavailable_only_without_a_list(tmp_path, shape, told):
     """A bare repository lists itself, and that record is no working tree."""
     text = (pathlib.Path(__file__).resolve().parents[1] / "hooks" / "install.sh").read_text(encoding="utf-8")
@@ -1417,12 +1419,12 @@ def test_the_count_of_other_worktrees_is_unavailable_only_without_a_list(tmp_pat
         where.mkdir()
     else:
         subprocess.run([*git, "init", "-q", "--bare", str(where)], check=True, env=env)
-    if shape == "bare with a tree":
+    if shape.startswith("bare with a tree"):
         tree = subprocess.run([*git, "hash-object", "-t", "tree", "-w", os.devnull], cwd=where, env=env, check=True,
                               capture_output=True, text=True).stdout.strip()
         commit = subprocess.run([*git, "commit-tree", tree, "-m", "x"], cwd=where, env=env, check=True,
                                 capture_output=True, text=True).stdout.strip()
         subprocess.run([*git, "worktree", "add", "-q", "--detach", str(tmp_path / "tree"), commit], cwd=where, env=env, check=True)
-        where = tmp_path / "tree"
+        where = tmp_path / "tree" if shape == "bare with a tree, from the tree" else where
     run = subprocess.run(["bash", "-c", function + "report_other_trees"], cwd=where, env=env, capture_output=True, text=True)
     assert (run.returncode, run.stdout) == (0, f"other registered working trees: {told} (not checked)\n"), run.stderr

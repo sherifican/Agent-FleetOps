@@ -7,6 +7,10 @@ its heading, which moves with it. For every other link LINES holds what its line
 first line begins with and words of the last one, so that a shift by one line is seen, and between
 them what the sentence is about. Named limit: this holds what a range says, not that the sentence
 beside the link chose the right one, so one range of LINES in place of another is not noticed.
+Links are found with patterns, not with a Markdown reader. The check for missing files passes over a target
+with nested or escaped parentheses, a title in parentheses, a title in single quotes that holds an apostrophe and
+a link that runs over two lines. The checks for headings and for lines pass over a target with parentheses and a
+reference definition, and they also read code examples.
 
 When a test here is red because a source moved: read the sentence, find its evidence in the source
 again, and set the link. Change LINES only when the evidence itself was reworded.

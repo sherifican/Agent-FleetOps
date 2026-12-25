@@ -235,7 +235,8 @@ report_selection() {
 }
 
 report_other_trees() {
-  local others field count listed
+  local others field count listed own=0
+  if [ "$(git rev-parse --is-inside-work-tree 2>/dev/null)" = true ]; then own=1; fi
   # NUL delimiters keep line breaks in paths out of the count.
   if ! others=$(git worktree list --porcelain -z 2>/dev/null | {
     count=0 listed=0
@@ -245,7 +246,7 @@ report_other_trees() {
         bare) count=$((count - 1)) ;;
       esac
     done
-    [ "$listed" -eq 1 ] && printf '%s\n' "$((count > 0 ? count - 1 : 0))"
+    [ "$listed" -eq 1 ] && printf '%s\n' "$((count > own ? count - own : 0))"
   }); then
     others="count unavailable"
   fi

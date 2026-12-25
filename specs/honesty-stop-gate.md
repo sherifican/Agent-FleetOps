@@ -88,8 +88,8 @@ and a claim made before the stop keep their standing.
 As for a write, the order of calls counts, even in one batch. A late result from an earlier probe
 cannot restore credit. A probe issued afterwards can earn it under the usual status rules.
 Within a call the order of shell statements counts. A report written in statements before the stop keeps
-its standing. The gate takes the stop as the earlier one and asks again if any pipeline, or a command with `>` or
-`<<`, stands in the same statement or behind the stop. It does the same if the call holds a loop, a condition, a group,
+its standing, and a `>` or `<<` on the stop itself changes nothing. The gate takes the stop as the earlier one and asks
+again if the stop stands in a pipeline, or if a pipeline or a command with `>` or `<<` stands behind it. It does the same if the call holds a loop, a condition, a group,
 a function or another command in the background, because the write can then run after the stop. A stop counts on issue, even in the background,
 without a result, on failure or on a reported refusal. A command can stop one process before
 another target fails or reports a denial. This can cost an extra check even if nothing stopped.

@@ -175,6 +175,21 @@ def test_a_tag_in_an_ordinary_field_is_shown_as_text():
     assert "<" not in row
 
 
+def test_a_tag_in_a_possible_duplicate_is_shown_as_text():
+    rows = rollup.parse_tables(WIDE + "| toolkit alpha <em>note</em> | x | Memory | GET | P1 | r | 0 |\n"
+                               "| toolkit alpha note | x | Memory | GET | P1 | r | 0 |\n", "RESULT", "v")
+    page = rollup.render(rollup.dedup(rows))
+    assert "| toolkit alpha &lt;em>note&lt;/em> |" in page.split("Possible duplicates")[1] and "<em>" not in page
+
+
+def test_only_the_same_name_without_a_word_merges():
+    tables = [("RESULT", "[]", "\u2014"), ("FINAL", "[]", "P0"), ("FINAL", "+", "P1")]
+    rows = [row for source, name, prio in tables for row in
+            rollup.parse_tables(WIDE + f"| {name} | x | Memory | GET | {prio} | r | 0 |\n", source, "v")]
+    assert [(row["item"], row["prio"], row["sources"]) for row in rollup.dedup(rows)] == [
+        ("[]", "P0", {"RESULT", "FINAL"}), ("+", "P1", {"FINAL"})]
+
+
 def test_a_name_of_brackets_is_a_name():
     left_out = []
     rows = rollup.parse_tables(WIDE + "| [] | x | Memory | GET | P1 | r | 00:00 |\n| ** | x | Memory | GET | P1 | r | 0 |\n",

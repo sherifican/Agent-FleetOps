@@ -197,7 +197,8 @@ Set the lowest acceptable value of each beforehand. If the judge misses either, 
 test a changed judge on fresh labelled cases.
 If the verdict depends on what was done, such as a required step, the order of steps or a forbidden action,
 give the judge the action trace, in the test as in real grading. If the trace is missing in real grading, or has a
-gap where the action could be, do not let the judge decide what was done: that point is not measured. For such a judge include a pair with identical final answers in which one run breaks the
+gap where the action could be, do not let the judge decide what was done: that point is not measured. A trace that
+can drop entries unseen does not show that something was not done. For such a judge include a pair with identical final answers in which one run breaks the
 rule being judged: it skips the required check, say, or sends what must not be sent. In one study, judges shown
 only the final answer could not distinguish errors that leave it unchanged, and flagged 56% of the correct runs
 (arXiv 2611.33012).
@@ -222,8 +223,9 @@ direction — if the answer is "the same or higher", replace the metric before y
 of "verify a gain is a gain": a +1 that is really "the wrong item took the right one's place" is a
 regression wearing a plus sign.
 
-A case that the baseline cannot pass cannot show a loss. Name such cases before the comparison, from separate
-baseline trials or from what the case needs, and report them as **“not measured”**. Do not pick them by the
+A case that the baseline cannot pass cannot show a loss. Name such cases before the comparison, from what the
+case needs or from separate baseline trials, and report them as **“not measured”**. A few failed trials are not
+enough: a baseline that passes one time in five fails three times in a row about half the time. Do not pick them by the
 baseline's results in the comparison itself: with few trials that keeps the baseline's lucky passes and invents a
 loss. In one audited benchmark the baseline never passed in 60% of the pairs of configuration and task
 (arXiv 2611.33943). If either version has no usable trials, the comparison is not measured either; say why.
