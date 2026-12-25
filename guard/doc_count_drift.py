@@ -226,7 +226,10 @@ def _collect(root, rel):
         return None, "the collector supplied no valid collection receipt"
     if evidence['skipped']:
         paths = ', '.join(display_value(path or ".") for path in evidence['skipped'])
-        return None, f"collection skipped {paths}; the total is a lower bound"
+        also = ["deselection"] if evidence['deselected'] else []
+        also += ["errors"] if evidence['failures'] or p.returncode not in (0, 5) else []
+        return None, (f"collection skipped {paths}; the total is a lower bound"
+                      + (f" (the collector also reported {' and '.join(also)})" if also else ""))
     causes = evidence['failures']
     if p.returncode == 5:
         if evidence['deselected']:

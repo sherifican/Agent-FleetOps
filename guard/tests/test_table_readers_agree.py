@@ -424,7 +424,7 @@ def test_the_finding_names_the_line_and_the_way_out(tmp_path):
 
 def test_the_rollup_maps_every_column_in_every_order():
     full = dict(item="uv", what="package manager", bucket="Memory", bucket_inferred=False, action="GET", prio="P1",
-                why="unlinted scripts", ts="04:12", source="RESULT", video="v", notes=())
+                why="unlinted scripts", ts="04:12", source="RESULT", video="v", notes={})
     for columns in itertools.permutations(COLUMNS):
         text = HEAD + "| ruff | VET | r |\n" + line(dict(zip(COLUMNS, COLUMNS)), columns) + "|---" * 7 + "|\n" + line(UV, columns)
         left_out = []
@@ -588,4 +588,5 @@ def test_priority_text_is_refused_but_a_decorated_token_passes(tmp_path, cell):
     assert "row 'plain': priority '" in run.stdout and "is not P0/P1/P2" in run.stdout
     assert "row 'marked'" not in run.stdout
     prop = extract(path.read_text(encoding="utf-8"))["priorities_in_vocab"]
-    assert not prop.ok and len(prop.value) == 1
+    shown = {"*\t*P1*\t*": "*P1*"}.get(cell, cell)
+    assert not prop.ok and prop.value == (shown,) and prop.detail.endswith(": " + shown)

@@ -647,12 +647,12 @@ def test_drift_line_reports_the_svg_number_nodes_real_source_line(tmp_path, rele
 
 # Synthetic transport controls; real-pytest regressions below exercise the producer.
 def _receipt_run(monkeypatch, *, count=2, deselected=0, failures=None,
-                 finished=True, status=0, stdout='', stderr=''):
+                 finished=True, status=0, stdout='', stderr='', skipped=()):
     def run(cmd, **kwargs):
         pathlib.Path(cmd[3]).write_text(json.dumps({
             'collected': count, 'deselected': deselected,
             'collection_finished': finished,
-            'failures': [] if failures is None else failures, 'skipped': []}))
+            'failures': [] if failures is None else failures, 'skipped': list(skipped)}))
         return subprocess.CompletedProcess(cmd, status, stdout, stderr)
     monkeypatch.setattr(mod.subprocess, 'run', run)
 
@@ -1426,3 +1426,16 @@ def test_collection_skip_leaves_the_documented_count_unmeasured(tmp_path, body):
         else:
             assert rc == 2 and "UNMEASURED  guard unit suite:" in report, report
             assert "lower bound" in report and "tests/test_conditional.py" in report, report
+
+
+@pytest.mark.parametrize("extra, also", [
+    ({}, ""), ({"deselected": 1}, "deselection"), ({"status": 2, "failures": [None]}, "errors"), ({"status": 3}, "errors"),
+    ({"status": 2, "failures": [None], "deselected": 1}, "deselection and errors"),
+], ids=["skip alone", "deselection", "a failed module", "a failed run", "both"])
+def test_a_skip_does_not_hide_the_other_reasons(tmp_path, monkeypatch, extra, also):
+    (tmp_path / "tests").mkdir()
+    _receipt_run(monkeypatch, skipped=["tests/test_a.py"], **extra)
+    count, reason = mod._collect(str(tmp_path), "tests")
+    assert count is None and type(reason) is str
+    assert reason == "collection skipped tests/test_a.py; the total is a lower bound" + (
+        f" (the collector also reported {also})" if also else "")

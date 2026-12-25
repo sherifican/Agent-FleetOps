@@ -22,7 +22,7 @@ from dataclasses import dataclass
 # a local copy is the exact drift bug this subsystem exists to prevent.
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from check_leg_contract import BUCKETS, ACTIONS, BANNED, PROJECTS, RATINGS  # noqa: E402
-from check_leg_contract import banned_verbs, declares_none, find_tables, is_blank, priority_token  # noqa: E402
+from check_leg_contract import banned_verbs, clean_cell, declares_none, find_tables, is_blank, priority_token  # noqa: E402
 from check_leg_contract import relevance_lines, report_lines, section5_lines  # noqa: E402
 
 _ID = r"A-Za-z0-9_-"  # a YouTube id is 11 chars from this class (yes, '_' and '-' included)
@@ -188,7 +188,7 @@ def extract(text, *, id_registry=None, kind="leg"):
                         "" if ok else "buckets outside the vocabulary: " + ", ".join(bad))
 
     def p_priorities_in_vocab():
-        bad = sorted({_clean_cell(cell) for cols, rows in find_tables(_section5(text))
+        bad = sorted({clean_cell(cell).strip() for cols, rows in find_tables(_section5(text))
                       if cols and cols["priority"] is not None
                       for r in rows if not priority_token(cell := _cell(r, cols["priority"]))})
         ok = not bad

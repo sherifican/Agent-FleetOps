@@ -1,6 +1,8 @@
 """Gate for actionable_rollup.py's table reader: a row ends only where Markdown ends a line, and an empty
 cell keeps its place."""
+import html
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -119,7 +121,12 @@ def test_rollup_reports_invalid_cells_and_preserves_legacy_and_unusual_items(tmp
                          env=dict(os.environ, VIDEO_ROOT=str(tmp_path), PYTHONIOENCODING="utf-8"))
     assert run.returncode == 0, run.stderr
     body = out.read_text(encoding="utf-8")
-    rows = {line.split("**")[1]: line for line in body.splitlines() if line.startswith("| **")}
+    rows, below, heading = {}, {}, ""
+    for line in body.splitlines():
+        heading = line[4:].split(" (")[0].strip() if line.startswith("### ") else heading
+        if line.startswith("| **"):
+            name = line.split("**")[1]
+            rows[name], below[name] = line, heading
     if check == "action":
         assert "left out: 2 rows" in run.stdout, run.stdout
         assert "item 'Negated', action 'DON'T ADOPT' (not one of the seven actions)" in run.stdout
@@ -130,7 +137,9 @@ def test_rollup_reports_invalid_cells_and_preserves_legacy_and_unusual_items(tmp
         assert "Unprioritised" in body and "P1/P2" in body and "P10" in body, body
         assert "P1/P2" in rows["⚙"] and "P10" in rows["agent"]
         assert "empty Priority cell" in rows["Current"] and "no Priority column" in rows["Legacy"]
-        assert "### P0" in body
+        assert below.pop("Known").startswith("P0 ") and below.pop("uv").startswith("P1 "), below
+        assert below.pop("ruff").startswith("P2 "), below
+        assert below == dict.fromkeys(["⚙", "agent", "Current", "Legacy"], "Unprioritised")
     elif check == "name":
         assert "⚙" in rows and "agent" in rows and "uv" in rows, rows
     else:
@@ -138,3 +147,47 @@ def test_rollup_reports_invalid_cells_and_preserves_legacy_and_unusual_items(tmp
         assert "Typo-Bucket" in rows["⚙"] and "no Bucket column" not in rows["⚙"]
         assert "empty Bucket cell" in rows["Current"] and "empty Bucket cell" not in rows["Known"]
         assert "pre-2026-07-30" not in body
+
+
+WIDE = "| Item | What | Bucket | Action | Priority | Why | [MM:SS] |\n|---|---|---|---|---|---|---|\n"
+
+
+def _shown(*tables):
+    """The rows of the rollup for (source, table) pairs, by the name of the item."""
+    rows = [row for source, table in tables for row in rollup.parse_tables(table, source, "v")]
+    lines = rollup.render(rollup.dedup(rows)).splitlines()
+    return {line.split("**")[1]: line for line in lines if line.startswith("| **")}
+
+
+@pytest.mark.parametrize("cell", ["![x](./x.png)", "**late** [plan](./plan)", "<b>q</b>", "https://a.example", "~~P1~~",
+                                  "\\", "&lt;b&gt;", "_P1_"])
+def test_an_unusable_cell_is_shown_as_text(cell):
+    """It stood in the row as Markdown: a picture, a link or bold print from a cell that was refused."""
+    row = _shown(("RESULT", WIDE + f"| a | x | Memory | GET | {cell} | r | 00:00 |\n"))["a"]
+    shown = re.search(r"unusable Priority cell <code>(.*?)</code>", row)[1]
+    assert re.fullmatch(r"(?:[A-Za-z0-9 /-]|&#\d+;)*", shown), shown
+    assert html.unescape(shown) == rollup.display_value(cell)
+    assert row.count("|") == 7
+
+
+def test_a_tag_in_an_ordinary_field_is_shown_as_text():
+    row = _shown(("RESULT", WIDE + "| a <img src=x> | <i>x | Memory | GET | P1 | <b>r | 00:00 |\n"))["a &lt;img src=x>"]
+    assert "<" not in row
+
+
+def test_a_name_of_brackets_is_a_name():
+    left_out = []
+    rows = rollup.parse_tables(WIDE + "| [] | x | Memory | GET | P1 | r | 00:00 |\n| ** | x | Memory | GET | P1 | r | 0 |\n",
+                               "RESULT", "v", left_out=left_out)
+    assert [row["item"] for row in rows] == ["[]"] and [entry[4] for entry in left_out] == ["no item"]
+
+
+@pytest.mark.parametrize("order", [1, -1], ids=["note first", "value first"])
+def test_a_note_goes_when_another_source_gave_the_value(order):
+    old = ("RESULT", "| Item | What | Action | Why | [MM:SS] |\n|---|---|---|---|---|\n| Foo | x | GET | r | 00:00 |\n")
+    new = ("FINAL", WIDE + "| Foo | y | Memory | GET | P0 | s | 00:00 |\n")
+    assert "column" not in _shown(*[old, new][::order])["Foo"]
+    # Only what is still missing keeps its note, and each reason stands once.
+    part = ("FINAL", WIDE + "| Foo | y | Memory | GET | P9 | s | 00:00 |\n")
+    row = _shown(*[old, part, old][::order])["Foo"]
+    assert "Bucket" not in row and row.count("no Priority column") == 1 and "unusable Priority cell" in row

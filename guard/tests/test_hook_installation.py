@@ -1394,7 +1394,35 @@ def test_pre_push_check_reports_other_registered_worktrees(tmp_path, other):
     assert fx.snapshot() == before
     assert not os.path.exists(linked / "custom-hooks" / "pre-push")
     count = int(other != "single")
-    assert f"other registered working trees: {count} (not checked)" in run.stdout, combined(run)
+    told = f"other registered working trees: {count} (not checked)"
+    assert run.stdout.count(told) == 1, combined(run)
     os.chmod(dest, 0o644)
     run = fx.installer("--check-pre-push-config")
     assert_refused(run, TOKEN_PARITY)
+    assert run.stdout.count(told) == 1, combined(run)
+    fx.git("config", "--unset-all", "fleetops.approvedIdentity")
+    run = fx.installer("--check-pre-push-config")
+    assert run.returncode == 1 and "parity" not in run.stdout and run.stdout.count(told) == 1, combined(run)
+
+
+@pytest.mark.parametrize("shape, told", [("bare", "0"), ("bare with a tree", "0"), ("none", "count unavailable")])
+def test_the_count_of_other_worktrees_is_unavailable_only_without_a_list(tmp_path, shape, told):
+    """A bare repository lists itself, and that record is no working tree."""
+    text = (pathlib.Path(__file__).resolve().parents[1] / "hooks" / "install.sh").read_text(encoding="utf-8")
+    function = re.search(r"^report_other_trees\(\) \{\n.*?^\}\n", text, re.M | re.S)[0]
+    env = dict(os.environ, GIT_CEILING_DIRECTORIES=str(tmp_path), GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
+    git = ["git", "-c", "user.name=t", "-c", "user.email=t"]
+    where = tmp_path / "here"
+    if shape == "none":
+        where.mkdir()
+    else:
+        subprocess.run([*git, "init", "-q", "--bare", str(where)], check=True, env=env)
+    if shape == "bare with a tree":
+        tree = subprocess.run([*git, "hash-object", "-t", "tree", "-w", os.devnull], cwd=where, env=env, check=True,
+                              capture_output=True, text=True).stdout.strip()
+        commit = subprocess.run([*git, "commit-tree", tree, "-m", "x"], cwd=where, env=env, check=True,
+                                capture_output=True, text=True).stdout.strip()
+        subprocess.run([*git, "worktree", "add", "-q", "--detach", str(tmp_path / "tree"), commit], cwd=where, env=env, check=True)
+        where = tmp_path / "tree"
+    run = subprocess.run(["bash", "-c", function + "report_other_trees"], cwd=where, env=env, capture_output=True, text=True)
+    assert (run.returncode, run.stdout) == (0, f"other registered working trees: {told} (not checked)\n"), run.stderr

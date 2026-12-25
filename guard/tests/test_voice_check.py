@@ -698,10 +698,11 @@ def test_a_link_into_git_is_named_and_its_text_does_not_decide(tmp_path, text, f
     root = _tree_with_a_link_into_git(tmp_path, "docs/x.md", text, git, folder)
     run = _shipped_run(root)
     if not git and folder == ".git":
-        assert run.returncode == 2 and "UNMEASURED: Git did not supply the file list" in run.stdout
-        assert "NOT READ  .git: git ls-files failed" in run.stdout
-        assert f"NOT READ  docs/x.md: {INTO_GIT}" in run.stdout
-        assert "PLURAL" not in run.stdout and run.stderr == ""
+        assert (run.returncode, run.stdout, run.stderr) == (
+            2, "voice \u2014 UNMEASURED: Git did not supply the file list\n"
+               "   scanned 1 text file(s) \u00b7 0 declared exemption(s)\n"
+               "   NOT READ  .git: git ls-files failed (exit 128)\n"
+               "   NOT READ  docs/x.md: %s\n" % INTO_GIT, "")
         return
     assert (run.returncode, run.stdout, run.stderr) == (
         2, "voice \u2014 UNMEASURED: 1 prose file(s) could not be read\n"

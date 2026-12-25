@@ -22,7 +22,7 @@ Sources scanned (recursive):
 
 Usage: python3 actionable_rollup.py [--out <path>]
 """
-import re, os, sys, glob, argparse, collections, html, traceback
+import re, os, sys, glob, argparse, collections, traceback
 
 from check_leg_contract import BANNED, action_token, display_value, find_tables, is_blank, priority_token, report_lines
 
@@ -81,12 +81,17 @@ def guess_bucket(item, what, why):
     return "Unsorted"
 
 
+def literal(text):
+    """Text that a Markdown table shows as it is: no link, image, emphasis or tag comes out of it."""
+    return re.sub(r"[^\w\s/-]|_", lambda mark: f"&#{ord(mark[0])};", text)
+
+
 def cell_note(column, index, raw):
     if index is None:
         return f"no {column} column"
     if not raw:
         return f"empty {column} cell"
-    return f"unusable {column} cell <code>{html.escape(display_value(raw))}</code>"
+    return f"unusable {column} cell <code>{literal(display_value(raw))}</code>"
 
 
 def parse_tables(text, source_label, video_label, track_headings=False, left_out=None):
@@ -129,7 +134,7 @@ def parse_tables(text, source_label, video_label, track_headings=False, left_out
         def g(name):
             return norm(cell(name))
 
-        item = g("item")
+        item = g("item") or ("" if is_blank(cell("item")) else cell("item"))      # "[]" is a name too
         raw_action = cell("action")
         action = action_token(raw_action)
         words = set(re.findall(r"[^\W\d_]+", raw_action.upper()))
@@ -145,15 +150,15 @@ def parse_tables(text, source_label, video_label, track_headings=False, left_out
         prio = priority_token(cell("priority"))
         bucket = next((b for b in BUCKETS if b.lower() == g("bucket").lower()), "")
         inferred = not bucket
-        notes = []
+        notes = {}                           # by column: why it gave no value
         if inferred:
             bucket = guess_bucket(item, g("what"), g("why"))
-            notes.append(cell_note("Bucket", columns["bucket"], cell("bucket")))
+            notes["Bucket"] = [cell_note("Bucket", columns["bucket"], cell("bucket"))]
         if not prio:
-            notes.append(cell_note("Priority", columns["priority"], cell("priority")))
+            notes["Priority"] = [cell_note("Priority", columns["priority"], cell("priority"))]
         rows.append(dict(item=item, what=g("what"), bucket=bucket, bucket_inferred=inferred,
                          action=action, prio=prio or "—", why=g("why"), ts=g("time"),
-                         source=source_label, video=cur_video, notes=tuple(notes)))
+                         source=source_label, video=cur_video, notes=notes))
     return rows
 
 
@@ -180,14 +185,16 @@ def collect(left_out=None):
 
 
 def dedup(rows):
-    """Merge rows describing the same item; keep the highest-trust description, union the sources."""
+    """Merge rows describing the same item; keep the highest-trust description, union the sources. A note stays only
+    while no source gave the value: the contract check names the cell in the report it stands in."""
     by = collections.OrderedDict()
     for index, r in enumerate(rows):
         k = tokenkey(r["item"]) or index
         if k not in by:
-            by[k] = dict(r, sources=set(), videos=set())
+            by[k] = dict(r, sources=set(), videos=set(), notes={})
         cur = by[k]
-        cur["notes"] = tuple(dict.fromkeys(cur["notes"] + r["notes"]))
+        for column, notes in r["notes"].items():
+            cur["notes"][column] = list(dict.fromkeys(cur["notes"].get(column, []) + notes))
         cur["sources"].add(r["source"])
         if r["video"]:
             cur["videos"].add(r["video"])
@@ -202,6 +209,9 @@ def dedup(rows):
             cur["prio"] = r["prio"]
         if r["action"] != "—" and cur["action"] == "—":
             cur["action"] = r["action"]
+    for cur in by.values():
+        given = {"Bucket": not cur["bucket_inferred"], "Priority": cur["prio"] != "—"}
+        cur["notes"] = [note for column, notes in cur["notes"].items() if not given[column] for note in notes]
     return list(by.values())
 
 
@@ -249,8 +259,8 @@ def render(items):
                 vids = "; ".join(sorted(r["videos"]))[:80]
                 src = "/".join(sorted(r["sources"], key=lambda s: -SRC_TRUST.get(s, 0)))
                 ts = f" `{r['ts']}`" if r["ts"] else ""
-                out.append(f"| **{r['item']}**{flag} | {r['action']} | {r['what']} | "
-                           f"{r['why']}{ts}{notes} | {src} | {vids} |")
+                item, what, why, vids = (v.replace("<", "&lt;") for v in (r["item"], r["what"], r["why"], vids))
+                out.append(f"| **{item}**{flag} | {r['action']} | {what} | {why}{ts}{notes} | {src} | {vids} |")
             out.append("")
     # Near-duplicates: report, never silently merge. Different legs describing the same idea in different
     # words is SIGNAL (independent corroboration) — collapsing it automatically would hide that.
