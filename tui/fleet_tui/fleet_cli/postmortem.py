@@ -10,6 +10,8 @@ from fleet_tui.sources import dispatch
 
 _TIMEOUT = re.compile(r"timed out|timeout", re.I)
 _ANSWER_BREAK = re.compile(r"(?<=[.!?])\s+|\r?\n[ \t]*\r?\n")
+# "This is because the operation timed out." gives the reason for the sentence before it.
+_CAUSE = re.compile(r"\b(?:because|due to|caused by|as a result of)\b", re.I)
 
 
 def _opens_like_refusal(text: str) -> bool:
@@ -19,18 +21,19 @@ def _opens_like_refusal(text: str) -> bool:
 
 def _refusal_reason(text: str) -> str | None:
     answer = text
-    if text.lstrip().startswith("{"):
+    start = text.lstrip("\ufeff \t\r\n")
+    if start.startswith("{"):
         try:
-            record = json.loads(text)
+            record = json.JSONDecoder().raw_decode(start)[0]     # a wrapper can add a line after it
         except (ValueError, RecursionError):
             record = None
         if isinstance(record, dict):
-            for key in ("stop_reason", "finish_reason"):
-                value = record.get(key)
-                if isinstance(value, str) and value.strip():
-                    if value.strip().lower() in REFUSAL_STOP_REASONS:
-                        return "The provider's end reason reports a refusal"
-                    return None
+            ends = [record.get(key) for key in ("stop_reason", "finish_reason")]
+            ends = [end.strip().lower() for end in ends if isinstance(end, str) and end.strip()]
+            if any(end in REFUSAL_STOP_REASONS for end in ends):
+                return "The provider's end reason reports a refusal"
+            if ends:
+                return None
             if isinstance(record.get("result"), str):
                 answer = record["result"]
 
@@ -40,7 +43,7 @@ def _refusal_reason(text: str) -> str | None:
     timeout = _TIMEOUT.search(answer)
     if timeout:
         cut = max((match.start() for match in _ANSWER_BREAK.finditer(answer, 0, timeout.start())), default=0)
-        if cut and _opens_like_refusal(answer[:cut]):
+        if cut and not _CAUSE.search(answer, cut, timeout.start()) and _opens_like_refusal(answer[:cut]):
             return "The dispatch output opens like a refusal"
     return None
 

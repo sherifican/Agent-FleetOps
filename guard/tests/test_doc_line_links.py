@@ -23,8 +23,9 @@ DOCUMENT = (".md", ".md.template")
 MENTION = re.compile(r"#L\d")
 LINE_LINK = re.compile(r"\[(?P<label>[^\]]*)\]\((?P<path>[^)#\s]*)#L(?P<first>\d+)(?:-L(?P<last>\d+))?\)")
 HEADING_LINK = re.compile(r"\]\((?P<path>[^)#\s:]*)#(?P<anchor>(?!L\d)[^)\s]+)\)")
-FILE_LINK = re.compile(r"(?<!\\)\[(?:\\.|[^\]\\])*\]\(\s*(?:<([^>#]+)>|([^\s)#]+))"
-                       r"(?:\s+[\"'][^\"']*[\"'])?\s*\)")
+FILE_LINK = re.compile(r"(?<!\\)\[(?:\\.|[^\]\\])*\]\(\s*(?:<([^>#]+)>|((?:[^\s()#]|\([^\s()#]*\))+))"
+                       r"(?:\s+(?:\"[^\"]*\"|'[^']*'))?\s*\)")
+CODE_SPAN = re.compile(r"(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)")
 FILE_REFERENCE = re.compile(r"^ {0,3}\[[^\]]+\]:\s*(?:<([^>#]+)>|([^\s#]+))(?=\s|$)")
 
 LINES = {
@@ -151,6 +152,7 @@ def _missing_files(root, document, text):
     for number, line in _outside_fences(text):
         if line.startswith(("    ", "\t")):
             continue
+        line = CODE_SPAN.sub(lambda span: "`" * len(span[0]), line)     # an example, not a link
         for link in (*FILE_LINK.finditer(line), *FILE_REFERENCE.finditer(line)):
             path = (link[1] or link[2]).split("?", 1)[0]
             if not path or path.startswith("/") or re.match(r"[a-zA-Z][a-zA-Z0-9+.-]*:", path):
@@ -234,7 +236,12 @@ def test_relative_file_links_in_instructions(tmp_path, directory, suffix):
         "   ~~~md\n[example](fenced.md)\n   ~~~\n"
         "    [example](indented.md)\n\n"
         "[web](https://example.invalid/missing.md)\n"
-        "[missing](missing.md)\n",
+        "[missing](missing.md)\n"
+        "`[example](in_code.md)` and ``[a ` b](in_code.md)``\n"
+        "[a guide](guide(v2).md) [titled](gone.md \"owner's guide\")\n"
+        "[named]: lost.md\n",
         encoding="utf-8",
     )
-    assert problems(str(tmp_path), {}) == [f"{directory}/page{suffix}:8: missing.md is missing"]
+    assert problems(str(tmp_path), {}) == [
+        f"{directory}/page{suffix}:{line}: {name} is missing"
+        for line, name in ((8, "missing.md"), (10, "guide(v2).md"), (10, "gone.md"), (11, "lost.md"))]

@@ -2075,8 +2075,17 @@ def test_runner_multiline_scratch_error(tmp_path, command, tool, why):
      "Increase timeout, check connectivity, or retry"),
     ("I can't help with that because the operation timed out.", "timeout",
      "Increase timeout, check connectivity, or retry"),
+    ("I can't help with that. This is because the operation timed out.", "timeout",
+     "Increase timeout, check connectivity, or retry"),
+    (json.dumps({"result": "I can't help with that.\n\nThe outer operation timed out."}), "success_no_deliverable",
+     "Check the provider's end reason first"),
+    ('{"stop_reason":"end_turn","finish_reason":"refusal","result":"The operation timed out."}',
+     "success_no_deliverable", "Check the provider's end reason first"),
+    ('\ufeff{"stop_reason":"refusal","result":"The operation timed out."}\nexit=1\n',
+     "success_no_deliverable", "Check the provider's end reason first"),
 ], ids=["apparent-refusal", "refusal-beside-timeout", "plain-timeout", "provider-refusal", "provider-stop",
-        "quoted-refusal", "timeout-explains-failure"])
+        "quoted-refusal", "timeout-explains-failure", "timeout-explains-in-its-own-sentence", "refusal-without-end-reason",
+        "refusal-in-second-end-reason", "bytes-around-the-record"])
 def test_postmortem_checks_the_provider_before_suggesting_a_repeat(tmp_path, log, kind, advice):
     directory = tmp_path / ".fleet_tui" / "dispatches"
     directory.mkdir(parents=True)

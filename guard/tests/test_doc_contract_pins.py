@@ -244,7 +244,7 @@ def test_guard_specs_state_their_status_at_the_top():
     specs = sorted((REPO / "guard" / "specs").glob("SPEC_*.md"))
     assert specs
     missing = [path.name for path in specs if not re.match(
-        r"(?:> )?(?:\*\*)?Status: \S",
+        r"(?:> )?(?:\*\*)?Status: \w",
         next((line for line in path.read_text(encoding="utf-8").splitlines()[1:] if line.strip()), ""),
     )]
     assert not missing, missing
