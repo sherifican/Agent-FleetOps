@@ -132,16 +132,17 @@ jobs of both side by side, so a job that exists on only one of them is visible w
 shows the running version, which is how a relaunch proves it picked up fresh code rather than a cached build.
 
 What the monitor is *for* is in the cloud rows. **Five runs are in flight, through three providers**: a grok session and
-codex on GPT-6.2 Sol, both 2 minutes old and both on the same task, a second reading of one news brief; codex on GPT-6
+codex on GPT-6.2 Sol, both 2 minutes old and both checking the same brief of that day; codex on GPT-6
 Astra (1 minute); a Claude agent on Fable 5.2 that drafts alert triage (8 minutes); and a grok dispatch (39 seconds).
 Each row names the work it was given, so an agent that says it is still working can be checked against the row. The lane
 table keeps the boxes apart, too: codex has 659 admits from this box and 4 from the second, because a single pooled
 number hides which machine did the work.
 
 The local models have no run in flight at that moment, and the screen still tells what they did. The LOCAL block counts
-65 runs of `qwen3.8:27b` on the second box without a failure, and 10 runs of `qwen4-q6k` there, 4 of them failed. Seven
-receipts in the right-hand column are `format.py` and `governance.py`, written by `qwen3.8:27b` in the night of December
-10: the two source files that draw this very block.
+65 runs of `qwen3.8:27b-r9700` on the second box without a failure, and 10 runs of `qwen4-q6k` there, 4 of them failed.
+That is `qwen3.8:27b`, set up for the graphics card of that box. Seven receipts in the right-hand column are its work in
+the night of December 10, each for `format.py` or `governance.py`. The screen does not say what those files are: in my
+own build they read the receipts and draw this very block.
 
 Nothing here is painted green. The CPU is at 75°C and the main disk is 88% full. On the second box 27.28 of 31.9 GB of
 video memory are in use although its ollama has no model loaded: something else holds that memory, and this screen does
@@ -153,11 +154,11 @@ Two past requests for advice are listed with `correct=?`, because nobody has rec
 A monitor that only ever showed green would be the one worth distrusting.
 
 *The LAN address is a documentation placeholder. Some private titles and questions are replaced by neutral text, and so
-are the lines that describe the security state of my machines: which dependencies are behind and how many, the version
-of ollama, a line about the backup, the names of failed automations and of an outside project, and a detail of a
-supply-chain alert. The [page of screenshots](docs/screenshots/README.md) lists what was replaced. Every measured value
-is real and unchanged. As of December 23, 2026, both headers show a newer in-house build than the `tui/` sources
-exported here.*
+are the lines that describe the security state of my machines: which dependencies are behind, how many, and a second
+count beside that number; the version of ollama; a line about the backup; the names of failed automations and of an
+outside project; and a detail of a supply-chain alert. The [page of screenshots](docs/screenshots/README.md) lists what
+was replaced. Everything else, all speeds, memory, temperatures and counts of runs, is real and unchanged. As of
+December 23, 2026, both headers show a newer in-house build than the `tui/` sources exported here.*
 
 ### The same fleet from a phone
 

@@ -27,9 +27,11 @@ the inbox the names of failed automations and of an outside project. What was re
 [![fleet-tui v5.71 on December 23, 2026: six cloud runs in flight and gemma4:12b loaded on the second box](fleet_tui_v5.71_2026-12-23.png)](fleet_tui_v5.71_2026-12-23.png)
 
 **What it shows.** Six cloud runs in flight: one codex run on GPT-6.1 Terra and five Claude agents, each with its
-task and its running time. The third agent, on monitor screenshots, is the one that took this picture. The
-second box has `gemma4:12b` loaded on its discrete GPU, 8.1 GB, last measured at 55.6 tokens per second. That GPU is at
-0%, 33°C and 2.0 W at that moment: the row tells that the model is loaded, the GPU line whether it works.
+task and its running time. The codex run is 28 seconds old, the oldest of the agents, all on Opus 5.6, 136 minutes. The
+third agent, on monitor screenshots, is the one that took this picture. The codex lane has 829 admits from the main box
+and 5 from the second. The second box has `gemma4:12b` loaded on its discrete GPU, 8.1 GB, last measured at 55.6
+tokens per second. That GPU is at 0%, 33°C and 2.0 W at that moment: the row tells that the model is loaded, the GPU
+line whether it works.
 
 **What changed since v5.59.**
 
@@ -38,6 +40,10 @@ second box has `gemma4:12b` loaded on its discrete GPU, 8.1 GB, last measured at
   older pictures cut lines off without a word.
 - The LOCAL block has lost its `adm` column, which never held anything but a dash.
 - POSTURE no longer shows an aborted backup once a later push has gone through.
+
+**What is not in order.** The CPU is at 88°C, the main disk is 87% full, the last backup was `PARTIAL`, and dependencies
+are behind upstream. The inbox holds three items, the first of them four failed automations. Six requests for advice are
+listed with `correct=?`: nobody has recorded yet whether the advice was right.
 
 **Still wrong.** Two of the DOWNLOADS rows carry pieces of the shell command that fetched the file: `prompt_v[ver.].go;`
 with its semicolon, and `$q`. That is the first fault described under v5.58.
@@ -58,8 +64,8 @@ This was the README's second picture until the one of December 11 took its place
 
 **What it shows.** Five cloud runs in flight at 4:11 pm: two on grok, two on codex (GPT-6.2 Sol and GPT-6 Astra) and one
 Claude agent on Fable 5.2, between 39 seconds and 8 minutes old. No local model is loaded. The LOCAL block lists what the
-local models had done until then, and the receipts of the second box show seven source files of this monitor written by
-`qwen3.8:27b`. The [README](../../README.md#fleet-tui-running) goes through it panel by panel.
+local models had done until then. Seven receipts of the second box are for `format.py` and `governance.py`, two source
+files of this monitor, written by `qwen3.8:27b-r9700`, which is `qwen3.8:27b` set up for the card of that box. The [README](../../README.md#fleet-tui-running) goes through it panel by panel.
 
 **What changed since v5.58.**
 
@@ -69,7 +75,7 @@ local models had done until then, and the receipts of the second box show seven 
 - The Claude agent's row names its model, here `Claude (Fable 5.2)` instead of `Claude (Claude)`.
 
 **What is not in order.** The main disk is 88% full, the last backup was `PARTIAL`, dependencies are behind upstream, and
-the inbox holds six items. JOBS shows eight of the 52 jobs of the main box and does not say that the rest is cut off. Two
+the inbox holds six items. The CPU is at 75°C, and one grok run is marked stale. JOBS shows eight of the 52 jobs of the main box and does not say that the rest is cut off. Two
 of the DOWNLOADS rows carry pieces of shell commands, the first fault described under v5.58. On the second box 27.28 of
 31.9 GB of video memory are in use while its ollama has nothing loaded.
 
