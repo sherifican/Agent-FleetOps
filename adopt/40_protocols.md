@@ -4,11 +4,11 @@ This repository exports three complementary patterns: a driver lock for concurre
 
 ## Step 1 — establish a driver lock
 
-Before an agent edits a shared file, it reads a repository-root `.driver_lock`. With no lock, it writes one identifying the agent, UTC session start, task, claimed files, scope, and notes. Use `whole_file` when isolation is uncertain; use `regions` only after the strict isolation test. Before each write, check for a halt sentinel, re-read the lock, and re-hash claimed regions when applicable. Release or hand off the lock when the editing session ends.
+Before an agent edits a shared file, it reads a repository-root `.driver_lock`. With no lock, it creates one, in a way that fails if another agent created it first, identifying the agent, UTC session start, task, claimed files, scope, and notes. Use `whole_file` when isolation is uncertain; use `regions` only after the strict isolation test. Before each write, check for a halt sentinel, re-read the lock, and re-hash claimed regions when applicable. Release or hand off the lock when the editing session ends, unless a write is still open (below).
 
 The lock covers the files it claims. It does not cover a limit that several writers share, such as a budget or a maximum number of entries: two agents that each check first and then write can both use up the last of it. Hold one lock across the check and the write there too. In one simulated company database, budget caps shared by parallel writers still needed database locks, even with a commit gate in front of the database (arXiv 2612.01881).
 
-If a write times out, read the state back where the receiver offers a way to. If the write took effect, do not repeat it. If you do not see it, it may still arrive: repeat it only if it is confirmed that the first attempt failed and can no longer take effect, or if the receiver recognises the repeat by the same operation ID and applies the write only once. If you cannot find out, do not repeat it; keep the lock and report the write as open.
+If a write times out, it may have taken effect, or may still arrive. Read the state back where the receiver offers a way to. If the write took effect, do not repeat it. Otherwise repeat it only in one of two cases: it is confirmed that the first attempt failed and can no longer take effect, or the receiver recognises the repeat by the same operation ID and applies the write only once. In every other case report the write as open. While it is open, make no other write that touches or depends on the same state, and keep the lock, even when the session ends. Note the open write and its operation ID in the lock, so that whoever takes over settles it first.
 
 **ADOPTER COMMAND:**
 

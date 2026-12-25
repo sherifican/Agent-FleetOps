@@ -69,7 +69,10 @@ def test_a_path_default_uses_the_directory_in_the_environment(tree, tmp_path_fac
                        env={variable: str(tree), "HOME": str(home), "PYTHONPATH": str(REPO)},
                        capture_output=True, text=True, timeout=60)
     assert (p.returncode, p.stderr) == (rc, "")
-    assert message in p.stdout and str(tree) in p.stdout
+    assert message in p.stdout and str(tree) in p.stdout and str(home) not in p.stdout
+    assert list(home.iterdir()) == []
+    if rc == 0:
+        assert (tree / message).is_file()
 
 
 def test_no_program_gives_argparse_a_default_from_the_environment_with_choices():

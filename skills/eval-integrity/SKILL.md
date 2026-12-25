@@ -196,8 +196,8 @@ Pair each planted fault with its correct twin. Report both rates — faults caug
 Set the lowest acceptable value of each beforehand. If the judge misses either, do not count its verdicts;
 test a changed judge on fresh labelled cases.
 If the verdict depends on what was done, such as a required step, the order of steps or a forbidden action,
-give the judge the action trace, in the test as in real grading; without a trace in real grading, do not let it
-decide what was done. For such a judge include a pair with identical final answers in which one run breaks the
+give the judge the action trace, in the test as in real grading. If the trace is missing in real grading, or has a
+gap where the action could be, do not let the judge decide what was done: that point is not measured. For such a judge include a pair with identical final answers in which one run breaks the
 rule being judged: it skips the required check, say, or sends what must not be sent. In one study, judges shown
 only the final answer could not distinguish errors that leave it unchanged, and flagged 56% of the correct runs
 (arXiv 2611.33012).
@@ -222,9 +222,11 @@ direction — if the answer is "the same or higher", replace the metric before y
 of "verify a gain is a gain": a +1 that is really "the wrong item took the right one's place" is a
 regression wearing a plus sign.
 
-Set aside the cases that the baseline never passes: they cannot show a loss, so report them as
-**“not measured”**, whatever the comparison below says. In one audited benchmark that was so for 60% of the
-pairs of configuration and task (arXiv 2611.33943).
+A case that the baseline cannot pass cannot show a loss. Name such cases before the comparison, from separate
+baseline trials or from what the case needs, and report them as **“not measured”**. Do not pick them by the
+baseline's results in the comparison itself: with few trials that keeps the baseline's lucky passes and invents a
+loss. In one audited benchmark the baseline never passed in 60% of the pairs of configuration and task
+(arXiv 2611.33943). If either version has no usable trials, the comparison is not measured either; say why.
 
 Before the comparison, set the largest loss you would accept. Report passes and trials for both versions, the
 observed change and the smallest drop the comparison could detect. If the data rule out a loss larger than the
@@ -490,9 +492,9 @@ you state rather than an absence you assume.
 - [ ] Rendered/executed every test input and **EYEBALLED it — especially the control**.
 - [ ] The control is genuinely clean/correct, verified by inspection (not assumption).
 - [ ] Every ground-truth label checked against the actual artifact.
-- [ ] The scorer cannot pass a KNOWN-WRONG output (adversarially checked).
+- [ ] The scorer cannot pass a KNOWN-WRONG output (adversarially checked). A model judge meets the lowest rates set beforehand instead.
 - [ ] Any model judge was frozen and checked against hand labels and fault/twin pairs, with the same evidence it gets in real grading. A judge of what was done (required steps, their order, forbidden actions) saw the action traces, and a pair with the same final answer in which one run broke the rule being judged. The judge met the minimum set beforehand for faults caught and for twins passed. Near misses and obvious errors are counted separately.
-- [ ] Negative controls involving a model use a preset majority over at least three runs, with red counts recorded. Any comparison for a regression reports passes and trials for both versions, the observed change and the smallest detectable drop. The conclusion is one of four: a loss above the limit set beforehand is ruled out, with the limit named; a regression; inconclusive; or not measured, for cases the baseline never passes. It does not say “no regression”.
+- [ ] Negative controls involving a model use a preset majority over at least three runs, with red counts recorded. Any comparison for a regression reports passes and trials for both versions, the observed change and the smallest detectable drop. The conclusion is one of four: a loss above the limit set beforehand is ruled out, with the limit named; a regression; inconclusive; or not measured, for cases named beforehand that the baseline cannot pass, or when either version has no usable trials. It does not say “no regression”.
 - [ ] Any detector/scan/gate whose result is "clean / nothing found" has been shown to go **RED on a known positive** (fixture, unpatched tree, planted defect) — this session, not historically.
 - [ ] Every guard AND every measurement PROBE IMPORTS the shipping module it protects/measures (a local re-implementation is satisfied by construction) and exercises the SHIPPING entry point, not a test-only sibling.
 - [ ] Any comment/docstring claiming an instrument MIRRORS or REPLICATES production has been VERIFIED this session, or the claim deleted — and the instrument IMPORTS what it claims to reproduce rather than restating it.
