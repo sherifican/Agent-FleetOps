@@ -495,3 +495,115 @@ def test_a_refusal_names_the_reason_it_actually_had(monkeypatch, tmp_path, capsy
     # including one that names no reason.
     assert 'no usable destination' in refusals[0], (
         f'the refusal names no cause a reader can act on: {refusals[0]!r}')
+
+
+@pytest.mark.parametrize("end", ["stop", "length", "downgrade"])
+def test_interrupted_report_keeps_the_last_verdict(video, monkeypatch, capsys, end):
+    path = video / "vision/crossmodal.json"
+    old = '{"verdict":"suspicious"}'
+    path.write_text(old)
+    _reply(monkeypatch, "crossmodal", end)
+    if end == "downgrade":
+        monkeypatch.setattr(vi, "_ollama_text_call", lambda prompt: '{"verdict":"confirmed_poison"}')
+    dump = json.dump
+
+    def interrupt(record, stream, **kw):
+        if end == "downgrade" and record["verdict"] == "confirmed_poison":
+            return dump(record, stream, **kw)
+        stream.write('{"ver')
+        stream.flush()
+        raise OSError("interrupted report")
+
+    monkeypatch.setattr(json, "dump", interrupt)
+    with pytest.raises((SystemExit, OSError)) as failure:
+        vi.crossmodal(video)
+    assert path.read_text() == old
+    assert isinstance(failure.value, SystemExit) and failure.value.code == 2
+    out, err = capsys.readouterr()
+    assert "verdict=" not in out and "DOWNGRADED" not in out
+    assert len(err.splitlines()) == 1 and path.name in err and "interrupted report" in err
+    assert sorted(p.name for p in path.parent.iterdir()) == ["_temp", "crossmodal.json", "keeps"]
+
+
+@pytest.mark.parametrize("end", ["stop", "length"])
+@pytest.mark.parametrize("problem", ["directory", "unreadable", "rename"])
+def test_report_path_error_is_one_line(video, monkeypatch, capsys, end, problem):
+    path = video / "vision/crossmodal.json"
+    _reply(monkeypatch, "crossmodal", end)
+    if problem == "directory":
+        path.mkdir()
+        reason = "directory"
+    else:
+        path.write_text('{"verdict":"suspicious"}')
+        if problem == "unreadable":
+            path.chmod(0)
+            reason = "Permission denied"
+        else:
+            def refuse(src, dst):
+                assert os.path.dirname(src) == os.path.dirname(dst) == str(path.parent)
+                assert os.fspath(dst) == str(path)
+                with open(src) as staged:
+                    assert json.load(staged)["verdict"] == ("clean" if end == "stop" else "unmeasured")
+                raise OSError("rename failed\n::error::x ##[y]")
+            monkeypatch.setattr(os, "replace", refuse)
+            reason = r"rename failed\n::error::x ##\x5by]"
+    monkeypatch.setattr(sys, "argv", [vi.__file__, "crossmodal", str(video)])
+    with patch.object(sys, "excepthook"), pytest.raises(SystemExit) as exit_info:
+        runpy.run_path(vi.__file__, run_name="__main__")
+    out, err = capsys.readouterr()
+    assert exit_info.value.code == 2 and out == ""
+    assert len(err.splitlines()) == 1 and path.name in err and reason in err
+    if problem == "directory":
+        assert path.is_dir()
+    else:
+        path.chmod(0o600)
+        assert path.read_text() == '{"verdict":"suspicious"}'
+
+
+@pytest.mark.parametrize("stage,leaf", [
+    ("gemma", "_temp/records.jsonl"), ("audit", "_temp/records_audited.jsonl"),
+    ("reprune", "reprune_log.json"), ("crossmodal", "crossmodal.json"),
+    ("gc", "companions.json"), ("gc", "reserve.json"), ("assemble", "synthesis_input.md"),
+    ("extract", "_temp/manifest.json"), ("archive", "companions.json"),
+])
+@pytest.mark.parametrize("existing", [False, True], ids=["new", "replace"])
+def test_report_publication(video, monkeypatch, stage, leaf, existing):
+    if stage == "archive":
+        video, _, mount = _staged(video, monkeypatch)
+    if stage == "extract":
+        (video / "source/input.mp4").touch()
+        monkeypatch.setattr(vi, "_sh", lambda args: Mock(stderr=""))
+    path = video / "vision" / leaf
+    _reply(monkeypatch, stage, "stop")
+    if existing:
+        path.write_text("[]" if stage == "archive" else "earlier report")
+        path.chmod(0o640)
+        earlier = path.stat()
+    assert getattr(vi, stage)(str(video)) in (None, 0)
+    if stage == "archive" and not existing:
+        assert not path.exists() and (mount / "archive/source/companions/fixture.jpg").is_file()
+        return
+    text = path.read_text()
+    if stage == "assemble":
+        assert "### [00:01] text" in text
+    else:
+        data = json.loads(text)
+        if stage == "gemma":
+            assert data["keep_reason"] == "ordinary"
+        elif stage == "audit":
+            assert data["audit"]["correct"] is False
+        elif stage == "reprune":
+            assert data == [{"frame": "f.jpg", "keep": False, "reason": "ordinary"}]
+        elif stage == "crossmodal":
+            assert data["verdict"] == "clean"
+        else:
+            assert data == []
+    if existing:
+        assert path.stat().st_mode == earlier.st_mode
+        assert path.stat().st_ino != earlier.st_ino, "the earlier report was written in place"
+
+
+def test_report_control_downgrade(video, monkeypatch):
+    monkeypatch.setattr(vi, "_ollama_text_call", lambda prompt: '{"verdict":"confirmed_poison"}')
+    assert vi.crossmodal(video) == 0
+    assert json.loads((video / "vision/crossmodal.json").read_text())["verdict"] == "suspicious_topical_divergence_downgraded"

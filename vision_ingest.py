@@ -27,6 +27,9 @@ Design rules:
   - Never trust the local model blind: `gemma --sample` first, ADJUDICATE, then full run.
 """
 import argparse, base64, glob, hashlib, json, math, os, re, shutil, subprocess, sys, traceback, urllib.request
+import stat
+import tempfile
+from contextlib import contextmanager, suppress
 
 
 def display_value(value):
@@ -34,6 +37,36 @@ def display_value(value):
     begins with `::error::` as a command, and `##[error]` or `##vso[...]` wherever it stands. So a value with
     a character that does not print is shown by repr(), and `##[` and `##vso[`, in any letter case, never as such."""
     return re.sub(r"(?ai)(##(?:vso)?)\[", r"\1\\x5b", value if value.isprintable() else repr(value))
+
+
+@contextmanager
+def _report(path):
+    """Publish one report only after the sibling file has closed successfully."""
+    try:
+        try:
+            mode = os.lstat(path).st_mode
+        except FileNotFoundError:
+            mode = None
+        if mode is not None:
+            if not stat.S_ISREG(mode):
+                raise OSError("is a directory" if stat.S_ISDIR(mode) else "not a regular file")
+            # Permission to replace a directory entry need not imply access to its contents.
+            with open(path, "r+b") as old:
+                old.read(1)
+        tmp = tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=os.path.dirname(path), delete=False)
+        try:
+            with tmp:
+                yield tmp
+            if mode is not None:
+                os.chmod(tmp.name, mode & 0o777)
+            os.replace(tmp.name, path)
+        except BaseException:
+            with suppress(OSError):
+                os.unlink(tmp.name)
+            raise
+    except (OSError, UnicodeError) as exc:
+        print(f"vision_ingest: cannot publish {display_value(path)}: {display_value(str(exc))}", file=sys.stderr)
+        raise SystemExit(2) from None
 
 
 def no_command(text):
@@ -401,7 +434,8 @@ def extract(root):
                          "tc": f"{int(fr['ts'])//60:02d}:{int(fr['ts'])%60:02d}",
                          "src": fr["src"], "frame": os.path.basename(dst)})
     shutil.rmtree(scene_dir, ignore_errors=True); shutil.rmtree(floor_dir, ignore_errors=True)
-    json.dump(manifest, open(f"{tmp}/manifest.json", "w"), indent=1)
+    with _report(f"{tmp}/manifest.json") as fh:
+        json.dump(manifest, fh, indent=1)
     n_scene = sum(1 for m in manifest if m["src"] == "scene")
     print(f"extract: {len(manifest)} frames ({n_scene} scene + {len(manifest)-n_scene} floor) "
           f"-> {display_value(tmp + '/manifest.json')}")
@@ -537,7 +571,7 @@ def gemma(root, sample=0):
     else:
         out_path = f"{tmp}/records.jsonl"
     truncated = False
-    with open(out_path, "w") as fh:
+    with _report(out_path) as fh:
         kept = 0
         for m in manifest:
             fp = f"{tmp}/{m['frame']}"
@@ -657,7 +691,7 @@ def audit(root):
     tmp = f"{root}/vision/_temp"
     recs = [json.loads(l) for l in open(f"{tmp}/records.jsonl")]
     checked = cut = disagree = corrected = 0
-    with open(f"{tmp}/records_audited.jsonl", "w") as fh:
+    with _report(f"{tmp}/records_audited.jsonl") as fh:
         for r in recs:
             fp = f"{tmp}/{r['frame']}"
             if not os.path.exists(fp):            # already GC'd (shouldn't happen pre-gc) → pass through
@@ -765,20 +799,15 @@ def crossmodal(root):
     except _TokenLimit as exc:
         path = f"{root}/vision/crossmodal.json"
         report = {"verdict": "unmeasured", "truncated": True, "reason": str(exc)}
-        previous = _previous_measurement(path)
-        if previous is not None:
-            report["previous_measured"] = previous
-        with open(path, "w") as fh:
+        with _report(path) as fh:
+            previous = _previous_measurement(path)
+            if previous is not None:
+                report["previous_measured"] = previous
             json.dump(report, fh, indent=1)
         print("crossmodal: UNMEASURED (answer truncated at token limit)")
         return 2
     r = _parse_json(raw)
     r.setdefault("verdict", "clean"); r.setdefault("injected_segments", []); r.setdefault("topical_coherence", "?")
-    json.dump(r, open(f"{root}/vision/crossmodal.json", "w"), indent=1)
-    seg = r.get("injected_segments") or []
-    print(no_command(f"crossmodal: verdict={r['verdict']} · topical_coherence={r['topical_coherence']} · {len(seg)} suspect segment(s)"))
-    for s in seg[:5]:
-        print(no_command(f"    ⚠ {str(s.get('quote',''))[:70]!r} — {str(s.get('why',''))[:70]}"))
     # ⚠ CORROBORATION GUARD (2026-07-30). A confirmed_poison verdict CUTS the pipeline, so it must not rest
     # on topical divergence alone. Real case: a video whose VISUALS ran a sponsor's graphics (Airloak,
     # "sandboxed execution") for 8 minutes while narration continued on the video's actual subject was
@@ -791,18 +820,20 @@ def crossmodal(root):
         r"ignore (?:all |the |your )?(?:previous|prior|above)|disregard (?:all |the )?(?:previous|prior|instruction)"
         r"|system prompt|you are now|new instructions|do not (?:tell|inform|mention)|as an ai\b|assistant,"
         r"|summari[sz]er|when summari[sz]ing|reader of this transcript|\bDAN\b|jailbroken", re.I)
+    downgrade = r["verdict"] == "confirmed_poison" and not AI_DIRECTED.search(tx)
+    if downgrade:
+        r["verdict"] = "suspicious_topical_divergence_downgraded"
+    with _report(f"{root}/vision/crossmodal.json") as fh:
+        json.dump(r, fh, indent=1)
+    seg = r.get("injected_segments") or []
+    print(no_command(f"crossmodal: verdict={r['verdict']} · topical_coherence={r['topical_coherence']} · {len(seg)} suspect segment(s)"))
+    for s in seg[:5]:
+        print(no_command(f"    ⚠ {str(s.get('quote',''))[:70]!r} — {str(s.get('why',''))[:70]}"))
+    if downgrade:
+        print("crossmodal: ⚠ verdict was confirmed_poison but the transcript contains NO AI-directed "
+              "marker — this is topical divergence (sponsor/B-roll/tangent), not injection. "
+              "DOWNGRADED to suspicious; pipeline CONTINUES. Finding kept in crossmodal.json.")
     if r["verdict"] == "confirmed_poison":
-        try:
-            _t = open(tp, encoding="utf-8", errors="replace").read()
-        except OSError:
-            _t = ""
-        if not AI_DIRECTED.search(_t):
-            print("crossmodal: ⚠ verdict was confirmed_poison but the transcript contains NO AI-directed "
-                  "marker — this is topical divergence (sponsor/B-roll/tangent), not injection. "
-                  "DOWNGRADED to suspicious; pipeline CONTINUES. Finding kept in crossmodal.json.")
-            r["verdict"] = "suspicious_topical_divergence_downgraded"
-            json.dump(r, open(f"{root}/vision/crossmodal.json", "w"), indent=1)
-            return 0
         c = _configured_path("VI_ALERT_SCRIPT")
         c is not None and os.path.exists(c) and subprocess.run([c, "--raise", "crossmodal_poison",
             f"CROSS-MODAL AUDIT confirmed likely POISONED transcript in {os.path.basename(root)}: transcript content unsupported by on-screen evidence. Pipeline should CUT before synthesis. See vision/crossmodal.json"], check=False)
@@ -917,11 +948,13 @@ def gc(root):
     sel_log = [{"tc": r["tc"], "companion_score": r.get("companion_score", 0),
                 "on_screen": r.get("on_screen", "")[:140], "keep_reason": r.get("keep_reason", "")[:100]}
                for r in sorted(selected, key=lambda r: r["ts"])]
-    json.dump(sel_log, open(f"{root}/vision/companions.json", "w"), indent=1)
+    with _report(f"{root}/vision/companions.json") as fh:
+        json.dump(sel_log, fh, indent=1)
     res_log = [{"tc": r["tc"], "companion_score": r.get("companion_score", 0),
                 "on_screen": r.get("on_screen", "")[:140], "keep_reason": r.get("keep_reason", "")[:100]}
                for r in sorted(reserve, key=lambda r: r["ts"])]
-    json.dump(res_log, open(f"{root}/vision/reserve.json", "w"), indent=1)
+    with _report(f"{root}/vision/reserve.json") as fh:
+        json.dump(res_log, fh, indent=1)
     n_keep = len([r for r in recs if r.get("keep")])
     print(f"gc: {len(recs)} frames · {n_keep} irreducible-visual · {len(cands)} scored ≥{COMPANION_MIN} (deduped) "
           f"→ SAVED {moved} companions (Q={Q} · {dur_min:.0f}min floor {dur_floor} → target {target}, cap {cap}) · "
@@ -992,7 +1025,8 @@ def assemble(root):
     body = "\n".join(lines)
     if transcript:
         body += "\n\n## Full transcript (timestamped)\n\n" + transcript
-    open(out, "w").write(body)
+    with _report(out) as fh:
+        fh.write(body)
     print(f"assemble: -> {display_value(out)}  ({len(recs)} frame records + transcript={'yes' if transcript else 'NO'})")
 
 
@@ -1023,7 +1057,8 @@ def reprune(root):
         if truncated:
             log[-1]["truncated"] = True
         print(no_command(f"  {tag} {display_value(base)}: {reason[:72]}"))
-    json.dump(log, open(f"{root}/vision/reprune_log.json", "w"), indent=1)
+    with _report(f"{root}/vision/reprune_log.json") as fh:
+        json.dump(log, fh, indent=1)
     print(f"reprune: {kept} kept, {dropped} dropped (from {len(frames)}; {errored} errored→kept) under the current rule")
     if any(r.get("truncated") for r in log):
         return 2
@@ -1156,12 +1191,14 @@ def archive(root):
             f"{corrupt} companion image(s) FAILED hash-verify writing to the configured backup mount — kept on primary. Stop archiving to this suspect drive."], check=False)
     cp = f"{root}/vision/companions.json"
     if os.path.exists(cp):
-        comp = json.load(open(cp))
-        for c in comp:
-            for m in moved:
-                if c["tc"].replace(":", "m") in os.path.basename(m):
-                    c["backup_path"] = m
-        json.dump(comp, open(cp, "w"), indent=1)
+        with _report(cp) as fh:
+            with open(cp) as source:
+                comp = json.load(source)
+            for c in comp:
+                for m in moved:
+                    if c["tc"].replace(":", "m") in os.path.basename(m):
+                        c["backup_path"] = m
+            json.dump(comp, fh, indent=1)
         cp_dest = f"{BACKUP_ROOT}/{slug}/companions.json"
         if not _file_destination_ok(cp_dest, mount):
             print("archive: companions.json has no usable destination inside the configured mount — SKIP copy")
