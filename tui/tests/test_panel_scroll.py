@@ -1,5 +1,8 @@
 """Panels with more lines than fit: every line can be reached with the wheel and with the keys, a click takes the row on the
 screen, and a refresh leaves the place as it is."""
+import asyncio
+import time
+
 import pytest
 
 from fleet_tui.models import HealthSnapshot, Job
@@ -29,6 +32,21 @@ async def _draw(app, pilot, data):
     app._apply(data)
     await pilot.pause()
     await pilot.pause()
+
+
+async def _until(pilot, ready, seconds=10):
+    """Wait until ready() is true. A slow machine needs longer than any fixed pause; an error of ready() counts as "not yet"."""
+    end = time.monotonic() + seconds
+    while True:
+        await pilot.pause()
+        try:
+            if ready():
+                return
+        except Exception:
+            pass
+        if time.monotonic() >= end:
+            return
+        await asyncio.sleep(.02)
 
 
 def _screen(app):
@@ -315,14 +333,14 @@ async def test_in_a_low_terminal_every_panel_can_still_be_reached(monkeypatch, t
         app.animation_level = "none"
         if terminal:
             app.action_toggle_terminal()
-            await pilot.pause(.2)
-            assert app.query_one("#terminal").region.bottom <= 19   # over the footer
+            await _until(pilot, lambda: 0 < app.query_one("#terminal").region.bottom <= 19)
+            assert 0 < app.query_one("#terminal").region.bottom <= 19   # drawn, and over the footer
             app.action_toggle_terminal()
             await pilot.pause()
         app.set_focus(app.query_one("Tabs"))
         for pid in app.PANEL_TITLES:
             await pilot.press("tab")
-            await pilot.pause(.2)
+            await _until(pilot, lambda: app.focused.id == pid and app.query_one("#" + pid).region.bottom <= 19 and _inside(app, pid)[0].strip())
             assert app.focused.id == pid
             line = _inside(app, pid)[0]
             assert line.strip(), pid
