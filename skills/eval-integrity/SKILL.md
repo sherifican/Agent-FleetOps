@@ -195,9 +195,10 @@ one judge that was fixed beforehand; with another panel the gap was negligible (
 Pair each planted fault with its correct twin. Report both rates — faults caught and correct twins passed.
 Set the lowest acceptable value of each beforehand. If the judge misses either, do not count its verdicts;
 test a changed judge on fresh labelled cases.
-If the judge has to say whether required steps were carried out, give it the action trace, in the test as in
-real grading, and in one pair skip a required check but keep the final answer identical. Judges shown only
-the final answer are reported not to tell such runs apart (arXiv 2611.33012).
+If the verdict depends on what was done, such as a required step, the order of steps or a forbidden action,
+give the judge the action trace, in the test as in real grading. Include a pair with identical final answers in
+which one run breaks the rule being judged: it skips the required check, say, or sends what must not be sent.
+Judges shown only the final answer are reported to miss errors that leave it unchanged (arXiv 2611.33012).
 
 Among negatives, count near misses separately from obvious errors. On one benchmark for locating
 screen elements, an off-the-shelf verifier is reported to accept 64.7% of plausible but incorrect predictions
@@ -483,8 +484,8 @@ you state rather than an absence you assume.
 - [ ] The control is genuinely clean/correct, verified by inspection (not assumption).
 - [ ] Every ground-truth label checked against the actual artifact.
 - [ ] The scorer cannot pass a KNOWN-WRONG output (adversarially checked).
-- [ ] Any model judge was frozen and checked against hand labels and fault/twin pairs, with the same evidence it gets in real grading. A judge of required steps saw the action traces and a pair with a skipped check and the same final answer. The judge met the minimum set beforehand for faults caught and for twins passed. Near misses and obvious errors are counted separately.
-- [ ] Negative controls involving a model use a preset majority over at least three runs, with red counts recorded. Any comparison for a regression reports passes and trials for both versions, the observed change and the smallest detectable drop. Where the data rule out a loss larger than the limit set beforehand, the report names that limit.
+- [ ] Any model judge was frozen and checked against hand labels and fault/twin pairs, with the same evidence it gets in real grading. A judge of what was done (required steps, their order, forbidden actions) saw the action traces, and a pair with the same final answer in which one run broke the rule being judged. The judge met the minimum set beforehand for faults caught and for twins passed. Near misses and obvious errors are counted separately.
+- [ ] Negative controls involving a model use a preset majority over at least three runs, with red counts recorded. Any comparison for a regression reports passes and trials for both versions, the observed change and the smallest detectable drop. Where the data only rule out a loss larger than the limit set beforehand, the conclusion says exactly that and names the limit; it does not say “no regression”.
 - [ ] Any detector/scan/gate whose result is "clean / nothing found" has been shown to go **RED on a known positive** (fixture, unpatched tree, planted defect) — this session, not historically.
 - [ ] Every guard AND every measurement PROBE IMPORTS the shipping module it protects/measures (a local re-implementation is satisfied by construction) and exercises the SHIPPING entry point, not a test-only sibling.
 - [ ] Any comment/docstring claiming an instrument MIRRORS or REPLICATES production has been VERIFIED this session, or the claim deleted — and the instrument IMPORTS what it claims to reproduce rather than restating it.

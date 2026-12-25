@@ -8,7 +8,7 @@ Before an agent edits a shared file, it reads a repository-root `.driver_lock`. 
 
 The lock covers the files it claims. It does not cover a limit that several writers share, such as a budget or a maximum number of entries: two agents that each check first and then write can both use up the last of it. Hold one lock across the check and the write there too. In one simulated company database, budget caps shared by parallel writers still needed database locks, even with a commit gate in front of the database (arXiv 2612.01881).
 
-If a write times out, read the state back before retrying. An effect you do not see yet may still arrive. Repeat the write only if it is confirmed that the first attempt had no effect and can no longer have one, or if the receiver recognises the repeat by the same operation ID and applies the write only once. Otherwise settle the first attempt before writing again.
+If a write times out, read the state back before retrying, where the receiver offers a way to. An effect you do not see yet may still arrive. Repeat the write only if it is confirmed that the first attempt had no effect and can no longer have one, or if the receiver recognises the repeat by the same operation ID and applies the write only once. Otherwise settle the first attempt before writing again.
 
 **ADOPTER COMMAND:**
 
