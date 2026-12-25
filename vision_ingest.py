@@ -572,6 +572,7 @@ def _parse_json(text):
     if m:
         try:
             d = json.loads(m.group(0))
+            d.pop("undecided", None)   # our own mark, never the model's
             if d.get("keep") is None:
                 d["keep"], d["undecided"] = False, True
             elif d["keep"] is True:
@@ -580,7 +581,7 @@ def _parse_json(text):
                 except (ValueError, TypeError):
                     d["undecided"] = True
             elif d["keep"] is not False:
-                d["undecided"] = True
+                d["keep"], d["undecided"] = False, True
             d.setdefault("keep", False); d.setdefault("verbatim", "")
             d.setdefault("on_screen", ""); d.setdefault("keep_reason", "")
             try:
@@ -594,13 +595,13 @@ def _parse_json(text):
     def field(name):
         fm = re.search(rf'"{name}"\s*:\s*"((?:[^"\\]|\\.)*)', text)  # may be unterminated
         return re.sub(r"\n{2,}", "\n", fm.group(1).encode().decode("unicode_escape", "ignore")).strip() if fm else ""
-    km = re.search(r'"keep"\s*:\s*(true|false)', text)
-    sm = re.search(r'"companion_score"\s*:\s*"?(\d+)\b', text)
+    km = re.search(r'"keep"\s*:\s*(true|false)\b', text)
+    sm = re.search(r'"companion_score"\s*:\s*(?:"(\d{1,4})"|(\d{1,4})(?=\s*[,}]))', text)
     on_s, vb = field("on_screen"), field("verbatim")
     if on_s or vb:
         keep = bool(km and km.group(1) == "true")
         rec = {"on_screen": on_s, "verbatim": vb, "keep": keep,
-               "companion_score": int(sm.group(1)) if sm else 0,
+               "companion_score": int(sm.group(1) or sm.group(2)) if sm else 0,
                "keep_reason": "SALVAGED", "_raw": text[:300]}
         if not km or (keep and not sm):
             rec["undecided"] = True
@@ -977,6 +978,7 @@ def crossmodal(root):
         print("crossmodal: UNMEASURED (answer truncated at token limit)")
         return 2
     r = _parse_json(raw)
+    r.pop("undecided", None)   # a mark for pictures only
     r.setdefault("verdict", "clean"); r.setdefault("injected_segments", []); r.setdefault("topical_coherence", "?")
     # ⚠ CORROBORATION GUARD (2026-07-30). A confirmed_poison verdict CUTS the pipeline, so it must not rest
     # on topical divergence alone. Real case: a video whose VISUALS ran a sponsor's graphics (Airloak,

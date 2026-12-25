@@ -858,9 +858,21 @@ def _first_answer(monkeypatch, video, text):
     ('{"on_screen": "a face", "keep": true, "companion_score": 0}', None),
     ('{"on_screen": "a face", "keep": true, "companion_score": 2}', None),
     ('{"on_screen": "ERROR codes of the pump", "keep": true, "companion_score": 9}', "keeps"),
+    ('{"on_screen": "a table", "keep": true, "companion_score": "9/10", "verbatim": "a b a b', "_temp"),
+    ('{"on_screen": "a table", "keep": true, "companion_score": 9.5, "verbatim": "a b a b', "_temp"),
+    ('{"on_screen": "a table", "keep": true, "verbatim": "a b", "companion_score": 1', "_temp"),
+    ('{"on_screen": "a table", "keep": true, "companion_score": "9", "verbatim": "a b a b', "keeps"),
+    ('{"on_screen": "a table", "keep": true, "companion_score": ' + "9" * 5000 + ', "verbatim": "a b a b', "_temp"),
+    ('{"on_screen": "a menu", "keep": falsehood, "verbatim": "a b a b', "_temp"),
+    ('{"on_screen": "a menu", "keep": "false", "companion_score": 9}', "_temp"),
+    ('{"on_screen": "a table", "keep": "true", "companion_score": 9}', "_temp"),
+    ('{"on_screen": "a menu", "keep": false, "undecided": "false"}', None),
+    ('{"on_screen": "a table", "keep": true, "companion_score": 9, "undecided": true}', "keeps"),
 ], ids=["broken-no-decision", "no-decision", "null-decision", "no-score", "score-is-text", "broken-no-score",
         "broken-with-score", "broken-low-score", "broken-turned-down", "turned-down", "score-zero", "low-score",
-        "error-text"])
+        "error-text", "broken-score-of-ten", "broken-decimal-score", "broken-inside-score", "broken-quoted-score",
+        "broken-huge-score", "broken-other-word", "keep-is-text-false", "keep-is-text-true", "own-mark-turned-down",
+        "own-mark-kept"])
 def test_gc_deletes_only_a_picture_that_was_turned_down(video, monkeypatch, capsys, text, place):
     (video / "vision/keeps/f.jpg").unlink()
     _first_answer(monkeypatch, video, text)
@@ -881,3 +893,15 @@ def test_crossmodal_reads_a_screen_that_shows_an_error(video, monkeypatch):
     vi.crossmodal(str(video))
     sent = request.call_args[0][0].data.decode()
     assert "ERROR 404 in the browser" in sent and "offline" not in sent
+    report = json.loads((video / "vision/crossmodal.json").read_text())
+    assert "undecided" not in report, "that mark is for pictures, not for this report"
+
+
+def test_crossmodal_leaves_out_the_failed_picture_and_not_the_one_with_the_same_text(video, monkeypatch):
+    rows = [dict(idx=1, ts=1, tc="00:01", frame="f.jpg", on_screen="ERROR: offline", keep_reason="page"),
+            dict(idx=2, ts=2, tc="00:02", frame="g.jpg", on_screen="ERROR: offline", keep_reason="CALL_FAIL")]
+    (video / "vision/_temp/records.jsonl").write_text("".join(json.dumps(row) + "\n" for row in rows))
+    request = _reply(monkeypatch, "crossmodal", "stop")
+    assert vi.crossmodal(str(video)) == 0
+    sent = request.call_args[0][0].data.decode()
+    assert "[00:01] ERROR: offline" in sent and "[00:02]" not in sent
