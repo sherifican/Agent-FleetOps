@@ -58,13 +58,13 @@ after every step.
 ```mermaid
 flowchart TD
     W["Fleet activity <br/>local + cloud model legs"] --> T["fleet-tui <br/>OBSERVE - refresh loop is read-only <br/>owner-triggered controls, nothing autonomous"]
-    L["driver lock <br/>SERIALIZE - one writer per tree <br/>(specs/driver-lock-protocol)"] -->|gates writes| W
+    L["driver lock <br/>SERIALIZE - one writer per repository <br/>(specs/driver-lock-protocol)"] -->|gates writes| W
     W --> G["guard/ <br/>VERIFY - drift guards"]
-    TP["teeth_prover <br/>can each judging check fail?"] -->|proves| G
+    TP["teeth_prover <br/>can the 10 judging checks fail?"] -->|proves| G
     G -->|"0 clean / 1 violation / 2 UNMEASURED <br/>(2 dominates 1)"| V{verdict}
     W --> C["curation loop <br/>EVOLVE - propose rule changes"]
     C --> H["review panel <br/>verifier first, then independent-model vote"]
-    H --> A["deterministic apply <br/>exact-match or refuse"] --> D["second-model diff audit"] --> R["(git - every pass revertible)"]
+    H --> A["deterministic apply <br/>exact-match or refuse"] --> D["second-model diff audit"] --> R["(git - tracked edits revertible)"]
     style TP fill:#1a3a2a,stroke:#39d36f
     style H fill:#3a2a1a,stroke:#ffb347
 ```
@@ -971,7 +971,7 @@ and [`fleet-model-routing`](skills/fleet-model-routing/SKILL.md); use the [routi
 
 **Audit the test before trusting it** (from `skills/eval-integrity`):
 
-![Audit the test before trusting it: an eval says PASS. Four scenes show where the audit can stop, ending with the case that earns trust. Could ground truth leak into input or scoring? If yes, the result counts as inflated: fix the leak first. If no, has a clean, current, reachable control been seen failing? If not, the check is decoration, not evidence. If yes, were the raw inputs and outputs eyeballed? If not, the PASS is still a claim: look at the raw data first. Trust the result only after all three.](docs/anim/audit-the-test.gif)
+![Audit the test before trusting it: an eval says PASS. Four scenes show where the audit can stop, ending with the case that earns trust. Could ground truth leak into input or scoring? If yes, the result counts as inflated: fix the leak first. If no, has the check been seen failing on a known-bad case, beside a clean control? If not, the check is decoration, not evidence. If yes, were the raw inputs and outputs eyeballed? If not, the PASS is still a claim: look at the raw data first. Trust the result only after all three.](docs/anim/audit-the-test.gif)
 
 <details><summary>diagram source (mermaid)</summary>
 
@@ -979,7 +979,7 @@ and [`fleet-model-routing`](skills/fleet-model-routing/SKILL.md); use the [routi
 flowchart TD
     E[an eval says PASS] --> Q1{"could ground truth <br/>leak into input or scoring?"}
     Q1 -->|yes| INF["INFLATED - fix the leak first"]
-    Q1 -->|no| Q2{"has the CONTROL been seen failing? <br/>clean - current - reachable"}
+    Q1 -->|no| Q2{"has the CHECK been seen failing? <br/>known-bad case - clean control"}
     Q2 -->|no| DEC["a check nobody watched fail <br/>is decoration, not evidence"]
     Q2 -->|yes| Q3{"eyeballed raw inputs <br/>and outputs?"}
     Q3 -->|yes| T([trust the result])
