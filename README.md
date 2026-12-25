@@ -114,45 +114,50 @@ hardly any computing. The receipts below tell what came just before: six files f
 and 4:09 pm. The `openai/` before its name there is a display fault that was fixed a day later; none of those files came
 from OpenAI.
 
-![fleet-tui v5.71 on December 23, 2026, monitoring two boxes: six cloud runs in flight, gemma4:12b loaded on the second box, and panels for health, jobs, backups, inbox and downloads](docs/fleet_tui_screenshot.png)
+![fleet-tui v5.59 on December 11, 2026, monitoring two boxes: five cloud runs of grok, codex and Claude in flight, a table of local models with their runs and failures, and panels for health, jobs, backups, inbox and downloads](docs/screenshots/fleet_tui_v5.59_2026-12-11.png)
 
-**December 23, 2026, version 5.71: the newest picture, panel by panel.** Earlier pictures, with their dates and what
-changed between them, are in [docs/screenshots](docs/screenshots/README.md).
+**December 11, 2026, 4:11 pm, version 5.59: the whole screen, panel by panel.** Newer and older pictures, with their
+dates and what changed between them, are in [docs/screenshots](docs/screenshots/README.md).
 
 Two boxes on one screen, in resizable collapsible cards. The left column is this box: services and stability beside
 CPU, memory, disk and per-GPU readings; the models, split into in-flight, loaded and idle; and the governance panel.
 That panel has the live, admitted, shadow, refused and stale counts of each provider lane, and beside them a LOCAL block
 with the runs, the failures and the last run of each local model on each box. Under both stand the receipts that
 dispatches write, and at the bottom past requests for advice. The right column starts with the second box over the LAN:
-its own CPU, memory and disk, both of its GPUs read separately, its temperatures, its ollama version and the model it
-has loaded.
+its own CPU, memory and disk, both of its GPUs read separately, its temperatures, its ollama version and the models it
+has on disk.
 
 Some panels mix the boxes on purpose. Receipts give each box its own column, and the jobs panel lists the scheduled
 jobs of both side by side, so a job that exists on only one of them is visible without comparing anything. The header
 shows the running version, which is how a relaunch proves it picked up fresh code rather than a cached build.
 
-What the monitor is *for* is in the cloud rows. **Six runs are in flight**: one codex run on GPT-6.1 Terra, 28 seconds
-old, and five Claude agents on Opus 5.6, the oldest at 136 minutes. Each row names the work it was given, so an agent
-that says it is still working can be checked against the row. One of the five is the agent that took this picture. The
-lane table keeps the boxes apart, too: codex has 829 admits from this box and 5 from the second, because a single
-pooled number hides which machine did the work.
+What the monitor is *for* is in the cloud rows. **Five runs are in flight, through three providers**: a grok session and
+codex on GPT-6.2 Sol, both 2 minutes old and both on the same task, a second reading of one news brief; codex on GPT-6
+Astra (1 minute); a Claude agent on Fable 5.2 that drafts alert triage (8 minutes); and a grok dispatch (39 seconds).
+Each row names the work it was given, so an agent that says it is still working can be checked against the row. The lane
+table keeps the boxes apart, too: codex has 659 admits from this box and 4 from the second, because a single pooled
+number hides which machine did the work.
 
-The second box has `gemma4:12b` loaded on its discrete GPU, 8.1 GB, last measured at **55.6 tok/s**. The row tells that
-the model is loaded; the GPU line tells whether it works at that moment. Here it does not: that GPU is at
-**0% / 33°C / 2.0 W**.
+The local models have no run in flight at that moment, and the screen still tells what they did. The LOCAL block counts
+65 runs of `qwen3.8:27b` on the second box without a failure, and 10 runs of `qwen4-q6k` there, 4 of them failed. Seven
+receipts in the right-hand column are `format.py` and `governance.py`, written by `qwen3.8:27b` in the night of December
+10: the two source files that draw this very block.
 
-Nothing here is painted green. The CPU is at 88°C and the main disk is 87% full. The posture panel reports a `PARTIAL`
-backup and names the dependencies that are behind upstream; which and how many is replaced here. The inbox holds three
-items, the first of them four failed automations. The number in `JOBS (47)` counts the scheduled jobs of this box only, and
-`↓ 35 more` on the lower border says that 35 lines of the panel, both columns together, do not fit. Two DOWNLOADS rows
-carry pieces of a shell command: `$q`, and a file name with the semicolon that followed it. That fault was still open on
-that day. Six past requests for advice are listed with `correct=?`, because nobody has recorded yet whether the advice
-was right. A monitor that only ever showed green would be the one worth distrusting.
+Nothing here is painted green. The CPU is at 75°C and the main disk is 88% full. On the second box 27.28 of 31.9 GB of
+video memory are in use although its ollama has no model loaded: something else holds that memory, and this screen does
+not say what. One grok run is marked stale. The posture panel reports a `PARTIAL` backup and names the dependencies that
+are behind upstream; which and how many is replaced here. The inbox holds six items, the first of them four failed
+automations. The number in `JOBS (52)` counts the scheduled jobs of this box only; the panel has room for eight of them
+and does not say that it cut the rest, which a later version does. Two DOWNLOADS rows carry pieces of a shell command.
+Two past requests for advice are listed with `correct=?`, because nobody has recorded yet whether the advice was right.
+A monitor that only ever showed green would be the one worth distrusting.
 
-*The LAN address is a documentation placeholder. Some private names, titles, paths and questions are replaced by neutral
-text, and so are the lines that describe the security state of my machines: which dependencies are behind and how many,
-the versions of ollama, a line about the backup, the names of failed automations and of an outside project. The
-[page of screenshots](docs/screenshots/README.md) lists what was replaced. Every measured value is real and unchanged. As of December 23, 2026, both headers show a newer in-house build than the `tui/` sources exported here.*
+*The LAN address is a documentation placeholder. Some private titles and questions are replaced by neutral text, and so
+are the lines that describe the security state of my machines: which dependencies are behind and how many, the version
+of ollama, a line about the backup, the names of failed automations and of an outside project, and a detail of a
+supply-chain alert. The [page of screenshots](docs/screenshots/README.md) lists what was replaced. Every measured value
+is real and unchanged. As of December 23, 2026, both headers show a newer in-house build than the `tui/` sources
+exported here.*
 
 ### The same fleet from a phone
 

@@ -1,11 +1,12 @@
 # Screenshots of fleet-tui, by date
 
-The [README](../../README.md#fleet-tui-running) shows the current picture of the monitor and the one of
-December 9, 2026. When I replace the current one, it gets a dated entry here. Newest first.
+The [README](../../README.md#fleet-tui-running) shows the pictures of December 9 and December 11, 2026. All pictures,
+newer ones too, have a dated entry here. Newest first.
 
 | Date | Version | Picture |
 |---|---|---|
-| 2026-12-23 | v5.71 | [current](#2026-12-23-v571-current) |
+| 2026-12-23 | v5.71 | [five Claude agents and a codex run](#2026-12-23-v571) |
+| 2026-12-11 | v5.59 | [grok, codex and Claude, and a table of local models](#2026-12-11-v559) |
 | 2026-12-09 | v5.58 | [Qwen4 on the main box](#2026-12-09-v558) |
 | 2026-09-04 | v5.39 | [three codex runs at once](#2026-09-04-v539) |
 | 2026-08-31 | v5.31 | [the second box under load](#2026-08-31-v531) |
@@ -21,26 +22,22 @@ replaced too, in every picture and in square brackets: how many dependencies are
 ones and in which versions (`[name and versions]`), the version of ollama (`[ver.]`), a line about the backup, and in
 the inbox the names of failed automations and of an outside project. What was replaced is listed under each picture.
 
-## 2026-12-23, v5.71 (current)
+## 2026-12-23, v5.71
 
-<!-- Before docs/fleet_tui_screenshot.png is replaced: copy it to fleet_tui_v5.71_2026-12-23.png in this folder and point
-     the image and the link of this entry to that copy. Otherwise this entry shows the next picture. -->
-
-[![fleet-tui v5.71 on December 23, 2026: six cloud runs in flight and gemma4:12b loaded on the second box](../fleet_tui_screenshot.png)](../fleet_tui_screenshot.png)
+[![fleet-tui v5.71 on December 23, 2026: six cloud runs in flight and gemma4:12b loaded on the second box](fleet_tui_v5.71_2026-12-23.png)](fleet_tui_v5.71_2026-12-23.png)
 
 **What it shows.** Six cloud runs in flight: one codex run on GPT-6.1 Terra and five Claude agents, each with its
 task and its running time. The third agent, on monitor screenshots, is the one that took this picture. The
-second box has `gemma4:12b` loaded. The [README](../../README.md#fleet-tui-running) goes through it panel by panel.
+second box has `gemma4:12b` loaded on its discrete GPU, 8.1 GB, last measured at 55.6 tokens per second. That GPU is at
+0%, 33°C and 2.0 W at that moment: the row tells that the model is loaded, the GPU line whether it works.
 
-**What changed since v5.58.**
+**What changed since v5.59.**
 
-- GOVERNANCE has a LOCAL block beside the lanes: runs, failures and last run for each local model on each box.
 - A panel that cannot show all its lines says how many are hidden, as JOBS does here with `↓ 35 more`. That counts the
   lines of the whole panel, both columns together. The `47` in its title counts the jobs of the main box only. The
   older pictures cut lines off without a word.
-- Receipts of local models no longer carry the prefix `openai/`.
+- The LOCAL block has lost its `adm` column, which never held anything but a dash.
 - POSTURE no longer shows an aborted backup once a later push has gone through.
-- A Claude agent's row names its model, here `Claude (Opus 5.6)` instead of `Claude (Claude)`.
 
 **Still wrong.** Two of the DOWNLOADS rows carry pieces of the shell command that fetched the file: `prompt_v[ver.].go;`
 with its semicolon, and `$q`. That is the first fault described under v5.58.
@@ -52,6 +49,36 @@ machine, and exported the picture itself. The panel heights were set so that onl
 one host name (three times, `api.example`); one project name in a receipt; three questions under ADVICE; the version of
 ollama on the second box and in one file name (twice); in POSTURE the number of dependencies behind and the three lines
 that name one; in INBOX the names of the four failed automations.
+
+This was the README's second picture until the one of December 11 took its place.
+
+## 2026-12-11, v5.59
+
+[![fleet-tui v5.59 on December 11, 2026: five cloud runs of three providers in flight and a table of local models](fleet_tui_v5.59_2026-12-11.png)](fleet_tui_v5.59_2026-12-11.png)
+
+**What it shows.** Five cloud runs in flight at 4:11 pm: two on grok, two on codex (GPT-6.2 Sol and GPT-6 Astra) and one
+Claude agent on Fable 5.2, between 39 seconds and 8 minutes old. No local model is loaded. The LOCAL block lists what the
+local models had done until then, and the receipts of the second box show seven source files of this monitor written by
+`qwen3.8:27b`. The [README](../../README.md#fleet-tui-running) goes through it panel by panel.
+
+**What changed since v5.58.**
+
+- GOVERNANCE has a LOCAL block beside the lanes: runs, failures and last run for each local model on each box. It counts
+  only dispatches that wrote a receipt, and says so.
+- Receipts of local models no longer carry the prefix `openai/`.
+- The Claude agent's row names its model, here `Claude (Fable 5.2)` instead of `Claude (Claude)`.
+
+**What is not in order.** The main disk is 88% full, the last backup was `PARTIAL`, dependencies are behind upstream, and
+the inbox holds six items. JOBS shows eight of the 52 jobs of the main box and does not say that the rest is cut off. Two
+of the DOWNLOADS rows carry pieces of shell commands, the first fault described under v5.58. On the second box 27.28 of
+31.9 GB of video memory are in use while its ollama has nothing loaded.
+
+**How it was made.** I exported it from the running monitor. The frame of the terminal window is cut off.
+
+**Replaced:** the address; the titles of two cloud rows; one question under ADVICE; the version of ollama on the second
+box; in POSTURE a line about the backup, the number of dependencies behind and a second count beside it, and the three
+lines that name one; in INBOX the names of the failed automations, the project in the GitHub alert and the detail of the
+supply-chain alert.
 
 ## 2026-12-09, v5.58
 
