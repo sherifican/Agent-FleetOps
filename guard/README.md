@@ -289,12 +289,13 @@ leaves a lower bound. Both ordinary and release runs report the skipped paths an
 mark the count UNMEASURED (2). The exception is a suite in which a declared library that is
 not installed explains every failed module and every skipped one, with nothing deselected: the
 missing library is reported instead, as a skipped check in an ordinary run and as UNMEASURED in
-a release run. For a skipped module the evidence is `pytest.importorskip`: the child wraps it,
-imports the same name again after the skip and records which module was not found. A skip with
+a release run. For a skipped module the evidence is `pytest.importorskip`: the child wraps it and
+records the import error behind the skip that ended the module. A skip with
 another cause (`pytest.skip`, a version that is too old, a module that is not declared) is
 reported as a skip. A skip
-during test execution leaves collection intact. Any actual deselection
-is UNMEASURED naming deselection; exit status 5 without deselection names the
+during test execution leaves collection intact. Any deselection reported to
+`pytest_deselected` is UNMEASURED naming deselection (a hook that drops items without
+reporting them stays unseen); exit status 5 without deselection names the
 absence of collected tests. No stdout or stderr text supplies, changes or
 contradicts the total: literal-newline IDs, collection-finish hook lines and
 post-summary output have no role in the count decision, even when they look

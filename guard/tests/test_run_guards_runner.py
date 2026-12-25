@@ -130,8 +130,8 @@ def test_unconfigured_optional_integrations_are_skipped_not_unmeasured():
     # The four by name: the totals alone would also fit another skipped step and a silent one of these.
     named = [line for line in out.splitlines() if "NOT CONFIGURED (skipped, not UNMEASURED): " in line]
     assert len(named) == 4, out
-    for line, what in zip(named, ("mutation harness", "fetch-gate selftest", "PASSBACK_OUTBOX", "COMMS_ROOT")):
-        assert what in line, named
+    for what in ("mutation harness", "fetch-gate selftest", "PASSBACK_OUTBOX", "COMMS_ROOT"):
+        assert [what in line for line in named].count(True) == 1, named
     # The one remaining UNMEASURED is the leg-liveness DRY RUN: a check that ran and declined to
     # assert, because no leg was probed. That distinction is the whole point of the split.
     assert steps["unmeasured"] == "1", out

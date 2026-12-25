@@ -1455,7 +1455,10 @@ ONE_DESELECTED = """def pytest_collection_modifyitems(config, items):
     {"test_self_skip.py": SELF_SKIP},
     {"test_ok.py": "def test_a(): pass\n", "test_self_skip.py": SELF_SKIP},
     {"test_self_skip.py": "import pytest\npytest.importorskip('wrapper')\n"},
-], ids=["beside a failed import", "alone", "beside a good module", "through a local module"])
+    {"test_self_skip.py": "import pytest\npytest.importorskip('helper')\n", "helper.py": SELF_SKIP},
+    {"test_self_skip.py": "import pytest\npytest.importorskip('r33_missing_dep', reason='')\n"},
+], ids=["beside a failed import", "alone", "beside a good module", "through a local module",
+        "through a local module that skips itself", "with an empty reason"])
 def test_a_missing_declared_library_explains_a_module_that_skips_itself(tmp_path, bodies):
     """The monitor suite without its library: most modules fail to import, two skip themselves."""
     tests = _dependency_project(tmp_path, bodies)
@@ -1477,9 +1480,13 @@ def test_a_missing_declared_library_explains_a_module_that_skips_itself(tmp_path
     ("import pytest\ntry:\n    pytest.importorskip('r33_missing_dep')\n"
      "except pytest.skip.Exception:\n    pytest.skip('not today', allow_module_level=True)\n",
      "", "tests/test_other.py"),
+    ("import pytest\ntry:\n    pytest.importorskip('r33_missing_dep', reason='not today')\n"
+     "except pytest.skip.Exception:\n    pytest.skip('not today', allow_module_level=True)\n",
+     "", "tests/test_other.py"),
     ("def test_a(): pass\n", ONE_DESELECTED, "deselection"),
 ], ids=["an undeclared import", "a broken module", "an undeclared importorskip", "a version too old",
-        "an explicit skip", "an explicit skip after a caught one", "a deselected test"])
+        "an explicit skip", "an explicit skip after a caught one",
+        "an explicit skip in the words of a caught one", "a deselected test"])
 @pytest.mark.parametrize("self_skip", [True, False], ids=["with a self-skip", "without"])
 def test_a_missing_declared_library_does_not_excuse_anything_else(
         tmp_path, other, conftest, said, self_skip):
@@ -1493,6 +1500,30 @@ def test_a_missing_declared_library_does_not_excuse_anything_else(
     reading = mod._collect(tmp_path, "tests")
     ordinary, lines = _dependency_check(tmp_path, reading)
     assert reading[0] is None and ordinary == 2 and said in reading[1], (reading, lines)
+
+
+@pytest.mark.parametrize("first, later, explained", [
+    ("raise ImportError('broken')", "import r33_missing_dep", False),
+    ("import r33_missing_dep", "pass", True),
+], ids=["another error first", "the library first"])
+def test_a_skip_is_explained_by_the_import_that_caused_it(tmp_path, first, later, explained):
+    """A local module can fail in another way, or not at all, when it is imported a second time."""
+    tests = _dependency_project(tmp_path, {
+        "test_self_skip.py": "import pytest\npytest.importorskip('wrapper', exc_type=ImportError)\n"})
+    (tests / "wrapper.py").write_text(
+        "import sys\nif not hasattr(sys, 'r33_seen'):\n"
+        f"    sys.r33_seen = True\n    {first}\nelse:\n    {later}\n")
+    assert mod._collect(tmp_path, "tests") == (None, mod.SKIP_DEPS if explained else (
+        "collection skipped tests/test_self_skip.py; the total is a lower bound"))
+
+
+def test_a_collection_that_stopped_early_is_not_explained_by_its_first_skip(tmp_path):
+    _dependency_project(tmp_path, {"test_a.py": SELF_SKIP, "test_z.py": "raise RuntimeError('broken')\n"})
+    (tmp_path / "conftest.py").write_text(
+        "import pytest\n@pytest.hookimpl(trylast=True)\ndef pytest_collectreport(report):\n"
+        "    if report.skipped:\n        pytest.exit('enough', returncode=5)\n")
+    assert mod._collect(tmp_path, "tests") == (None, "collection skipped tests/test_a.py; "
+                                               "the total is a lower bound (the collector also reported an early stop)")
 
 
 def test_once_the_library_is_there_the_tests_behind_importorskip_are_counted(tmp_path):

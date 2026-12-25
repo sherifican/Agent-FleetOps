@@ -79,7 +79,7 @@ class DependencySkip(str):
 # Keep pytest session state and exception evidence separate from captured output.
 # Neither stdout nor stderr participates in the count decision.
 _COLLECT_PROBE = r"""
-import functools, importlib, importlib.util, json, sys
+import builtins, functools, importlib, importlib.util, json, sys
 from pathlib import Path
 import pytest
 def missing(exc):
@@ -97,26 +97,33 @@ class Receipt:
     def __init__(self):
         self.failed = set()
         self.skipped = {}
-        self.import_skip = None
         self.causes = {}
         self.collected = None
         self.deselected = 0
         self.collection_finished = False
     def pytest_deselected(self, items):
         self.deselected += len(items)
-    def pytest_collection_finish(self, session):
-        self.collection_finished = True
+    @pytest.hookimpl(hookwrapper=True)
+    def pytest_collection(self, session):
+        # pytest_collection_finish also runs when a hook stops the collection early.
+        outcome = yield
+        self.collection_finished = outcome.excinfo is None
+    @pytest.hookimpl(hookwrapper=True)
+    def pytest_make_collect_report(self, collector):
+        # Read the cause from the very skip that ended this module, not from one it caught.
+        outcome = yield
+        if outcome.excinfo is None:
+            report = outcome.get_result()
+            call = getattr(report, 'call', None)
+            if report.skipped and call is not None and call.excinfo is not None:
+                self.skipped[report.nodeid] = getattr(call.excinfo.value, 'missing_library', None)
     def pytest_sessionfinish(self, session, exitstatus):
         self.collected = session.testscollected
     def pytest_collectreport(self, report):
         if report.failed:
             self.failed.add(report.nodeid)
         elif report.skipped:
-            # Only pytest.importorskip explains a skip, and only the one that ended this module.
-            message, cause = self.import_skip or (None, None)
-            told = report.longrepr[2] if isinstance(report.longrepr, tuple) else None
-            self.skipped[report.nodeid] = cause if told == f'Skipped: {message}' else None
-        self.import_skip = None
+            self.skipped.setdefault(report.nodeid, None)
     def pytest_exception_interact(self, node, call, report):
         if isinstance(report, pytest.CollectReport):
             exc = call.excinfo.value
@@ -128,20 +135,32 @@ receipt = Receipt()
 def observed(importorskip):
     @functools.wraps(importorskip)
     def wrapper(modname, *args, **kwargs):
+        # The skip does not carry the import error, so watch the imports made in here. The last
+        # result is that of modname itself. A version too old has an import that succeeded.
+        last = [None]
+        def watched(load):
+            @functools.wraps(load)
+            def call(*args, **kwargs):
+                try:
+                    module = load(*args, **kwargs)
+                except BaseException as exc:
+                    last[0] = exc
+                    raise
+                last[0] = None
+                return module
+            return call
+        loaders = builtins.__import__, importlib.import_module
+        builtins.__import__, importlib.import_module = map(watched, loaders)
         try:
             return importorskip(modname, *args, **kwargs)
         except pytest.skip.Exception as skipped:
-            # The skip does not carry the error. Importing again gives the name of the missing
-            # library, which can be one that modname itself needs. A version too old gives none.
-            cause = None
-            try:
-                importlib.import_module(modname)
-            except ModuleNotFoundError as exc:
-                cause = missing(exc)
-            except Exception:
-                pass
-            receipt.import_skip = (str(skipped), cause)
+            # The module can have skipped itself inside this import: that skip has its cause already.
+            if not hasattr(skipped, 'missing_library'):
+                skipped.missing_library = missing(last[0]) if last[0] is not None else None
             raise
+        finally:
+            builtins.__import__, importlib.import_module = loaders
+            last[0] = None
     return wrapper
 pytest.importorskip = observed(pytest.importorskip)
 status = pytest.main(sys.argv[2:], plugins=[receipt])
@@ -255,7 +274,10 @@ def _collect(root, rel):
     failures, skip_causes = evidence['failures'], evidence.get('skip_causes')
     # A module can fail to import without a library, or skip itself (pytest.importorskip). The missing
     # library is the whole answer only if it explains every failure AND every skip, with nothing deselected.
-    if (p.returncode in ((1, 2) if failures else (0, 5)) and not evidence['deselected']
+    # A collection that a hook stopped early has not shown every module; pytest's own stop at a
+    # failure (-x) is excused as before.
+    if ((p.returncode in (1, 2) if failures else p.returncode in (0, 5) and evidence['collection_finished'])
+            and not evidence['deselected']
             and isinstance(skip_causes, list) and len(skip_causes) == len(evidence['skipped'])
             and _external_missing_modules(root, failures + skip_causes, _declared_imports(root, rel))):
         return None, DependencySkip(cause['name'] for cause in failures + skip_causes)
@@ -263,6 +285,7 @@ def _collect(root, rel):
         paths = ', '.join(display_value(path or ".") for path in evidence['skipped'])
         also = ["deselection"] if evidence['deselected'] else []
         also += ["errors"] if failures or p.returncode not in (0, 5) else []
+        also += ["an early stop"] if not also and not evidence['collection_finished'] else []
         return None, (f"collection skipped {paths}; the total is a lower bound"
                       + (f" (the collector also reported {' and '.join(also)})" if also else ""))
     if p.returncode == 5:
