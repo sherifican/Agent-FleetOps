@@ -73,7 +73,7 @@ async def test_body_click_opens_inflight_modal_when_busy(monkeypatch):
 async def test_watch_button_opens_the_live_output(tmp_path, monkeypatch):
     monkeypatch.setattr("fleet_tui.sources.dispatch.DISPATCH_DIR", str(tmp_path))
     base = _ENTRIES[0]["base"]
-    (tmp_path / f"{base}.rc").write_text("124\n")
+    (tmp_path / f"{base}.rc").write_text("37\n")
     (tmp_path / f"{base}.done").touch()
     app = FleetTUI()
     async with app.run_test() as pilot:
@@ -85,8 +85,8 @@ async def test_watch_button_opens_the_live_output(tmp_path, monkeypatch):
         await pilot.pause()
         assert isinstance(app.screen, DispatchOutputModal)
         title = app.screen.query_one("#modaltitle", Static).render()
-        assert title.plain.endswith("✗ FAILED (rc 124)")
-        assert "✗ FAILED (rc 124)" in [title.plain[s.start:s.end] for s in title.spans if str(s.style) == "red"]
+        assert title.plain.endswith("✗ FAILED (rc 37)")
+        assert "✗ FAILED (rc 37)" in [title.plain[s.start:s.end] for s in title.spans if str(s.style) == "red"]
 
 
 async def test_inflight_modal_empty_is_safe():

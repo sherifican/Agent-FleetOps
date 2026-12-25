@@ -218,10 +218,16 @@ def test_scan_incomplete_dominates(adapter,tmp_path,capsys,monkeypatch,mixed):
 
 @pytest.fixture
 def invalid_defaults(monkeypatch, tmp_path):
-    """An omitted outcome must stay null even if an environment lookup supplies a bad choice."""
+    """An omitted outcome must stay null even if an environment lookup supplies a bad choice.
+
+    Set up before `adapter` loads the program, so a value read at import time is bad as well.
+    """
     class Environment(dict):
         def __missing__(self, key):
             return 'not-a-choice'
+
+        def __contains__(self, key):
+            return True
 
         def get(self, key, default=None):
             return self[key]
