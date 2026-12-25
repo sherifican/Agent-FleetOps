@@ -872,7 +872,8 @@ before using a report from a repeated run. A run that is killed can leave a
 file that ends in `.part`; nothing reads it. The directory of a report must be
 writable, also when the report exists, and a second hard link to an earlier
 report keeps the earlier text. A replaced report keeps its mode and its group,
-belongs to the user who runs the stage, and loses an access control list. If the
+belongs to the user who runs the stage, and loses its access control list, but can take over the
+default list of its directory. If the
 group cannot be kept, that is a publication error. A token cutoff can also return 2
 with a newly published report marked as truncated.
 
