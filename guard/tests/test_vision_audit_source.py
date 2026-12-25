@@ -1,0 +1,327 @@
+"""Drive real record publication, selection and frame disposal with local replies."""
+import fcntl
+import io
+import json
+import os
+
+import pytest
+import vision_ingest as vi
+from vision_measure import replay_cascade
+
+
+@pytest.fixture
+def run(tmp_path, monkeypatch):
+    root = tmp_path / "video"
+    work = root / "vision/_temp"
+    work.mkdir(parents=True)
+    (root / "source").mkdir()
+    (root / "source/transcript_clean.txt").write_text("transcript")
+    (work / "f.jpg").write_bytes(b"picture")
+    frame = dict(idx=1, ts=1, tc="00:01", frame="f.jpg", src="scene")
+    (work / "manifest.json").write_text(json.dumps([frame]))
+    calls = []
+
+    def stage(name, end="stop", **answer):
+        def reply(request, **kw):
+            calls.append(json.loads(request.data)["messages"][0]["content"])
+            message = {"message": {"content": json.dumps(answer)}}
+            body = ({"choices": [dict(message, finish_reason=end)]} if name in ("gemma", "sample", "reprune")
+                    else dict(message, done_reason=end))
+            return io.BytesIO(json.dumps(body).encode())
+
+        with monkeypatch.context() as patch:
+            patch.setattr(vi.urllib.request, "urlopen", reply)
+            if name == "sample":
+                return vi.gemma(root, sample=1)
+            return getattr(vi, name)(root)
+
+    monkeypatch.setattr(vi.urllib.request, "urlopen", lambda *a, **kw: pytest.fail("unexpected call"))
+    stage("gemma", on_screen="first", keep=True, companion_score=9)
+    stage("audit", correct=False, keep=False, missed="old addition")
+    return root, work, stage, calls
+
+
+def repeat(stage, text="second"):
+    stage("gemma", on_screen=text, keep=True, companion_score=9)
+
+
+def warning(capsys):
+    out, err = capsys.readouterr()
+    lines = err.splitlines()
+    assert len(lines) == 1 and "records_audited.jsonl" in lines[0] and "audit <root>" in lines[0]
+    return out
+
+
+@pytest.mark.parametrize("name", ["gc", "assemble", "crossmodal"])
+@pytest.mark.parametrize("text", ["second", "first"])
+def test_new_run_even_with_identical_answers(run, capsys, name, text):
+    root, work, stage, calls = run
+    audited = work / "records_audited.jsonl"
+    earlier = audited.read_bytes()
+    repeat(stage, text)
+    capsys.readouterr()
+    stage(name, verdict="clean")
+    if name == "gc":
+        assert next((root / "vision/keeps").glob("*.jpg"), None)
+    elif name == "assemble":
+        body = (root / "vision/synthesis_input.md").read_text()
+        assert text in body and "old addition" not in body
+    else:
+        assert f"[00:01] {text}" in calls[-1] and "old addition" not in calls[-1]
+    warning(capsys)
+    assert audited.read_bytes() == earlier
+
+
+@pytest.mark.parametrize("sample", [False, True])
+def test_current_veto_and_sample_control(run, capsys, sample):
+    root, work, stage, _ = run
+    if sample:
+        stage("sample", on_screen="sample")
+        assert (work / "records_sample.jsonl").is_file()
+    vi.assemble(root)
+    assert "old addition" in (root / "vision/synthesis_input.md").read_text()
+    vi.gc(root)
+    assert not (work / "f.jpg").exists() and not list((root / "vision/keeps").iterdir())
+    assert "deleted 1" in capsys.readouterr().out
+
+
+def test_no_audit_control(run):
+    root, work, stage, _ = run
+    (work / "records_audited.jsonl").unlink()
+    vi.gc(root)
+    assert next((root / "vision/keeps").glob("*.jpg")).read_bytes() == b"picture"
+
+
+def test_sample_cannot_revive_a_stale_audit(run, capsys):
+    root, work, stage, _ = run
+    repeat(stage)
+    before = (work / "records.jsonl").read_bytes()
+    stage("sample", on_screen="first")
+    assert (work / "records.jsonl").read_bytes() == before
+    assert vi._load_records(root)[0]["on_screen"] == "second"
+    warning(capsys)
+
+
+def test_published_cutoff_is_a_new_run(run, capsys):
+    root, work, stage, _ = run
+    assert stage("gemma", end="length", keep=False) == 2
+    vi.gc(root)
+    assert (work / "f.jpg").read_bytes() == b"picture"
+    assert "1 not measured" in warning(capsys)
+
+
+def test_late_invalid_row_stops_gc_before_first_delete(run):
+    root, work, stage, _ = run
+    stage("gemma", keep=False)
+    raw = work / "records.jsonl"
+    raw.write_bytes(raw.read_bytes() + b'{"idx": 2, "ts": 2}\n')
+    with pytest.raises(SystemExit) as failure:
+        vi.gc(root)
+    assert failure.value.code == 2 and (work / "f.jpg").exists()
+
+
+def test_whole_audit_is_checked_before_disposal(run, capsys):
+    root, work, stage, _ = run
+    manifest = work / "manifest.json"
+    first, = json.loads(manifest.read_text())
+    manifest.write_text(json.dumps([first, dict(first, idx=2, frame="other.jpg", tc="00:02", ts=2)]))
+    (work / "other.jpg").write_bytes(b"other")
+    repeat(stage)
+    stage("audit", correct=False, keep=False)
+    path = work / "records_audited.jsonl"
+    path.write_bytes(path.read_bytes().splitlines(keepends=True)[0])
+    with pytest.raises(SystemExit) as failure:
+        vi.gc(root)
+    assert failure.value.code == 2
+    assert (work / "f.jpg").exists() and (work / "other.jpg").exists()
+    warning(capsys)
+
+
+@pytest.mark.parametrize("name", ["gemma", "audit"])
+@pytest.mark.parametrize("point", ["writing", "rename", "published"])
+def test_interrupted_publication(run, monkeypatch, name, point):
+    root, work, stage, _ = run
+    if name == "audit":
+        repeat(stage)
+    replace = os.replace
+
+    def interrupt(src, dst):
+        if point == "published":
+            replace(src, dst)
+        raise KeyboardInterrupt
+
+    with monkeypatch.context() as patch, pytest.raises(KeyboardInterrupt):
+        if point == "writing":
+            patch.setattr(vi, "_parse_json", lambda raw: interrupt(None, None))
+        else:
+            patch.setattr(os, "replace", interrupt)
+        stage(name, correct=False, keep=name == "gemma", companion_score=9, on_screen="new")
+    vi.gc(root)
+    saved = bool(list((root / "vision/keeps").iterdir()))
+    expect_keep = point == "published" if name == "gemma" else point != "published"
+    assert saved == expect_keep
+
+
+def test_late_audit_cannot_replace_a_newer_one(run, monkeypatch, capsys):
+    root, work, stage, _ = run
+    original = vi._ollama_audit_call
+
+    def overlapping(path, row):
+        with monkeypatch.context() as patch:
+            patch.setattr(vi, "_ollama_audit_call", original)
+            repeat(stage)
+            stage("audit", correct=True, keep=True, missed="new addition")
+        return '{"correct":false,"keep":false}'
+
+    monkeypatch.setattr(vi, "_ollama_audit_call", overlapping)
+    with pytest.raises(SystemExit) as failure:
+        vi.audit(root)
+    assert failure.value.code == 2
+    warning(capsys)
+    vi.assemble(root)
+    assert "new addition" in (root / "vision/synthesis_input.md").read_text()
+
+
+@pytest.mark.parametrize("problem", ["legacy", "broken", "empty", "edited", "missing raw", "bad raw"])
+def test_uncertain_gc_leaves_every_picture(run, capsys, problem):
+    root, work, stage, _ = run
+    path, raw = work / "records_audited.jsonl", work / "records.jsonl"
+    if problem == "legacy":
+        old = json.loads(raw.read_text())
+        path.write_text(json.dumps({k: old[k] for k in ("frame", "tc", "ts", "idx")} | {"keep": False}))
+    elif problem == "missing raw":
+        raw.unlink()
+    elif problem == "bad raw":
+        raw.write_bytes(b"{}\n{")
+    elif problem == "edited":
+        path.write_text(path.read_text().replace("old addition", "new addition"))
+    else:
+        path.write_bytes(b"{" if problem == "broken" else b"")
+    before = path.read_bytes()
+    with pytest.raises(SystemExit) as failure:
+        vi.gc(root)
+    assert failure.value.code == 2
+    warning(capsys)
+    assert path.read_bytes() == before and (work / "f.jpg").read_bytes() == b"picture"
+    if problem == "legacy":
+        vi.assemble(root)
+        warning(capsys)
+        assert "first" in (root / "vision/synthesis_input.md").read_text()
+        stage("audit", correct=True, keep=True, missed="fresh")
+        assert "fresh" in vi._load_records(root)[0]["verbatim"]
+
+
+def test_digest_covers_exact_input_bytes(run, capsys):
+    root, work, _, _ = run
+    raw = work / "records.jsonl"
+    raw.write_bytes(raw.read_bytes().replace(b"\n", b" \r\n"))
+    assert vi._load_records(root)[0]["keep"]
+    warning(capsys)
+
+
+def test_model_cannot_supply_provenance(run):
+    root, work, stage, _ = run
+    earlier = json.loads((work / "records_audited.jsonl").read_text())
+    stage("gemma", **earlier)
+    raw = json.loads((work / "records.jsonl").read_text())
+    assert "audit" not in raw and "audit_vetoed" not in raw and "_audit_source" not in raw
+    assert raw["_run"] != earlier["_run"]
+
+
+def test_gc_and_publishers_share_a_lock(run, monkeypatch):
+    root, work, stage, _ = run
+    remove, replace = os.remove, os.replace
+    checked = []
+
+    def check(path):
+        fd = os.open(work, os.O_RDONLY)
+        try:
+            with pytest.raises(BlockingIOError):
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            checked.append(os.path.basename(path))
+        finally:
+            os.close(fd)
+
+    def publish(src, dst):
+        if dst.endswith(".jsonl"):
+            check(dst)
+        replace(src, dst)
+
+    def discard(path):
+        check(path)
+        remove(path)
+
+    monkeypatch.setattr(os, "replace", publish)
+    monkeypatch.setattr(os, "remove", discard)
+    repeat(stage)
+    stage("audit", correct=False, keep=False)
+    vi.gc(root)
+    assert checked == ["records.jsonl", "records_audited.jsonl", "f.jpg"]
+
+
+@pytest.mark.parametrize("name", ["assemble", "archive"])
+def test_selection_from_a_previous_audit(run, monkeypatch, name, capsys):
+    root, work, stage, _ = run
+    stage("audit", correct=True, keep=True)
+    vi.gc(root)
+    image = next((root / "vision/keeps").glob("*.jpg"))
+    vi.assemble(root)
+    assert "### [00:01] [COMPANION-IMG s9]" in (root / "vision/synthesis_input.md").read_text()
+    (work / "f.jpg").write_bytes(b"new picture")
+    repeat(stage)
+    if name == "assemble":
+        vi.assemble(root)
+        assert "### [00:01] second" in (root / "vision/synthesis_input.md").read_text()
+    else:
+        mount = root.parent / "mount"
+        monkeypatch.setattr(vi, "BACKUP_ROOT", str(mount / "backup"))
+        monkeypatch.setattr(vi, "BACKUP_MOUNT", str(mount))
+        monkeypatch.setattr(os.path, "ismount", lambda p: p == str(mount))
+        with pytest.raises(SystemExit) as failure:
+            vi.archive(str(root))
+        assert failure.value.code == 2 and image.read_bytes() == b"picture"
+    assert "gc <root>" in capsys.readouterr().err
+
+
+def test_old_reserve_cannot_pin_a_new_group(run, monkeypatch):
+    root, work, stage, _ = run
+    manifest = work / "manifest.json"
+    first, = json.loads(manifest.read_text())
+    manifest.write_text(json.dumps([first, dict(first, idx=2, frame="other.jpg", tc="00:02", ts=2)]))
+    (work / "other.jpg").write_bytes(b"other")
+    repeat(stage)
+    stage("audit", correct=True, keep=True)
+    monkeypatch.setattr(vi, "_companion_cap", lambda rows, duration: (0, 0, len(rows), 0))
+    vi.gc(root)
+    vi.assemble(root)
+    body = root / "vision/synthesis_input.md"
+    assert "### [00:01] second" in body.read_text()
+    for name in ("f.jpg", "other.jpg"):
+        (work / name).write_bytes(b"replacement")
+    repeat(stage)
+    vi.assemble(root)
+    assert "### [00:01–00:02 ×2] second" in body.read_text()
+
+
+def test_replay_needs_a_current_audit(run, monkeypatch, capsys):
+    root, work, stage, _ = run
+    repeat(stage)
+    monkeypatch.setattr(replay_cascade, "BASE", str(root.parent))
+    monkeypatch.setattr(replay_cascade, "select", lambda *a: pytest.fail("replay scored stale rows"))
+    with pytest.raises(SystemExit) as failure:
+        replay_cascade.main([])
+    assert failure.value.code == 2
+    assert "CASCADE REPLAY" not in warning(capsys)
+
+
+def test_reprune_and_harvest_have_independent_inputs(run):
+    root, work, stage, _ = run
+    repeat(stage)
+    keeps = root / "vision/keeps"
+    keeps.mkdir()
+    (keeps / "kept.jpg").write_bytes(b"old picture")
+    stage("reprune", keep=False)
+    assert not (keeps / "kept.jpg").exists() and (work / "f.jpg").exists()
+    (root / "vision/SYNTHESIS_one.md").write_text("## ACTIONABLE ITEMS\nitem\n")
+    vi.harvest(str(root))
+    assert "item" in (root.parent / "ACTIONABLE_ITEMS_LEDGER.md").read_text()

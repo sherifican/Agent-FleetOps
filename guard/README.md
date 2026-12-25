@@ -877,6 +877,40 @@ default list of its directory. If the
 group cannot be kept, that is a publication error. A token cutoff can also return 2
 with a newly published report marked as truncated.
 
+### Repeating a video run
+
+Each full `gemma <root>` gives the records a fresh run ID, even for identical
+answers. `gemma <root> --sample 1` writes only `records_sample.jsonl`.
+Run `audit <root>` after the full run and before `gc <root>` if a second
+opinion is wanted. The first row of `records_audited.jsonl` carries the SHA-256
+of the exact `records.jsonl` bytes read and a checksum covering that digest
+and all audited rows. The stamp identifies the input. It says nothing about
+whether a model could measure a frame.
+
+`gc`, `crossmodal` and `assemble` prefer a verified current audit. With no
+audit they use the primary records. An intact audit from another run stays
+in place and the stage warns before using the primary records. For an old
+format, damaged or unreadable audit, the two read-only consumers warn and
+use the primary records, but `gc` exits 2 before moving or deleting pictures.
+If the primary records cannot be read, all three stop with 2.
+To keep an earlier audit for reference, save a copy before rerunning
+`python vision_ingest.py audit <root>` with the original frames present.
+Restore missing frames first. A missing picture passes through unchecked.
+
+The record publishers and `gc` use an advisory lock on the `_temp` directory
+(requires directory `flock` support). An audit overtaken by a full run stops
+with 2 before replacing the audit. Finish scoring before starting cleanup
+and keep extraction separate. The lock covers publication and disposal,
+not model calls or programs that ignore the lock.
+
+Run `gc <root>` again on the current frames to rebuild companion and reserve
+lists after changing records. `assemble` ignores unverified entries.
+`archive` stops before moving pictures if the companion list disagrees with
+the records. Standalone legacy archives without record files remain usable.
+Cascade replay requires a current audit and checks any companion list.
+Regenerate synthesis separately before harvesting. Neither harvesting an
+external synthesis nor reclassifying kept images verifies their origin.
+
 ### In-repository provenance
 
 This is the operator procedure for both copy-in and reviewed release preparation when changes

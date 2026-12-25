@@ -64,7 +64,7 @@ answer at gates 3-4 and concealing that would be the whole game.
 
 Usage: replay_cascade.py [gate ...]      (default sweep: 0 3 4 5 6 7 8)
 """
-import glob, json, math, os, sys
+import glob, math, os, sys
 from collections import Counter
 
 sys.path.insert(0, ".")
@@ -132,9 +132,9 @@ def main(argv=None):
     for root in sorted(glob.glob(BASE + "/*")):
         if not os.path.exists(os.path.join(root, "vision", "_temp", "records_audited.jsonl")):
             continue
-        recs = vi._load_records(root)
+        recs, identity = vi._record_set(root, require_audit=True)
         cj = os.path.join(root, "vision", "companions.json")
-        published = json.load(open(cj)) if os.path.exists(cj) else []
+        published = vi._selection(cj, identity, strict=True)
         vids.append({"slug": os.path.basename(root), "recs": recs, "published": published})
 
     if not vids:

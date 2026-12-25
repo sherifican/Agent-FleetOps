@@ -29,7 +29,7 @@ Design rules:
 import argparse, base64, glob, hashlib, json, math, os, re, shutil, subprocess, sys, traceback, urllib.request
 import stat
 import uuid
-from contextlib import contextmanager, suppress
+from contextlib import ExitStack, contextmanager, suppress
 
 
 def display_value(value):
@@ -568,6 +568,34 @@ def _parse_json(text):
     return {"on_screen": text[:200], "verbatim": "", "keep": False, "keep_reason": "PARSE_FAIL", "_raw": text[:500]}
 
 
+@contextmanager
+def _record_lock(tmp):
+    """Serialize the two renames with frame disposal. The directory survives both renames."""
+    with ExitStack() as stack:
+        try:
+            import fcntl
+            fd = os.open(tmp, os.O_RDONLY | os.O_DIRECTORY)
+            stack.callback(os.close, fd)
+            fcntl.flock(fd, fcntl.LOCK_EX)
+        except (ImportError, OSError) as exc:
+            print(f"vision_ingest: cannot lock records: {display_value(str(exc))}", file=sys.stderr)
+            raise SystemExit(2) from None
+        yield
+
+
+@contextmanager
+def _record_report(path, source=None):
+    # Do not hold the lock during inference. Exit _report (including its rename) before unlocking.
+    tmp = os.path.dirname(path)
+    with ExitStack() as locks, _report(path) as fh:
+        yield fh
+        locks.enter_context(_record_lock(tmp))
+        if source is not None:
+            with open(f"{tmp}/records.jsonl", "rb") as current:
+                if hashlib.file_digest(current, "sha256").hexdigest() != source:
+                    raise OSError("records.jsonl changed during audit, run audit <root> again")
+
+
 def gemma(root, sample=0):
     tmp = f"{root}/vision/_temp"
     manifest = json.load(open(f"{tmp}/manifest.json"))
@@ -578,17 +606,22 @@ def gemma(root, sample=0):
     else:
         out_path = f"{tmp}/records.jsonl"
     truncated = False
-    with _report(out_path) as fh:
+    run = uuid.uuid4().hex
+    with (_report(out_path) if sample else _record_report(out_path)) as fh:
         kept = 0
         for m in manifest:
             fp = f"{tmp}/{m['frame']}"
             try:
                 raw = _gemma_call(fp)
                 rec = _parse_json(raw)
+                for key in ("audit", "audit_vetoed", "_audit_source", "_run"):
+                    rec.pop(key, None)
             except Exception as e:
                 rec = {"on_screen": f"ERROR: {e}", "verbatim": "", "keep": False, "keep_reason": "CALL_FAIL"}
                 if isinstance(e, _TokenLimit):
                     rec["truncated"] = truncated = True
+            if not sample:
+                rec["_run"] = run  # identical replies can describe different pictures
             rec.update({"idx": m["idx"], "tc": m["tc"], "ts": m["ts"], "frame": m["frame"], "src": m["src"]})
             kept += 1 if rec.get("keep") else 0
             fh.write(json.dumps(rec) + "\n")
@@ -693,16 +726,45 @@ def _reconcile(primary, aud):
     return r
 
 
+def _read_rows(path):
+    with open(path, "rb") as fh:
+        data = fh.read()
+    rows = [json.loads(line) for line in data.splitlines()]
+    if any(not isinstance(r, dict) for r in rows):
+        raise ValueError("expected one record per line")
+    return rows, hashlib.sha256(data).hexdigest()
+
+
+def _primary(tmp):
+    try:
+        rows, digest = _read_rows(f"{tmp}/records.jsonl")
+    except (OSError, ValueError, RecursionError) as exc:
+        print(f"vision_ingest: cannot read records.jsonl ({display_value(str(exc))}), cannot use "
+              "records_audited.jsonl. Restore records or run gemma <root> then audit <root>.", file=sys.stderr)
+        raise SystemExit(2) from None
+    for r in rows:
+        for key in ("audit", "audit_vetoed", "_audit_source"):
+            r.pop(key, None)  # older primary replies could contain arbitrary keys
+    return rows, digest
+
+
+def _audit_digest(source, rows):
+    """Bind the input digest and all reconciled rows, excluding the stamp itself."""
+    return hashlib.sha256(json.dumps([source, rows], sort_keys=True).encode()).hexdigest()
+
+
 def audit(root):
     """Tier-2: a bigger LOCAL vision model re-checks every frame (correct/complete/relevant) → records_audited.jsonl."""
     tmp = f"{root}/vision/_temp"
-    recs = [json.loads(l) for l in open(f"{tmp}/records.jsonl")]
+    recs, source = _primary(tmp)
+    if not recs:
+        print("audit: no records to check. Run gemma <root> then audit <root>.", file=sys.stderr)
+        return 2
     checked = cut = disagree = corrected = 0
-    with _report(f"{tmp}/records_audited.jsonl") as fh:
-        for r in recs:
+    with _record_report(f"{tmp}/records_audited.jsonl", source) as fh:
+        for i, r in enumerate(recs):
             fp = f"{tmp}/{r['frame']}"
             if not os.path.exists(fp):            # already GC'd (shouldn't happen pre-gc) → pass through
-                fh.write(json.dumps(r) + "\n")
                 continue
             # The record may already carry Gemma's token limit.
             truncated = False
@@ -722,19 +784,48 @@ def audit(root):
             else:
                 checked += 1
                 d = "⚠DIFF" if rec["audit"].get("disagree") else "ok"
-            fh.write(json.dumps(rec) + "\n")
+            recs[i] = rec
             print(no_command(f"  [{r['tc']}] {d} keep {rec['audit']['keep_p']}→{rec['keep']} score {rec['audit']['score_p']}/{rec['audit']['score_a']} · {rec['audit'].get('note','')[:50]}"))
+        recs[0]["_audit_source"] = [source, _audit_digest(source, recs)]
+        for rec in recs:
+            fh.write(json.dumps(rec) + "\n")
     print(f"audit: {checked} frames re-checked by {display_value(AUDITOR_MODEL)} · {disagree} disagreements · {corrected} corrected/augmented → records_audited.jsonl")
     if cut:
         print(f"audit: {cut} UNMEASURED (token limit)")
         return 2
 
 
-def _load_records(root):
-    """Prefer the audited records (tier-2 reconciled) if present, else the raw gemma records."""
+def _record_set(root, *, destructive=False, require_audit=False):
+    """Return the chosen rows and the digest of the file that supplied them."""
     tmp = f"{root}/vision/_temp"
-    src = f"{tmp}/records_audited.jsonl" if os.path.exists(f"{tmp}/records_audited.jsonl") else f"{tmp}/records.jsonl"
-    return [json.loads(l) for l in open(src)]
+    raw, digest = _primary(tmp)
+    path = f"{tmp}/records_audited.jsonl"
+    stale = False
+    try:
+        rows, identity = _read_rows(path)
+        stamp = rows[0].pop("_audit_source", None) if rows else None
+        if (isinstance(stamp, list) and len(stamp) == 2 and isinstance(stamp[0], str)
+                and re.fullmatch("[0-9a-f]{64}", stamp[0]) and stamp[1] == _audit_digest(stamp[0], rows)):
+            if stamp[0] == digest:
+                return rows, identity
+            stale = True
+    except FileNotFoundError:
+        if not os.path.lexists(path) and not require_audit:
+            return raw, digest
+    except (OSError, ValueError, RecursionError):
+        pass
+    stop = require_audit or (destructive and not stale)
+    reason = "from another run" if stale else "missing, unreadable or unverified"
+    action = "stopping" if stop else "using records.jsonl"
+    print(f"vision_ingest: ignoring records_audited.jsonl ({display_value(reason)}), {display_value(action)}. "
+          "To recheck, restore any missing frames and run audit <root> before gc.", file=sys.stderr)
+    if stop:
+        raise SystemExit(2)
+    return raw, digest
+
+
+def _load_records(root):
+    return _record_set(root)[0]
 
 
 def _ollama_text_call(prompt, model=None, _tries=3):
@@ -915,9 +1006,22 @@ def gc(root):
     """COMPANION SELECTION: save only a STRICT handful of info-rich companion images; delete the rest.
     If the first model call failed, was cut off or gave nothing readable, nobody turned the frame down:
     its picture stays in _temp, unless an audit got it selected."""
+    with _record_lock(f"{root}/vision/_temp"):
+        recs, identity = _record_set(root, destructive=True)
+        if (not recs or any(not isinstance(r.get("frame"), str) or not r["frame"].endswith(".jpg")
+                            or os.path.basename(r["frame"]) != r["frame"] or not isinstance(r.get("tc"), str)
+                            or not isinstance(r.get("idx"), int) or not isinstance(r.get("ts"), (int, float))
+                            or not isinstance(r.get("keep"), bool) or r.get("_run") != recs[0].get("_run")
+                            for r in recs)
+                or len({r["frame"] for r in recs}) != len(recs) or len({r["idx"] for r in recs}) != len(recs)):
+            print("gc: incomplete frame records. Run gemma <root> then audit <root>.", file=sys.stderr)
+            raise SystemExit(2)
+        _dispose_frames(root, recs, identity)
+
+
+def _dispose_frames(root, recs, identity):
     tmp = f"{root}/vision/_temp"; keeps = f"{root}/vision/keeps"
     os.makedirs(keeps, exist_ok=True)
-    recs = _load_records(root)
     # candidates = irreducible-visual (keep) AND companion_score >= MIN → dedup → duration-scaled strict cap.
     cands = _dedup_companions([r for r in recs if r.get("keep") and r.get("companion_score", 0) >= COMPANION_MIN
                                and not (r.get("on_screen", "").startswith("ERROR") or r.get("keep_reason") == "CALL_FAIL")])
@@ -957,12 +1061,12 @@ def gc(root):
             left += 1
         else:
             os.remove(fp); deleted += 1
-    sel_log = [{"tc": r["tc"], "companion_score": r.get("companion_score", 0),
+    sel_log = [{"_records_sha256": identity, "tc": r["tc"], "companion_score": r.get("companion_score", 0),
                 "on_screen": r.get("on_screen", "")[:140], "keep_reason": r.get("keep_reason", "")[:100]}
                for r in sorted(selected, key=lambda r: r["ts"])]
     with _report(f"{root}/vision/companions.json") as fh:
         json.dump(sel_log, fh, indent=1)
-    res_log = [{"tc": r["tc"], "companion_score": r.get("companion_score", 0),
+    res_log = [{"_records_sha256": identity, "tc": r["tc"], "companion_score": r.get("companion_score", 0),
                 "on_screen": r.get("on_screen", "")[:140], "keep_reason": r.get("keep_reason", "")[:100]}
                for r in sorted(reserve, key=lambda r: r["ts"])]
     with _report(f"{root}/vision/reserve.json") as fh:
@@ -978,19 +1082,34 @@ def gc(root):
         print(no_command(f"    ⧗ RESERVE [{r['tc']}] score {r['companion_score']} — {r['on_screen']}"))
 
 
+def _selection(path, identity, *, strict=False):
+    try:
+        with open(path, encoding="utf-8") as fh:
+            selected = json.load(fh)
+    except FileNotFoundError:
+        return []
+    except (OSError, ValueError, RecursionError):
+        selected = None
+    if isinstance(selected, list) and all(isinstance(c, dict) and c.get("_records_sha256") == identity
+                                          for c in selected):
+        return selected
+    print(f"vision_ingest: ignoring unverified {display_value(os.path.basename(path))}. "
+          "Run gc <root> with the current frames.", file=sys.stderr)
+    if strict:
+        raise SystemExit(2)
+    return []
+
+
 def assemble(root):
-    tmp = f"{root}/vision/_temp"
     transcript = ""
     tp = f"{root}/source/transcript_clean.txt"
     if os.path.exists(tp):
         transcript = open(tp, encoding="utf-8").read()
-    recs = _load_records(root)
+    recs, identity = _record_set(root)
     recs.sort(key=lambda r: r["ts"])
     # which frames were SAVED as companion images (post-GC selection)?
-    comp = {}
     cp = f"{root}/vision/companions.json"
-    if os.path.exists(cp):
-        comp = {c["tc"]: c.get("companion_score", 0) for c in json.load(open(cp, encoding="utf-8"))}
+    comp = {c["tc"]: c.get("companion_score", 0) for c in _selection(cp, identity)}
     # RUN-LENGTH COLLAPSE (owner 2026-08-01).  Dense 2s sampling multiplies the number of records ~10x, and
     # this file is the ONE thing the paid cloud model reads.  Emitting every record verbatim would inflate a
     # ~100KB input past the 320KB VI_MAX_SYNTH_BYTES abort in run_vision_pipeline.sh — i.e. denser sampling
@@ -1000,8 +1119,7 @@ def assemble(root):
     import difflib
     keep_tcs = set(comp)
     rp = f"{root}/vision/reserve.json"
-    if os.path.exists(rp):
-        keep_tcs |= {c["tc"] for c in json.load(open(rp, encoding="utf-8"))}
+    keep_tcs |= {c["tc"] for c in _selection(rp, identity)}
 
     def _same_screen(a, b):
         na, nb = " ".join(a.split()).lower(), " ".join(b.split()).lower()
@@ -1176,6 +1294,19 @@ def archive(root):
     dest = f"{run_dir}/companions"
     if not _contained(dest, mount):
         print("archive: destination escapes the configured mount — SKIP (companions stay on primary)"); return
+    tmp = f"{root}/vision/_temp"
+    cp = f"{root}/vision/companions.json"
+    with ExitStack() as stack:
+        identity = None  # standalone archives can have a legacy manifest and no records
+        if os.path.lexists(cp) and (os.path.lexists(f"{tmp}/records.jsonl")
+                                    or os.path.lexists(f"{tmp}/records_audited.jsonl")):
+            stack.enter_context(_record_lock(tmp))
+            _, identity = _record_set(root, destructive=True)
+        comp = _selection(cp, identity, strict=True)
+        _archive_files(root, keeps, mount, slug, dest, cp, comp)
+
+
+def _archive_files(root, keeps, mount, slug, dest, cp, comp):
     os.makedirs(dest, exist_ok=True)
     moved, corrupt = [], 0
     manifest_copied = synthesis_copied = False
@@ -1202,11 +1333,8 @@ def archive(root):
         c = _configured_path("VI_ALERT_SCRIPT")
         c is not None and os.path.exists(c) and subprocess.run([c, "--raise", "vision_archive_corrupt",
             f"{corrupt} companion image(s) FAILED hash-verify writing to the configured backup mount — kept on primary. Stop archiving to this suspect drive."], check=False)
-    cp = f"{root}/vision/companions.json"
     if os.path.exists(cp):
         with _report(cp) as fh:
-            with open(cp) as source:
-                comp = json.load(source)
             for c in comp:
                 for m in moved:
                     if c["tc"].replace(":", "m") in os.path.basename(m):
