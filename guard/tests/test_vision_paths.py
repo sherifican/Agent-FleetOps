@@ -708,11 +708,13 @@ def test_a_report_that_is_a_link_stays_one(video, target):
 
 
 @pytest.mark.parametrize("audited", [False, True])
-@pytest.mark.parametrize("answer", ["cut off", "failed", "turned down"])
-def test_gc_leaves_a_picture_without_a_first_description(video, monkeypatch, capsys, answer, audited):
-    request = _reply(monkeypatch, "gemma", "length" if answer == "cut off" else "stop")
-    if answer == "failed":
-        request.side_effect = OSError("offline")
+@pytest.mark.parametrize("answer", ["cut off", "failed", "no JSON", "turned down", "an error page"])
+def test_gc_leaves_a_picture_if_the_first_answer_is_none(video, monkeypatch, capsys, answer, audited):
+    shown = "ERROR 404 in the browser" if answer == "an error page" else "a person talking"
+    text = "sorry" if answer == "no JSON" else json.dumps(dict(on_screen=shown, keep=False, keep_reason="ordinary"))
+    reply = {"choices": [{"finish_reason": "length" if answer == "cut off" else "stop", "message": {"content": text}}]}
+    monkeypatch.setattr(vi.urllib.request, "urlopen", Mock(
+        side_effect=OSError("offline") if answer == "failed" else lambda *a, **kw: io.BytesIO(json.dumps(reply).encode())))
     vi.gemma(str(video))
     if audited:
         _reply(monkeypatch, "audit", "stop")
@@ -720,18 +722,9 @@ def test_gc_leaves_a_picture_without_a_first_description(video, monkeypatch, cap
     capsys.readouterr()
     vi.gc(str(video))
     out = capsys.readouterr().out
-    left = answer != "turned down"
+    left = answer in ("cut off", "failed", "no JSON")
     assert (video / "vision/_temp/f.jpg").exists() is left, out
     assert ("1 not measured, left in _temp" in out) is left and f"deleted {int(not left)}" in out, out
-
-
-@pytest.mark.parametrize("value", [None, 7])
-def test_gc_reads_a_record_without_a_text(video, value):
-    work = video / "vision/_temp"
-    record = json.loads((work / "records.jsonl").read_text())
-    (work / "records.jsonl").write_text(json.dumps({**record, "on_screen": value, "keep": False}) + "\n")
-    vi.gc(str(video))
-    assert not (work / "f.jpg").exists()
 
 
 def test_assemble_reads_utf_8_where_the_default_encoding_is_ascii(video):

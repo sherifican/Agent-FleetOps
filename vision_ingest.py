@@ -911,20 +911,16 @@ def _companion_cap(cands, dur_min):
     return cap, target, Q, dur_floor
 
 
-def _unmeasured(rec):
-    """The first description of this frame is missing: the call failed or its answer was cut off."""
-    return str(rec.get("on_screen") or "").startswith("ERROR") or rec.get("keep_reason") == "CALL_FAIL"
-
-
 def gc(root):
     """COMPANION SELECTION: save only a STRICT handful of info-rich companion images; delete the rest.
-    A frame without a first description was not turned down: its picture stays in _temp."""
+    If the first model call failed, was cut off or gave nothing readable, nobody turned the frame down:
+    its picture stays in _temp."""
     tmp = f"{root}/vision/_temp"; keeps = f"{root}/vision/keeps"
     os.makedirs(keeps, exist_ok=True)
     recs = _load_records(root)
     # candidates = irreducible-visual (keep) AND companion_score >= MIN → dedup → duration-scaled strict cap.
     cands = _dedup_companions([r for r in recs if r.get("keep") and r.get("companion_score", 0) >= COMPANION_MIN
-                               and not _unmeasured(r)])
+                               and not (r.get("on_screen", "").startswith("ERROR") or r.get("keep_reason") == "CALL_FAIL")])
     # SCORE first, then TEMPORAL SPREAD within a score tier (fix 2026-08-01).
     # The old key was (score, -ts) reverse=True, i.e. among equal scores the EARLIEST frame always won.
     # At 30s sampling ties were rare so this was invisible; at 2s sampling frames tie at 10 constantly, and
@@ -957,7 +953,7 @@ def gc(root):
             shutil.move(fp, f"{keeps}/{stamp}"); moved += 1
         elif r["idx"] in res_idx:
             shutil.move(fp, f"{resdir}/{stamp}"); reserved += 1
-        elif _unmeasured(r):
+        elif r.get("keep_reason") in ("CALL_FAIL", "PARSE_FAIL"):   # not the text: a screen can show "ERROR 404"
             left += 1
         else:
             os.remove(fp); deleted += 1
