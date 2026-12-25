@@ -58,7 +58,7 @@ after every step.
 ```mermaid
 flowchart TD
     W["Fleet activity <br/>local + cloud model legs"] --> T["fleet-tui <br/>OBSERVE - refresh loop is read-only <br/>owner-triggered controls, nothing autonomous"]
-    L["driver lock <br/>SERIALIZE - one writer per repository <br/>(specs/driver-lock-protocol)"] -->|gates writes| W
+    L["driver lock <br/>SERIALIZE - one writer per tree <br/>(specs/driver-lock-protocol)"] -->|gates writes| W
     W --> G["guard/ <br/>VERIFY - drift guards"]
     TP["teeth_prover <br/>can the 10 judging checks fail?"] -->|proves| G
     G -->|"0 clean / 1 violation / 2 UNMEASURED <br/>(2 dominates 1)"| V{verdict}
