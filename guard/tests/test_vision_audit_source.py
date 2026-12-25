@@ -548,7 +548,7 @@ def verdict_table(out):
     return [line.split() for line in table[1].splitlines() if line.strip()]
 
 
-def test_replay_has_no_percentages_or_verdict_without_companions(run, monkeypatch, capsys):
+def test_replay_has_no_loss_percentage_or_verdict_without_companions(run, monkeypatch, capsys):
     root, _work, stage, _calls = run
     stage("gemma", on_screen="first", keep=False, companion_score=2)
     stage("audit", correct=True, keep=False)

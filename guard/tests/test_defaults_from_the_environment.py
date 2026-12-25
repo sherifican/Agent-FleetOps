@@ -63,8 +63,10 @@ def test_control_the_argument_goes_before_the_variable(tree):
     ("guard/comms_filing.py", "COMMS_ROOT", 2, "UNMEASURED"),
     ("actionable_rollup.py", "VIDEO_ROOT", 0, "ACTIONABLE_ROLLUP.md"),
 ])
-def test_a_path_default_uses_the_directory_in_the_environment(tree, program, variable, rc, message):
-    p = subprocess.run([sys.executable, "-B", str(REPO / program)], env={variable: str(tree), "HOME": str(tree), "PYTHONPATH": str(REPO)},
+def test_a_path_default_uses_the_directory_in_the_environment(tree, tmp_path_factory, program, variable, rc, message):
+    home = tmp_path_factory.mktemp("home")   # another directory than the tree: a program that reads HOME must fail
+    p = subprocess.run([sys.executable, "-B", str(REPO / program)],
+                       env={variable: str(tree), "HOME": str(home), "PYTHONPATH": str(REPO)},
                        capture_output=True, text=True, timeout=60)
     assert (p.returncode, p.stderr) == (rc, "")
     assert message in p.stdout and str(tree) in p.stdout
