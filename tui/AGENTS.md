@@ -46,7 +46,7 @@ assuming presence is enough.
   The keys that say what a `--json` answer could not read are in `README.md` under JSON answers of the command line.
 - `tests/fixtures/`       — deterministic state inputs; the crontab and job roster are synthetic
 - `tests/test_*.py`       — hermetic gates for the sources (`pytest`). **Not one file per source**:
-                            60 test files and 28 source modules (tracked direct
+                            64 test files and 28 source modules (tracked direct
                             `tui/tests/test_*.py` and `tui/fleet_tui/sources/*.py`, including
                             sources `__init__.py`, counted with `git ls-files`); sources share files, and
                             a handful of UI modules need Textual installed to collect at all.

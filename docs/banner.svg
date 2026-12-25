@@ -53,9 +53,9 @@
     <text x="90" y="151" text-anchor="end" font-family="Consolas, monospace" font-size="30" font-weight="bold" fill="#ffc266">30</text>
     <text x="101" y="151" font-size="23" fill="#f1f5f9">skills</text>
     <text x="488" y="151" text-anchor="end">generalized agent procedures</text>
-    <text x="90" y="187" text-anchor="end" font-family="Consolas, monospace" font-size="30" font-weight="bold" fill="#ffc266">18418</text>
+    <text x="90" y="187" text-anchor="end" font-family="Consolas, monospace" font-size="30" font-weight="bold" fill="#ffc266">18830</text>
     <text x="101" y="187" font-size="23" fill="#f1f5f9">tests</text>
-    <text x="488" y="187" text-anchor="end">14432 guard + 3986 TUI · no live fleet</text>
+    <text x="488" y="187" text-anchor="end">14737 guard + 4093 TUI · no live fleet</text>
     <text x="90" y="223" text-anchor="end" font-family="Consolas, monospace" font-size="30" font-weight="bold" fill="#ffc266">116</text>
     <text x="101" y="223" font-size="23" fill="#f1f5f9">measured rows</text>
     <text x="488" y="223" text-anchor="end">throughput, limits stated</text>
