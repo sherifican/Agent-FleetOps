@@ -128,15 +128,23 @@ def select(recs, gate):
 def main(argv=None):
     gates = _gates(argv)
     # ── load ───────────────────────────────────────────────────────────────────────────────────────────────
-    vids = []
+    vids, left_out = [], []
     for root in sorted(glob.glob(BASE + "/*")):
         if not os.path.exists(os.path.join(root, "vision", "_temp", "records_audited.jsonl")):
             continue
-        recs, identity = vi._record_set(root, require_audit=True)
-        cj = os.path.join(root, "vision", "companions.json")
-        published = vi._selection(cj, identity, strict=True)
-        vids.append({"slug": os.path.basename(root), "recs": recs, "published": published})
+        slug = os.path.basename(root)
+        try:
+            recs, identity = vi._record_set(root, require_audit=True)
+            published = vi._selection(os.path.join(root, "vision", "companions.json"), identity, strict=True,
+                                      legacy=not any("_run" in r for r in recs))
+        except SystemExit:  # the reason is on stderr
+            left_out.append(slug)
+            continue
+        vids.append({"slug": slug, "recs": recs, "published": published})
 
+    if left_out:
+        print(f"LEFT OUT {len(left_out)} of {len(left_out) + len(vids)} audited videos: "
+              f"{vi.display_value(', '.join(left_out))}")
     if not vids:
         print("no audited videos on disk — nothing to replay"); raise SystemExit(2)
 

@@ -3,6 +3,7 @@ import fcntl
 import io
 import json
 import os
+import shutil
 
 import pytest
 import vision_ingest as vi
@@ -241,6 +242,119 @@ def test_digest_covers_exact_input_bytes(run, capsys):
     warning(capsys)
 
 
+@pytest.mark.parametrize("old, new", [('"keep": true', '"keep": null'), ('"first"', '"corrected by hand"')])
+def test_records_edited_after_the_audit_are_no_newer_run(run, capsys, old, new):
+    root, work, stage, _ = run
+    stage("audit", correct=True, keep=True)
+    raw = work / "records.jsonl"
+    assert old in raw.read_text()
+    raw.write_text(raw.read_text().replace(old, new))
+    with pytest.raises(SystemExit) as failure:
+        vi.gc(root)
+    assert failure.value.code == 2 and (work / "f.jpg").read_bytes() == b"picture"
+    assert "changed after it" in capsys.readouterr().err
+
+
+def test_a_reader_overtaken_by_a_run_and_its_audit_reads_again(run, monkeypatch, capsys):
+    root, work, stage, _ = run
+    read = vi._read_rows
+    waiting = [True]
+
+    def overtaken(path):
+        result = read(path)
+        if waiting and path.endswith("/records.jsonl"):
+            waiting.clear()
+            repeat(stage)
+            stage("audit", correct=True, keep=True, missed="new addition")
+        return result
+
+    monkeypatch.setattr(vi, "_read_rows", overtaken)
+    vi.assemble(root)
+    body = (root / "vision/synthesis_input.md").read_text()
+    assert "second" in body and "new addition" in body and capsys.readouterr().err == ""
+
+
+def as_earlier_version(root):
+    """Take away what this version adds to the files."""
+    work = root / "vision/_temp"
+    for path in (work / "records.jsonl", work / "records_audited.jsonl"):
+        if path.exists():
+            rows = [json.loads(line) for line in path.read_text().splitlines()]
+            path.write_text("".join(json.dumps({k: v for k, v in r.items() if k not in ("_run", "_audit_source")})
+                                    + "\n" for r in rows))
+    for path in (root / "vision/companions.json", root / "vision/reserve.json"):
+        rows = json.loads(path.read_text())
+        path.write_text(json.dumps([{k: v for k, v in r.items() if k != "_records_sha256"} for r in rows]))
+
+
+@pytest.mark.parametrize("audited", [True, False])
+def test_a_finished_video_of_an_earlier_version_stays_usable(run, monkeypatch, capsys, audited):
+    root, work, stage, _ = run
+    if audited:
+        stage("audit", correct=True, keep=True, missed="auditor words")
+    else:
+        (work / "records_audited.jsonl").unlink()
+    vi.gc(root)
+    as_earlier_version(root)
+    capsys.readouterr()
+    vi.assemble(root)
+    body = (root / "vision/synthesis_input.md").read_text()
+    assert "### [00:01] [COMPANION-IMG s9]" in body and ("auditor words" in body) == audited
+    mount = root.parent / "mount"
+    monkeypatch.setattr(vi, "BACKUP_ROOT", str(mount / "backup"))
+    monkeypatch.setattr(vi, "BACKUP_MOUNT", str(mount))
+    monkeypatch.setattr(os.path, "ismount", lambda p: p == str(mount))
+    vi.archive(str(root))
+    assert [p.read_bytes() for p in mount.rglob("*.jpg")] == [b"picture"]
+    assert not (root / "vision/keeps").exists() and capsys.readouterr().err == ""
+
+
+def test_an_earlier_audit_of_other_answers_is_not_used(run, capsys):
+    root, work, stage, _ = run
+    vi.gc(root)
+    as_earlier_version(root)
+    raw = work / "records.jsonl"
+    raw.write_text(raw.read_text().replace('"first"', '"another answer"'))
+    capsys.readouterr()
+    assert "old addition" not in vi._load_records(root)[0]["verbatim"]
+    warning(capsys)
+
+
+def test_a_run_without_frames_ends_as_before(run, capsys):
+    root, work, stage, _ = run
+    (work / "manifest.json").write_text("[]")
+    repeat(stage)
+    assert stage("audit") is None and vi.gc(root) is None
+    assert (work / "records_audited.jsonl").read_bytes() == b"" and (work / "f.jpg").exists()
+    assert json.loads((root / "vision/companions.json").read_text()) == [] and capsys.readouterr().err == ""
+
+
+def test_a_sample_keeps_the_answer_as_given(run):
+    root, work, stage, _ = run
+    stage("sample", on_screen="x", audit="own words", _run="mine")
+    row = json.loads((work / "records_sample.jsonl").read_text())
+    assert (row["audit"], row["_run"]) == ("own words", "mine")
+
+
+def test_gc_chooses_its_records_under_the_lock(run, monkeypatch):
+    root, work, _, _ = run
+    choose = vi._record_set
+
+    def checked(*args, **kw):
+        fd = os.open(work, os.O_RDONLY)
+        try:
+            with pytest.raises(BlockingIOError):
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        finally:
+            os.close(fd)
+        checked.seen = True
+        return choose(*args, **kw)
+
+    monkeypatch.setattr(vi, "_record_set", checked)
+    vi.gc(root)
+    assert checked.seen
+
+
 def test_model_cannot_supply_provenance(run):
     root, work, stage, _ = run
     earlier = json.loads((work / "records_audited.jsonl").read_text())
@@ -334,6 +448,20 @@ def test_replay_needs_a_current_audit(run, monkeypatch, capsys):
         replay_cascade.main([])
     assert failure.value.code == 2
     assert "CASCADE REPLAY" not in warning(capsys)
+
+
+def test_replay_leaves_out_one_video_and_scores_the_other(run, monkeypatch, capsys):
+    root, work, stage, _ = run
+    stage("audit", correct=True, keep=True)
+    vi.gc(root)
+    shutil.copytree(root, root.parent / "another")
+    repeat(stage)
+    capsys.readouterr()
+    monkeypatch.setattr(replay_cascade, "BASE", str(root.parent))
+    replay_cascade.main([])
+    out, err = capsys.readouterr()
+    assert "LEFT OUT 1 of 2 audited videos: video" in out and "CASCADE REPLAY" in out
+    assert "from another run" in err
 
 
 def test_reprune_and_harvest_have_independent_inputs(run):

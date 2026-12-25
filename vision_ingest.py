@@ -616,7 +616,7 @@ def gemma(root, sample=0):
             try:
                 raw = _gemma_call(fp)
                 rec = _parse_json(raw)
-                for key in ("audit", "audit_vetoed", "_audit_source", "_run"):
+                for key in () if sample else ("audit", "audit_vetoed", "_audit_source", "_run"):
                     rec.pop(key, None)
             except Exception as e:
                 rec = {"on_screen": f"ERROR: {e}", "verbatim": "", "keep": False, "keep_reason": "CALL_FAIL"}
@@ -759,9 +759,6 @@ def audit(root):
     """Tier-2: a bigger LOCAL vision model re-checks every frame (correct/complete/relevant) → records_audited.jsonl."""
     tmp = f"{root}/vision/_temp"
     recs, source = _primary(tmp)
-    if not recs:
-        print("audit: no records to check. Run gemma <root> then audit <root>.", file=sys.stderr)
-        return 2
     checked = cut = disagree = corrected = 0
     with _record_report(f"{tmp}/records_audited.jsonl", source) as fh:
         for i, r in enumerate(recs):
@@ -788,7 +785,8 @@ def audit(root):
                 d = "⚠DIFF" if rec["audit"].get("disagree") else "ok"
             recs[i] = rec
             print(no_command(f"  [{r['tc']}] {d} keep {rec['audit']['keep_p']}→{rec['keep']} score {rec['audit']['score_p']}/{rec['audit']['score_a']} · {rec['audit'].get('note','')[:50]}"))
-        recs[0]["_audit_source"] = [source, _audit_digest(source, recs)]
+        if recs:
+            recs[0]["_audit_source"] = [source, _audit_digest(source, recs)]
         for rec in recs:
             fh.write(json.dumps(rec) + "\n")
     print(f"audit: {checked} frames re-checked by {display_value(AUDITOR_MODEL)} · {disagree} disagreements · {corrected} corrected/augmented → records_audited.jsonl")
@@ -797,27 +795,43 @@ def audit(root):
         return 2
 
 
+def _repeats_answers(raw, rows):
+    """An earlier version left no run ID. Its audit fits records whose answers it repeats."""
+    keys = ("frame", "tc", "on_screen", "keep_reason")
+    return (len(raw) == len(rows) and not any("_run" in r for r in raw + rows)
+            and all(r.get(k) == a.get(k) for r, a in zip(raw, rows) for k in keys))
+
+
 def _record_set(root, *, destructive=False, require_audit=False):
     """Return the chosen rows and the digest of the file that supplied them."""
     tmp = f"{root}/vision/_temp"
     raw, digest = _primary(tmp)
     path = f"{tmp}/records_audited.jsonl"
     stale = False
+    reason = "missing, unreadable or unverified"
     try:
         rows, identity = _read_rows(path)
+        if not raw and not rows:
+            return rows, identity
         stamp = rows[0].pop("_audit_source", None) if rows else None
         if (isinstance(stamp, list) and len(stamp) == 2 and isinstance(stamp[0], str)
                 and re.fullmatch("[0-9a-f]{64}", stamp[0]) and stamp[1] == _audit_digest(stamp[0], rows)):
             if stamp[0] == digest:
                 return rows, identity
-            stale = True
+            if _primary(tmp)[1] != digest:  # a run was published between the two reads
+                return _record_set(root, destructive=destructive, require_audit=require_audit)
+            # Records edited after their audit keep its run ID: that is no newer run.
+            run = raw[0].get("_run") if raw else None
+            stale = isinstance(run, str) and run != rows[0].get("_run")
+            reason = "from another run" if stale else "records.jsonl was changed after it"
+        elif stamp is None and not destructive and _repeats_answers(raw, rows):
+            return rows, identity
     except FileNotFoundError:
         if not os.path.lexists(path) and not require_audit:
             return raw, digest
     except (OSError, ValueError, RecursionError):
         pass
     stop = require_audit or (destructive and not stale)
-    reason = "from another run" if stale else "missing, unreadable or unverified"
     action = "stopping" if stop else "using records.jsonl"
     print(f"vision_ingest: ignoring records_audited.jsonl ({display_value(reason)}), {display_value(action)}. "
           "To recheck, restore any missing frames and run audit <root> before gc.", file=sys.stderr)
@@ -1010,7 +1024,7 @@ def gc(root):
     its picture stays in _temp, unless an audit got it selected."""
     with _record_lock(f"{root}/vision/_temp"):
         recs, identity = _record_set(root, destructive=True)
-        if (not recs or any(not isinstance(r.get("frame"), str) or not r["frame"].endswith(".jpg")
+        if (any(not isinstance(r.get("frame"), str) or not r["frame"].endswith(".jpg")
                             or os.path.basename(r["frame"]) != r["frame"] or not isinstance(r.get("tc"), str)
                             or not isinstance(r.get("idx"), int) or not isinstance(r.get("ts"), (int, float))
                             or "keep" not in r or r.get("_run") != recs[0].get("_run")
@@ -1084,7 +1098,8 @@ def _dispose_frames(root, recs, identity):
         print(no_command(f"    ⧗ RESERVE [{r['tc']}] score {r['companion_score']} — {r['on_screen']}"))
 
 
-def _selection(path, identity, *, strict=False):
+def _selection(path, identity, *, strict=False, legacy=False):
+    """Read a companion or reserve list. `legacy` takes a list that an earlier version wrote without a stamp."""
     try:
         with open(path, encoding="utf-8") as fh:
             selected = json.load(fh)
@@ -1092,9 +1107,10 @@ def _selection(path, identity, *, strict=False):
         return []
     except (OSError, ValueError, RecursionError):
         selected = None
-    if isinstance(selected, list) and all(isinstance(c, dict) and c.get("_records_sha256") == identity
-                                          for c in selected):
-        return selected
+    if isinstance(selected, list) and all(isinstance(c, dict) for c in selected):
+        stamps = [c.get("_records_sha256") for c in selected]
+        if all(s == identity for s in stamps) or legacy and not any(stamps):
+            return selected
     print(f"vision_ingest: ignoring unverified {display_value(os.path.basename(path))}. "
           "Run gc <root> with the current frames.", file=sys.stderr)
     if strict:
@@ -1111,7 +1127,8 @@ def assemble(root):
     recs.sort(key=lambda r: r["ts"])
     # which frames were SAVED as companion images (post-GC selection)?
     cp = f"{root}/vision/companions.json"
-    comp = {c["tc"]: c.get("companion_score", 0) for c in _selection(cp, identity)}
+    legacy = not any("_run" in r for r in recs)
+    comp = {c["tc"]: c.get("companion_score", 0) for c in _selection(cp, identity, legacy=legacy)}
     # RUN-LENGTH COLLAPSE (owner 2026-08-01).  Dense 2s sampling multiplies the number of records ~10x, and
     # this file is the ONE thing the paid cloud model reads.  Emitting every record verbatim would inflate a
     # ~100KB input past the 320KB VI_MAX_SYNTH_BYTES abort in run_vision_pipeline.sh — i.e. denser sampling
@@ -1121,7 +1138,7 @@ def assemble(root):
     import difflib
     keep_tcs = set(comp)
     rp = f"{root}/vision/reserve.json"
-    keep_tcs |= {c["tc"] for c in _selection(rp, identity)}
+    keep_tcs |= {c["tc"] for c in _selection(rp, identity, legacy=legacy)}
 
     def _same_screen(a, b):
         na, nb = " ".join(a.split()).lower(), " ".join(b.split()).lower()
@@ -1276,6 +1293,14 @@ def _file_destination_ok(path, mount):
     return not (os.path.lexists(path) and not os.path.isfile(path))
 
 
+def _stamped(path):
+    try:
+        with open(path, encoding="utf-8") as fh:
+            return any(isinstance(c, dict) and "_records_sha256" in c for c in json.load(fh))
+    except (OSError, ValueError, TypeError, RecursionError):
+        return False  # _selection says what is wrong with it
+
+
 def archive(root):
     """Move the SAVED companion images to the BACKUP drive so the primary stays lean (owner 2026-07-15).
     Copy → verify (size match) → delete the primary copy. Leaves companions.json annotated with backup paths +
@@ -1299,12 +1324,12 @@ def archive(root):
     tmp = f"{root}/vision/_temp"
     cp = f"{root}/vision/companions.json"
     with ExitStack() as stack:
-        identity = None  # standalone archives can have a legacy manifest and no records
-        if os.path.lexists(cp) and (os.path.lexists(f"{tmp}/records.jsonl")
-                                    or os.path.lexists(f"{tmp}/records_audited.jsonl")):
+        # gc writes the list and the kept pictures together: a list without a stamp is from an earlier version.
+        comp = _selection(cp, None, strict=True, legacy=True) if not _stamped(cp) else None
+        if comp is None:
             stack.enter_context(_record_lock(tmp))
             _, identity = _record_set(root, destructive=True)
-        comp = _selection(cp, identity, strict=True)
+            comp = _selection(cp, identity, strict=True)
         _archive_files(root, keeps, mount, slug, dest, cp, comp)
 
 
