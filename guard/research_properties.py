@@ -21,8 +21,8 @@ from dataclasses import dataclass
 # If this import fails we raise ImportError at module import time — deliberately. Falling back to
 # a local copy is the exact drift bug this subsystem exists to prevent.
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from check_leg_contract import BUCKETS, ACTIONS, BANNED, PRIOS, PROJECTS, RATINGS  # noqa: E402
-from check_leg_contract import banned_verbs, declares_none, find_tables, is_blank  # noqa: E402
+from check_leg_contract import BUCKETS, ACTIONS, BANNED, PROJECTS, RATINGS  # noqa: E402
+from check_leg_contract import banned_verbs, declares_none, find_tables, is_blank, priority_token  # noqa: E402
 from check_leg_contract import relevance_lines, report_lines, section5_lines  # noqa: E402
 
 _ID = r"A-Za-z0-9_-"  # a YouTube id is 11 chars from this class (yes, '_' and '-' included)
@@ -188,15 +188,9 @@ def extract(text, *, id_registry=None, kind="leg"):
                         "" if ok else "buckets outside the vocabulary: " + ", ".join(bad))
 
     def p_priorities_in_vocab():
-        bad = []
-        for r, cols in _rows():
-            if cols["priority"] is None:
-                continue
-            cell = _cell(r, cols["priority"])
-            norm = "".join(ch for ch in cell.upper() if ch in "P012")
-            if norm not in PRIOS:
-                bad.append(cell)
-        bad = sorted(set(bad))
+        bad = sorted({_clean_cell(cell) for cols, rows in find_tables(_section5(text))
+                      if cols and cols["priority"] is not None
+                      for r in rows if not priority_token(cell := _cell(r, cols["priority"]))})
         ok = not bad
         return Property("priorities_in_vocab", ok, tuple(bad),
                         "" if ok else "priorities outside the vocabulary: " + ", ".join(c or "(empty)" for c in bad))

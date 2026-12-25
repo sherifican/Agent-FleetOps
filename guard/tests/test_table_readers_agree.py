@@ -56,9 +56,11 @@ def seen(tmp_path, body):
     named = {reason: [(item, action) for *_, item, action, why in left_out if why == reason] for *_, reason in left_out}
     broken = named.pop(UNREAD, [])
     no_item = tags(action for _, action in named.pop("no item", []))
-    assert named == {}, "every row says GET"
-    harvest = tags(r["item"] for r in rows)
-    assert (count, p["row_count"].value, len(harvest) + len(no_item)) == (len(checker), len(properties), len(rows) + len(no_item))
+    refused = named.pop("not one of the seven actions", [])
+    assert named == {} and rows == [], "every tagged action has extra text"
+    harvest = tags(item for item, _ in refused)
+    assert (count, p["row_count"].value, len(harvest) + len(no_item)) == (
+        len(checker), len(properties), len(refused) + len(no_item))
     assert ("directly below a table" in p["actions_in_vocab"].detail) == bool(broken)
     unnamed = [int(v.split()[1][1:]) for v in violations if v.endswith("of §5': no item")]
     detail = p["row_count"].detail
@@ -422,7 +424,7 @@ def test_the_finding_names_the_line_and_the_way_out(tmp_path):
 
 def test_the_rollup_maps_every_column_in_every_order():
     full = dict(item="uv", what="package manager", bucket="Memory", bucket_inferred=False, action="GET", prio="P1",
-                why="unlinted scripts", ts="04:12", source="RESULT", video="v")
+                why="unlinted scripts", ts="04:12", source="RESULT", video="v", notes=())
     for columns in itertools.permutations(COLUMNS):
         text = HEAD + "| ruff | VET | r |\n" + line(dict(zip(COLUMNS, COLUMNS)), columns) + "|---" * 7 + "|\n" + line(UV, columns)
         left_out = []
@@ -430,8 +432,8 @@ def test_the_rollup_maps_every_column_in_every_order():
 
 
 @pytest.mark.parametrize("cell, action", [("FORGET", ""), ("ADOPTED", ""), ("Budget", ""), ("get", "GET"), ("**GET**", "GET"),
-                                          ("VET (first)", "VET")])
-def test_the_rollup_takes_an_action_only_as_a_whole_word(cell, action):
+                                          ("VET (first)", ""), ("`WATCH`", "WATCH")])
+def test_the_rollup_uses_the_whole_action_cell(cell, action):
     left_out = []
     rows = rollup.parse_tables(HEAD + f"| uv | {cell} | r |\n", "RESULT", "v", left_out=left_out)
     assert [r["action"] for r in rows] == ([action] if action else [])
@@ -452,19 +454,17 @@ def test_no_reader_takes_a_cell_that_names_two_actions_as_one_of_them(tmp_path, 
     assert (p.ok, len(p.value)) == (False, 1)
     left_out = []
     assert [r["item"] for r in rollup.parse_tables(body, "RESULT", "v", left_out=left_out)] == ["ruff"]
-    assert left_out == [("RESULT", "v", "uv", rollup.norm(cell), "more than one action")]
+    assert left_out == [("RESULT", "v", "uv", cell, "more than one action")]
 
 
-@pytest.mark.parametrize("cell, action, reason", [
-    ("GET / GET", "GET", None), ("GET the latest", "GET", None), ("WATCH: retry later", "WATCH", None),
-    ("TRY or MONITOR", "", "not one of the seven actions"), ("TRY", "", "not one of the seven actions")])
-def test_control_a_cell_that_names_one_action_is_read_as_before(tmp_path, cell, action, reason):
+@pytest.mark.parametrize("cell", ["GET / GET", "GET the latest", "WATCH: retry later", "TRY or MONITOR", "TRY"])
+def test_a_cell_with_extra_text_is_left_out_by_the_rollup(tmp_path, cell):
     rows, violations = check(tmp_path, HEAD + f"| uv | {cell} | r |\n")
     assert rows == 1 and len(violations) == 1 and violations[0].startswith("row 'uv': ")   # it wants the bare word
     left_out = []
     rows = rollup.parse_tables(HEAD + f"| uv | {cell} | r |\n", "RESULT", "v", left_out=left_out)
-    assert [r["action"] for r in rows] == [action] * bool(action)
-    assert [why for *_, why in left_out] == [reason] * bool(reason)
+    assert rows == []
+    assert left_out == [("RESULT", "v", "uv", cell, "not one of the seven actions")]
 
 
 # --- a row without an item --------------------------------------------------------------------------------
@@ -564,7 +564,7 @@ def test_both_refuse_a_row_with_an_empty_priority_cell(tmp_path, line):
     assert prop.value == ("",) and prop.detail == "priorities outside the vocabulary: (empty)"
 
 
-@pytest.mark.parametrize("cell", ["P0", "p1", "**P2**", "`P1`", "P1 (soon)"])
+@pytest.mark.parametrize("cell", ["P0", "p1", "**P2**", "`P1`"])
 def test_control_both_accept_these_priorities(tmp_path, cell):
     body = f"| Item | Action | Priority |\n{RULE}| uv | GET | {cell} |\n"
     assert verdicts(tmp_path, body, "priorities_in_vocab") == (True, True)
@@ -575,3 +575,17 @@ def test_control_the_shipped_result_template_is_clean_to_both():
     p = extract(path.read_text(encoding="utf-8"))
     assert clc.check(str(path)) == (1, [])
     assert p["actions_in_vocab"].ok and p["priorities_in_vocab"].ok and p["row_count"].detail == ""
+
+
+@pytest.mark.parametrize("cell", ["STEP 1", "P10", "P1/P2", "P1 (soon)", "*\t*P1*\t*"])
+def test_priority_text_is_refused_but_a_decorated_token_passes(tmp_path, cell):
+    lines = HEAD.replace("Why", "Priority") + RULE + f"| plain | GET | {cell} |\n| marked | GET | **`p2`** |\n"
+    path = tmp_path / "RESULT_fixture.md"
+    path.write_text(RELEVANCE + S5 + lines, encoding="utf-8")
+    run = subprocess.run([sys.executable, str(REPO / "check_leg_contract.py"), str(path)],
+                         capture_output=True, text=True, encoding="utf-8", timeout=60)
+    assert run.returncode == 1, run.stdout + run.stderr
+    assert "row 'plain': priority '" in run.stdout and "is not P0/P1/P2" in run.stdout
+    assert "row 'marked'" not in run.stdout
+    prop = extract(path.read_text(encoding="utf-8"))["priorities_in_vocab"]
+    assert not prop.ok and len(prop.value) == 1

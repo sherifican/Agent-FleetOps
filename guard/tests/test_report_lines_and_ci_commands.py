@@ -1729,7 +1729,7 @@ REVIEWED = {
     "_tools/wall_check.py": (
         'rc ; why'),
     "actionable_rollup.py": (
-        'action ; dict(bc) ; dict(pc) ; item ; kind.__name__ ; reason ; source ; video'),
+        'dict(bc) ; dict(pc) ; kind.__name__ ; reason ; source ; video'),
     "check_leg_contract.py": (
         '__doc__ ; rows'),
     "bench/device_split_bench.py": (

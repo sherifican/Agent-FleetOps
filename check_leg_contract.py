@@ -178,7 +178,7 @@ def find_tables(lines):
 
     def is_row(cells, columns):          # by the columns of the table above
         action, prio = columns["action"], columns["priority"]
-        if prio is not None and prio < len(cells) and clean_cell(cells[prio]).upper() in PRIOS:
+        if prio is not None and prio < len(cells) and priority_token(cells[prio]):
             return True
         words = re.findall(r"[^\W\d_]+", cells[action]) if action < len(cells) else ["?"]
         return not words or any(w in BANNED or w.upper() in ACTIONS for w in words)
@@ -219,6 +219,16 @@ def find_tables(lines):
 
 def clean_cell(cell):
     return cell.strip().strip("*` ")
+
+
+def action_token(cell):
+    token = cell.replace("*", "").replace("`", "").strip().upper()
+    return token if token in ACTIONS else ""
+
+
+def priority_token(cell):
+    token = clean_cell(cell).strip().upper()
+    return token if token in PRIOS else ""
 
 
 def banned_verbs(cell):
@@ -276,11 +286,12 @@ def check(path):
     tables = find_tables(lines)
     rows = [(columns, cells) for columns, table_rows in tables if columns for cells in table_rows]
     for number, (columns, cells) in enumerate(rows, 1):
-        c = [clean_cell(x) for x in cells]
+        def cell(name):
+            k = columns[name]
+            return cells[k] if k is not None and k < len(cells) else ""
 
         def g(name):
-            k = columns[name]
-            return c[k] if k is not None and k < len(c) else ""
+            return clean_cell(cell(name))
         lbl = g("item")[:38]
         if is_blank(g("item")):
             lbl = f"{number} of §5"
@@ -288,7 +299,7 @@ def check(path):
         a = g("action").upper().strip()
         a_clean = re.sub(r"[^A-Z/]", "", a)
         # The whole cell counts, without its emphasis: "GET." is not one of the words.
-        if a.replace("*", "").replace("`", "").strip() not in ACTIONS:
+        if not action_token(cell("action")):
             hit = next(iter(banned_verbs(a)), None)
             if hit:
                 v.append(f"row '{lbl}': INVENTED VERB '{hit}' — use {BANNED[hit]}")
@@ -306,7 +317,7 @@ def check(path):
             p = g("priority")
             if not p.strip():
                 v.append(f"row '{lbl}': no priority")
-            elif re.sub(r"[^P012]", "", p.upper()) not in PRIOS:
+            elif not priority_token(cell("priority")):
                 v.append(f"row '{lbl}': priority '{p}' is not P0/P1/P2")
     for columns, table_rows in tables:
         if columns is None:

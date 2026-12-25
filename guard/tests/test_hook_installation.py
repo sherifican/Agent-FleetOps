@@ -1375,3 +1375,26 @@ def test_a_setting_of_the_caller_does_not_decide_what_the_installer_runs(tmp_pat
     assert not ran.exists(), "the planted module ran"
     assert r.returncode == 0, combined(r)
     assert len(success_lines(r)) == 1
+
+
+@pytest.mark.parametrize("other", ["single", "linked", "missing"])
+def test_pre_push_check_reports_other_registered_worktrees(tmp_path, other):
+    fx = make_fixture(tmp_path)
+    fx.git("config", "core.hooksPath", "custom-hooks")
+    dest = fx.install_by_hand()
+    linked = tmp_path / "other tree\n\nworktree example"
+    if other != "single":
+        fx.git("worktree", "add", "-q", "--detach", str(linked))
+        if other == "missing":
+            linked.rename(tmp_path / "detached directory")
+            assert f"worktree {linked}" in fx.git("worktree", "list", "--porcelain", "-z").stdout.split("\0")
+    before = fx.snapshot()
+    run = fx.installer("--check-pre-push-config")
+    assert run.returncode == 0 and "parity: OK" in run.stdout, combined(run)
+    assert fx.snapshot() == before
+    assert not os.path.exists(linked / "custom-hooks" / "pre-push")
+    count = int(other != "single")
+    assert f"other registered working trees: {count} (not checked)" in run.stdout, combined(run)
+    os.chmod(dest, 0o644)
+    run = fx.installer("--check-pre-push-config")
+    assert_refused(run, TOKEN_PARITY)

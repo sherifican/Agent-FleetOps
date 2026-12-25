@@ -373,6 +373,8 @@ bash guard/hooks/install.sh --pre-push-config          # preflight, install pre-
 bash guard/hooks/install.sh --check-pre-push-config    # read-only: preflight + byte parity; rerun before a push
 ```
 
+The parity check covers the current working tree. It reports how many other registered working trees were not checked.
+
 The installer refuses, installing nothing, when either input is missing, when the terms file has no term yet, when the identity is still the placeholder, when an approved-identity file or `FLEETOPS_APPROVED_IDENTITIES` would shadow the config route, or when a different hook already occupies the destination. The detailed sequence — prerequisites, precedence between the identity sources, handling an existing hook, the isolated rehearsal with its expected accepted and refused outputs, and rollback — is [Activating the publication hook](guard/README.md#activating-the-publication-hook) in `guard/README.md`. Once active, the hook scans each selected outgoing commit's tree and full message and checks the author, committer and `Co-authored-by`/`Signed-off-by` trailer e-mails against the approved list. It is a local hook, not a server-side gate: it does not stop anyone who deliberately bypasses local hooks, and it refuses to run from a shallow clone — clone without `--depth`, or run `git fetch --unshallow` first.
 
 ## Measured on two boxes

@@ -78,8 +78,9 @@ Each verb needs a rule, or the choice is made by feel and the guard can only che
 - ~~`MONITOR`~~ → use **`WATCH`**
 - ~~`ADOPT/TRY`~~, ~~`CONSIDER`~~, ~~`INVESTIGATE`~~, ~~`TBD`~~ → pick one of the seven
 
-A cell that names two actions (`GET or VET`) is a contract violation too, and the rollup leaves the
-row out instead of choosing one of them.
+The checker and rollup read the whole Action cell. Letter case, bold and backticks are allowed.
+Extra words or punctuation make the row ineligible for the rollup. The rollup reports the cell
+and the reason.
 
 **★ `ADOPT` has an evidence bar. You may NOT use `ADOPT` for something you have not personally run or
 verified this session.** `ADOPT` means "put it into production as-is". If you only read about it, watched
@@ -91,6 +92,11 @@ single most common failure in this section — when in doubt, drop one level.
 `P0` = bears on a decision we are making NOW / closes an open gap · `P1` = clear win, no urgency ·
 `P2` = interesting, low or speculative payoff. An empty action or priority cell, and anything else in the priority cell (`high`,
 a dash), is a contract violation. **P0 is scarce.** If most of your rows are P0, none of them are.
+
+The whole Priority cell must give one token. Letter case, bold and backticks are allowed.
+The rollup keeps a row with a usable action and an unusable priority under Unprioritised.
+For Bucket and Priority, it distinguishes an absent column from an empty or unusable cell.
+It shows the original text of unusable cells and may infer a bucket from keywords.
 
 ### Why — must name the *specific* thread it touches
 "Speeds up inference" is useless. "Would replace the gemma4-e4b per-frame vision leg, which under-flags

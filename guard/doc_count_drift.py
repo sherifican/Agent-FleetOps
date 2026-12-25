@@ -85,6 +85,7 @@ import pytest
 class Receipt:
     def __init__(self):
         self.failed = set()
+        self.skipped = set()
         self.causes = {}
         self.collected = None
         self.deselected = 0
@@ -98,6 +99,8 @@ class Receipt:
     def pytest_collectreport(self, report):
         if report.failed:
             self.failed.add(report.nodeid)
+        elif report.skipped:
+            self.skipped.add(report.nodeid)
     def pytest_exception_interact(self, node, call, report):
         if isinstance(report, pytest.CollectReport):
             exc = call.excinfo.value
@@ -118,7 +121,8 @@ status = pytest.main(sys.argv[2:], plugins=[receipt])
 Path(sys.argv[1]).write_text(json.dumps(
     {'collected': receipt.collected, 'deselected': receipt.deselected,
      'collection_finished': receipt.collection_finished,
-     'failures': [receipt.causes.get(node) for node in sorted(receipt.failed)]}),
+     'failures': [receipt.causes.get(node) for node in sorted(receipt.failed)],
+     'skipped': sorted(receipt.skipped)}),
     encoding='utf-8')
 sys.exit(status)
 """
@@ -192,7 +196,7 @@ def _external_missing_modules(root, causes, declared):
 
 
 def _collect(root, rel):
-    """(count, note). Counts require success; deselection is explicitly unmeasured."""
+    """Return a count only when collection succeeded without omissions."""
     evidence = None
     try:
         with tempfile.TemporaryDirectory(prefix="count-receipt-") as directory:
@@ -216,8 +220,13 @@ def _collect(root, rel):
             or type(evidence.get('deselected')) is not int
             or evidence['deselected'] < 0
             or type(evidence.get('collection_finished')) is not bool
-            or not isinstance(evidence.get('failures'), list)):
+            or not isinstance(evidence.get('failures'), list)
+            or not isinstance(evidence.get('skipped'), list)
+            or any(not isinstance(path, str) for path in evidence['skipped'])):
         return None, "the collector supplied no valid collection receipt"
+    if evidence['skipped']:
+        paths = ', '.join(display_value(path or ".") for path in evidence['skipped'])
+        return None, f"collection skipped {paths}; the total is a lower bound"
     causes = evidence['failures']
     if p.returncode == 5:
         if evidence['deselected']:

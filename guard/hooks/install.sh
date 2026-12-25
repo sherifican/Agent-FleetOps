@@ -235,9 +235,24 @@ report_selection() {
 }
 
 do_check() {
+  local others field count
   resolve_dest
   preflight || exit 1
   report_selection
+  # NUL delimiters keep line breaks in paths out of the count.
+  if ! others=$(git worktree list --porcelain -z 2>/dev/null | {
+    count=0
+    while IFS= read -r -d '' field; do
+      case "$field" in
+        'worktree '*) count=$((count + 1)) ;;
+        bare) count=$((count - 1)) ;;
+      esac
+    done
+    [ "$count" -gt 0 ] && printf '%s\n' "$((count - 1))"
+  }); then
+    others="count unavailable"
+  fi
+  echo "other registered working trees: $others (not checked)"
   refuse_symlink_dest
   if ! verify_parity "$dest_abs"; then
     refuse "parity check failed for $dest_abs (read-only; nothing repaired) — rerun: guard/hooks/install.sh --pre-push-config [--replace]"

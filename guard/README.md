@@ -32,6 +32,9 @@ For a wrapped guard step that is not enrolled (next paragraphs), at exit 1 a tra
 
 A guard that can put outside text on its output is enrolled instead: `run_guard_step --verdict <step> <command...>`. The runner passes the path of a file that does not exist yet, in a new directory with mode 700, as `GUARD_VERDICT_FILE`, and does not search the output. The guard writes its exit status, `0`, `1` or `2`, and one newline to that file, and exits with the same status; that status is the result. No file, a file that cannot be read, any other content, or a different exit status is UNMEASURED, with one line naming the step, the status and what was found. An exit status other than 0, 1 or 2 is UNMEASURED as for every step. The comparison uses `cmp`; without that command every enrolled step is UNMEASURED. Four steps are enrolled: `voice_check.py`, `scrub_arm.py --profile` under both profiles (`adopter` and `maintainer`), the full `mutation_harness.py` run and the live `leg_canary.py` run. So a live canary that reports a DEAD leg while echoing the leg's stderr traceback is a violation.
 
+The voice check walks an export without a local `.git` marker. In a working tree, a failed or
+empty Git file listing gives exit 2 (UNMEASURED). The directory walk still reports its findings.
+
 To enroll a Python guard, call `claim()` from `guard/verdict_file.py` first, which also removes the variable from the environment so that a child process it starts afterwards cannot answer for the guard, and pass the result to `state()` last. Both do nothing extra when the guard is run by hand. A guard copied out of this directory needs `verdict_file.py` beside it. A shell guard saves the variable, unsets it, and writes the file with `printf`.
 
 Limits I know of:
@@ -278,9 +281,12 @@ is required. SGR escapes are normalized; stderr cannot provide the receipt.
 The documented-count collector requires a successful pytest exit and takes its
 count from `session.testscollected`, observed by the child plugin at
 `pytest_sessionfinish`. The plugin also records completion of collection,
-`pytest_deselected` events and failed collection reports. It writes a separate
+`pytest_deselected` events and failed or skipped collection reports. It writes a separate
 JSON receipt after `pytest.main` returns. Missing or malformed receipts, unfinished
-collection and collection failures cannot supply a count. Any actual deselection
+collection and collection failures cannot supply a count. A skip during collection
+leaves a lower bound. Both ordinary and release runs report the skipped paths and
+mark the count UNMEASURED (2). A skip during test execution leaves collection intact.
+Any actual deselection
 is UNMEASURED naming deselection; exit status 5 without deselection names the
 absence of collected tests. No stdout or stderr text supplies, changes or
 contradicts the total: literal-newline IDs, collection-finish hook lines and
@@ -636,7 +642,9 @@ whole, and the `restore:` lines have been printed by then. The option stands alo
 
 This repeats the step 3 preflight and then verifies the installed file, read-only: it must be a
 regular file, executable, with the same `sha256sum` as `guard/hooks/pre-push`, and byte-identical
-by `cmp -s`. Success ends with `parity: OK — <path> is executable and byte-identical to
+by `cmp -s`. It checks the current working tree and reports how many other working trees
+are registered and unchecked. A missing directory still counts while Git lists its registration.
+Success ends with `parity: OK — <path> is executable and byte-identical to
 guard/hooks/pre-push`; any failure is `refused: ...` with exit 1 and nothing repaired. The same
 comparison by hand, in the clone being checked:
 

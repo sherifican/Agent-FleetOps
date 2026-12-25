@@ -678,7 +678,7 @@ def test_an_exemption_list_outside_the_tree_exempts_nothing(tmp_path, git):
 INTO_GIT = "it leads to a file in .git, which is not published"
 
 
-def _tree_with_a_link_into_git(tmp_path, name, text, git, folder=".git", readme="It ships.\n"):
+def _tree_with_a_link_into_git(tmp_path, name, text, git, folder="tools/other/.git", readme="It ships.\n"):
     root = _prose_tree(tmp_path, lambda path: None, readme=readme)
     for args in (("init", "-q"),) if git else ():
         subprocess.run(["git", *args], cwd=root, check=True)
@@ -697,6 +697,12 @@ def test_a_link_into_git_is_named_and_its_text_does_not_decide(tmp_path, text, f
     """The status was 1 or 0 by the text of a file that is not published."""
     root = _tree_with_a_link_into_git(tmp_path, "docs/x.md", text, git, folder)
     run = _shipped_run(root)
+    if not git and folder == ".git":
+        assert run.returncode == 2 and "UNMEASURED: Git did not supply the file list" in run.stdout
+        assert "NOT READ  .git: git ls-files failed" in run.stdout
+        assert f"NOT READ  docs/x.md: {INTO_GIT}" in run.stdout
+        assert "PLURAL" not in run.stdout and run.stderr == ""
+        return
     assert (run.returncode, run.stdout, run.stderr) == (
         2, "voice \u2014 UNMEASURED: 1 prose file(s) could not be read\n"
            "   scanned 1 text file(s) \u00b7 0 declared exemption(s)\n"
@@ -825,3 +831,32 @@ def test_control_with_an_index_the_link_alone_is_listed(tmp_path):
         subprocess.run(["git", *args], cwd=root, check=True)
     assert voice_check._tracked(str(root)) == ["README.md", "docs/notes"]
     assert voice_check.check(str(root))[0] == 0
+
+
+@pytest.mark.parametrize(("inventory", "reason"), [
+    ("empty", "git ls-files returned an empty index"),
+    ("broken", "git ls-files failed (exit "),
+    ("tracked", ""),
+    ("nested-export", ""),
+])
+def test_git_inventory_sets_the_voice_verdict(tmp_path, inventory, reason):
+    root = _front_facing_tree(tmp_path)
+    if inventory in ("empty", "tracked", "nested-export"):
+        init = tmp_path if inventory == "nested-export" else root
+        subprocess.run(["git", "init", "-q", str(init)], check=True)
+    if inventory == "broken":
+        (root / ".git").write_text("gitdir: missing\n", encoding="utf-8")
+    readme = root / "README.md"
+    readme.write_text("Singular.\n", encoding="utf-8")
+    if inventory == "tracked":
+        subprocess.run(["git", "-C", str(root), "add", "README.md"], check=True)
+        (root / "UNTRACKED.md").write_text("Our untracked note.\n", encoding="utf-8")
+    run = _shipped_run(root)
+    assert run.returncode == (2 if reason else 0), run.stdout + run.stderr
+    if reason:
+        assert "UNMEASURED" in run.stdout and reason in run.stdout
+    readme.write_text("Our visible note.\n", encoding="utf-8")
+    run = _shipped_run(root)
+    assert run.returncode == (2 if reason else 1), run.stdout + run.stderr
+    assert "PLURAL  README.md" in run.stdout and "Our visible note." in run.stdout
+    assert "UNTRACKED.md" not in run.stdout

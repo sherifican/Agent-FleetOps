@@ -22,9 +22,9 @@ Sources scanned (recursive):
 
 Usage: python3 actionable_rollup.py [--out <path>]
 """
-import re, os, sys, glob, argparse, collections, traceback
+import re, os, sys, glob, argparse, collections, html, traceback
 
-from check_leg_contract import BANNED, display_value, find_tables, is_blank, report_lines
+from check_leg_contract import BANNED, action_token, display_value, find_tables, is_blank, priority_token, report_lines
 
 BASE = os.path.expanduser(os.environ.get("VIDEO_ROOT", "./video-research"))  # EDIT ME or set VIDEO_ROOT
 OUT_DEFAULT = f"{BASE}/ACTIONABLE_ROLLUP.md"
@@ -81,15 +81,21 @@ def guess_bucket(item, what, why):
     return "Unsorted"
 
 
+def cell_note(column, index, raw):
+    if index is None:
+        return f"no {column} column"
+    if not raw:
+        return f"empty {column} cell"
+    return f"unusable {column} cell <code>{html.escape(display_value(raw))}</code>"
+
+
 def parse_tables(text, source_label, video_label, track_headings=False, left_out=None):
     """The dict rows of every actionable-items table in `text`: one with an ITEM and an ACTION column.
 
     The tables and their rows are those of check_leg_contract.find_tables, so a row the contract check judges is
     a row here. That includes a table without a separator, in every section of the report. A row without an
-    item, or without one of the seven actions as a word, is no use in the rollup. Nor is one whose action cell
-    names two actions, or one of the seven and a word of BANNED, in any case: `GET or TRY` is not a GET. The lines
-    find_tables could not tell apart are not read. They all go to the list `left_out`, as (source, video, item cell,
-    action cell, reason).
+    item, or whose whole action cell the contract checker would refuse, goes to `left_out`.
+    So do lines that find_tables could not tell apart. Each entry gives (source, video, item cell, action cell, reason).
     The §2 per-claim VERIFICATION matrix also has an "Item" column, but its judgement column is a VERDICT
     (✅ CORROBORATED / ❌ CONTRADICTED), not an action, so find_tables does not return it. Without that condition
     the rollup swallowed every verification row ("Stars", "License", "Latest commit"). (2026-07-30)
@@ -116,29 +122,38 @@ def parse_tables(text, source_label, video_label, track_headings=False, left_out
             above = columns or above
             found += [(video, above, cells, columns is not None) for cells in table]
     for cur_video, columns, cells, readable in found:
-        def g(name):
+        def cell(name):
             k = columns[name]
-            return norm(cells[k]) if k is not None and k < len(cells) else ""
+            return cells[k].strip() if k is not None and k < len(cells) else ""
+
+        def g(name):
+            return norm(cell(name))
+
         item = g("item")
-        words = re.findall(r"\w+", g("action").upper())
-        action = next((a for a in ACTIONS if a in words), "")
-        several = action and len({w for w in words if w in ACTIONS or w in BANNED}) > 1
+        raw_action = cell("action")
+        action = action_token(raw_action)
+        words = set(re.findall(r"[^\W\d_]+", raw_action.upper()))
+        several = words.intersection(ACTIONS) and len(words.intersection([*ACTIONS, *BANNED])) > 1
         reason = ("a broken row, or a table that needs a blank line above it" if not readable else
-                  "no item" if is_blank(item) else "not one of the seven actions" if not action else
-                  "more than one action" if several else "")
+                  "no item" if is_blank(item) else
+                  "more than one action" if not action and several else
+                  "not one of the seven actions" if not action else "")
         if reason:
             if left_out is not None:
-                left_out.append((source_label, cur_video, item, g("action"), reason))
+                left_out.append((source_label, cur_video, item, raw_action, reason))
             continue
-        prio = next((p for p in PRIOS if p in g("priority").upper()), "")
+        prio = priority_token(cell("priority"))
         bucket = next((b for b in BUCKETS if b.lower() == g("bucket").lower()), "")
-        inferred = False
-        if not bucket:
+        inferred = not bucket
+        notes = []
+        if inferred:
             bucket = guess_bucket(item, g("what"), g("why"))
-            inferred = True
+            notes.append(cell_note("Bucket", columns["bucket"], cell("bucket")))
+        if not prio:
+            notes.append(cell_note("Priority", columns["priority"], cell("priority")))
         rows.append(dict(item=item, what=g("what"), bucket=bucket, bucket_inferred=inferred,
                          action=action, prio=prio or "—", why=g("why"), ts=g("time"),
-                         source=source_label, video=cur_video))
+                         source=source_label, video=cur_video, notes=tuple(notes)))
     return rows
 
 
@@ -167,13 +182,12 @@ def collect(left_out=None):
 def dedup(rows):
     """Merge rows describing the same item; keep the highest-trust description, union the sources."""
     by = collections.OrderedDict()
-    for r in rows:
-        k = tokenkey(r["item"])
-        if not k:
-            continue
+    for index, r in enumerate(rows):
+        k = tokenkey(r["item"]) or index
         if k not in by:
             by[k] = dict(r, sources=set(), videos=set())
         cur = by[k]
+        cur["notes"] = tuple(dict.fromkeys(cur["notes"] + r["notes"]))
         cur["sources"].add(r["source"])
         if r["video"]:
             cur["videos"].add(r["video"])
@@ -205,8 +219,8 @@ def render(items):
     out.append("")
     out.append("**Priority:** " + " · ".join(f"{p}: {by_p[p]}" for p in PRIOS if by_p[p]))
     out.append("")
-    out.append("> `⚠bucket` = the bucket was INFERRED from keywords (the row came from a pre-2026-07-30 table "
-               "with no Bucket column) — re-triage before acting on it.  "
+    out.append("> `⚠bucket` = the bucket was inferred from keywords. Row notes describe absent columns or cells "
+               "that did not supply a usable value.  "
                "`src` = LEDGER/SYNTHESIS (vision) · RESULT (one unreconciled leg) · FINAL (reconciled + audited, "
                "highest trust). A single-leg RESULT row is **unverified** — confirm before adopting.")
     out.append("")
@@ -221,20 +235,22 @@ def render(items):
             if not ps:
                 continue
             ps.sort(key=lambda r: (apos.get(r["action"], 99), r["item"].lower()))
-            label = {"P0": "P0 — bears on a decision we are making NOW",
+            label = {"P0": "P0 — bears on a current decision",
                      "P1": "P1 — clear win, no urgency",
                      "P2": "P2 — interesting, speculative payoff",
-                     "—": "Unprioritised (pre-2026-07-30 rows — triage these)"}[p]
+                     "—": "Unprioritised"}[p]
             out.append(f"### {label}  ({len(ps)})")
             out.append("")
-            out.append("| Item | Action | What it is | Why it matters to us | Source | Video |")
+            out.append("| Item | Action | What it is | Why it matters | Source | Video |")
             out.append("|---|:---:|---|---|:---:|---|")
             for r in ps:
                 flag = " ⚠bucket" if r["bucket_inferred"] else ""
+                notes = "".join(f"<br>{note}" for note in r["notes"])
                 vids = "; ".join(sorted(r["videos"]))[:80]
                 src = "/".join(sorted(r["sources"], key=lambda s: -SRC_TRUST.get(s, 0)))
                 ts = f" `{r['ts']}`" if r["ts"] else ""
-                out.append(f"| **{r['item']}**{flag} | {r['action']} | {r['what']} | {r['why']}{ts} | {src} | {vids} |")
+                out.append(f"| **{r['item']}**{flag} | {r['action']} | {r['what']} | "
+                           f"{r['why']}{ts}{notes} | {src} | {vids} |")
             out.append("")
     # Near-duplicates: report, never silently merge. Different legs describing the same idea in different
     # words is SIGNAL (independent corroboration) — collapsing it automatically would hide that.
@@ -320,4 +336,4 @@ if __name__ == "__main__":
     if left_out:
         print(f"  left out: {len(left_out)} rows")
         for source, video, item, action, reason in left_out:
-            print(f"    {source} {video}: item '{item}', action '{action}' ({reason})")
+            print(f"    {source} {video}: item '{in_line(item)}', action '{in_line(action)}' ({reason})")

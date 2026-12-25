@@ -270,7 +270,7 @@ def test_control_collector_error_or_partial_import_never_supplies_a_total(tmp_pa
         import json
         pathlib.Path(cmd[3]).write_text(json.dumps({
             'collected': 12, 'deselected': 0, 'collection_finished': True,
-            'failures': fake.causes}))
+            'failures': fake.causes, 'skipped': []}))
         return subprocess.CompletedProcess(cmd, fake.status, stdout=fake.out, stderr="")
     monkeypatch.setattr(mod.subprocess, "run", fake)
     fake.status = 2
@@ -652,7 +652,7 @@ def _receipt_run(monkeypatch, *, count=2, deselected=0, failures=None,
         pathlib.Path(cmd[3]).write_text(json.dumps({
             'collected': count, 'deselected': deselected,
             'collection_finished': finished,
-            'failures': [] if failures is None else failures}))
+            'failures': [] if failures is None else failures, 'skipped': []}))
         return subprocess.CompletedProcess(cmd, status, stdout, stderr)
     monkeypatch.setattr(mod.subprocess, 'run', run)
 
@@ -1034,11 +1034,11 @@ def test_real_deselection_is_unmeasured(tmp_path, remove):
 @pytest.mark.parametrize('field,value', [
     ('collected', None), ('collected', -1), ('collected', True),
     ('deselected', -1), ('deselected', True), ('failures', None),
-    ('collection_finished', 'yes'),
+    ('collection_finished', 'yes'), ('skipped', None), ('skipped', [1]),
 ])
 def test_malformed_receipt_never_uses_stdout(tmp_path, monkeypatch, field, value):
     (tmp_path / 'tests').mkdir()
-    evidence = dict(collected=2, deselected=0, failures=[], collection_finished=True)
+    evidence = dict(collected=2, deselected=0, failures=[], skipped=[], collection_finished=True)
     evidence[field] = value
     def run(cmd, **kwargs):
         pathlib.Path(cmd[3]).write_text(json.dumps(evidence))
@@ -1405,3 +1405,24 @@ def test_v2_missing_tui_instrument_lists_svg_site(tmp_path):
     assert [n for _i, n in prose_sites] == [1182]
     assert [line for line in section if line.startswith("DOC.md:")] == [
         f"DOC.md:{i} says {n} — affected" for i, n in prose_sites]
+
+
+@pytest.mark.parametrize("body", [
+    "import pytest\npytest.skip('fixture', allow_module_level=True)\n",
+    "import pytest\npytest.importorskip('unit_cv_absent_fixture')\n",
+    "import pytest\ndef test_runtime():\n    pytest.skip('fixture')\n",
+], ids=["module-skip", "importorskip", "runtime-skip"])
+def test_collection_skip_leaves_the_documented_count_unmeasured(tmp_path, body):
+    tests = _dependency_project(tmp_path, {
+        "test_present.py": "".join(f"def test_case_{i}(): pass\n" for i in range(6)),
+        "test_conditional.py": body,
+    })
+    reading = mod._collect(tmp_path, tests.name)
+    for release in (False, True):
+        rc, lines = _dependency_check(tmp_path, reading, release=release)
+        report = "\n".join(lines)
+        if "def test_runtime" in body:
+            assert rc == 0 and "guard unit suite: measured 7" in report, report
+        else:
+            assert rc == 2 and "UNMEASURED  guard unit suite:" in report, report
+            assert "lower bound" in report and "tests/test_conditional.py" in report, report

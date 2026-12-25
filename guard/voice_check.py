@@ -39,9 +39,10 @@ prose file, as a prose file that is no regular file. A prose file or the exempti
 to a file outside the tree, or to one in a `.git` folder, is not read either, with an index or without one:
 that file is not published, so its text must not decide. (`guard/scrub_arm.py` reads such a link as the path it stores. That path is
 no prose, and to judge it in place of the file would turn a violation into a clean result, so here the
-link is named and not measured.) A link to any other file of the tree is read. An empty index counts as no list from git: the
-directories are read, and these rules hold. A violation found elsewhere keeps status 1; without one the
-status is 2.
+link is named and not measured.) A link to any other file of the tree is read. An export without a
+local `.git` marker uses a directory walk. With that marker, a failed or empty Git listing makes
+the result UNMEASURED (2). The walk still reports its findings. For other unread files, a violation
+found elsewhere keeps status 1.
 
 A name that holds a character that does not print is shown in its repr() form, on one line.
 
@@ -111,19 +112,30 @@ def _is_prose(rel):
 
 
 def _tracked(root, unread=None):
-    """The files of the index, or without one those of the directories.
+    """The files of the index, or a directory walk.
 
     A dict passed as UNREAD receives {path + "/": reason} for each directory that could not be listed,
-    and for each link to a directory.
+    and for each link to a directory. The .git entry names a failed or empty Git inventory.
     """
-    try:
-        out = subprocess.run(["git", "ls-files", "-z"], cwd=root,
-                             capture_output=True, timeout=60)
-        if out.returncode == 0 and out.stdout:
-            # Not text=True: it makes a line feed of a carriage return, and fails on a name that is not UTF-8.
-            return [f for f in os.fsdecode(out.stdout).split("\0") if f]
-    except (OSError, subprocess.SubprocessError):
-        pass
+    # As in scan_gate, a local marker selects Git, including a linked worktree.
+    if os.path.lexists(os.path.join(root, ".git")):
+        try:
+            out = subprocess.run(["git", "ls-files", "-z"], cwd=root,
+                                 capture_output=True, timeout=60)
+            if out.returncode:
+                reason = f"git ls-files failed (exit {out.returncode})"
+            else:
+                # Decode paths without newline translation and preserve non-UTF-8 names.
+                tracked = [f for f in os.fsdecode(out.stdout).split("\0") if f]
+                if tracked:
+                    return tracked
+                reason = "git ls-files returned an empty index"
+        except subprocess.TimeoutExpired:
+            reason = "git ls-files timed out"
+        except OSError as err:
+            reason = f"git ls-files could not run: {display_value(_why(err))}"
+        if unread is not None:
+            unread[".git"] = reason
     found = []
 
     def not_listed(err):
@@ -275,7 +287,7 @@ def _why(err):
     return err.strerror or type(err).__name__
 
 
-def scan(root=ROOT, unread=None):
+def scan(root=ROOT, unread=None, *, files=None):
     """{path: [(lineno, text)]} for every tracked text file.
 
     A dict passed as UNREAD receives {path: reason} for each file that could not be read, and for each
@@ -283,7 +295,7 @@ def scan(root=ROOT, unread=None):
     """
     unread = {} if unread is None else unread
     hits = {}
-    for rel in _tracked(root, unread):
+    for rel in _tracked(root, unread) if files is None else files:
         if not _is_prose(rel):
             continue
         full = os.path.join(root, rel)
@@ -326,9 +338,9 @@ def check(root=ROOT):
     try:
         allow, unfinished = _allowed(root)
     except (OSError, UnicodeError) as err:
-        scan(root, unread)      # only for what else could not be read: without the list no hit can be judged
+        scan(root, unread, files=files)  # without the list no hit can be judged
         return 2, [f"UNMEASURED: {ALLOW} could not be read: {_why(err)}"] + _unread_lines(unread)
-    hits = scan(root, unread)
+    hits = scan(root, unread, files=files)
     scanned = [f for f in files if f not in unread]
     offenders = {p: v for p, v in hits.items() if p not in allow}
     unlisted = tuple(p for p in unread if p.endswith("/"))
@@ -349,6 +361,8 @@ def check(root=ROOT):
     lines += _unread_lines(unread)
     lines += _unfinished_lines(unfinished)
 
+    if ".git" in unread:
+        return 2, ["UNMEASURED: Git did not supply the file list"] + lines
     if offenders or stale:
         head = []
         if offenders:

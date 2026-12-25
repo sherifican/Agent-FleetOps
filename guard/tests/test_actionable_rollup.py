@@ -94,3 +94,47 @@ def test_a_report_of_any_file_name_is_in_the_rollup(tmp_path, name, video):
     rows = [line for line in out.read_text(encoding="utf-8").splitlines() if line.startswith("| **")]
     assert len(rows) == 2 and all(line.endswith(f"| RESULT | {video} |") for line in rows), rows
     assert f"    RESULT {video}: item 'broken', action 'TRY'" in run.stdout.decode("utf-8")
+
+
+@pytest.mark.parametrize("check", ["action", "priority", "name", "bucket"])
+def test_rollup_reports_invalid_cells_and_preserves_legacy_and_unusual_items(tmp_path, check):
+    results = tmp_path / "research" / "results"
+    results.mkdir(parents=True)
+    (results / "RESULT_current.md").write_text(
+        TABLE + "| Negated | x | Memory | DON'T ADOPT | P1 | r | 00:00 |\n"
+        "| Qualified | x | Memory | ADOPT (now) | P1 | r | 00:00 |\n"
+        "| ⚙ | x | Typo-Bucket | **Adopt** | P1/P2 | r | 00:00 |\n"
+        "| agent | x | Memory | `GET` | P10 | r | 00:00 |\n"
+        "| Current | x | | get | | r | 00:00 |\n"
+        "| Known | x | Unsorted | GET | P0 | r | 00:00 |\n",
+        encoding="utf-8")
+    (results / "RESULT_older.md").write_text(
+        "| Item | What | Action | Why | [MM:SS] |\n"
+        "|---|---|---|---|---|\n"
+        "| Legacy | cli | **GET** | r | 00:00 |\n",
+        encoding="utf-8")
+    out = tmp_path / "rollup.md"
+    run = subprocess.run([sys.executable, "-B", rollup.__file__, "--out", str(out)],
+                         capture_output=True, text=True, encoding="utf-8", timeout=60,
+                         env=dict(os.environ, VIDEO_ROOT=str(tmp_path), PYTHONIOENCODING="utf-8"))
+    assert run.returncode == 0, run.stderr
+    body = out.read_text(encoding="utf-8")
+    rows = {line.split("**")[1]: line for line in body.splitlines() if line.startswith("| **")}
+    if check == "action":
+        assert "left out: 2 rows" in run.stdout, run.stdout
+        assert "item 'Negated', action 'DON'T ADOPT' (not one of the seven actions)" in run.stdout
+        assert "item 'Qualified', action 'ADOPT (now)' (not one of the seven actions)" in run.stdout
+        assert "Negated" not in rows and "Qualified" not in rows
+        assert "| ADOPT |" in rows["⚙"] and "| GET |" in rows["Legacy"]
+    elif check == "priority":
+        assert "Unprioritised" in body and "P1/P2" in body and "P10" in body, body
+        assert "P1/P2" in rows["⚙"] and "P10" in rows["agent"]
+        assert "empty Priority cell" in rows["Current"] and "no Priority column" in rows["Legacy"]
+        assert "### P0" in body
+    elif check == "name":
+        assert "⚙" in rows and "agent" in rows and "uv" in rows, rows
+    else:
+        assert "Typo-Bucket" in body and "no Bucket column" in rows["Legacy"], body
+        assert "Typo-Bucket" in rows["⚙"] and "no Bucket column" not in rows["⚙"]
+        assert "empty Bucket cell" in rows["Current"] and "empty Bucket cell" not in rows["Known"]
+        assert "pre-2026-07-30" not in body
