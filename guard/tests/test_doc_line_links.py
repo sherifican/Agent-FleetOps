@@ -9,8 +9,8 @@ them what the sentence is about. Named limit: this holds what a range says, not 
 beside the link chose the right one, so one range of LINES in place of another is not noticed.
 Links are found with patterns, not with a Markdown reader. The check for missing files passes over a target
 with nested or escaped parentheses, a title in parentheses, a title in single quotes that holds an apostrophe and
-a link that runs over two lines. The checks for headings and for lines pass over a target with parentheses and a
-reference definition, and they also read code examples.
+a link that runs over two lines. The check for headings passes over a target with parentheses and a reference definition.
+The check for lines reports both forms as links it cannot read. These two checks also read code examples.
 
 When a test here is red because a source moved: read the sentence, find its evidence in the source
 again, and set the link. Change LINES only when the evidence itself was reworded.
