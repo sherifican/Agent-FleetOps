@@ -286,8 +286,10 @@ count from `session.testscollected`, observed by the child plugin at
 JSON receipt after `pytest.main` returns. Missing or malformed receipts, unfinished
 collection and collection failures cannot supply a count. A skip during collection
 leaves a lower bound. Both ordinary and release runs report the skipped paths and
-mark the count UNMEASURED (2). A skip during test execution leaves collection intact.
-Any actual deselection
+mark the count UNMEASURED (2). The exception is a suite in which modules fail to import and every
+such failure is a declared library that is not installed: the missing library is reported
+instead, as a skipped check in an ordinary run and as UNMEASURED in a release run. A skip
+during test execution leaves collection intact. Any actual deselection
 is UNMEASURED naming deselection; exit status 5 without deselection names the
 absence of collected tests. No stdout or stderr text supplies, changes or
 contradicts the total: literal-newline IDs, collection-finish hook lines and

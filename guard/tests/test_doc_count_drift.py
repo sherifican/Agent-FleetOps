@@ -1439,3 +1439,35 @@ def test_a_skip_does_not_hide_the_other_reasons(tmp_path, monkeypatch, extra, al
     assert count is None and type(reason) is str
     assert reason == "collection skipped tests/test_a.py; the total is a lower bound" + (
         f" (the collector also reported {also})" if also else "")
+
+
+@pytest.mark.parametrize("other, dependency", [
+    (None, True), ("import r33_undeclared_dep\n", False), ("raise RuntimeError('broken')\n", False),
+], ids=["only the declared library", "an undeclared library too", "a broken module too"])
+def test_a_missing_declared_library_is_a_skipped_check_although_a_module_skips_itself(
+        tmp_path, other, dependency):
+    """The monitor suite without its library: most modules fail to import, two skip themselves."""
+    bodies = {"test_plain.py": "import r33_missing_dep\n",
+              "test_self_skip.py": "import pytest\npytest.importorskip('r33_missing_dep')\ndef test_x(): pass\n"}
+    if other:
+        bodies["test_other.py"] = other
+    _dependency_project(tmp_path, bodies)
+    reading = mod._collect(tmp_path, "tests")
+    ordinary, lines = _dependency_check(tmp_path, reading)
+    release, _ = _dependency_check(tmp_path, reading, release=True)
+    report = "\n".join(lines)
+    assert reading[0] is None and release == 2, reading
+    if dependency:
+        assert ordinary == 0 and "missing: r33_missing_dep" in report, report
+    else:
+        assert ordinary == 2 and "collection skipped tests/test_self_skip.py" in report, report
+
+
+def test_a_module_that_skips_itself_still_counts_once_the_library_is_there(tmp_path):
+    """Control: with every library installed, a self-skipping module leaves the count unmeasured."""
+    _dependency_project(tmp_path, {
+        "test_plain.py": "import json\ndef test_a(): pass\n",
+        "test_self_skip.py": "import pytest\npytest.importorskip('r33_missing_dep')\n"})
+    reading = mod._collect(tmp_path, "tests")
+    assert reading == (None, "collection skipped tests/test_self_skip.py; the total is a lower bound")
+    assert _dependency_check(tmp_path, reading)[0] == 2

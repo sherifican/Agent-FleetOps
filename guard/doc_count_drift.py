@@ -224,20 +224,22 @@ def _collect(root, rel):
             or not isinstance(evidence.get('skipped'), list)
             or any(not isinstance(path, str) for path in evidence['skipped'])):
         return None, "the collector supplied no valid collection receipt"
+    causes = evidence['failures']
+    # Before the skips: a module that skips itself when a library is absent (pytest.importorskip)
+    # says nothing more than the declared library that is missing here. Installed, only a real skip is left.
+    if p.returncode in (1, 2) and _external_missing_modules(root, causes, _declared_imports(root, rel)):
+        return None, DependencySkip(cause['name'] for cause in causes)
     if evidence['skipped']:
         paths = ', '.join(display_value(path or ".") for path in evidence['skipped'])
         also = ["deselection"] if evidence['deselected'] else []
         also += ["errors"] if evidence['failures'] or p.returncode not in (0, 5) else []
         return None, (f"collection skipped {paths}; the total is a lower bound"
                       + (f" (the collector also reported {' and '.join(also)})" if also else ""))
-    causes = evidence['failures']
     if p.returncode == 5:
         if evidence['deselected']:
             return None, "the collector reported deselection; the suite total is unmeasured"
         return None, "the collector collected no tests (pytest exit status 5)"
     if p.returncode != 0 or causes:
-        if p.returncode in (1, 2) and _external_missing_modules(root, causes, _declared_imports(root, rel)):
-            return None, DependencySkip(cause['name'] for cause in causes)
         return None, "the collector reported errors, so its total is a floor"
     if not evidence['collection_finished']:
         return None, "the collector did not finish collection"
