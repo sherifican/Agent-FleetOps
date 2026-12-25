@@ -349,9 +349,15 @@ def assert_verdict(run, kind, code=None, reason_prefix=None, contains=()):
 
 
 def assert_record(run, expected, stderr=None):
-    """The whole 26-key schema-2 record (timestamp format and the child's own pid checked), then exact stderr."""
+    """The 26 base fields and, on refusal, the classes from the expected diagnostics."""
     st = run.stage
-    assert set(st) == SCHEMA2_KEYS, sorted(set(st) ^ SCHEMA2_KEYS)
+    keys = SCHEMA2_KEYS
+    if expected["config_refusal_count"]:
+        keys = keys | {"config_refusal_classes"}
+        # Re-entry is silent. Its expected record comes from the first Stop.
+        classes = expected.get("config_refusal_classes") or sorted(set(re.findall(r" class=([A-Z_]+)\n", stderr or "")))
+        assert classes and st.get("config_refusal_classes") == classes
+    assert set(st) == keys, sorted(set(st) ^ keys)
     assert isinstance(st["timestamp"], str) and TS_RE.fullmatch(st["timestamp"]), st["timestamp"]
     assert type(st["pid"]) is int and st["pid"] == run.pid, (st["pid"], run.pid)
     got = {k: v for k, v in st.items() if k not in ("timestamp", "pid")}

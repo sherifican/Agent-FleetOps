@@ -894,11 +894,13 @@ subjectless "all three legs are running" blockable had landed less than an hour 
 the agent that wrote it.
 
 **Read it for what it is.** This is a lexical first-stop check, not a proof. It matches configured
-claim phrasings against tool records earlier in the same turn that name the claimed subject — and that
-is the whole of it. It does not read what a probe returned. It does not expire one that has already
-landed, so a check from early in a long turn still vouches for a sentence written much later. It
-matches subjects by prefix, so sibling names sharing one are not told apart. And a claim it has no
-pattern for is a claim it cannot see. A pass means *no unbacked claim was recognised*; it never means
+claim phrasings against earlier tool records in the same turn that name the subject.
+Checks do not expire with time. A later stop or restart can cancel one. After `pgrep -af deploy`,
+check again if you issue `pkill -f deploy` or `kill` with a process number from that result.
+The [specification](specs/honesty-stop-gate.md#what-it-does) gives the limits of that rule.
+It does not judge what a check returned: a `pgrep` that found nothing still counts as a check.
+Subject patterns can group several names. The gate misses claims outside its patterns.
+A pass means *no unbacked claim was recognised*. It never means
 the sentence is true. What it removes is the common, silent case where no check was even
 attempted — which, on the evidence of these two captures, keeps occurring.
 

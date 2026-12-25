@@ -637,3 +637,64 @@ def test_null_notehead_is_not_config_text(cli):
 def test_drawn_marks_and_blank_named_symbols_remain_text(cli, text):
     cli.settings({'verification_commands': ['jobs'], 'verify_hint': text})
     cli.accepted()
+
+
+def test_refusal_classes_in_stage(cli):
+    cli.settings({"subjects": [], "write_skip_paths": ["*"] * 200, "write_max_bytes": 1,
+                  "claim_patterns": ["("]})
+    result = cli.run(records=[])
+    assert (result.returncode, result.stdout) == (0, "")
+    raw = (cli.hook.parent / "honesty_stop_gate.stage.jsonl").read_bytes()
+    assert len(raw) <= 2048 and raw.count(b"\n") == 1
+    record = json.loads(raw)
+    assert record["schema_version"] == 2 and record["config_refusal_count"] == 203
+    assert record.get("config_refusal_classes") == [
+        "ENTRY_DROPPED", "FIELD_DEFAULT", "LIMIT_CLAMPED", "REGEX_DEFAULT"]
+    cli.settings({"private-key": "private-value"})
+    cli.cannot_check([], [("private-key", "UNKNOWN_KEY")])
+    cli.assert_stage({"config_refusal_classes": ["UNKNOWN_KEY"]})
+    assert b"private" not in (cli.hook.parent / "honesty_stop_gate.stage.jsonl").read_bytes()
+    cli.settings({})
+    cli.quiet([], stage={"config_refusal_count": 0, "config_refusal_classes": None})
+
+
+def test_refusal_count_excludes_missing_binaries(cli):
+    cli.settings({"subjects": [], "verify_hint": "", "verification_commands": ["missing-command"]})
+    output = cli.rejected("subjects")
+    assert "missing-command" in output and "verify_hint" in output
+    assert "check-config: refused entries: 2" in output.splitlines()
+    cli.settings({"verification_commands": ["missing-command"]})
+    assert "refused entries:" not in cli.rejected("missing-command")
+    cli.settings({})
+    cli.accepted()
+
+
+@pytest.mark.parametrize("fault", ["empty loop", "one case missing", "one case extra"])
+def test_self_test_counts_runs(cli, fault):
+    """Change only the copied program. Exercise the diagnostic through its command line."""
+    import ast
+    import re
+
+    baseline = cli.run("--self-test")
+    assert baseline.returncode == 0 and not baseline.stderr
+    total = int(re.match(r"SELF-TEST PASS: ([1-9]\d*)/\1 cases ", baseline.stdout)[1])
+    tree = ast.parse(cli.hook.read_text(encoding="utf-8"))
+    [function] = [node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == "self_test"]
+    [loop] = [node for node in function.body if isinstance(node, ast.For)]
+    if fault == "empty loop":
+        loop.iter = ast.List(elts=[], ctx=ast.Load())
+        ran = 0
+    else:
+        [cases] = [node for node in function.body if isinstance(node, ast.Assign)
+                   and isinstance(node.value, ast.List) and node.value.elts]
+        if fault == "one case missing":
+            cases.value.elts.pop()
+            ran = total - 1
+        else:
+            cases.value.elts.append(cases.value.elts[-1])
+            ran = total + 1
+    cli.hook.write_text(ast.unparse(tree), encoding="utf-8")
+    result = cli.run("--self-test")
+    assert result.returncode == 1, result.stdout
+    assert f"SELF-TEST FAIL: ran {ran}/{total} cases" in result.stdout
+    assert "SELF-TEST PASS" not in result.stdout and not result.stderr

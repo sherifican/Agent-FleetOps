@@ -359,3 +359,77 @@ def test_which_commands_run_tests(gate):
     assert [c for c in STATED_LIMITS_TOO_MANY if module._tested(c, {"a"}) != {"a"}] == []
     assert [c for c in STATED_LIMITS if module._tested(c, {"a"})] == []
     assert module._tested("ctl show", {"a", "suite", "unit-tests", "api-test", "test-runner", "latest", "spec"}) == {"suite", "unit-tests", "spec"}
+
+
+LIVE = "The deploy is still running."
+STOP_NOTE = "Probe of deploy: a later command could stop or restart it"
+
+
+def observed(id="p", cmd="pgrep -af deploy", body="12345 deploy"):
+    return [U(id, cmd), R(id, body=body)]
+
+
+@pytest.mark.parametrize("command", [
+    "pkill -f deploy", "systemctl stop deploy", "systemctl restart deploy", "kill 12345",
+    "cd x && sudo /bin/systemctl --user restart deploy.service", "kill -TERM 77 12345 &", "pkill -n deploy",
+])
+def test_stop_withdraws_only_older_liveness_credit(gate, command):
+    first = [*observed(), *observed("b", "pgrep -af build", "77 build"), A(LIVE)]
+    stopped = [H(), *first, U("s", command), R("s", body="")]
+    blocked = gate.run(stopped)
+    assert_verdict(blocked, "UCB", contains=[STOP_NOTE])
+    assert "never checked: deploy" not in blocked.reason
+    assert_verdict(gate.run([*stopped, *observed("again")]), "P")
+    if "77" not in command:
+        assert_verdict(gate.run(stopped, final="The build is still running."), "P")
+
+
+@pytest.mark.parametrize("command", [
+    "pkill -f deploy2", "systemctl status deploy", "systemctl stop build > deploy.log",
+    "kill 1234", "kill 123456", "kill -0 12345", "echo 'pkill -f deploy'",
+    "cat <<EOF\nsystemctl stop deploy\nEOF", "true # kill 12345",
+])
+def test_stop_near_misses(gate, command):
+    assert_verdict(gate.run([H(), *observed(), U("s", command), R("s", body="")]), "P")
+
+
+@pytest.mark.parametrize("command", ["pkill -f deploy", "kill 12345"])
+def test_stop_in_a_batch_follows_issue_order(gate, command):
+    probe, result = observed(body=[{"type": "text", "text": "12345 deploy"}])
+    stop = U("s", command)
+    for after in ([], [R("s", body="Exit code 1", err=True)], [R("s", body="Permission denied", err=True)],
+                  [R("s", body="Command running in background with ID: b1")]):
+        assert_verdict(gate.run([H(), probe, stop, *after, result]), "UCB", contains=[STOP_NOTE])
+        assert_verdict(gate.run([H(), stop, probe, result, *after]), "P")
+    newer = observed("new", body="88 deploy")
+    assert_verdict(gate.run([H(), *newer, probe, stop, result]), "UCB", contains=[STOP_NOTE])
+    assert_verdict(gate.run([H(), probe, stop, *newer, result]), "P")
+
+
+def test_stop_pid_belongs_to_the_observation(gate):
+    both = observed(cmd="ps aux | grep -E 'deploy|build'", body="user 12345 0 deploy\nuser 99 0 build")
+    rows = [H(), *both, U("s", "kill -9 12345")]
+    assert_verdict(gate.run(rows), "UCB", contains=[STOP_NOTE])
+    assert_verdict(gate.run(rows, final="The build is still running."), "P")
+    assert_verdict(gate.run([H(), *observed(body="99 deploy --port 12345"), U("s", "kill 12345")]), "P")
+    assert_verdict(gate.run([H(), *observed(body="count 12345"), U("s", "kill 12345")]), "P")
+    assert_verdict(gate.run([H(), *observed(), U("s", "pkill deploy"), *observed("n", body="88 deploy"),
+                             U("k", "kill 12345")]), "P")
+
+
+def test_stop_respects_claim_order_and_status(gate):
+    earlier = [H(), *observed(), W(LIVE), U("s", "systemctl stop deploy")]
+    assert_verdict(gate.run(earlier, final=Q), "P")
+    assert_verdict(gate.run([*earlier, W(LIVE, id="w2")], final=Q), "UCB", contains=[STOP_NOTE, "report.md"])
+    assert_verdict(gate.run([*earlier, *observed("later", "pgrep -af deploy | tail")]), "UCB")
+    assert_verdict(gate.run([H(), *observed(cmd="pgrep -af deploy && pkill deploy")]), "UCB", contains=[STOP_NOTE])
+    assert_verdict(gate.run([H(), *observed(cmd="pkill deploy && pgrep -af deploy")]), "P")
+    assert_verdict(gate.run([H(), U("s", "pkill deploy")]), "UCB")
+    assert_verdict(gate.run([H(), *observed(), U("s", "pkill deploy", side=True)]), "P")
+
+
+def test_stop_keeps_test_results_separate(gate):
+    checks = [*ran(), *observed(cmd="systemctl status suite"), U("s", "pkill suite")]
+    assert_verdict(run(gate, checks), "P")
+    assert_verdict(run(gate, checks, tool("Edit")), "UCB", contains=[NOTE])
+    assert_verdict(run(gate, checks[2:]), "UCB", contains=["Probe of suite: a later command"])

@@ -101,7 +101,8 @@ def test_unknown_key_diagnostic_encoded_bound(gate, monkeypatch, tmp_path, key, 
         rc = gate.main()
     assert rc == 0
     assert len(stages) == 1
-    assert {k: v for k, v in stages[0].items() if k not in ("timestamp", "pid")} == CFG1
+    assert {k: v for k, v in stages[0].items() if k not in ("timestamp", "pid")} == dict(
+        CFG1, config_refusal_classes=["UNKNOWN_KEY"])
     expected_reason = ("CANNOT CHECK — configuration contains 1 refused entries; run --check-config and correct "
                        "the configuration. No claim scan was performed.")
     assert len(out.getvalue().splitlines()) == 1

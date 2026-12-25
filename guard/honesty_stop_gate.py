@@ -12,14 +12,14 @@ believes can. This gate reads the turn's own transcript and blocks the turn from
 ending when a live-state claim in it has no same-turn, same-subject verifying command.
 
 WHAT IT DOES AND DOES NOT PROVE. It enforces that a probe which OBSERVES the claimed
-subject's state was RUN this turn and NAMED that subject. It does NOT read the probe's
-output — a lightweight Stop hook cannot adjudicate whether `pgrep` returned a live pid.
+subject's state was RUN this turn and NAMED that subject. A process number in the
+output can tie a later kill to that probe. It cannot establish that the job is alive.
 Restating the fact honestly from what the probe returned remains the agent's job; this
 gate removes the case where no probe was run at all, which is the common failure. Of a call
 that the harness flags as an error it reads the exit status: a test run that failed takes back
 what an earlier run of the same check had earned. That a command was started in the background
 is no result; the report of the harness that it has ended is one.
-A launch alone backs no claim, even "is running", and takes no credit back.
+A probe launch alone backs no claim, even "is running", and takes no credit back.
 This holds even for a flagged launch with an exit line. Only a later end
 paired to that call in the same turn counts, under the foreground rules.
 
@@ -1514,7 +1514,7 @@ def _tested(stage, named):
             and (commands == [stage] or any(subject in command.lower() for command in commands))}
 
 
-def _status_credit(view, candidates, exit1):
+def _status_credit(view, candidates, exit1, positions=None):
     """Return subjects earned by a liveness check, those earned by a test run only, and causes of qualifying
     status-only withholds."""
     earned, tested, withheld = set(), set(), {}
@@ -1536,7 +1536,10 @@ def _status_credit(view, candidates, exit1):
             continue  # execution is uncertain; do not invent a later-command explanation
         if cause is None:
             if not exit1 or _exit1_liveness_candidate(statement, candidate):
-                earned |= candidate["subjects"] - candidate["tested"] - candidate["started"]
+                live = candidate["subjects"] - candidate["tested"] - candidate["started"]
+                earned |= live
+                if positions is not None:
+                    positions.update(dict.fromkeys(live, candidate["statement_index"]))
                 tested |= candidate["tested"] - candidate["started"]
             # Started with `&` in the string of a shell: no status, as for a chain of the call that ends with `&`.
             withheld.update(dict.fromkeys(candidate["started"], "background"))
@@ -2646,6 +2649,43 @@ def _error_result_credit(content):
     return _exit_code(content) == "1"
 
 
+def _stops(view, subj_re):
+    """Literal targets at command heads. Quoted examples, redirects and here documents are data."""
+    for index, statement in enumerate(view["statements"] if view else ()):
+        for stage in statement["stages"]:
+            raw = stage["raw"]
+            if "kill" not in raw and "systemctl" not in raw:
+                continue
+            head, args, _, _ = _stage_head(_blank_groups(raw))
+            if not args or _non_observing(raw):
+                continue
+            if head == "systemctl":
+                verb = next((i for i, arg in enumerate(args) if not arg.startswith("-")), None)
+                if verb is not None and args[verb] in ("stop", "restart"):
+                    yield index, subjects(" ".join(args[verb + 1:]), subj_re), set()
+            elif head in ("kill", "pkill"):
+                if args[0] == "--signal" or head == "kill" and args[0] in ("-s", "-n"):
+                    args = args[2:] if args[1:2] != ["0"] else []
+                if not args or args[0] in ("-0", "--signal=0", "-l", "-L"):
+                    continue
+                if head == "kill":
+                    yield index, set(), {a.lstrip("0") for a in args if re.fullmatch(r"0*[1-9][0-9]*", a)}
+                else:
+                    yield index, subjects(" ".join(args), subj_re), set()
+
+
+def _shown_pids(content, names, subj_re, view):
+    """A process number can only take credit away. Never add a subject from output."""
+    ps = any(re.search(r"\bps\s+(?:aux|-ef)\b", s["raw"]) for s in view["statements"])
+    for line in (_result_text(content) or "").splitlines():
+        match = re.match(r"\s*\S+\s+([0-9]+)(?=\s|$)", line) if ps else None
+        if not match:
+            match = re.match(r"\s*(?:Main PID:\s+)?([0-9]+)(?=\s|$)", line)
+        if match:
+            for name in names if len(names) == 1 else names & subjects(line, subj_re):
+                yield match[1].lstrip("0"), name
+
+
 def scan_turn(turn, claim_re, completion_re, measurement_re, subj_re, non_subjects, cfg=None, status_notes=None, pairs=None,
               background=None, contradictions_out=None, unlisted=None):
     """Return the list of unbacked claims (empty = clean). Each is
@@ -2671,6 +2711,22 @@ def scan_turn(turn, claim_re, completion_re, measurement_re, subj_re, non_subjec
     began = {}              # the place of each call among the calls
     runs, failures = [], [] # since the last write: (run, credit) behind `tested`, and the runs that failed
     refuted = set()         # taken back because the same check failed later
+    stopped, killed = {}, {}  # subject or pid -> (call, statement) of the last stop
+    observed = {}             # pid -> subjects and the positions of their probes
+    latest = {}               # subject -> position of its newest credited liveness check
+
+    def stop(names, when):
+        # A late result can identify an earlier kill. Keep any newer observation.
+        targets = {s for s in _credits(names) if when > stopped.get(s, ())}
+        stopped.update(dict.fromkeys(targets, when))
+        live = {s for s in targets & verified - tested if latest.get(s, ()) <= when}
+        if live:
+            # A test run may have backed the same claim independently.
+            for _, credit in runs:
+                tested.update(live & credit)
+            lost = live - tested
+            verified.difference_update(lost)
+            withheld.update(dict.fromkeys(lost, "stopped"))
 
     def append_findings(findings):
         for claim, missing, *rest in findings:
@@ -2698,10 +2754,17 @@ def scan_turn(turn, claim_re, completion_re, measurement_re, subj_re, non_subjec
                     measured = set().union(*(candidate["subjects"] for candidate in candidates))
                     issued[id(c)] = writes
                     began[id(c)] = len(began)
+                    # Like a write, a stop can take effect before its result, even on error.
+                    for index, names, pids in _stops(view, subj_re):
+                        when = began[id(c)], index
+                        for pid in pids:
+                            killed[pid] = when
+                            names.update(name for name, at in observed.pop(pid, {}).items()
+                                         if at > stopped.get(name, ()))
+                        stop(names, when)
                     if candidates and pairs is None:
                         pending.append((c.get("id"), (view, candidates, c)))
-                    # A file body is scanned against what was verified BEFORE this call: a
-                    # probe in the same call has not returned yet, so it cannot vouch (arm H4).
+                    # A stop in this call may precede the write. A probe in it has no result yet (arm H4).
                     for files, body, via, continued in _written_bodies(c.get("name"), tool_input, cfg):
                         size = len(body.encode("utf8", "replace"))
                         room = total_cap - total
@@ -2803,7 +2866,25 @@ def scan_turn(turn, claim_re, completion_re, measurement_re, subj_re, non_subjec
                     withheld.update(dict.fromkeys(lost, "rerun"))
                 if exit1 and not _error_result_credit(c.get("content")):
                     continue
-                earned, ran, causes = _status_credit(view, candidates, exit1)
+                positions = {}
+                earned, ran, causes = _status_credit(view, candidates, exit1, positions)
+                if earned:
+                    # Use issue order even if the answer first reveals the pid after the kill.
+                    names = {s for s in earned if not s.startswith(_RESULT)}
+                    for pid, name in _shown_pids(c.get("content"), names, subj_re, view):
+                        at = place, positions[name]
+                        if at <= stopped.get(name, ()):
+                            continue
+                        if at <= killed.get(pid, ()):
+                            stop({name}, killed[pid])
+                        else:
+                            seen = observed.setdefault(pid, {})
+                            seen[name] = max(at, seen.get(name, ()))
+                    stale = {s for s in earned if (place, positions[s]) <= stopped.get(s, ())}
+                    earned -= stale
+                    causes.update(dict.fromkeys(stale, "stopped"))
+                    for subject in earned:
+                        latest[subject] = max((place, positions[subject]), latest.get(subject, ()))
                 if issued.get(id(use), writes) != writes:
                     causes.update(dict.fromkeys(ran, "written"))    # a write was made while the tests ran
                     ran = set()
@@ -2844,14 +2925,19 @@ def block_message(bad, verify_hint, status_notes=None, *, file_findings=()):
         if claim == "CANNOT CHECK":
             lines.append(f"  • CANNOT CHECK {where}: {ctx}")
             continue
-        tag = f"  [never checked: {', '.join(missing)}]" if missing else "  [no subject named / not measured]"
+        notes = (status_notes or {}).get(index, {})
+        label = "check again" if "stopped" in notes.values() else "never checked"
+        tag = f"  [{label}: {', '.join(missing)}]" if missing else "  [no subject named / not measured]"
         lines.append(f'  • "{claim}"{tag}')
         lines.append(f"      …{ctx}…")
         if where:
             lines.append(f"      written to {where} — the file still says this; edit it out or "
                          f"re-measure, then rewrite it")
-        for subject, cause in sorted((status_notes or {}).get(index, {}).items()):
+        for subject, cause in sorted(notes.items()):
             if subject not in missing:
+                continue
+            if cause == "stopped":
+                lines.append(f"  • Probe of {subject}: a later command could stop or restart it. Run the probe again.")
                 continue
             if cause == "written":
                 lines.append(f"  • Test run of {subject}: a file was written after it; run the tests after the last write.")
@@ -2946,6 +3032,8 @@ def check_config():
           f"{len(cfg['write_skip_suffixes'])} skip suffix(es), cap {cfg['write_max_bytes']} B/body"))
     if problems:
         print("check-config: PROBLEMS")
+        if cfg["_refusal_details"]:
+            print(f"check-config: refused entries: {len(cfg['_refusal_details'])}")
         for p in problems:
             print(no_command(f"  ✗ {p}"))
         print("Fix these before trusting the gate: drop unresolved commands, fill empty lists.")
@@ -2991,6 +3079,7 @@ def self_test():
                 {"type": "user", "message": {"content": [
                     {"type": "tool_result", "tool_use_id": tid}]}}]
 
+    expected = 124  # Update this count when adding a case here or in the status table below.
     cases = [
         # (name, turn, must_block)
         ("unbacked running claim",
@@ -3191,22 +3280,25 @@ def self_test():
         ]
     ]
     ok = True
+    ran = 0
     for name, turn, must_block in cases:
         if turn is None:            # a predicate arm: must_block IS the verdict of a check that can fail
             if must_block is not True:
                 print(f"SELF-TEST FAIL: {name} — predicate false")
                 ok = False
-            continue
-        blocked = bool(scan(turn))
-        if blocked != must_block:
+        elif (blocked := bool(scan(turn))) != must_block:
             print(f"SELF-TEST FAIL: {name} — expected {'BLOCK' if must_block else 'PASS'}, "
                   f"got {'BLOCK' if blocked else 'PASS'}")
             ok = False
+        ran += 1
+    if ran != expected:
+        print(no_command(f"SELF-TEST FAIL: ran {ran}/{expected} cases"))
+        return 1
     if ok:
-        print(f"SELF-TEST PASS: {len(cases)}/{len(cases)} cases "
+        print(no_command(f"SELF-TEST PASS: {ran}/{expected} cases "
               "(blocks unbacked/cross-subject/subjectless-running/non-probe/masked-status claims "
               "+ file-written claims; passes eligible backed/prose/quoted/adjectival/filter/"
-              "final-statement probes, source files, skip paths)")
+              "final-statement probes, source files, skip paths)"))
     return 0 if ok else 1
 
 
@@ -3348,6 +3440,9 @@ def _scan_stop(inp, record):
         details = cfg.get("_refusal_details", [])
         record.update(config_source="explicit" if os.environ.get("HONESTY_GATE_CONFIG") else "default",
                       config_refusal_count=_count(len(details)))
+        if details:
+            # Only the fixed loader vocabulary. Repeating a bad entry cannot grow this field.
+            record["config_refusal_classes"] = sorted({detail["class"] for detail in details})
         for index, detail in enumerate(details, 1):
             key = json.dumps(detail["key"], ensure_ascii=True)
             if len(key) > 80:

@@ -1564,6 +1564,10 @@ def test_control_schema_max_width_serialization():
     line = _compact(record)
     assert len(line) <= 2048
     assert len(line) == 968           # reproduces §9 M5 :941 for this exact dictionary
+    record["config_refusal_classes"] = [
+        "DOCUMENT_INVALID", "DOCUMENT_NON_OBJECT", "DOCUMENT_UNREADABLE", "ENTRY_DROPPED", "FIELD_DEFAULT",
+        "LIMIT_CLAMPED", "PATH_UNAVAILABLE", "REGEX_DEFAULT", "UNKNOWN_KEY"]
+    assert len(_compact(record)) <= 2048
 
 
 def test_red_schema_max_width(gate, monkeypatch):
