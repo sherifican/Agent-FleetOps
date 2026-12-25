@@ -372,6 +372,7 @@ def observed(id="p", cmd="pgrep -af deploy", body="12345 deploy"):
 @pytest.mark.parametrize("command", [
     "pkill -f deploy", "systemctl stop deploy", "systemctl restart deploy", "kill 12345",
     "cd x && sudo /bin/systemctl --user restart deploy.service", "kill -TERM 77 12345 &", "pkill -n deploy",
+    "k\"\"ill 12345", "\\pkill deploy", "system'ctl' stop deploy",
 ])
 def test_stop_withdraws_only_older_liveness_credit(gate, command):
     first = [*observed(), *observed("b", "pgrep -af build", "77 build"), A(LIVE)]
@@ -426,6 +427,42 @@ def test_stop_respects_claim_order_and_status(gate):
     assert_verdict(gate.run([H(), *observed(cmd="pkill deploy && pgrep -af deploy")]), "P")
     assert_verdict(gate.run([H(), U("s", "pkill deploy")]), "UCB")
     assert_verdict(gate.run([H(), *observed(), U("s", "pkill deploy", side=True)]), "P")
+
+
+REPORT = "cat > report.md <<EOF\n%s\nEOF\n" % LIVE
+
+
+@pytest.mark.parametrize("command,verdict", [
+    (REPORT, "P"), (REPORT + "pkill -f deploy", "P"), (REPORT + "pkill -f deploy > /dev/null 2>&1", "P"),
+    (REPORT + "kill 12345; true", "P"), ("echo '%s' > report.md && systemctl stop deploy" % LIVE, "P"),
+    ("echo '%s' | tee report.md; pkill deploy" % LIVE, "P"),
+    ("pkill -f deploy\n" + REPORT, "UCB"), ("pkill deploy | cat\n" + REPORT, "UCB"),
+    (REPORT + "pkill deploy\n" + REPORT, "UCB"), ("pkill deploy; echo '%s' | tee report.md" % LIVE, "UCB"),
+    (REPORT + "pkill deploy | tee log.txt", "UCB"),
+    (REPORT + "pkill deploy &", "P"), (REPORT + "echo 'for a while (then) &' && pkill deploy", "P"),
+    ("while true; do " + REPORT + "pkill deploy; done", "UCB"), ("for i in 1 2; do\n" + REPORT + "pkill deploy\ndone", "UCB"),
+    ("f() {\n" + REPORT + "}\npkill deploy\nf", "UCB"), ("f() (\n" + REPORT + ")\npkill deploy\nf", "UCB"),
+    ("echo '%s' > report.md & pkill deploy" % LIVE, "UCB"), ("(echo '%s' > report.md) & pkill deploy" % LIVE, "UCB"),
+    ("(echo '%s' > report.md &); pkill deploy" % LIVE, "UCB"),
+    ("{ " + REPORT + "} & pkill deploy", "UCB"),
+])
+def test_stop_and_report_in_one_call(gate, command, verdict):
+    rows = [H(), *observed(), U("s", command), R("s", body="")]
+    assert_verdict(gate.run(rows, final=Q), verdict, contains=[STOP_NOTE, "report.md"] if verdict == "UCB" else [])
+    assert_verdict(gate.run(rows), "P" if command == REPORT else "UCB")
+
+
+def test_stop_in_the_background_counts_without_a_result(gate):
+    stop = U("s", "pkill -f deploy")
+    stop["message"]["content"][0]["input"]["run_in_background"] = True
+    assert_verdict(gate.run([H(), *observed(), stop]), "UCB", contains=[STOP_NOTE])
+    assert_verdict(gate.run([H(), *observed(), stop, *observed("again")]), "P")
+
+
+def test_stop_names_only_the_stopped_subject_for_a_new_check(gate):
+    both = "The deploy and the build are still running."
+    rows = [H(), *observed(), U("s", "pkill -f deploy"), R("s", body="")]
+    assert_verdict(gate.run(rows, final=both), "UCB", contains=["[check again: deploy; never checked: build]"])
 
 
 def test_stop_keeps_test_results_separate(gate):

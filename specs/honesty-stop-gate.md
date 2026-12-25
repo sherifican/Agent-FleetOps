@@ -87,15 +87,18 @@ and a claim made before the stop keep their standing.
 
 As for a write, the order of calls counts, even in one batch. A late result from an earlier probe
 cannot restore credit. A probe issued afterwards can earn it under the usual status rules.
-Within a call the order of shell statements counts. A pipeline or a file write in the same call
-can overlap the stop, so the gate asks again. A stop counts on issue, even in the background,
+Within a call the order of shell statements counts. A report written in statements before the stop keeps
+its standing. The gate takes the stop as the earlier one and asks again if any pipeline, or a command with `>` or
+`<<`, stands in the same statement or behind the stop. It does the same if the call holds a loop, a condition, a group,
+a function or another command in the background, because the write can then run after the stop. A stop counts on issue, even in the background,
 without a result, on failure or on a reported refusal. A command can stop one process before
 another target fails or reports a denial. This can cost an extra check even if nothing stopped.
 
 The gate looks at command heads and literal targets. It skips `kill -0`. It reads process numbers
 at the start of a result line, after the user in `ps aux` or `ps -ef`, or after `Main PID:`. With several subjects it
 uses the names on that line. A number can only withdraw credit. It proves nothing about the output.
-A reused number or a line in the same form can cost a check. A stop inside a script, under another
+A reused number or a line in the same form can cost a check. If the result with the number arrives after
+the stop, a file written between the two is not read again. A stop inside a script, under another
 name for the job or through another tool without a shell command is out of sight. So are targets
 that need expansion, unfamiliar options and other output formats.
 Not read as a stop: `killall`, `systemctl kill`, `systemctl try-restart`, `xargs kill`, a negative number (a
@@ -156,6 +159,7 @@ The [observations](../guard/README.md#seen-running-in) do not establish delivery
 | Caught evaluation error | 0, block, `EVALUATION_ERROR`. | Continuation requested. Enforcement not observed. |
 | File byte or claim limit exceeded | 0, block, `SCAN_INCOMPLETE` in the transcript scan. | Continuation requested. Enforcement not observed. |
 | Interpreter or hook file missing | No hook response. In a local test the shell returned 127 for a missing command and Python returned 2 for a missing script. | No block from this hook. Harness behavior not observed. |
+| A block of the rows above cannot be delivered, for example on a closed pipe | 0. The stage record says that the delivery failed. | No complete request reached the harness. Harness behavior not observed. |
 | Harness deadline cuts off the hook before delivery | No delivered decision or guaranteed exit status. | No block to honor. Harness behavior not observed. |
 
 ## The two failure modes it holds apart

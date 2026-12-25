@@ -2649,12 +2649,32 @@ def _error_result_credit(content):
     return _exit_code(content) == "1"
 
 
+_UNQUOTED = str.maketrans("", "", "\"'\\")
+_RUNS_LATER = re.compile(r"\(|[^\s=\"'(]+\s*\(\)")        # ( … ), which can hold a `&`; f() ( … )
+
+
+def _after_writes(view, stops):
+    """The stops that stand, as shell statements, behind everything in their call that can write a file. A stop that
+    is a statement of its own writes no report, wherever its output goes. None does where the text does not give the
+    order: in a loop, a condition or a group, a function, or with something else in the background."""
+    own = {index for index, _, _ in stops if len(view["statements"][index]["stages"]) == 1}
+    if (not view["valid"] or view["has_reserved_head"] or
+            any(_RUNS_LATER.match(statement["raw"]) for statement in view["statements"]) or
+            any(chain["asynchronous"] and not own.issuperset(chain["statement_indexes"]) for chain in view["chains"])):
+        return []
+    last = max((index for index, statement in enumerate(view["statements"]) if index not in own and
+                (len(statement["stages"]) > 1 or any(mark in statement["stages"][0]["raw"] for mark in (">", "<<")))),
+               default=-1)
+    return [row for row in stops if row[0] > last]
+
+
 def _stops(view, subj_re):
     """Literal targets at command heads. Quoted examples, redirects and here documents are data."""
     for index, statement in enumerate(view["statements"] if view else ()):
         for stage in statement["stages"]:
             raw = stage["raw"]
-            if "kill" not in raw and "systemctl" not in raw:
+            plain = raw.translate(_UNQUOTED)        # `k""ill` runs kill
+            if "kill" not in plain and "systemctl" not in plain:
                 continue
             head, args, _, _ = _stage_head(_blank_groups(raw))
             if not args or _non_observing(raw):
@@ -2728,6 +2748,14 @@ def scan_turn(turn, claim_re, completion_re, measurement_re, subj_re, non_subjec
             verified.difference_update(lost)
             withheld.update(dict.fromkeys(lost, "stopped"))
 
+    def issue(call, rows):
+        for index, names, pids in rows:
+            when = call, index
+            for pid in pids:
+                killed[pid] = when
+                names.update(name for name, at in observed.pop(pid, {}).items() if at > stopped.get(name, ()))
+            stop(names, when)
+
     def append_findings(findings):
         for claim, missing, *rest in findings:
             names = [subject.removeprefix(_RESULT) for subject in missing]
@@ -2755,17 +2783,14 @@ def scan_turn(turn, claim_re, completion_re, measurement_re, subj_re, non_subjec
                     issued[id(c)] = writes
                     began[id(c)] = len(began)
                     # Like a write, a stop can take effect before its result, even on error.
-                    for index, names, pids in _stops(view, subj_re):
-                        when = began[id(c)], index
-                        for pid in pids:
-                            killed[pid] = when
-                            names.update(name for name, at in observed.pop(pid, {}).items()
-                                         if at > stopped.get(name, ()))
-                        stop(names, when)
+                    stops = list(_stops(view, subj_re))
+                    bodies = _written_bodies(c.get("name"), tool_input, cfg)
+                    later = _after_writes(view, stops) if stops and bodies else []
+                    issue(began[id(c)], [row for row in stops if row not in later])
                     if candidates and pairs is None:
                         pending.append((c.get("id"), (view, candidates, c)))
-                    # A stop in this call may precede the write. A probe in it has no result yet (arm H4).
-                    for files, body, via, continued in _written_bodies(c.get("name"), tool_input, cfg):
+                    # A probe in this call has no result yet (arm H4).
+                    for files, body, via, continued in bodies:
                         size = len(body.encode("utf8", "replace"))
                         room = total_cap - total
                         # The body is read once, for the first FIT files; for the others there is no room left.
@@ -2806,6 +2831,7 @@ def scan_turn(turn, claim_re, completion_re, measurement_re, subj_re, non_subjec
                                 unlisted[0] += (last - shown) * (len(found) if last == fit else 1)
                                 unlisted[1] += (last - shown) * (len(said) if last == fit else 0)
                         total += size * len(files)
+                    issue(began[id(c)], later)
                     if isinstance(c.get("name"), str) and c["name"] in (cfg.get("write_tools") or {}):
                         # Any write, whatever the file and also if it failed: the error flag says that the call
                         # failed, not that the file is as it was. Its own body still had the credit from before.
@@ -2926,8 +2952,11 @@ def block_message(bad, verify_hint, status_notes=None, *, file_findings=()):
             lines.append(f"  • CANNOT CHECK {where}: {ctx}")
             continue
         notes = (status_notes or {}).get(index, {})
-        label = "check again" if "stopped" in notes.values() else "never checked"
-        tag = f"  [{label}: {', '.join(missing)}]" if missing else "  [no subject named / not measured]"
+        again = [subject for subject in missing if notes.get(subject) == "stopped"]
+        never = [subject for subject in missing if subject not in again]
+        tag = "; ".join(f"{label}: {', '.join(names)}" for label, names in (("check again", again), ("never checked", never))
+                        if names)
+        tag = f"  [{tag or 'no subject named / not measured'}]"
         lines.append(f'  • "{claim}"{tag}')
         lines.append(f"      …{ctx}…")
         if where:

@@ -899,7 +899,8 @@ Checks do not expire with time. A later stop or restart can cancel one. After `p
 check again if you issue `pkill -f deploy` or `kill` with a process number from that result.
 The [specification](specs/honesty-stop-gate.md#what-it-does) gives the limits of that rule.
 It does not judge what a check returned: a `pgrep` that found nothing still counts as a check.
-Subject patterns can group several names. The gate misses claims outside its patterns.
+A subject pattern can read two names as one, such as `deploy-blue` and `deploy-green`: a check of either
+then counts for both, and a stop of either cancels it for both. The gate misses claims outside its patterns.
 A pass means *no unbacked claim was recognised*. It never means
 the sentence is true. What it removes is the common, silent case where no check was even
 attempted — which, on the evidence of these two captures, keeps occurring.
