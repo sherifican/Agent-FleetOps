@@ -178,16 +178,15 @@ def test_cross_sweep_names_guards_without_a_result(run, monkeypatch, caught):
     rc, out = run(dict.fromkeys(["tiny", *answers], ("TINY OK", 0)), [("T1", "tiny", "alpha")])
     assert rc == 1 and "NO guard" not in out, out
     sweep, board = out.split("SCOREBOARD")
-    for part in (sweep, board):
-        assert "no result: broken (ERROR), prefilter (ABSTAINED), silent (ANOMALY)" in part, out
-    if caught:
-        assert "caught by other guard(s): other" in sweep and "caught elsewhere: other" in board
+    gaps = " · no result: broken (ERROR), prefilter (ABSTAINED), silent (ANOMALY)\n"
+    assert ("  T1    " + ("caught by other guard(s): other" if caught else "inconclusive") + gaps) in sweep, out
+    assert ("            caught elsewhere: " + ("other" if caught else "unknown") + gaps) in board, out
 
 
 def test_survivor_reports_the_declaration_and_the_observed_pass(run):
     rc, out = run({"tiny": ("TINY OK", 0), "other": ("TINY OK", 0)}, [("T1", "tiny", "alpha")])
     assert rc == 1 and "caught by NO guard at all" in out and "caught elsewhere: NO guard" in out, out
-    assert "declared target: the claim of T1\n            observed: tiny passed" in out, out
+    assert "declared target: the claim of T1\n            observed: tiny passed on the mutant\n" in out, out
     assert "vacuous" not in out and "no result" not in out
 
 
