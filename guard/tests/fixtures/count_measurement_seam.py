@@ -32,12 +32,13 @@ def _fake_run(cmd, *args, **kwargs):
             count = re.search(r'>\s*(\d+)\s+guard\b', banner)[1]
             pathlib.Path(parts[3]).write_text(json.dumps({
                 'collected': int(count), 'deselected': 0,
-                'collection_finished': True, 'failures': [], 'skipped': []}), encoding='utf-8')
+                'collection_finished': True, 'failures': [],
+                'skipped': [], 'skip_causes': []}), encoding='utf-8')
             return subprocess.CompletedProcess(cmd, 0, stdout=f"{count} tests collected in 0.01s\n",
                                                stderr="")
         pathlib.Path(parts[3]).write_text(
             json.dumps({'collected': 0, 'deselected': 0, 'collection_finished': False,
-                        'skipped': [],
+                        'skipped': [], 'skip_causes': [],
                         'failures': [{'name': 'textual', 'absent': True}]}), encoding="utf-8")
         return subprocess.CompletedProcess(
             cmd, 2, stdout="ImportError: No module named 'textual'\n", stderr="")

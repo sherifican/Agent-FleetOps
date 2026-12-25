@@ -79,13 +79,25 @@ class DependencySkip(str):
 # Keep pytest session state and exception evidence separate from captured output.
 # Neither stdout nor stderr participates in the count decision.
 _COLLECT_PROBE = r"""
-import importlib.util, json, sys
+import functools, importlib, importlib.util, json, sys
 from pathlib import Path
 import pytest
+def missing(exc):
+    # The name a ModuleNotFoundError gives, and whether its top-level module is absent.
+    name = exc.name if type(exc) is ModuleNotFoundError else None
+    absent = False
+    if isinstance(name, str) and name:
+        try:
+            # A top-level lookup does not import a parent package.
+            absent = importlib.util.find_spec(name.split('.')[0]) is None
+        except (ImportError, ValueError, AttributeError):
+            pass  # an indeterminate lookup is not evidence of absence
+    return {'name': name, 'absent': absent}
 class Receipt:
     def __init__(self):
         self.failed = set()
-        self.skipped = set()
+        self.skipped = {}
+        self.import_skip = None
         self.causes = {}
         self.collected = None
         self.deselected = 0
@@ -100,29 +112,45 @@ class Receipt:
         if report.failed:
             self.failed.add(report.nodeid)
         elif report.skipped:
-            self.skipped.add(report.nodeid)
+            # Only pytest.importorskip explains a skip, and only the one that ended this module.
+            message, cause = self.import_skip or (None, None)
+            told = report.longrepr[2] if isinstance(report.longrepr, tuple) else None
+            self.skipped[report.nodeid] = cause if told == f'Skipped: {message}' else None
+        self.import_skip = None
     def pytest_exception_interact(self, node, call, report):
         if isinstance(report, pytest.CollectReport):
             exc = call.excinfo.value
             # Pytest wraps import failures in its own collection exception.
             if type(exc) is pytest.Collector.CollectError:
                 exc = exc.__cause__
-            name = exc.name if type(exc) is ModuleNotFoundError else None
-            absent = False
-            if isinstance(name, str) and name:
-                try:
-                    # A top-level lookup does not import a parent package.
-                    absent = importlib.util.find_spec(name.split('.')[0]) is None
-                except (ImportError, ValueError, AttributeError):
-                    pass  # an indeterminate lookup is not evidence of absence
-            self.causes[report.nodeid] = {'name': name, 'absent': absent}
+            self.causes[report.nodeid] = missing(exc)
 receipt = Receipt()
+def observed(importorskip):
+    @functools.wraps(importorskip)
+    def wrapper(modname, *args, **kwargs):
+        try:
+            return importorskip(modname, *args, **kwargs)
+        except pytest.skip.Exception as skipped:
+            # The skip does not carry the error. Importing again gives the name of the missing
+            # library, which can be one that modname itself needs. A version too old gives none.
+            cause = None
+            try:
+                importlib.import_module(modname)
+            except ModuleNotFoundError as exc:
+                cause = missing(exc)
+            except Exception:
+                pass
+            receipt.import_skip = (str(skipped), cause)
+            raise
+    return wrapper
+pytest.importorskip = observed(pytest.importorskip)
 status = pytest.main(sys.argv[2:], plugins=[receipt])
 Path(sys.argv[1]).write_text(json.dumps(
     {'collected': receipt.collected, 'deselected': receipt.deselected,
      'collection_finished': receipt.collection_finished,
      'failures': [receipt.causes.get(node) for node in sorted(receipt.failed)],
-     'skipped': sorted(receipt.skipped)}),
+     'skipped': sorted(receipt.skipped),
+     'skip_causes': [receipt.skipped[node] for node in sorted(receipt.skipped)]}),
     encoding='utf-8')
 sys.exit(status)
 """
@@ -224,23 +252,26 @@ def _collect(root, rel):
             or not isinstance(evidence.get('skipped'), list)
             or any(not isinstance(path, str) for path in evidence['skipped'])):
         return None, "the collector supplied no valid collection receipt"
-    causes = evidence['failures']
-    # Before the skips: a module that skips itself when a library is absent (pytest.importorskip)
-    # says nothing more than the declared library that is missing here. Installed, only a real skip is left.
-    if p.returncode in (1, 2) and _external_missing_modules(root, causes, _declared_imports(root, rel)):
-        return None, DependencySkip(cause['name'] for cause in causes)
+    failures, skip_causes = evidence['failures'], evidence.get('skip_causes')
+    # A module can fail to import without a library, or skip itself (pytest.importorskip). The missing
+    # library is the whole answer only if it explains every failure AND every skip, with nothing deselected.
+    if (p.returncode in ((1, 2) if failures else (0, 5)) and not evidence['deselected']
+            and isinstance(skip_causes, list) and len(skip_causes) == len(evidence['skipped'])
+            and _external_missing_modules(root, failures + skip_causes, _declared_imports(root, rel))):
+        return None, DependencySkip(cause['name'] for cause in failures + skip_causes)
     if evidence['skipped']:
         paths = ', '.join(display_value(path or ".") for path in evidence['skipped'])
         also = ["deselection"] if evidence['deselected'] else []
-        also += ["errors"] if evidence['failures'] or p.returncode not in (0, 5) else []
+        also += ["errors"] if failures or p.returncode not in (0, 5) else []
         return None, (f"collection skipped {paths}; the total is a lower bound"
                       + (f" (the collector also reported {' and '.join(also)})" if also else ""))
     if p.returncode == 5:
         if evidence['deselected']:
             return None, "the collector reported deselection; the suite total is unmeasured"
         return None, "the collector collected no tests (pytest exit status 5)"
-    if p.returncode != 0 or causes:
-        return None, "the collector reported errors, so its total is a floor"
+    if p.returncode != 0 or failures:
+        also = " and deselection" if evidence['deselected'] else ""
+        return None, f"the collector reported errors{also}, so its total is a floor"
     if not evidence['collection_finished']:
         return None, "the collector did not finish collection"
     if evidence['deselected']:

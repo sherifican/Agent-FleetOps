@@ -270,7 +270,7 @@ def test_control_collector_error_or_partial_import_never_supplies_a_total(tmp_pa
         import json
         pathlib.Path(cmd[3]).write_text(json.dumps({
             'collected': 12, 'deselected': 0, 'collection_finished': True,
-            'failures': fake.causes, 'skipped': []}))
+            'failures': fake.causes, 'skipped': [], 'skip_causes': []}))
         return subprocess.CompletedProcess(cmd, fake.status, stdout=fake.out, stderr="")
     monkeypatch.setattr(mod.subprocess, "run", fake)
     fake.status = 2
@@ -1441,33 +1441,83 @@ def test_a_skip_does_not_hide_the_other_reasons(tmp_path, monkeypatch, extra, al
         f" (the collector also reported {also})" if also else "")
 
 
-@pytest.mark.parametrize("other, dependency", [
-    (None, True), ("import r33_undeclared_dep\n", False), ("raise RuntimeError('broken')\n", False),
-], ids=["only the declared library", "an undeclared library too", "a broken module too"])
-def test_a_missing_declared_library_is_a_skipped_check_although_a_module_skips_itself(
-        tmp_path, other, dependency):
+MISSING_LIBRARY = "import r33_missing_dep\n"
+SELF_SKIP = "import pytest\npytest.importorskip('r33_missing_dep')\ndef test_x(): pass\n"
+ONE_DESELECTED = """def pytest_collection_modifyitems(config, items):
+    removed = items[:1]
+    del items[:1]
+    config.hook.pytest_deselected(items=removed)
+"""
+
+
+@pytest.mark.parametrize("bodies", [
+    {"test_plain.py": MISSING_LIBRARY, "test_self_skip.py": SELF_SKIP},
+    {"test_self_skip.py": SELF_SKIP},
+    {"test_ok.py": "def test_a(): pass\n", "test_self_skip.py": SELF_SKIP},
+    {"test_self_skip.py": "import pytest\npytest.importorskip('wrapper')\n"},
+], ids=["beside a failed import", "alone", "beside a good module", "through a local module"])
+def test_a_missing_declared_library_explains_a_module_that_skips_itself(tmp_path, bodies):
     """The monitor suite without its library: most modules fail to import, two skip themselves."""
-    bodies = {"test_plain.py": "import r33_missing_dep\n",
-              "test_self_skip.py": "import pytest\npytest.importorskip('r33_missing_dep')\ndef test_x(): pass\n"}
-    if other:
-        bodies["test_other.py"] = other
-    _dependency_project(tmp_path, bodies)
+    tests = _dependency_project(tmp_path, bodies)
+    (tests / "wrapper.py").write_text(MISSING_LIBRARY)
     reading = mod._collect(tmp_path, "tests")
     ordinary, lines = _dependency_check(tmp_path, reading)
     release, _ = _dependency_check(tmp_path, reading, release=True)
     report = "\n".join(lines)
-    assert reading[0] is None and release == 2, reading
-    if dependency:
-        assert ordinary == 0 and "missing: r33_missing_dep" in report, report
-    else:
-        assert ordinary == 2 and "collection skipped tests/test_self_skip.py" in report, report
+    assert reading == (None, mod.SKIP_DEPS) and (ordinary, release) == (0, 2), report
+    assert "missing: r33_missing_dep" in report, report
 
 
-def test_a_module_that_skips_itself_still_counts_once_the_library_is_there(tmp_path):
-    """Control: with every library installed, a self-skipping module leaves the count unmeasured."""
-    _dependency_project(tmp_path, {
-        "test_plain.py": "import json\ndef test_a(): pass\n",
-        "test_self_skip.py": "import pytest\npytest.importorskip('r33_missing_dep')\n"})
+@pytest.mark.parametrize("other, conftest, said", [
+    ("import r33_undeclared_dep\n", "", "collection skipped tests/test_self_skip.py"),
+    ("raise RuntimeError('broken')\n", "", "collection skipped tests/test_self_skip.py"),
+    ("import pytest\npytest.importorskip('r33_undeclared_dep')\n", "", "tests/test_other.py"),
+    ("import pytest\npytest.importorskip('pytest', minversion='9999')\n", "", "tests/test_other.py"),
+    ("import pytest\npytest.skip('not today', allow_module_level=True)\n", "", "tests/test_other.py"),
+    ("import pytest\ntry:\n    pytest.importorskip('r33_missing_dep')\n"
+     "except pytest.skip.Exception:\n    pytest.skip('not today', allow_module_level=True)\n",
+     "", "tests/test_other.py"),
+    ("def test_a(): pass\n", ONE_DESELECTED, "deselection"),
+], ids=["an undeclared import", "a broken module", "an undeclared importorskip", "a version too old",
+        "an explicit skip", "an explicit skip after a caught one", "a deselected test"])
+@pytest.mark.parametrize("self_skip", [True, False], ids=["with a self-skip", "without"])
+def test_a_missing_declared_library_does_not_excuse_anything_else(
+        tmp_path, other, conftest, said, self_skip):
+    bodies = {"test_plain.py": MISSING_LIBRARY, "test_other.py": other}
+    if self_skip:
+        bodies["test_self_skip.py"] = SELF_SKIP
+    elif "self_skip" in said:
+        said = "errors"
+    _dependency_project(tmp_path, bodies)
+    (tmp_path / "conftest.py").write_text(conftest)
     reading = mod._collect(tmp_path, "tests")
-    assert reading == (None, "collection skipped tests/test_self_skip.py; the total is a lower bound")
-    assert _dependency_check(tmp_path, reading)[0] == 2
+    ordinary, lines = _dependency_check(tmp_path, reading)
+    assert reading[0] is None and ordinary == 2 and said in reading[1], (reading, lines)
+
+
+def test_once_the_library_is_there_the_tests_behind_importorskip_are_counted(tmp_path):
+    bodies = {"test_plain.py": MISSING_LIBRARY + "def test_a(): pass\n", "test_self_skip.py": SELF_SKIP}
+    tests = _dependency_project(tmp_path, bodies)
+    assert mod._collect(tmp_path, "tests") == (None, mod.SKIP_DEPS)
+    (tests / "r33_missing_dep.py").write_text("")
+    assert mod._collect(tmp_path, "tests") == (2, None)
+    # Control: a skip that no missing library explains still leaves the count unmeasured.
+    (tests / "test_other.py").write_text("import pytest\npytest.skip('x', allow_module_level=True)\n")
+    assert mod._collect(tmp_path, "tests") == (
+        None, "collection skipped tests/test_other.py; the total is a lower bound")
+
+
+@pytest.mark.parametrize("causes", [None, [], [None], [{"name": "r33_missing_dep", "absent": False}]],
+                         ids=["absent", "too short", "unexplained", "library present"])
+def test_a_skip_without_evidence_is_never_a_missing_library(tmp_path, monkeypatch, causes):
+    _dependency_project(tmp_path, {})
+    missing = {"name": "r33_missing_dep", "absent": True}
+    for skip_causes, dependency in ((causes, False), ([missing], True)):
+        def run(cmd, **kwargs):
+            pathlib.Path(cmd[3]).write_text(json.dumps(dict(
+                collected=1, deselected=0, collection_finished=True, failures=[missing],
+                skipped=["tests/test_a.py"], skip_causes=skip_causes)))
+            return subprocess.CompletedProcess(cmd, 2, "", "")
+        monkeypatch.setattr(mod.subprocess, "run", run)
+        reading = mod._collect(tmp_path, "tests")
+        assert isinstance(reading[1], mod.DependencySkip) is dependency, (skip_causes, reading)
