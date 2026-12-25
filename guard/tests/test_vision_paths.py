@@ -835,3 +835,49 @@ def test_assemble_reads_utf_8_where_the_default_encoding_is_ascii(video):
     done = subprocess.run([sys.executable, vi.__file__, "assemble", str(video)], env=env, capture_output=True)
     assert done.returncode == 0, done.stderr
     assert "caf\u00e9 one" in (vision / "synthesis_input.md").read_text(encoding="utf-8")
+
+
+def _first_answer(monkeypatch, video, text):
+    reply = {"choices": [{"finish_reason": "stop", "message": {"content": text}}]}
+    monkeypatch.setattr(vi.urllib.request, "urlopen",
+                        Mock(side_effect=lambda *a, **kw: io.BytesIO(json.dumps(reply).encode())))
+    vi.gemma(str(video))
+
+
+@pytest.mark.parametrize("text, place", [
+    ('{"on_screen": "a menu", "verbatim": "File Edit File', "_temp"),
+    ('{"on_screen": "a menu", "verbatim": "File"}', "_temp"),
+    ('{"on_screen": "a menu", "keep": null, "companion_score": 9}', "_temp"),
+    ('{"on_screen": "a table", "keep": true}', "_temp"),
+    ('{"on_screen": "a table", "keep": true, "companion_score": "high"}', "_temp"),
+    ('{"on_screen": "a table", "keep": true, "verbatim": "a b a b', "_temp"),
+    ('{"on_screen": "a table", "keep": true, "companion_score": 9, "verbatim": "a b a b', "keeps"),
+    ('{"on_screen": "a table", "keep": true, "companion_score": 2, "verbatim": "a b a b', None),
+    ('{"on_screen": "a menu", "keep": false, "verbatim": "a b a b', None),
+    ('{"on_screen": "a menu", "keep": false}', None),
+    ('{"on_screen": "a face", "keep": true, "companion_score": 0}', None),
+    ('{"on_screen": "a face", "keep": true, "companion_score": 2}', None),
+    ('{"on_screen": "ERROR codes of the pump", "keep": true, "companion_score": 9}', "keeps"),
+], ids=["broken-no-decision", "no-decision", "null-decision", "no-score", "score-is-text", "broken-no-score",
+        "broken-with-score", "broken-low-score", "broken-turned-down", "turned-down", "score-zero", "low-score",
+        "error-text"])
+def test_gc_deletes_only_a_picture_that_was_turned_down(video, monkeypatch, capsys, text, place):
+    (video / "vision/keeps/f.jpg").unlink()
+    _first_answer(monkeypatch, video, text)
+    capsys.readouterr()
+    vi.gc(str(video))
+    out = capsys.readouterr().out
+    found = [d for d in ("_temp", "keeps", "reserve") if list((video / "vision" / d).glob("*f.jpg"))]
+    assert found == ([place] if place else []), out
+    assert ("1 not measured, left in _temp" in out) is (place == "_temp"), out
+    assert f"deleted {int(place is None)}" in out and f"SAVED {int(place == 'keeps')} " in out, out
+
+
+def test_crossmodal_reads_a_screen_that_shows_an_error(video, monkeypatch):
+    rows = [dict(idx=1, ts=1, tc="00:01", frame="f.jpg", on_screen="ERROR 404 in the browser", keep_reason="page"),
+            dict(idx=2, ts=2, tc="00:02", frame="g.jpg", on_screen="ERROR: offline", keep_reason="CALL_FAIL")]
+    (video / "vision/_temp/records.jsonl").write_text("".join(json.dumps(row) + "\n" for row in rows))
+    request = _reply(monkeypatch, "crossmodal", "stop")
+    vi.crossmodal(str(video))
+    sent = request.call_args[0][0].data.decode()
+    assert "ERROR 404 in the browser" in sent and "offline" not in sent
