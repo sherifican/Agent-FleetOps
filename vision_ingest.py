@@ -608,7 +608,7 @@ def gemma(root, sample=0):
     else:
         out_path = f"{tmp}/records.jsonl"
     truncated = False
-    run = uuid.uuid4().hex
+    rows = []
     with (_report(out_path) if sample else _record_report(out_path)) as fh:
         kept = 0
         for m in manifest:
@@ -622,14 +622,18 @@ def gemma(root, sample=0):
                 rec = {"on_screen": f"ERROR: {e}", "verbatim": "", "keep": False, "keep_reason": "CALL_FAIL"}
                 if isinstance(e, _TokenLimit):
                     rec["truncated"] = truncated = True
-            if not sample:
-                rec["_run"] = run  # identical replies can describe different pictures
             rec.update({"idx": m["idx"], "tc": m["tc"], "ts": m["ts"], "frame": m["frame"], "src": m["src"]})
             kept += 1 if rec.get("keep") else 0
-            fh.write(json.dumps(rec) + "\n")
+            rows.append(rec)
             tag = "KEEP" if rec.get("keep") else "drop"
             vb = (rec.get("verbatim") or "").replace("\n", " ")
             print(no_command(f"  [{m['tc']}] {tag:4} | {rec.get('on_screen','')[:64]}" + (f" | vb:{vb[:40]}" if vb else "")))
+        if not sample:
+            run = _run_id(uuid.uuid4().hex, rows)  # identical replies can describe different pictures
+            for rec in rows:
+                rec["_run"] = run
+        for rec in rows:
+            fh.write(json.dumps(rec) + "\n")
     print(f"gemma: {len(manifest)} frames -> {display_value(out_path)}  ({kept} keep-flagged)")
     if truncated:
         return 2
@@ -795,6 +799,19 @@ def audit(root):
         return 2
 
 
+def _run_id(token, rows):
+    """Name one full run by a random token and a checksum of its rows."""
+    rows = [{k: v for k, v in r.items() if k != "_run"} for r in rows]
+    return token + "-" + hashlib.sha256(json.dumps([token, rows], sort_keys=True).encode()).hexdigest()
+
+
+def _published(rows):
+    """Whether these rows are one full run as gemma wrote it. A hand edit, also of the ID, says no."""
+    run = rows[0].get("_run") if rows else None
+    return (isinstance(run, str) and all(r.get("_run") == run for r in rows)
+            and run == _run_id(run.partition("-")[0], rows))
+
+
 def _repeats_answers(raw, rows):
     """An earlier version left no run ID. Its audit fits records whose answers it repeats."""
     keys = ("frame", "tc", "on_screen", "keep_reason")
@@ -820,9 +837,8 @@ def _record_set(root, *, destructive=False, require_audit=False):
                 return rows, identity
             if _primary(tmp)[1] != digest:  # a run was published between the two reads
                 return _record_set(root, destructive=destructive, require_audit=require_audit)
-            # Records edited after their audit keep its run ID: that is no newer run.
-            run = raw[0].get("_run") if raw else None
-            stale = isinstance(run, str) and run != rows[0].get("_run")
+            # Records edited after their audit are no newer run.
+            stale = _published(raw) and raw[0]["_run"] != rows[0].get("_run")
             reason = "from another run" if stale else "records.jsonl was changed after it"
         elif stamp is None and not destructive and _repeats_answers(raw, rows):
             return rows, identity
@@ -1324,10 +1340,11 @@ def archive(root):
     tmp = f"{root}/vision/_temp"
     cp = f"{root}/vision/companions.json"
     with ExitStack() as stack:
+        if os.path.isdir(tmp):
+            stack.enter_context(_record_lock(tmp))  # gc replaces the list and the kept pictures under it
         # gc writes the list and the kept pictures together: a list without a stamp is from an earlier version.
         comp = _selection(cp, None, strict=True, legacy=True) if not _stamped(cp) else None
         if comp is None:
-            stack.enter_context(_record_lock(tmp))
             _, identity = _record_set(root, destructive=True)
             comp = _selection(cp, identity, strict=True)
         _archive_files(root, keeps, mount, slug, dest, cp, comp)

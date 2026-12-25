@@ -255,6 +255,39 @@ def test_records_edited_after_the_audit_are_no_newer_run(run, capsys, old, new):
     assert "changed after it" in capsys.readouterr().err
 
 
+def test_an_edited_run_id_makes_no_newer_run(run, capsys):
+    root, work, stage, _ = run
+    stage("audit", correct=True, keep=True)
+    raw = work / "records.jsonl"
+    row = json.loads(raw.read_text())
+    raw.write_text(json.dumps(dict(row, _run="another", keep=False)) + "\n")
+    with pytest.raises(SystemExit) as failure:
+        vi.gc(root)
+    assert failure.value.code == 2 and (work / "f.jpg").read_bytes() == b"picture"
+    assert "changed after it" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("frames", ["audit", "records"])
+def test_one_empty_file_stops_gc_until_the_next_audit(run, frames):
+    root, work, stage, _ = run
+    manifest = work / "manifest.json"
+    first = manifest.read_text()
+    if frames == "audit":
+        manifest.write_text("[]")
+        repeat(stage)
+        stage("audit")
+        manifest.write_text(first)
+    else:
+        manifest.write_text("[]")
+    repeat(stage)
+    with pytest.raises(SystemExit) as failure:
+        vi.gc(root)
+    assert failure.value.code == 2 and (work / "f.jpg").read_bytes() == b"picture"
+    stage("audit", correct=True, keep=True)
+    vi.gc(root)
+    assert bool(list((root / "vision/keeps").glob("*.jpg"))) == (frames == "audit")
+
+
 def test_a_reader_overtaken_by_a_run_and_its_audit_reads_again(run, monkeypatch, capsys):
     root, work, stage, _ = run
     read = vi._read_rows
@@ -304,8 +337,22 @@ def test_a_finished_video_of_an_earlier_version_stays_usable(run, monkeypatch, c
     monkeypatch.setattr(vi, "BACKUP_ROOT", str(mount / "backup"))
     monkeypatch.setattr(vi, "BACKUP_MOUNT", str(mount))
     monkeypatch.setattr(os.path, "ismount", lambda p: p == str(mount))
-    vi.archive(str(root))
-    assert [p.read_bytes() for p in mount.rglob("*.jpg")] == [b"picture"]
+    choose, held = vi._selection, []
+
+    def under_the_lock(*args, **kw):
+        fd = os.open(work, os.O_RDONLY)
+        try:
+            with pytest.raises(BlockingIOError):
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        finally:
+            os.close(fd)
+        held.append(True)
+        return choose(*args, **kw)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(vi, "_selection", under_the_lock)
+        vi.archive(str(root))
+    assert held and [p.read_bytes() for p in mount.rglob("*.jpg")] == [b"picture"]
     assert not (root / "vision/keeps").exists() and capsys.readouterr().err == ""
 
 

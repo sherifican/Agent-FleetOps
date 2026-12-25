@@ -880,8 +880,9 @@ with a newly published report marked as truncated.
 ### Repeating a video run
 
 Each full `gemma <root>` gives every record a fresh run ID, even for identical
-answers. `gemma <root> --sample 1` writes only `records_sample.jsonl`.
-Run `audit <root>` after the full run and before `gc <root>` if a second
+answers. The ID includes a checksum of the records, so records changed by hand,
+or a changed ID, are not taken for a newer run. `gemma <root> --sample 1`
+writes only `records_sample.jsonl`. Run `audit <root>` after the full run and before `gc <root>` if a second
 opinion is wanted. The first row of `records_audited.jsonl` carries the SHA-256
 of the exact `records.jsonl` bytes read and a checksum covering that digest
 and all audited rows. The stamp identifies the input. It says nothing about
@@ -894,11 +895,13 @@ damaged or unreadable audit, or records changed by hand after it, the two
 read-only consumers warn and use the primary records, but `gc` exits 2 before
 moving or deleting pictures.
 If the primary records cannot be read, all three stop with 2.
+An empty records file or an empty audit carries no ID. If only one of the two is
+empty, `gc` stops until `audit <root>` has run again.
 To keep an earlier audit for reference, save a copy before rerunning
 `python vision_ingest.py audit <root>` with the original frames present.
 Restore missing frames first. A missing picture passes through unchecked.
 
-The record publishers and `gc` use an advisory lock on the `_temp` directory
+The record publishers, `gc` and `archive` use an advisory lock on the `_temp` directory
 (requires directory `flock` support). An audit overtaken by a full run stops
 with 2 before replacing the audit. Finish scoring before starting cleanup
 and keep extraction separate. The lock covers publication and disposal,
@@ -911,9 +914,11 @@ the records. Cascade replay requires a current audit, checks any companion
 list, and names the videos it leaves out.
 
 Files of an earlier version carry no run ID and no stamp. `gc` does not
-accept such an audit: run `audit <root>` again. For a video whose pictures `gc` already sorted, `assemble`,
-`crossmodal` and cascade replay use the audit if it repeats every answer of
-the records, and `assemble` and `archive` take the unstamped lists.
+accept such an audit: run `audit <root>` again. For a video whose pictures `gc`
+already sorted, `assemble`, `crossmodal` and cascade replay use the audit if it has as many rows as the
+records and repeats the frame, time code, on-screen text and keep reason of each.
+Other differences are taken for the audit's own changes. In the same way
+`assemble` and `archive` take the unstamped lists.
 Equal answers do not prove that the audit saw the same pictures.
 Regenerate synthesis separately before harvesting. Neither harvesting an
 external synthesis nor reclassifying kept images verifies their origin.
