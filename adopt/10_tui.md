@@ -114,7 +114,7 @@ on a desktop with an 8-core Ryzen 7 5800XT and other work running (there I ran t
 added up the times). Most of it is `tests/test_home_isolation.py`, where the progress line can stand still
 for ten minutes.
 
-**VERIFY — expected output:** pytest must exit `0`. Python 3.12 execution at this revision: 4092 passed, 1 skipped (the unavailable Unicode array typecode w case). Python 3.11, 3.13 and 3.14 execution at this revision is unmeasured; from the skip conditions, Python 3.11 is expected to report `4092 passed, 1 skipped`, baseline Python 3.13 `4092 passed, 1 skipped` (it skips the unwritten Unicode 15.1.0 census), and Python 3.14 `4093 passed`. These versions describe the same 4093 cases. Retain the actual output and interpreter's readline backend. A non-zero exit, or a different count on Python 3.12, is a blocker; on another interpreter, report a different count with its output as a finding. Collection alone does not verify the TUI.
+**VERIFY — expected output:** pytest must exit `0`. Python 3.12 execution at this revision: 4093 passed, 1 skipped (the unavailable Unicode array typecode w case). Python 3.11, 3.13 and 3.14 execution at this revision is unmeasured; from the skip conditions, Python 3.11 is expected to report `4093 passed, 1 skipped`, baseline Python 3.13 `4093 passed, 1 skipped` (it skips the unwritten Unicode 15.1.0 census), and Python 3.14 `4094 passed`. These versions describe the same 4094 cases. Retain the actual output and interpreter's readline backend. A non-zero exit, or a different count on Python 3.12, is a blocker; on another interpreter, report a different count with its output as a finding. Collection alone does not verify the TUI.
 
 ## Step 5 — launch only after the acceptance run
 
