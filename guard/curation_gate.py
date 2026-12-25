@@ -245,7 +245,7 @@ def main():
         print("curation gate clean — no proposals to review")
     elif rc == 0:
         print("curation gate clean — panel present, verification preceded the vote, "
-              "dissent resolved by the operator")
+              "any dissent resolved by the operator")
     return rc
 
 

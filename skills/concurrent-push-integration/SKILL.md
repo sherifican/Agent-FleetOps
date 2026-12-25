@@ -23,8 +23,10 @@ pushed.
    The driver lock does not warn you here: it covers one working tree, and linked working trees of one
    repository each have their own.
    Git 2.38 or later can preview a merge of two committed tips with `git merge-tree --write-tree A B`.
-   Resolve both tips to commit IDs first. Exit 0 gives a candidate merge, exit 1 signals a conflict,
-   and any other exit means the merge was not measured. The preview cannot see uncommitted files.
+   Resolve both tips to commit IDs first, with `git rev-parse --verify "A^{commit}"`, and stop if one
+   does not resolve: Git 2.53 exits 1 for a name it cannot merge, the same exit as for a conflict.
+   With two commits, exit 0 gives a candidate merge, exit 1 signals a conflict, and any other exit
+   means the merge was not measured. The preview cannot see uncommitted files.
    A clean merge can still break a rule both sides rely on. Run the checks on the merged tree.
 4. **Rebase (or merge) your work on top** of the remote: `git rebase origin/main`. You are moving your commit
    to sit after theirs, not replacing theirs.

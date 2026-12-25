@@ -152,7 +152,7 @@ def main(argv=None):
 
     TOT_FRAMES = sum(len(v["recs"]) for v in vids)
     if not TOT_FRAMES:
-        print("no audited frames on disk — nothing to replay")
+        print(f"no audited frames {'in the videos that remain' if left_out else 'on disk'} — nothing to replay")
         raise SystemExit(2)
     TOT_PUB_DISK = sum(len(v["published"]) for v in vids)
 
@@ -516,7 +516,7 @@ From the original study, not from this run:
     2. NON-RANDOM CORPUS (original study). 34 videos chosen by what the research pipeline happened to ingest; heavily
        screencast/technical. Frame-level yield varies over an order of magnitude across them, so the aggregate
        is dominated by whichever videos are dense. Read the per-video block, not only the totals.
-    3. THE ON-DISK DENOMINATOR IS HISTORICAL. Most `companions.json` files were written under the
+    3. THE ON-DISK DENOMINATOR IS HISTORICAL (original study). Most `companions.json` files were written under the
        pre-2026-08-01 duration-only cap. The rescue RATE over them is a fair estimate of how often the auditor
        changes a published outcome; the published COUNTS in them are not comparable to the prospective arm.
     4. SKIPPED CALLS ARE ESTIMATED FROM STORED SCORES. A real cascade decides live, and a describer whose

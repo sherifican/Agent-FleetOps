@@ -20,6 +20,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 from guard.curation_gate import gate, selftest  # noqa: E402
@@ -116,21 +117,21 @@ def test_selftest_is_green():
     assert rc == 0, "selftest red:\n" + buf.getvalue()
 
 
-ALL = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
-
-
-def test_cli_reports_only_the_review_it_checked(tmp_path):
+def test_cli_reports_only_the_review_it_checked():
     script = Path(__file__).resolve().parents[1] / "curation_gate.py"
     for record, message in [
         (_record(), "curation gate clean — panel present, verification preceded the vote, "
-         "dissent resolved by the operator"),
+         "any dissent resolved by the operator"),
         ({"proposals": []}, "curation gate clean — no proposals to review"),
     ]:
-        path = tmp_path / "record.json"
-        path.write_text(json.dumps(record), encoding="utf-8")
-        result = subprocess.run([sys.executable, str(script), path.name], cwd=tmp_path,
-                                capture_output=True, encoding="utf-8", timeout=60)
+        with tempfile.TemporaryDirectory() as folder:
+            Path(folder, "record.json").write_text(json.dumps(record), encoding="utf-8")
+            result = subprocess.run([sys.executable, str(script), "record.json"], cwd=folder,
+                                    capture_output=True, encoding="utf-8", timeout=60)
         assert (result.returncode, result.stdout, result.stderr) == (0, message + "\n", "")
+
+
+ALL = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
 
 
 if __name__ == "__main__":

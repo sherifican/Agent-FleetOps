@@ -525,7 +525,30 @@ def test_replay_refuses_an_audited_video_without_frames(tmp_path, monkeypatch, c
     assert (failure.value.code, out, err) == (2, "no audited frames on disk — nothing to replay\n", "")
 
 
-def test_replay_has_no_percentages_or_pass_verdict_without_companions(run, monkeypatch, capsys):
+def test_replay_does_not_deny_the_frames_of_a_video_it_left_out(run, monkeypatch, capsys):
+    root, _work, stage, _calls = run
+    stage("audit", correct=True, keep=True)
+    repeat(stage)
+    work = root.parent / "empty/vision/_temp"
+    work.mkdir(parents=True)
+    for name in ("records.jsonl", "records_audited.jsonl"):
+        (work / name).write_text("", encoding="utf-8")
+    capsys.readouterr()
+    monkeypatch.setattr(replay_cascade, "BASE", str(root.parent))
+    with pytest.raises(SystemExit) as failure:
+        replay_cascade.main([])
+    assert failure.value.code == 2
+    assert capsys.readouterr().out == ("LEFT OUT 1 of 2 audited videos: video\n"
+                                       "no audited frames in the videos that remain — nothing to replay\n")
+
+
+def verdict_table(out):
+    """The cells of each gate in the table of the VERDICT section."""
+    table = out.split("VERDICT vs the PRE-REGISTERED")[1].split("-" * 104)
+    return [line.split() for line in table[1].splitlines() if line.strip()]
+
+
+def test_replay_has_no_percentages_or_verdict_without_companions(run, monkeypatch, capsys):
     root, _work, stage, _calls = run
     stage("gemma", on_screen="first", keep=False, companion_score=2)
     stage("audit", correct=True, keep=False)
@@ -537,7 +560,23 @@ def test_replay_has_no_percentages_or_pass_verdict_without_companions(run, monke
     assert "rescue-dependent share of published companions: 0/0 = n/a prospective   vs   0/0 = n/a on disk" in out
     assert "no baseline companions — loss percentages and threshold verdicts are not available" in out
     assert "PER-VIDEO at gate 5" in out and "LIMITS" in out
-    assert "PASS" not in out.split("no baseline companions")[1]
+    assert verdict_table(out) == [["5", "50.0%", "0", "n/a", "n/a", "n/a"]]
+    assert "FRAGILITY" not in out
+    after = out.split("no baseline companions")[1]
+    assert "PASS" not in after and "FAIL" not in after
+
+
+def test_replay_scores_a_lost_companion(run, monkeypatch, capsys):
+    root, _work, stage, _calls = run
+    stage("gemma", on_screen="first", keep=False, companion_score=2)
+    stage("audit", correct=False, keep=True, companion_score=9)
+    capsys.readouterr()
+    monkeypatch.setattr(replay_cascade, "BASE", str(root.parent))
+    assert replay_cascade.main([0, 5]) in (None, 0)
+    out = capsys.readouterr().out
+    assert verdict_table(out) == [["0", "0.0%", "1", "0.0%", "0.0%", "0.0%", "PASS", "PASS", "PASS"],
+                                  ["5", "50.0%", "0", "100.0%", "100.0%", "100.0%", "FAIL", "FAIL", "FAIL"]]
+    assert "FRAGILITY: 2% of 1 published is 0.02 frames" in out and "no baseline companions" not in out
 
 
 def test_replay_labels_fixed_findings_as_history(run, monkeypatch, capsys):
@@ -556,6 +595,7 @@ def test_replay_labels_fixed_findings_as_history(run, monkeypatch, capsys):
         before, separator, _ = out.partition(line)
         assert separator and "From the original study, not from this run:" in before.splitlines()[-2:], out
     assert "2. NON-RANDOM CORPUS (original study). 34 videos" in out
+    assert "3. THE ON-DISK DENOMINATOR IS HISTORICAL (original study). Most" in out
     assert "5. THE BASELINE MIXES TWO RECONCILIATION POLICIES (original study). 1,790 of 3,014" in out
 
 
