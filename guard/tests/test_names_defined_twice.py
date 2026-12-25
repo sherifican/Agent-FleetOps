@@ -32,7 +32,7 @@ def _is_kept(earlier, node):
         return [mark.func if isinstance(mark, ast.Call) else mark for mark in of.decorator_list]
 
     if any(getattr(mark, "attr", getattr(mark, "id", "")) == "overload" for mark in marks(earlier)):
-        return True
+        return not isinstance(node, ast.ClassDef)
     for mark in marks(node):
         if isinstance(mark, ast.Attribute):
             owner = getattr(mark.value, "id", None)
@@ -83,6 +83,7 @@ def _keys_twice(text):
     ("def f(): pass\n@register\ndef f(): pass\n", [("f", 1, 3)]),
     ("@overload\ndef f(a): pass\n@typing.overload\ndef f(b): pass\ndef f(c): pass\n", []),
     ("@overload\ndef f(a): pass\ndef f(b): pass\ndef f(c): pass\n", [("f", 3, 4)]),
+    ("@overload\ndef f(a): pass\nclass f: pass\n", [("f", 2, 3)]),
     ("def f(): pass\n@overload\ndef f(a): pass\ndef f(b): pass\n", [("f", 1, 3)]),
     ("def f():\n    class T:\n        def a(self): pass\n        def a(self): pass\n", [("a", 3, 4)]),
 ])

@@ -675,6 +675,26 @@ def test_a_link_with_a_slash_at_its_end_does_not_replace_a_file(video):
     assert stopped.value.code == 2 and real.read_text() == "not a report"
 
 
+def test_a_link_that_changes_in_between_replaces_nothing(video, monkeypatch):
+    path, one, two = video / "vision/crossmodal.json", video / "one.json", video / "two.json"
+    one.write_text("one")
+    two.write_text("two")
+    path.symlink_to(one)
+    resolve = os.path.realpath
+
+    def and_then_changed(name, *args, **kwargs):
+        found = resolve(name, *args, **kwargs)
+        if str(name) == str(path):
+            path.unlink()
+            path.symlink_to(two)
+        return found
+
+    monkeypatch.setattr(os.path, "realpath", and_then_changed)
+    with pytest.raises(SystemExit) as stopped, vi._report(str(path)) as fh:
+        fh.write("{}")
+    assert stopped.value.code == 2 and (one.read_text(), two.read_text()) == ("one", "two")
+
+
 @pytest.mark.parametrize("target", ["there", "missing"])
 def test_a_report_that_is_a_link_stays_one(video, target):
     path, real = video / "vision/crossmodal.json", video / "elsewhere.json"

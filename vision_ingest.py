@@ -55,6 +55,8 @@ def _report(path):
             # given: realpath drops a slash at the end of a link, and with it the refusal to write to a file that way.
             with open(shown, "r+b") as old:
                 old.read(1)
+                if not os.path.samestat(os.fstat(old.fileno()), earlier):
+                    raise OSError("the name led to another file a moment ago")
         first = 0o666 if earlier is None else 0o600      # a new report gets the usual mode; an old one may be private
         tmp = open(f"{path}.{uuid.uuid4().hex[:8]}.part", "x", encoding="utf-8", opener=lambda p, flags: os.open(p, flags, first))
         try:
