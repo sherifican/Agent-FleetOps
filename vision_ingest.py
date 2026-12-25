@@ -16,7 +16,7 @@ Stages (run in order; each is idempotent-ish and can be re-run):
 <root> layout (created by the caller / stage_video_research):
   <root>/source/<id>.mp4            the video (frames source)
   <root>/source/transcript_clean.txt  cleaned timestamped transcript
-  <root>/vision/_temp/              scratch frames (GC deletes from here)
+  <root>/vision/_temp/              scratch frames (GC deletes from here, except frames without a first description)
   <root>/vision/keeps/              kept frames (irreducible visuals only)
 
 Design rules:
@@ -911,14 +911,20 @@ def _companion_cap(cands, dur_min):
     return cap, target, Q, dur_floor
 
 
+def _unmeasured(rec):
+    """The first description of this frame is missing: the call failed or its answer was cut off."""
+    return str(rec.get("on_screen") or "").startswith("ERROR") or rec.get("keep_reason") == "CALL_FAIL"
+
+
 def gc(root):
-    """COMPANION SELECTION: save only a STRICT handful of info-rich companion images; delete the rest."""
+    """COMPANION SELECTION: save only a STRICT handful of info-rich companion images; delete the rest.
+    A frame without a first description was not turned down: its picture stays in _temp."""
     tmp = f"{root}/vision/_temp"; keeps = f"{root}/vision/keeps"
     os.makedirs(keeps, exist_ok=True)
     recs = _load_records(root)
     # candidates = irreducible-visual (keep) AND companion_score >= MIN → dedup → duration-scaled strict cap.
     cands = _dedup_companions([r for r in recs if r.get("keep") and r.get("companion_score", 0) >= COMPANION_MIN
-                               and not (r.get("on_screen", "").startswith("ERROR") or r.get("keep_reason") == "CALL_FAIL")])
+                               and not _unmeasured(r)])
     # SCORE first, then TEMPORAL SPREAD within a score tier (fix 2026-08-01).
     # The old key was (score, -ts) reverse=True, i.e. among equal scores the EARLIEST frame always won.
     # At 30s sampling ties were rare so this was invisible; at 2s sampling frames tie at 10 constantly, and
@@ -941,7 +947,7 @@ def gc(root):
     resdir = f"{root}/vision/reserve"
     if reserve:
         os.makedirs(resdir, exist_ok=True)
-    moved = reserved = deleted = 0
+    moved = reserved = deleted = left = 0
     for r in recs:
         fp = f"{tmp}/{r['frame']}"
         if not os.path.exists(fp):
@@ -951,6 +957,8 @@ def gc(root):
             shutil.move(fp, f"{keeps}/{stamp}"); moved += 1
         elif r["idx"] in res_idx:
             shutil.move(fp, f"{resdir}/{stamp}"); reserved += 1
+        elif _unmeasured(r):
+            left += 1
         else:
             os.remove(fp); deleted += 1
     sel_log = [{"tc": r["tc"], "companion_score": r.get("companion_score", 0),
@@ -966,7 +974,8 @@ def gc(root):
     n_keep = len([r for r in recs if r.get("keep")])
     print(f"gc: {len(recs)} frames · {n_keep} irreducible-visual · {len(cands)} scored ≥{COMPANION_MIN} (deduped) "
           f"→ SAVED {moved} companions (Q={Q} · {dur_min:.0f}min floor {dur_floor} → target {target}, cap {cap}) · "
-          f"RESERVE {reserved}/{RESERVE_EXTRA} · deleted {deleted}")
+          f"RESERVE {reserved}/{RESERVE_EXTRA} · deleted {deleted}"
+          + (f" · {left} not measured, left in _temp" if left else ""))
     for r in sel_log:
         print(no_command(f"    ✎ [{r['tc']}] score {r['companion_score']} — {r['on_screen']}"))
     for r in res_log:
@@ -978,14 +987,14 @@ def assemble(root):
     transcript = ""
     tp = f"{root}/source/transcript_clean.txt"
     if os.path.exists(tp):
-        transcript = open(tp).read()
+        transcript = open(tp, encoding="utf-8").read()
     recs = _load_records(root)
     recs.sort(key=lambda r: r["ts"])
     # which frames were SAVED as companion images (post-GC selection)?
     comp = {}
     cp = f"{root}/vision/companions.json"
     if os.path.exists(cp):
-        comp = {c["tc"]: c.get("companion_score", 0) for c in json.load(open(cp))}
+        comp = {c["tc"]: c.get("companion_score", 0) for c in json.load(open(cp, encoding="utf-8"))}
     # RUN-LENGTH COLLAPSE (owner 2026-08-01).  Dense 2s sampling multiplies the number of records ~10x, and
     # this file is the ONE thing the paid cloud model reads.  Emitting every record verbatim would inflate a
     # ~100KB input past the 320KB VI_MAX_SYNTH_BYTES abort in run_vision_pipeline.sh — i.e. denser sampling
@@ -996,7 +1005,7 @@ def assemble(root):
     keep_tcs = set(comp)
     rp = f"{root}/vision/reserve.json"
     if os.path.exists(rp):
-        keep_tcs |= {c["tc"] for c in json.load(open(rp))}
+        keep_tcs |= {c["tc"] for c in json.load(open(rp, encoding="utf-8"))}
 
     def _same_screen(a, b):
         na, nb = " ".join(a.split()).lower(), " ".join(b.split()).lower()

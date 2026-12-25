@@ -320,7 +320,8 @@ shown errors during large copies, so I keep many small files on it and keep very
 off it.
 
 Some explicit operations remove or replace files: `vision_ingest.py extract` clears temporary
-JPEGs, `gc` deletes recorded `_temp` frames that are neither selected nor reserve, and
+JPEGs, `gc` deletes recorded `_temp` frames that are neither selected nor reserve, but leaves those whose first
+description failed or was cut off, and
 `reprune` removes kept frames that no longer qualify. `archive` replaces same-named files at
 the backup destination and removes source frames after read-back hash checks. The TUI's acknowledge action clears alert files or updates pending flags;
 its dispatch cleanup moves finished files into an archive and can replace same-named entries.
