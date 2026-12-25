@@ -46,6 +46,7 @@ assuming presence is enough.
   The keys that say what a `--json` answer could not read are in `README.md` under JSON answers of the command line.
   Postmortem reads the refusal rules from `fleet_tui/_leg_failure_class.py`, a copy of `guard/leg_failure_class.py`.
   Edit the guard's file and copy it here; `guard/tests/test_leg_failure_class_copy.py` fails while the two differ.
+  Postmortem takes `brief_snippet` from the stored brief alone. It refers possible false positives to the fleet operator.
 - `tests/fixtures/`       — deterministic state inputs; the crontab and job roster are synthetic
 - `tests/test_*.py`       — hermetic gates for the sources (`pytest`). **Not one file per source**:
                             64 test files and 28 source modules (tracked direct

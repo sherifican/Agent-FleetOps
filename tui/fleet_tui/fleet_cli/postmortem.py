@@ -137,7 +137,7 @@ def classify_failure(text: str) -> dict:
         return {
             "class": "secret_guard",
             "reason": "Secret access blocked by security guard",
-            "suggested_next": "Check secret permissions or bypass guard mechanism"
+            "suggested_next": "Check what the guard matched. Ask the fleet operator to review any false positive."
         }
         
     # Timeout failures
@@ -186,7 +186,7 @@ def postmortem(base_name: str) -> dict:
     result = {
         "id": base_name,
         "running": full_output.get("running", False),
-        "brief_snippet": output_text[:200],
+        "brief_snippet": (full_output.get("brief") or "")[:200],
         "output_tail": output_text[-800:] if len(output_text) > 800 else output_text,
         "classification": classify_failure(output_text)
     }

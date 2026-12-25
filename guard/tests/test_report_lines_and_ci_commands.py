@@ -2099,16 +2099,43 @@ def test_runner_multiline_scratch_error(tmp_path, command, tool, why):
         "refusal-in-second-end-reason", "bytes-around-the-record", "cause-of-another-failure", "denied-cause", "later-attempt",
         "later-record-without-a-reason"])
 def test_postmortem_checks_the_provider_before_suggesting_a_repeat(tmp_path, log, kind, advice):
+    classification = json.loads(_postmortem(tmp_path, log))["classification"]
+    assert (classification["class"], classification["suggested_next"]) == (kind, advice)
+
+
+def _postmortem(tmp_path, log, brief=None, *, plain=False):
     directory = tmp_path / ".fleet_tui" / "dispatches"
     directory.mkdir(parents=True)
+    if brief is not None:
+        (directory / "test.brief").write_text(brief, encoding="utf-8")
     (directory / "test.log").write_text(log, encoding="utf-8")
     (directory / "test.done").touch()
     (directory / "test.rc").write_text("1\n", encoding="utf-8")
     result = subprocess.run(
-        [sys.executable, "-B", "-m", "fleet_tui.fleet_cli", "postmortem", "test", "--json"],
+        [sys.executable, "-B", "-m", "fleet_tui.fleet_cli", "postmortem", "test"] + ([] if plain else ["--json"]),
         cwd=REPO / "tui", env={**os.environ, "HOME": str(tmp_path), "PYTHONPATH": ""},
         capture_output=True, text=True, timeout=20,
     )
     assert (result.returncode, result.stderr) == (0, "")
-    classification = json.loads(result.stdout)["classification"]
-    assert (classification["class"], classification["suggested_next"]) == (kind, advice)
+    assert_no_command(result.stdout)
+    return result.stdout
+
+
+@pytest.mark.parametrize("brief", [None, "", "  ##[brief]\n" + "é" * 200], ids=["absent", "empty", "long"])
+def test_postmortem_reads_the_brief_separately_from_the_output(tmp_path, brief):
+    log = "The operation timed out." + "x" * 810
+    report = json.loads(_postmortem(tmp_path, log, brief))
+    assert report["brief_snippet"] == (brief or "")[:200]
+    assert report["output_tail"] == log[-800:]
+    assert report["classification"]["class"] == "timeout"
+
+
+@pytest.mark.parametrize("plain", [False, True])
+def test_postmortem_leaves_a_wrong_guard_match_to_the_operator(tmp_path, plain):
+    out = _postmortem(tmp_path, "dispatch_secret_guard blocked", plain=plain)
+    advice = "Check what the guard matched. Ask the fleet operator to review any false positive."
+    if plain:
+        assert "Class: secret_guard\n" in out and f"Suggested next: {advice}\n" in out
+    else:
+        result = json.loads(out)["classification"]
+        assert (result["class"], result["suggested_next"]) == ("secret_guard", advice)

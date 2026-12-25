@@ -69,7 +69,8 @@ def test_p2_worktree_contract_text(destination):
 
 def test_p2_ng2_cross_sweep_text():
     region = p2_region("module")
-    assert 'Every SURVIVED mutation is additionally swept against every other guard in GUARDS, so the report can distinguish "vacuous here, caught elsewhere" from "no guard would have noticed".' in region
+    assert "Every SURVIVED mutation is additionally swept against every other guard in GUARDS." in region
+    assert "Only a pass from every other guard warrants saying that no guard caught it." in region
     assert "the other five guards" not in region
 
 

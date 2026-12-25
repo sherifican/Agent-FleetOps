@@ -77,6 +77,7 @@ A green check proves nothing until the check has been watched failing. So the **
 first** and plants real defects to confirm each of the 10 judging checks in `research_properties` can go red (`HAS_TEETH` / `OVERBROAD` /
 `VACUOUS` verdicts). Exit codes everywhere: `0` clean · `1` violation · `2` UNMEASURED — and
 **2 dominates 1**, because a check that did not run can hide any number of violations beneath it.
+The teeth-prover allows `OVERBROAD` at exit 0 because the target failed, even if other properties changed too.
 Until 2026-08-03 the leg-liveness dry-run wrote fabricated ALIVE state and reported a PASS; the
 staleness check could never fire. That defect is why the dry run now returns `2` and says so. The [negative-control verdict contract](#negative-control-verdict-contract) and the [extraction exception contract](#extraction-exception-contract) are at the end of this file.
 
@@ -746,6 +747,7 @@ that must catch it (`expect`, the exact name as the guard prints it), and the sc
 three things about each KILLED mutation:
 
 - **caught by the named check**: every check in `expect` failed.
+  The report lists any other checks that failed too. They do not change the verdict or exit code.
 - **caught only by another check**: a check in `expect` did not fail, although others did. This is a
   finding like SURVIVED: it is listed with the claim it leaves unproven, and the run exits 1. A mutation
   that names several checks counts here when only some of them failed; its row is labelled "caught by only
@@ -755,8 +757,12 @@ three things about each KILLED mutation:
   evidence for the claim, so with an `expect` the run exits 1. Without one the exit status does not change.
 
 A name counts only in a line of the guard's own form for a failed check; `failed_checks()` lists the
-forms. A check that failed because it crashed, and printed that as its failure, counts as failed. When a
-survivor is run against the other guards, the report still says only which guard went red.
+forms. A check that failed because it crashed, and printed that as its failure, counts as failed.
+
+For a survivor the report shows the declared target and the paired guard's pass on the mutant.
+It names other guards that caught it and any that gave `ERROR`, `ABSTAINED` or `ANOMALY`.
+It says no guard caught it only if all the other guards passed.
+
 `--verify-anchors` also reports a named check that is not written in the guard's script (for the honesty
 stop gate: in its module) and then exits 1. For a name with values filled in at run time it compares only
 the fixed text, and it does not see whether the check still runs or still tests the same thing.

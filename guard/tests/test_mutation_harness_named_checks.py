@@ -27,6 +27,7 @@ def run(monkeypatch, tmp_path, capsys):
     """The real main() over guards of its own. Each mutation is (id, guard, expect); guards is
     {name: (what it prints when it fails, its exit status)}."""
     def execute(guards, mutations, looks=("", ""), forms=None):
+        monkeypatch.setattr(m.tempfile, "tempdir", str(tmp_path))
         (tmp_path / "guard").mkdir()
         for name, (says, status) in guards.items():
             (tmp_path / ("guard/%s.py" % name)).write_text(GUARD % (says, status))
@@ -61,6 +62,16 @@ def test_caught_by_the_named_check(run, says, expect):
     assert "killed     T1    [tiny] d  · by the named check\n" in out
     assert "caught by the named check: T1\n" in out
     assert "CAUGHT ONLY BY ANOTHER CHECK" not in out and "CHECK NOT NAMED" not in out
+    if expect == ("alpha", "beta"):
+        assert "also failed" not in out
+
+
+def test_a_named_kill_lists_every_extra_failure(run):
+    says = "".join("  FAIL  %s\n" % n for n in ("a", "b", "c", "d", "e", "##[f]"))
+    rc, out = run({"tiny": (says, 1)}, [("T1", "tiny", "b")])
+    assert rc == 0 and counts(1, 0, 0) in out, out
+    assert "T1  [tiny]  also failed: a | c | d | e | ##\\x5bf]\n" in out, out
+    assert "##[" not in out
 
 
 @pytest.mark.parametrize("says,expect,missed,failed", [
@@ -149,6 +160,35 @@ def test_the_cross_sweep_credits_a_guard_and_no_named_check(run, monkeypatch):
     rc, out = run(guards, [("T1", "tiny", "alpha")])
     assert rc == 1 and "0 KILLED · 1 SURVIVED\n" + counts(0, 0, 0) in out, out
     assert "caught by other guard(s): other\n" in out and "caught elsewhere: other\n" in out
+
+
+@pytest.mark.parametrize("caught", [False, True])
+def test_cross_sweep_names_guards_without_a_result(run, monkeypatch, caught):
+    answers = {"broken": (127, ""), "prefilter": (2, "UNMEASURED"), "silent": (0, "")}
+    if caught:
+        answers["other"] = (1, "FAIL")
+    real = m.run_guard
+
+    def guard(sandbox, key):
+        if key in answers and "value = 2" in Path(sandbox, "guard/tiny.py").read_text():
+            return answers[key]
+        return real(sandbox, key)
+
+    monkeypatch.setattr(m, "run_guard", guard)
+    rc, out = run(dict.fromkeys(["tiny", *answers], ("TINY OK", 0)), [("T1", "tiny", "alpha")])
+    assert rc == 1 and "NO guard" not in out, out
+    sweep, board = out.split("SCOREBOARD")
+    for part in (sweep, board):
+        assert "no result: broken (ERROR), prefilter (ABSTAINED), silent (ANOMALY)" in part, out
+    if caught:
+        assert "caught by other guard(s): other" in sweep and "caught elsewhere: other" in board
+
+
+def test_survivor_reports_the_declaration_and_the_observed_pass(run):
+    rc, out = run({"tiny": ("TINY OK", 0), "other": ("TINY OK", 0)}, [("T1", "tiny", "alpha")])
+    assert rc == 1 and "caught by NO guard at all" in out and "caught elsewhere: NO guard" in out, out
+    assert "declared target: the claim of T1\n            observed: tiny passed" in out, out
+    assert "vacuous" not in out and "no result" not in out
 
 
 def test_the_statuses_2_and_3_win_over_the_finding(run, monkeypatch):

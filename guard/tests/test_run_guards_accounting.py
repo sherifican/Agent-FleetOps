@@ -69,6 +69,13 @@ def test_a_missing_step_wins_over_a_violation(tmp_path):
     assert _summary(out)["violations"] == "1" and proc.returncode == 2, out
 
 
+SKIP_LABELS = {
+    "RUN_MUTATION_HARNESS": "the full mutation harness needs the measurement corpus this clone does not carry "
+                            "(set RUN_MUTATION_HARNESS=1 on a maintainer box); --verify-anchors above ran without it",
+    "detector": "the fetch-gate selftest needs the adopter-supplied detector (detect_poison.py at the repo root)",
+    "PASSBACK_OUTBOX": "the passback teeth test needs PASSBACK_OUTBOX (an outbox directory on this box)",
+    "COMMS_ROOT": "the comms-filing check needs COMMS_ROOT (a comms directory on this box)",
+}
 INTEGRATIONS = {
     "none": (),
     "harness": ("RUN_MUTATION_HARNESS",),
@@ -89,7 +96,7 @@ def test_control_every_combination_of_options_accounts_for_the_planned_steps(
         tmp_path, args, integrations, unit_tests):
     chosen = INTEGRATIONS[integrations]
     copy = _copy(tmp_path, SOURCE)
-    env = {NESTED: None if unit_tests == "full" else "1"}
+    env = {NESTED: None if unit_tests == "full" else "1", "TMPDIR": str(tmp_path)}
     if "RUN_MUTATION_HARNESS" in chosen:
         env["RUN_MUTATION_HARNESS"] = "1"
     if "SCRUB_PROFILE" in chosen:
@@ -113,10 +120,13 @@ def test_control_every_combination_of_options_accounts_for_the_planned_steps(
     proc, out, calls = _stubbed_runner(tmp_path, args=args, runner=copy, extra_env=env)
     assert calls, out
     unmeasured = (unit_tests == "missing") + (integrations == "outbox-without-target")
-    skipped = 4 - len({"RUN_MUTATION_HARNESS", "detector", "PASSBACK_OUTBOX", "COMMS_ROOT"} & set(chosen))
+    expected = [label for key, label in SKIP_LABELS.items() if key not in chosen]
+    prefix = "   NOT CONFIGURED (skipped, not UNMEASURED): "
+    skipped = [line.removeprefix(prefix) for line in out.splitlines() if line.startswith(prefix)]
+    assert sorted(skipped) == sorted(expected), out
     steps = _summary(out)
     assert (steps["violations"], steps["unmeasured"], steps["skipped"]) == (
-        "0", str(unmeasured), str(skipped)), out
+        "0", str(unmeasured), str(len(expected))), out
     assert _accounting_lines(out) == [] and proc.returncode == (2 if unmeasured else 0), out
     assert _total(out) == _planned(), out
 

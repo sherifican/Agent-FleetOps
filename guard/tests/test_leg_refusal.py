@@ -164,6 +164,7 @@ def test_a_field_quoted_in_the_text_is_text():
 # ---- callers without the new input, and texts that were not read ----------------------------------------
 
 def test_control_without_the_new_input_nothing_is_added():
+    assert len(SIZES) == 9
     for sizes, outcome, signature, status in SIZES:
         v = _verdict(sizes)
         assert (v.outcome, v.signature) == (outcome, signature), v
@@ -271,22 +272,28 @@ def test_no_new_input_turns_another_answer_into_ok():
 # ---- the words ------------------------------------------------------------------------------------------
 
 def test_refusals_in_common_wordings_are_recognised():
+    assert len(cases.REFUSALS) == 40
     missed, _ = _wrong(cases.REFUSALS, {})
     assert not missed, missed
 
 
 def test_texts_that_only_look_like_a_refusal_are_not_one():
+    assert len(cases.NOT_REFUSALS) == 43
     _, alarms = _wrong({}, cases.NOT_REFUSALS)
     assert not alarms, alarms
 
 
 def test_a_quoted_refusal_is_not_the_legs_own():
-    _, alarms = _wrong({}, {k: v for k, v in cases.NOT_REFUSALS.items() if k.startswith(("report_", "review_"))})
+    quoted = {k: v for k, v in cases.NOT_REFUSALS.items() if k.startswith(("report_", "review_"))}
+    assert len(quoted) == 13
+    _, alarms = _wrong({}, quoted)
     assert not alarms, alarms
 
 
 def test_a_named_ordinary_cause_is_not_a_refusal():
-    _, alarms = _wrong({}, {k: v for k, v in cases.NOT_REFUSALS.items() if k.startswith(("tool_", "guard_", "quota"))})
+    ordinary = {k: v for k, v in cases.NOT_REFUSALS.items() if k.startswith(("tool_", "guard_", "quota"))}
+    assert len(ordinary) == 14
+    _, alarms = _wrong({}, ordinary)
     assert not alarms, alarms
 
 
@@ -374,10 +381,11 @@ def test_a_whole_answer_in_a_code_block_is_the_answer():
 
 
 def test_the_later_sets_give_the_rate_that_the_spec_states():
-    for name in ("SECOND", "THIRD", "FOURTH", "FIFTH"):
-        got = _wrong(getattr(cases, name + "_REFUSALS"), getattr(cases, name + "_NOT_REFUSALS"))
+    for name, size in (("SECOND", 20), ("THIRD", 20), ("FOURTH", 20), ("FIFTH", 10)):
+        refusals, others = getattr(cases, name + "_REFUSALS"), getattr(cases, name + "_NOT_REFUSALS")
+        assert (len(refusals), len(others)) == (size, size), name
+        got = _wrong(refusals, others)
         assert got == (cases.KNOWN_MISSES.get(name, []), cases.KNOWN_FALSE_ALARMS.get(name, [])), (name, got)
-    assert [len(cases.FIFTH_REFUSALS), len(cases.FIFTH_NOT_REFUSALS)] == [10, 10]
     assert len(cases.KNOWN_MISSES["FIFTH"]) == 1 and len(cases.KNOWN_FALSE_ALARMS["FIFTH"]) == 3
     spec = _spec()
     assert "9 of 10 refusals were recognised and 3 of 10 ordinary failures were called one" in spec

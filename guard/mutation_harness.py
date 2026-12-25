@@ -8,7 +8,8 @@ For each declared mutation this harness:
   4. restores the pristine sandbox copy and asserts the guard passes again.
 
 KILLED   = the guard caught the reintroduced bug (good). Which of its checks did is said beside it:
-             caught by the named check      every check the mutation names in `expect` failed;
+             caught by the named check      every check the mutation names in `expect` failed.
+                                            Extra failures are listed and do not change the verdict.
              caught only by another check   a check it names did not fail, others did. Its claim is
                                             unproven, so this is a finding like SURVIVED: exit 1.
                                             Counted here too when some of several named checks failed;
@@ -18,8 +19,8 @@ KILLED   = the guard caught the reintroduced bug (good). Which of its checks did
                                             Nothing is known about the claim. It is shown and counted. If
                                             the mutation has an `expect`, it claims a check that the run
                                             could not see: exit 1. Without one the status stays.
-SURVIVED = the guard stayed green while the property it claims to protect was broken —
-           that guard is vacuous for that property, and that is a finding, not a nuisance.
+SURVIVED = the paired guard passed on the mutant. The mutation declares its target.
+           The run does not establish that the mutation broke that property.
 
 Integrity rules baked in:
   * The working tree is NEVER modified: guards run from a temp-dir copy whose two hardcoded
@@ -53,8 +54,9 @@ Integrity rules baked in:
     clean-up that fails is an integrity error, never a verdict on the mutation: the run stops there,
     prints what it has, and exits 2. A process that made a session or a group of its own has left the
     guard's group, so it is neither stopped nor seen.
-  * Every SURVIVED mutation is additionally swept against every other guard in GUARDS, so the report
-    can distinguish "vacuous here, caught elsewhere" from "no guard would have noticed".
+  * Every SURVIVED mutation is additionally swept against every other guard in GUARDS.
+    Only a pass from every other guard warrants saying that no guard caught it.
+    The report names guards that returned ERROR, ABSTAINED or ANOMALY even when another caught it.
     The sweep says which guard goes red, not which check: `expect` names checks of the paired guard only.
 
 Run:  python3 guard/mutation_harness.py [-v] [--only ID [ID ...]]
@@ -1308,7 +1310,7 @@ def main():
             print("\ncross-sweep — running the other guards against each survivor:")
         for r in survivors:
             path = os.path.join(sandbox, r["file"])
-            caught = []
+            caught, unresolved = [], []
             try:
                 open(path, "w", encoding="utf-8").write(pristine[r["file"]].replace(r["old"], r["new"]))
                 for key in GUARDS:
@@ -1318,11 +1320,20 @@ def main():
                     v, _ = classify(key, rc, out)
                     if v == "KILLED":
                         caught.append(key)
+                    elif v != "SURVIVED":
+                        unresolved.append(f"{key} ({v})")
             finally:
                 open(path, "w", encoding="utf-8").write(pristine[r["file"]])
-            r["caught_elsewhere"] = caught
-            print(f"  {r['id']:6s}" + (f"caught by other guard(s): {', '.join(caught)}"
-                                       if caught else "caught by NO guard at all"))
+            if caught:
+                where = ", ".join(caught)
+                summary = "caught by other guard(s): " + where
+            elif unresolved:
+                where, summary = "unknown", "inconclusive"
+            else:
+                where, summary = "NO guard", "caught by NO guard at all"
+            gaps = " · no result: " + ", ".join(unresolved) if unresolved else ""
+            r["caught_elsewhere"] = in_line(where + gaps)
+            print(f"  {r['id']:6s}" + in_line(summary + gaps))
 
         # final integrity: whole sandbox pristine → every guard green once more
         for key in GUARDS:
@@ -1370,10 +1381,10 @@ def main():
           f" · {len(unnamed)} check not named (claim not proven)")
     print("=" * 79)
     for r in survived:
-        where = (", ".join(r["caught_elsewhere"]) or "NO guard") if "caught_elsewhere" in r else "not measured"
         print(f"\n  SURVIVED  {r['id']}  [{r['guard']}]  {r['desc']}")
-        print(f"            guard property it exposes as vacuous: {r['claims']}")
-        print(f"            caught elsewhere: {where}")
+        print(f"            declared target: {in_line(r['claims'])}")
+        print(f"            observed: {r['guard']} passed on the mutant")
+        print("            caught elsewhere: " + (r["caught_elsewhere"] if "caught_elsewhere" in r else "not measured"))
     for r in elsewhere:
         print(f"\n  CAUGHT {finding(r)}  {r['id']}  [{r['guard']}]  {r['desc']}")
         print(f"            guard property it leaves unproven: {r['claims']}")
@@ -1392,6 +1403,10 @@ def main():
         print(f"    {r['id']}  [{r['guard']}]  {why}")
     if named:
         print("\n  caught by the named check: " + ", ".join(r["id"] for r in named))
+        for r in named:
+            extra = [n for n in r["failed"] if n not in expected(r)]
+            if extra:
+                print(f"    {r['id']}  [{r['guard']}]  also failed: " + in_line(" | ".join(extra)))
     if integrity_errors:
         print_integrity_errors(integrity_errors)
         return 2

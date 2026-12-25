@@ -24,6 +24,9 @@ usage error. In JSON the `[` is `\u005b`, which is the same text to a JSON reade
 When `fleet postmortem` sees an apparent refusal, it points to the provider's end reason first and omits retry advice.
 A nonempty `stop_reason` or `finish_reason` in a JSON result takes precedence over the opening words.
 The words alone can be misleading when a log opens with a quoted refusal. An ordinary timeout keeps its retry advice.
+For a secret guard stop, check what the guard matched and refer a possible false positive to the fleet operator.
+In JSON, `brief_snippet` holds the first 200 characters of the stored brief or an empty string if it is absent.
+The output supplies the tail and the failure classification.
 
 ## Panels with more lines than fit
 
