@@ -39,14 +39,32 @@ def display_value(value):
     return re.sub(r"(?ai)(##(?:vso)?)\[", r"\1\\x5b", value if value.isprintable() else repr(value))
 
 
+def _check_missing_report(name):
+    """A missing file cannot be opened to check its spelling. Follow only links at the leaf."""
+    for _ in range(64):      # bound the walk even if a link changes into a loop
+        if name.endswith("/"):
+            raise OSError("a report file name cannot end in a slash")
+        try:
+            entry = os.lstat(name)
+        except FileNotFoundError:
+            os.stat(os.path.dirname(name) or ".")      # only the last component may be missing
+            return
+        if not stat.S_ISLNK(entry.st_mode):
+            raise OSError("report destination changed from missing to present")
+        name = os.path.join(os.path.dirname(name), os.readlink(name))
+    raise OSError("too many links in report path")
+
+
 @contextmanager
 def _report(path):
     """Publish one report only after the sibling file has closed successfully."""
-    shown, path = path, os.path.realpath(path)      # a link stays a link, and the file it names gets the report
+    shown = os.fspath(path)
     try:
+        path = os.path.realpath(shown)      # a link stays a link, and the file it names gets the report
         try:
             earlier = os.lstat(path)
         except FileNotFoundError:
+            _check_missing_report(shown)
             earlier = None
         if earlier is not None:
             if not stat.S_ISREG(earlier.st_mode):
@@ -66,6 +84,13 @@ def _report(path):
                 if os.stat(tmp.name).st_gid != earlier.st_gid:      # the mode lets a group read: it has to be the same one
                     os.chown(tmp.name, -1, earlier.st_gid)
                 os.chmod(tmp.name, stat.S_IMODE(earlier.st_mode))
+            # Rename replaces a name. Two hard links can name the same inode but only one gets the report.
+            if os.path.realpath(shown) != path:
+                raise OSError("report path changed during the write")
+            if earlier is None:
+                _check_missing_report(shown)
+            elif not os.path.samestat(os.stat(shown), earlier):
+                raise OSError("report destination changed during the write")
             os.replace(tmp.name, path)
         except BaseException:
             with suppress(OSError):

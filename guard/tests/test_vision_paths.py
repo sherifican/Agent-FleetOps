@@ -707,6 +707,105 @@ def test_a_report_that_is_a_link_stays_one(video, target):
     assert path.is_symlink() and real.read_text() == "{}"
 
 
+def _report_refusal(stopped, capsys, shown, reason):
+    out, err = capsys.readouterr()
+    assert stopped.value.code == 2 and out == ""
+    assert len(err.splitlines()) == 1 and "cannot publish" in err
+    assert vi.display_value(shown) in err and reason in err
+
+
+@pytest.mark.parametrize("change", ["existing", "missing", "parent", "hard link", "slash"])
+def test_report_link_redirected_during_write(tmp_path, capsys, change):
+    left, right = tmp_path / "left", tmp_path / "right"
+    left.mkdir()
+    right.mkdir()
+    one, two = left / "result", right / "result"
+    link = tmp_path / "report\n##[x]"
+    parent = change == "parent"
+    shown = str(link / "result" if parent else link)
+    link.symlink_to("left" if parent else "left/result")
+    missing = change in ("missing", "slash")
+    if not missing:
+        one.write_text("one")
+        earlier = one.stat()
+    if change == "hard link":
+        two.hardlink_to(one)
+    else:
+        two.write_text("two")
+    other = two.stat()
+    target = "left/result/" if change == "slash" else "right" if parent else "right/result"
+    with pytest.raises(SystemExit) as stopped, vi._report(shown) as fh:
+        fh.write("new")
+        fh.flush()
+        assert os.path.samefile(os.path.dirname(fh.name), left)
+        link.unlink()
+        link.symlink_to(target)
+    _report_refusal(stopped, capsys, shown, "slash" if change == "slash" else "changed")
+    assert os.readlink(link) == target
+    assert list(left.iterdir()) == ([] if missing else [one])
+    if not missing:
+        assert one.read_text() == "one" and os.path.samestat(earlier, one.stat())
+    assert list(right.iterdir()) == [two] and os.path.samestat(other, two.stat())
+    assert two.read_text() == ("one" if change == "hard link" else "two")
+
+
+@pytest.mark.parametrize("kind", ["direct", "link", "chain"])
+def test_report_missing_with_final_slash(tmp_path, capsys, kind):
+    folder = tmp_path / "reports"
+    folder.mkdir()
+    link = folder / "report"
+    shown = str(folder / "missing") + "/"
+    if kind != "direct":
+        link.symlink_to("missing/" if kind == "link" else "via")
+        if kind == "chain":
+            (folder / "via").symlink_to("missing/")
+        shown = str(link)
+    before = {p: os.readlink(p) for p in folder.iterdir()}
+    with pytest.raises(SystemExit) as stopped, vi._report(shown) as fh:
+        fh.write("new")
+    _report_refusal(stopped, capsys, shown, "slash")
+    assert {p: os.readlink(p) for p in folder.iterdir()} == before
+
+
+@pytest.mark.parametrize("existing", [False, True], ids=["appeared", "replaced"])
+def test_report_destination_changed_during_write(tmp_path, capsys, existing):
+    folder = tmp_path / "reports"
+    folder.mkdir()
+    path, target = folder / "report", folder / "target"
+    path.symlink_to("target")
+    if existing:
+        target.write_text("earlier")
+    with pytest.raises(SystemExit) as stopped, vi._report(str(path)) as fh:
+        fh.write("new")
+        other = folder / "other"
+        other.write_text("another writer")
+        other.replace(target)
+        current = target.stat()
+    _report_refusal(stopped, capsys, str(path), "changed")
+    assert set(folder.iterdir()) == {path, target} and os.readlink(path) == "target"
+    assert target.read_text() == "another writer" and os.path.samestat(current, target.stat())
+
+
+@pytest.mark.parametrize("existing", [False, True], ids=["new", "private"])
+def test_report_stable_relative_links(video, existing):
+    root = video / "root"
+    root.symlink_to(".")
+    (video / "parent").symlink_to("vision/")
+    link, target = video / "vision/report", video / "target"
+    link.symlink_to("../via")
+    (video / "via").symlink_to("target")
+    if existing:
+        target.write_text("old")
+        target.chmod(0o600)
+        (video / "alias").hardlink_to(target)
+    with vi._report(str(root / "parent/report")) as fh:
+        fh.write("new")
+    assert target.read_text() == "new" and os.readlink(link) == "../via"
+    assert root.is_symlink() and (video / "parent").is_symlink() and (video / "via").is_symlink()
+    if existing:
+        assert (video / "alias").read_text() == "old" and stat.S_IMODE(target.stat().st_mode) == 0o600
+
+
 @pytest.mark.parametrize("audited", [False, True])
 @pytest.mark.parametrize("answer", ["cut off", "failed", "no JSON", "turned down", "an error page"])
 def test_gc_leaves_a_picture_if_the_first_answer_is_none(video, monkeypatch, capsys, answer, audited):

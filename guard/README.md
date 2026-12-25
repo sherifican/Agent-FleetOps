@@ -877,6 +877,14 @@ default list of its directory. If the
 group cannot be kept, that is a publication error. A token cutoff can also return 2
 with a newly published report marked as truncated.
 
+A report link stays a link, even if the file it names has yet to be created.
+A trailing slash on the report name or a link to the file is an error. Just
+before renaming, the stage checks that the name still leads to the same path
+and that the same file is there or the file is still absent. A change it
+detects stops publication. Keep the directories and links stable throughout
+the stage. A change can still fall between the check and the rename, and
+`archive` opens `companions.json` by name again to copy it.
+
 ### Repeating a video run
 
 Each full `gemma <root>` gives every record a fresh run ID, even for identical
