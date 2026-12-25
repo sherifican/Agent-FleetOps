@@ -146,7 +146,9 @@ def main(argv=None):
         print(f"LEFT OUT {len(left_out)} of {len(left_out) + len(vids)} audited videos: "
               f"{vi.display_value(', '.join(left_out))}")
     if not vids:
-        print("no audited videos on disk — nothing to replay"); raise SystemExit(2)
+        if not left_out:
+            print("no audited videos on disk — nothing to replay")
+        raise SystemExit(2)
 
     TOT_FRAMES = sum(len(v["recs"]) for v in vids)
     TOT_PUB_DISK = sum(len(v["published"]) for v in vids)

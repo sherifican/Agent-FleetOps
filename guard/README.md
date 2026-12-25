@@ -909,9 +909,11 @@ not model calls or programs that ignore the lock.
 
 Run `gc <root>` again on the current frames to rebuild companion and reserve
 lists after changing records. `assemble` ignores unverified entries.
-`archive` stops before moving pictures if the companion list disagrees with
-the records. Cascade replay requires a current audit, checks any companion
-list, and names the videos it leaves out.
+`archive` stops before moving pictures if the companion list carries a stamp
+other than that of the current records. An entry edited by hand under an
+unchanged stamp is not noticed. Cascade replay skips a folder without an audit
+file. It requires a current audit, checks any companion list, and names the
+audited videos it leaves out.
 
 Files of an earlier version carry no run ID and no stamp. `gc` does not
 accept such an audit: run `audit <root>` again. For a video whose pictures `gc`

@@ -494,7 +494,9 @@ def test_replay_needs_a_current_audit(run, monkeypatch, capsys):
     with pytest.raises(SystemExit) as failure:
         replay_cascade.main([])
     assert failure.value.code == 2
-    assert "CASCADE REPLAY" not in warning(capsys)
+    out = warning(capsys)
+    assert "LEFT OUT 1 of 1 audited videos: video" in out
+    assert "CASCADE REPLAY" not in out and "no audited videos" not in out
 
 
 def test_replay_leaves_out_one_video_and_scores_the_other(run, monkeypatch, capsys):
