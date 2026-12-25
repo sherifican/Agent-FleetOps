@@ -12,10 +12,12 @@ edit, or warn an agent that its cached view became stale after a concurrent
 save. This protocol adds a small repository-local coordination record and a
 write-time integrity check for those live-collision cases.
 
-## Shipped default: one coder per repository
+## Shipped default: one coder per working tree
 
 The concurrent paths below are a reference design. The shipped, gated default is simpler: **one
-coder per repository**, and it has two mechanisms in this order.
+coder per working tree**, and it has two mechanisms in this order. The lock lives in the Git
+directory returned by `git rev-parse --absolute-git-dir` for that tree. Two linked working trees
+of one repository each have their own lock.
 
 **1. An atomic lock, and it is the gate.** A dirty-tree snapshot is not a one-writer gate: two
 jobs that both look at the same CLEAN tree both see nothing to refuse, both proceed, and both
@@ -293,8 +295,8 @@ outside the documented guarantees.
 
 ## Minimal adoption guide
 
-Adopt the shipped default first — one coder per repository, enforced by the dirty-tree refusal
-(`guard/one_writer_gate.py`). The numbered steps below are the reference design; implementing
+Adopt the shipped default first. The lock and dirty-tree refusal in `guard/one_writer_gate.py`
+allow one coder per working tree. The numbered steps below are the reference design. Implementing
 steps 2–5 requires closing the schema gap noted above.
 
 For a two-agent team, implement the following in order:

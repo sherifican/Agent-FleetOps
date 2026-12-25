@@ -300,6 +300,9 @@ def main(argv=None) -> int:
                 print(f"SELECTION UNMEASURED: no such leg: {display_value(name)} -> nothing was probed")
             return 2
         selected = [leg for leg in LEGS if leg.name in wanted]
+    elif not selected and not args.dry_run:
+        print("UNMEASURED: no leg is configured")
+        return 2
     now = int(time.time() // 3600)
     state, state_status = read_state(args.state)
     record_path = run_record_path(args.state)
@@ -352,7 +355,7 @@ def main(argv=None) -> int:
     if args.dry_run:
         print("DRY RUN: state NOT written (a fake probe must never count as evidence of liveness)")
     else:
-        # Every real run, whatever it found. The state file cannot carry this: a run without a live leg
+        # Every real run with a selection, whatever it found. The state file cannot carry this: a run without a live leg
         # leaves that file as it is.
         try:
             record_run(record_path, now)

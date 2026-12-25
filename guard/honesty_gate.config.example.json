@@ -29,7 +29,7 @@
     "service[\\w-]*", "worker[\\w-]*", "process[\\w-]*", "container[\\w-]*"
   ],
 
-  "//non_subjects": "Words that never name a subject alone, so 'it is still running' does not self-verify. A subjectless RUNNING claim ('both are still running') is treated as uncovered and blocks — it cannot pass off an unrelated probe.",
+  "//non_subjects": "Filters only words the gate would infer as subjects. A match to a pattern in subjects still counts. A RUNNING claim with no subject is uncovered and blocks.",
   "non_subjects": ["the", "a", "an", "both", "it", "nothing", "none", "neither", "everything", "this", "that", "they", "these", "those"],
 
   "//verify_hint": "One line shown in the block message naming how to verify on your stack.",

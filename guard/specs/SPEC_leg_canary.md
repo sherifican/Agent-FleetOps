@@ -102,14 +102,15 @@ print the same staleness line as a fresh install, which is the one reading that 
 looking.
 
 A missing state file has two causes, and the state file cannot tell them apart, because only a live
-leg writes it: the canary never ran, or it ran and no leg was alive. So every real run, whatever it
-found, writes `{"last_run_seq": <int>}` to a file of its own, `<state path>.last-run`. It writes a new
+leg writes it: the canary never ran, or it ran and no leg was alive. Every real run with a selection,
+even if all selected legs are disabled, writes `{"last_run_seq": <int>}` to `<state path>.last-run`. It writes a new
 file and renames it over the old record, so a run that dies while writing leaves the old record whole,
 and a record linked to the state file cannot change that file. A dry run
 writes nothing there either. With no state file and no run record the run says BOOTSTRAP. With a run
 record it says `NOT THE FIRST RUN` instead. A run record that cannot be read, or cannot be written,
 is UNMEASURED for the run (exit 2); a readable state file does not need the record, so it is not
-read then.
+read then. With an empty roster and no `--legs`, a real run says no leg is configured, exits 2 and
+writes no record.
 
 `evidence` for a DEAD leg must include the first ~200 chars of what came back instead, so a human can
 tell a quota message from a crash from an empty string without re-running anything.

@@ -129,9 +129,9 @@ them.
   verified against the artifact, not taken from the lane's own report — hand the task to a
   tool-using builder instead of re-prompting. N is a PARAMETER measured on your own coder (the
   reference setup measured 3); re-measure it when the lane's model changes.
-- **One coder per repository.** Two lanes editing one tree collide silently; the shipped default is
-  a dirty-tree refusal at edit-pass start — see `specs/driver-lock-protocol.md` (shipped default)
-  and `guard/one_writer_gate.py`.
+- **One coder per working tree.** The lock lives in that tree's Git directory. Linked working trees
+  of one repository each have a lock. The gate also checks for a dirty tree at edit-pass start.
+  See `specs/driver-lock-protocol.md` and `guard/one_writer_gate.py`.
 
 ## Working agreements that kept the lane honest
 - **Never leave the suite red.** Every change stays green; a visible change gets verified by rendering, not

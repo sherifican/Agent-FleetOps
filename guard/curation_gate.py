@@ -241,7 +241,9 @@ def main():
     rc, lines = gate(record)
     for ln in lines:                            # a refusal can begin with the id in the record
         print(display_value(repr(ln) if ln.lstrip().startswith("::") else ln))
-    if rc == 0:
+    if rc == 0 and not record["proposals"]:
+        print("curation gate clean — no proposals to review")
+    elif rc == 0:
         print("curation gate clean — panel present, verification preceded the vote, "
               "dissent resolved by the operator")
     return rc

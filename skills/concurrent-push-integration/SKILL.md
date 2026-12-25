@@ -20,6 +20,12 @@ pushed.
    `git diff --stat <your-base>..origin/main`. Now you can tell a benign parallel edit from a real conflict.
 3. **Check for overlap** with your own pending change — same files, same lines? No overlap → a clean rebase.
    Overlap → the rebase pauses on the conflicting hunk for you to resolve, keeping both intents.
+   The driver lock does not warn you here: it covers one working tree, and linked working trees of one
+   repository each have their own.
+   Git 2.38 or later can preview a merge of two committed tips with `git merge-tree --write-tree A B`.
+   Resolve both tips to commit IDs first. Exit 0 gives a candidate merge, exit 1 signals a conflict,
+   and any other exit means the merge was not measured. The preview cannot see uncommitted files.
+   A clean merge can still break a rule both sides rely on. Run the checks on the merged tree.
 4. **Rebase (or merge) your work on top** of the remote: `git rebase origin/main`. You are moving your commit
    to sit after theirs, not replacing theirs.
 5. **Verify BOTH survived before pushing.** Grep the working tree for your change AND theirs. A rebase that

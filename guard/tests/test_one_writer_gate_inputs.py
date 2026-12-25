@@ -1998,6 +1998,26 @@ def _cli(d, *args):
     return p.returncode, p.stdout + p.stderr
 
 
+def test_linked_worktrees_each_have_their_own_lock():
+    with tempfile.TemporaryDirectory() as tmp:
+        repo = _repo(tmp)
+        first, second = [os.path.join(tmp, name) for name in ("first", "second")]
+        for tree in (first, second):
+            _git(repo, "worktree", "add", "-q", "--detach", tree)
+        paths = [os.path.join(_git(tree, "rev-parse", "--absolute-git-dir").strip(), "one-writer.lock")
+                 for tree in (first, second)]
+        assert paths[0] != paths[1]
+        for tree, owner, path in zip((first, second), ("first-job", "second-job"), paths):
+            rc, out = _cli(tree, "--acquire", "--owner", owner)
+            assert rc == 0 and os.path.isfile(path), out
+        rc, out = _cli(first, "--acquire", "--owner", "other-job")
+        assert rc == 1 and "first-job" in out, out
+        rc, out = _cli(first, "--release", "--owner", "first-job")
+        assert rc == 0 and not os.path.exists(paths[0]) and os.path.isfile(paths[1]), out
+        rc, out = _cli(second, "--release", "--owner", "second-job")
+        assert rc == 0 and not os.path.exists(paths[1]), out
+
+
 def _main(d, *args):
     """The command line in this process, so that a call can be patched."""
     out = io.StringIO()

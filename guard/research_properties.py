@@ -86,7 +86,7 @@ def _unread_actions(text):
 
 
 def _cell(row, idx):
-    """A missing/short column yields ''. For an optional one: nothing to judge, not a violation."""
+    """A missing column or a row that ends before the cell yields an empty string."""
     if idx is None or idx >= len(row):
         return ""
     return row[idx]
@@ -190,16 +190,16 @@ def extract(text, *, id_registry=None, kind="leg"):
     def p_priorities_in_vocab():
         bad = []
         for r, cols in _rows():
-            cell = _cell(r, cols.get("priority"))
-            if not cell:
+            if cols["priority"] is None:
                 continue
+            cell = _cell(r, cols["priority"])
             norm = "".join(ch for ch in cell.upper() if ch in "P012")
             if norm not in PRIOS:
                 bad.append(cell)
         bad = sorted(set(bad))
         ok = not bad
         return Property("priorities_in_vocab", ok, tuple(bad),
-                        "" if ok else "priorities outside the vocabulary: " + ", ".join(bad))
+                        "" if ok else "priorities outside the vocabulary: " + ", ".join(c or "(empty)" for c in bad))
 
     def p_video_ids_resolve():
         # THE FABRICATION GUARD. Skipping must be visible in the detail string, never silent —

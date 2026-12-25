@@ -303,9 +303,11 @@ def check(path):
             elif not b:
                 v.append(f"row '{lbl}': no bucket")
         if columns["priority"] is not None:
-            p = re.sub(r"[^P012]", "", g("priority").upper())
-            if g("priority") and p not in PRIOS:
-                v.append(f"row '{lbl}': priority '{g('priority')}' is not P0/P1/P2")
+            p = g("priority")
+            if not p.strip():
+                v.append(f"row '{lbl}': no priority")
+            elif re.sub(r"[^P012]", "", p.upper()) not in PRIOS:
+                v.append(f"row '{lbl}': priority '{p}' is not P0/P1/P2")
     for columns, table_rows in tables:
         if columns is None:
             v.append(f"line '|{'|'.join(table_rows[0])[:60]}|' directly below the table, above a separator: a broken "

@@ -89,7 +89,7 @@ single most common failure in this section — when in doubt, drop one level.
 
 ### Priority — exactly one of: `P0` · `P1` · `P2`
 `P0` = bears on a decision we are making NOW / closes an open gap · `P1` = clear win, no urgency ·
-`P2` = interesting, low or speculative payoff. An empty action cell, and anything else in the priority cell (`high`,
+`P2` = interesting, low or speculative payoff. An empty action or priority cell, and anything else in the priority cell (`high`,
 a dash), is a contract violation. **P0 is scarce.** If most of your rows are P0, none of them are.
 
 ### Why — must name the *specific* thread it touches

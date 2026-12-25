@@ -104,9 +104,9 @@ the section they describe is absent (then `ok=False`).
 
 8. `buckets_in_vocab` — every non-empty bucket cell is in BUCKETS. value = tuple of offending cells.
 
-9. `priorities_in_vocab` — every non-empty priority cell normalises to a member of PRIOS.
-   Normalise by stripping every char outside `P012`; `high` and a dash leave nothing and offend, as in the
-   contract checker. value = tuple of offending raw cells.
+9. `priorities_in_vocab` — each row in a table with a priority column needs a value that normalises to a member of PRIOS.
+   Strip characters outside `P012` after uppercasing. An empty cell, `high` or a dash fails the check.
+   The value is a tuple of offending cells. The detail shows an empty cell as `(empty)`.
 
 10. `video_ids_resolve` — **THE FABRICATION GUARD.** Every 11-char YouTube id appearing anywhere in the
     text must be a member of `id_registry`. value = tuple of the unresolved ids, sorted.

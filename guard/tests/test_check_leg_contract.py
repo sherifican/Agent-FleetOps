@@ -411,6 +411,14 @@ def test_control_a_banned_verb_that_stands_alone_is_named(tmp_path, verb, shape)
 GOOD_REPORT = "# RESULT\n\n" + RELEVANCE + "\n## §5 — ACTIONABLE ITEMS\n\n" + HEADER
 
 
+def test_cli_reports_a_missing_priority_like_a_missing_bucket(tmp_path):
+    (tmp_path / "empty.md").write_text(GOOD_REPORT + GOOD.replace("| P1 |", "|  |"), encoding="utf-8")
+    result = subprocess.run([sys.executable, str(REPO / "check_leg_contract.py"), "empty.md"], cwd=tmp_path,
+                            capture_output=True, encoding="utf-8", timeout=60)
+    assert (result.returncode, result.stdout, result.stderr) == (
+        1, "⚠ empty.md  (1 §5 rows) — 1 violation(s)\n    · row 'uv': no priority\n", "")
+
+
 def exit_status(tmp_path, *names):
     (tmp_path / "good.md").write_text(GOOD_REPORT + GOOD, encoding="utf-8")
     (tmp_path / "bad.md").write_text(GOOD_REPORT + BAD, encoding="utf-8")

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""one_writer_gate.py — one coder per repository, enforced at edit-transaction start.
+"""one_writer_gate.py — one coder per working tree, enforced at edit-transaction start.
 
-The shipped default for concurrent editing is that there is none: ONE coder per repo.
+The lock lives in the working tree's Git directory. Linked working trees each have their own lock.
 An edit pass opening against a working tree that carries ANOTHER job's dirty files
 refuses to start — commit or stash between passes. The concurrent-region alternative in
 specs/driver-lock-protocol.md is a reference design, not shipped; this gate is the

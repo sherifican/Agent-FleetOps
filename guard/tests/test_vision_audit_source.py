@@ -513,6 +513,52 @@ def test_replay_leaves_out_one_video_and_scores_the_other(run, monkeypatch, caps
     assert "from another run" in err
 
 
+def test_replay_refuses_an_audited_video_without_frames(tmp_path, monkeypatch, capsys):
+    work = tmp_path / "video/vision/_temp"
+    work.mkdir(parents=True)
+    for name in ("records.jsonl", "records_audited.jsonl"):
+        (work / name).write_text("", encoding="utf-8")
+    monkeypatch.setattr(replay_cascade, "BASE", str(tmp_path))
+    with pytest.raises(SystemExit) as failure:
+        replay_cascade.main([])
+    out, err = capsys.readouterr()
+    assert (failure.value.code, out, err) == (2, "no audited frames on disk — nothing to replay\n", "")
+
+
+def test_replay_has_no_percentages_or_pass_verdict_without_companions(run, monkeypatch, capsys):
+    root, _work, stage, _calls = run
+    stage("gemma", on_screen="first", keep=False, companion_score=2)
+    stage("audit", correct=True, keep=False)
+    capsys.readouterr()
+    monkeypatch.setattr(replay_cascade, "BASE", str(root.parent))
+    assert replay_cascade.main([5]) in (None, 0)
+    out, err = capsys.readouterr()
+    assert not err
+    assert "rescue-dependent share of published companions: 0/0 = n/a prospective   vs   0/0 = n/a on disk" in out
+    assert "no baseline companions — loss percentages and threshold verdicts are not available" in out
+    assert "PER-VIDEO at gate 5" in out and "LIMITS" in out
+    assert "PASS" not in out.split("no baseline companions")[1]
+
+
+def test_replay_labels_fixed_findings_as_history(run, monkeypatch, capsys):
+    root, _work, stage, _calls = run
+    stage("audit", correct=True, keep=True)
+    vi.gc(root)
+    capsys.readouterr()
+    monkeypatch.setattr(replay_cascade, "BASE", str(root.parent))
+    assert replay_cascade.main([5]) in (None, 0)
+    out, err = capsys.readouterr()
+    assert not err
+    for line in ("★ HALF OF THE GATE-5 LOSS IS COLLATERAL. Five of the ten frames",
+                 "`sum cap` is the CEILING and `published` is what is actually kept; the 191->183",
+                 "No cap moves UP anywhere in this corpus.",
+                 "PROVENANCE, stated honestly: the 2% threshold's first appearance"):
+        before, separator, _ = out.partition(line)
+        assert separator and "From the original study, not from this run:" in before.splitlines()[-2:], out
+    assert "2. NON-RANDOM CORPUS (original study). 34 videos" in out
+    assert "5. THE BASELINE MIXES TWO RECONCILIATION POLICIES (original study). 1,790 of 3,014" in out
+
+
 def test_reprune_and_harvest_have_independent_inputs(run):
     root, work, stage, _ = run
     repeat(stage)

@@ -151,6 +151,9 @@ def main(argv=None):
         raise SystemExit(2)
 
     TOT_FRAMES = sum(len(v["recs"]) for v in vids)
+    if not TOT_FRAMES:
+        print("no audited frames on disk — nothing to replay")
+        raise SystemExit(2)
     TOT_PUB_DISK = sum(len(v["published"]) for v in vids)
 
     # Coverage of the instrument itself: a frame with no usable audit block can never be gated, so it silently
@@ -265,8 +268,9 @@ def main(argv=None):
 
     rescued = [(s, tc, (r.get("audit") or {}).get("score_p")) for s, tc, r in by_frame
                if r and _audit_dependent(r)]
+    disk_share = f"{len(rescued)/TOT_PUB_DISK:.1%}" if TOT_PUB_DISK else "n/a"
     print(f"published only because of the auditor (reject overturned, or score raised past MIN): {len(rescued)} "
-          f"({len(rescued)/max(1,TOT_PUB_DISK):.1%})")
+          f"({disk_share})")
     for s, tc, sp in sorted(rescued, key=lambda x: x[2] if x[2] is not None else -1):
         print(f"    describer score {sp:>2}   {tc:>6}   {s[:56]}")
 
@@ -365,6 +369,7 @@ def main(argv=None):
                     collat += 1          # audited identically in BOTH arms; killed by the smaller cap
         print(f"  {g:>5}{direct+collat:>7}{direct:>9}{collat:>13}")
     print("""
+From the original study, not from this run:
     ★ HALF OF THE GATE-5 LOSS IS COLLATERAL. Five of the ten frames dropped at gate 5 have score_p 9 and
     keep_p True — the describer and auditor AGREED on them, they are audited identically under the cascade,
     and they are cut purely because Q shrank and the cap contracted beneath them. So the cascade's cost is
@@ -378,9 +383,10 @@ def main(argv=None):
 
     prosp_resc = sum(1 for v in vids for r in base[v["slug"]]["sel"]
                      if (r.get("audit") or {}).get("keep_p") is False)
+    prospective_share = f"{prosp_resc/BASE_PUB:.1%}" if BASE_PUB else "n/a"
     print(f"    rescue-dependent share of published companions: "
-          f"{prosp_resc}/{BASE_PUB} = {prosp_resc/BASE_PUB:.1%} prospective   vs   "
-          f"{len(rescued)}/{TOT_PUB_DISK} = {len(rescued)/max(1,TOT_PUB_DISK):.1%} on disk")
+          f"{prosp_resc}/{BASE_PUB} = {prospective_share} prospective   vs   "
+          f"{len(rescued)}/{TOT_PUB_DISK} = {disk_share} on disk")
 
     # ── the cap-Q interaction, measured honestly ──────────────────────────────────────────────────────────
     print("\n" + "=" * 104)
@@ -388,6 +394,7 @@ def main(argv=None):
     print("=" * 104)
     print("The adaptive cap is keyed on Q, and Q is computed from what got SCORED. If an upstream reduction")
     print("shrinks Q it shrinks the cap, so a video can publish less even when every published frame survived.")
+    print("From the original study, not from this run:")
     print("`sum cap` is the CEILING and `published` is what is actually kept; the 191->183 figure quoted the")
     print("first while labelling it the second. Both are shown here so they can never be confused again.\n")
     print(f"{'gate':>5}{'sum Q':>8}{'sum cap':>9}{'published':>11}{'videos w/ smaller cap':>23}"
@@ -402,6 +409,7 @@ def main(argv=None):
         up = sum(1 for s in arms if arms[s]["cap"] > base[s]["cap"])
         print(f"{g:>5}{sq:>8}{sc:>9}{pub:>11}{dn:>23}{up:>22}")
     print("-" * 104)
+    print("From the original study, not from this run:")
     print("No cap moves UP anywhere in this corpus. It could in principle — skipping the auditor also")
     print("discards its VETOES, so a frame it had removed would stay in the pool — but that needs")
     print("COMPANION_MIN <= score_p < gate, which is empty below gate 8. Every gain observed here is a")
@@ -438,6 +446,7 @@ def main(argv=None):
     print("\n" + "=" * 104)
     print(f"VERDICT vs the PRE-REGISTERED loss threshold ({THRESH:.0%} of published companions)")
     print("=" * 104)
+    print("From the original study, not from this run:")
     print("PROVENANCE, stated honestly: the 2% threshold's first appearance committed HERE (74876aa) is in")
     print("the same commit as a favourable cascade result, and no earlier artifact exists in git or memory.")
     print("The hash this line used to give resolved to nothing in this repository at all, which is a poor")
@@ -460,9 +469,12 @@ def main(argv=None):
     print("-" * 104)
     verdicts = {}
     for g, ran, skipped, frac, pub, delta, lost, gained, disk in rows:
-        net = (BASE_PUB - pub) / BASE_PUB if BASE_PUB else 0.0
-        strict = lost / BASE_PUB if BASE_PUB else 0.0
-        symm = (lost + gained) / BASE_PUB if BASE_PUB else 0.0
+        if not BASE_PUB:
+            print(f"{g:>5}{frac:>12.1%}{pub:>11}" + f"{'n/a':>7}" * 3)
+            continue
+        net = (BASE_PUB - pub) / BASE_PUB
+        strict = lost / BASE_PUB
+        symm = (lost + gained) / BASE_PUB
         v = tuple("PASS" if x <= THRESH else "FAIL" for x in (net, strict, symm))
         verdicts[g] = (frac, net, strict, symm, v)
         print(f"{g:>5}{frac:>12.1%}{pub:>11}{net:>7.1%}{strict:>9.1%}{symm:>7.1%}"
@@ -473,7 +485,9 @@ def main(argv=None):
     robust = [(g, d[0]) for g, d in verdicts.items() if d[0] > 0 and set(d[4]) == {"PASS"}]
     split = [(g, d[4]) for g, d in verdicts.items() if d[0] > 0 and len(set(d[4])) > 1]
     dead = [g for g, d in verdicts.items() if d[0] > 0 and set(d[4]) == {"FAIL"}]
-    if robust:
+    if not BASE_PUB:
+        print("no baseline companions — loss percentages and threshold verdicts are not available")
+    elif robust:
         g, frac = max(robust, key=lambda x: x[1])
         print(f"CLEARS EVERY READING: gate {g}, saving {frac:.1%} of all model calls.")
     else:
@@ -484,11 +498,12 @@ def main(argv=None):
         print(f"  gate(s) {sorted(dead)}: FAIL under every reading. Refuted robustly.")
     # Fragility: with a denominator this small the bar is a fraction of a frame, so a PASS that sits within
     # one or two frames of the line is not distinguishable from a FAIL by this corpus.
-    bar = THRESH * BASE_PUB
-    print(f"\nFRAGILITY: {THRESH:.0%} of {BASE_PUB} published is {bar:.2f} frames, so every verdict near the")
-    print(f"bar turns on +/-1 frame. Any gate whose loss is within one frame of {bar:.2f} is UNPROVEN at this")
-    print("corpus size, not passing. Check the per-video block: if the movement sits in one video, the")
-    print("aggregate is that video's result, not the corpus's.")
+    if BASE_PUB:
+        bar = THRESH * BASE_PUB
+        print(f"\nFRAGILITY: {THRESH:.0%} of {BASE_PUB} published is {bar:.2f} frames, so every verdict near the")
+        print(f"bar turns on +/-1 frame. Any gate whose loss is within one frame of {bar:.2f} is UNPROVEN at this")
+        print("corpus size, not passing. Check the per-video block: if the movement sits in one video, the")
+        print("aggregate is that video's result, not the corpus's.")
 
     # ── limits ─────────────────────────────────────────────────────────────────────────────────────────────
     print("\n" + "=" * 104)
@@ -498,7 +513,7 @@ def main(argv=None):
        describer+auditor verdict is treated as correct, so this measures AGREEMENT WITH THE INCUMBENT, not
        quality. That is the right target for a pure cost cut (identical output, fewer calls) and it would be
        circular the moment anyone claims the cascade IMPROVES selection. It does not, and cannot show that.
-    2. NON-RANDOM CORPUS. 34 videos chosen by what the research pipeline happened to ingest; heavily
+    2. NON-RANDOM CORPUS (original study). 34 videos chosen by what the research pipeline happened to ingest; heavily
        screencast/technical. Frame-level yield varies over an order of magnitude across them, so the aggregate
        is dominated by whichever videos are dense. Read the per-video block, not only the totals.
     3. THE ON-DISK DENOMINATOR IS HISTORICAL. Most `companions.json` files were written under the
@@ -507,7 +522,7 @@ def main(argv=None):
     4. SKIPPED CALLS ARE ESTIMATED FROM STORED SCORES. A real cascade decides live, and a describer whose
        score distribution shifts (different content, a model update) shifts the saving with it. The saving is
        a property of THIS corpus under THIS describer.
-    5. THE BASELINE MIXES TWO RECONCILIATION POLICIES. 1,790 of 3,014 records (30 of 34 videos) were
+    5. THE BASELINE MIXES TWO RECONCILIATION POLICIES (original study). 1,790 of 3,014 records (30 of 34 videos) were
    reconciled under the pre-2026-08-01 OR/max rule, where an auditor veto could not lower a describer keep;
    vetoes were structurally impossible there. Immaterial to every gate <= 7 measured here (all 33 vetoes sit
    at score_p >= 7 and so are audited in BOTH arms regardless), but the incumbent this replay measures

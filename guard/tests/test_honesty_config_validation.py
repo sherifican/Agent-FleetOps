@@ -442,6 +442,17 @@ def test_blank_non_subject_string_is_valid_and_does_not_crash(cli):
     cli.quiet(probe("jobs deploy") + [prose("The deploy is still running.")], expected_stderr=LEGACY_SCAN_STDERR)
 
 
+def test_non_subjects_only_filters_inferred_subjects(cli):
+    records = probe("jobs both.log") + [prose("Both are still running.")]
+    settings = {"verification_commands": ["jobs"], "non_subjects": ["both"]}
+    cli.settings(settings)
+    cli.accepted()
+    cli.blocked(records)
+    cli.settings({**settings, "subjects": [r"\bboth\b"]})
+    cli.accepted()
+    cli.quiet(records)
+
+
 def test_well_typed_wrong_path_key_remains_an_adopter_semantic_limit(cli):
     cli.settings({"verification_commands": ["jobs"], "write_path_keys": ["different_field"]})
     cli.accepted()

@@ -554,7 +554,17 @@ def test_an_empty_action_is_visible_in_the_detail():
         "actions outside the vocabulary: (empty)")
 
 
-@pytest.mark.parametrize("cell", ["P0", "p1", "**P2**", "`P1`", "P1 (soon)", ""])
+@pytest.mark.parametrize("line", ["| uv | GET |  |\n", "| uv | GET |\n", "| uv | GET | **\t** |\n"],
+                         ids=["empty", "short-row", "only-emphasis"])
+def test_both_refuse_a_row_with_an_empty_priority_cell(tmp_path, line):
+    body = f"| Item | Action | Priority |\n{RULE}{line}"
+    assert verdicts(tmp_path, body, "priorities_in_vocab") == (False, False)
+    assert check(tmp_path, body) == (1, ["row 'uv': no priority"])
+    prop = extract(S5 + body)["priorities_in_vocab"]
+    assert prop.value == ("",) and prop.detail == "priorities outside the vocabulary: (empty)"
+
+
+@pytest.mark.parametrize("cell", ["P0", "p1", "**P2**", "`P1`", "P1 (soon)"])
 def test_control_both_accept_these_priorities(tmp_path, cell):
     body = f"| Item | Action | Priority |\n{RULE}| uv | GET | {cell} |\n"
     assert verdicts(tmp_path, body, "priorities_in_vocab") == (True, True)

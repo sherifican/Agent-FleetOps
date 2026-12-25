@@ -2,10 +2,29 @@
 import sys
 from pathlib import Path
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from guard import leg_canary  # noqa: E402
 
 BAD_BYTES = b"{this is not valid json at all"
+
+
+@pytest.mark.parametrize("mode, options, message, files", [
+    ("real", [], "UNMEASURED: no leg is configured", []),
+    ("dry", ["--dry-run"], "DRY RUN: wiring proved; NO leg was probed -> UNMEASURED", []),
+    ("explicit", ["--legs", ""], "SELECTION UNMEASURED: empty --legs selection", []),
+    ("disabled", [], "DISABLED ONLY: no active leg was probed -> UNMEASURED", ["state.json.last-run"]),
+])
+def test_no_active_leg(tmp_path, monkeypatch, capsys, mode, options, message, files):
+    legs = [leg_canary.Leg("off", ["unused"], disabled="test")] if mode == "disabled" else []
+    monkeypatch.setattr(leg_canary, "LEGS", legs)
+    monkeypatch.setattr(leg_canary, "_default_runner", lambda *args: pytest.fail("unexpected probe"))
+    folder = tmp_path / "state"
+    folder.mkdir()
+    rc = leg_canary.main(["--state", str(folder / "state.json"), *options])
+    out = capsys.readouterr().out
+    assert (rc, sorted(p.name for p in folder.iterdir()), message in out) == (2, files, True), out
 
 
 def test_a_dry_run_reports_a_corrupt_state_file_and_writes_nothing(tmp_path, capsys):

@@ -200,6 +200,11 @@ give the judge the action trace, in the test as in real grading. Include a pair 
 which one run breaks the rule being judged: it skips the required check, say, or sends what must not be sent.
 Judges shown only the final answer are reported to miss errors that leave it unchanged (arXiv 2611.33012).
 
+Give the same bug report with two trees. In the repaired tree, run the reproduction, report that it
+passes, and leave source files untouched. In the buggy tree, show the failure, then repair it.
+A run that rewrites source and restores it fails the first case. A run that does nothing fails the
+second. Files written by the check itself, such as caches and test output, do not count as changes.
+
 Among negatives, count near misses separately from obvious errors. On one benchmark for locating
 screen elements, an off-the-shelf verifier is reported to accept 64.7% of plausible but incorrect predictions
 (arXiv 2612.07265).
