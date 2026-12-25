@@ -11,7 +11,7 @@ license: MIT
 
 ## Rules
 1. Put a durable rule only in the durable tier; never rely on an episodic note to carry a binding instruction.
-2. Before creating a memory, search for an existing entry and update it when it covers the same subject.
+2. Before creating a memory, search for an existing entry and update it when it covers the same subject. If evidence cannot resolve a contradiction, keep both entries and mark both as conflicting. That one is newer, or that its writer sounds sure, does not settle it. Readers check the sources and defer decisions that depend on the disputed fact. A memory layer that keeps both in this case is reported to make fewer wrong overwrites than “the last write wins” in two benchmarks, and to decide fewer cases (arXiv 2611.41382).
 3. Keep one durable fact per entry, with a stable identifier, a short retrieval-oriented description, type metadata, and application guidance where useful.
 4. Keep the memory index as pointers only. Put substantive content in the individual entry.
 5. Do not store facts already reliably represented by source control or the repository unless a cross-session decision needs explanation.

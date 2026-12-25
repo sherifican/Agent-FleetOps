@@ -187,6 +187,18 @@ passes verbose rambling that merely mentions the answer; a lenient MATCH parse p
 check that reads live state is non-deterministic. If a wrong answer can score right, **fix the scorer, not
 the conclusion**.
 
+**Test a model judge before counting its verdicts.** Before the batch, freeze the judge model, prompt and
+voting rule and check them on a small set of cases labelled by hand. Without those labels, grading accuracy
+is **not measured**, however closely judges agree. In one study the majority of five judges did worse than
+one judge that was fixed beforehand; with another panel the gap was negligible (arXiv 2612.11523).
+
+Pair each planted fault with its correct twin. Report both rates — faults caught and correct twins passed.
+In one pair, skip a required check but keep the final answer identical. Give the judge the action trace.
+Judges shown only the final answer are reported not to tell such runs apart (arXiv 2611.33012).
+
+Among negatives, count near misses separately from obvious errors. One verifier of screen clicks is reported
+to accept 64.7% of the wrong predictions that looked plausible (arXiv 2612.07265).
+
 **And a FIX's success metric must be able to FALL when the fix gets worse.** A peer agent's re-keying fix
 reported a RISING "matched" count as it got *worse* — because "matched" counted matches without ever asking
 whether a match was CORRECT, so an estimated offset that re-keyed flags onto material 90 seconds away scored
@@ -197,6 +209,11 @@ trusting any fix-validation number, ask what it would read if the fix were wrong
 direction — if the answer is "the same or higher", replace the metric before you replace the code. Sibling
 of "verify a gain is a gain": a +1 that is really "the wrong item took the right one's place" is a
 regression wearing a plus sign.
+
+Before claiming **“no regression”**, report the baseline pass rate, trials per condition and smallest drop
+the comparison could detect. A case the baseline never passes cannot show a loss; in one audited benchmark
+that was so for 60% of the pairs of configuration and task (arXiv 2611.33943). For such cases, and for
+losses below the detection limit, report **“not measured”**.
 
 ## A CLEAN / "nothing found" verdict is unproven until the detector has gone RED on a known positive
 A scan, gate or regression test that has **only ever returned clean** proves nothing: a working detector and a
@@ -245,6 +262,10 @@ build step where the guard count justifies it (see [rigor spectrum, invariant su
 a hard failure, never a vacuous pass. First full run of the mechanised form (reference setup): 46 mutations vs 6
 guards → **12 SURVIVED**, including a guard that never IMPORTS the module it protects (it tested a local MIRROR of
 the logic) and a check comparing two outputs of the same call.
+
+When the system under test includes a model, one red run of a negative control is weak evidence. Fix the
+number of runs in advance (at least three) and require more than half of them to go red. Report the red count
+out of the total.
 
 ## Count matches with 1:1 assignment, not nearest-neighbor
 When scoring detections/predictions against a reference by proximity ("within ±T of a ground-truth item = a hit"),
@@ -453,6 +474,8 @@ you state rather than an absence you assume.
 - [ ] The control is genuinely clean/correct, verified by inspection (not assumption).
 - [ ] Every ground-truth label checked against the actual artifact.
 - [ ] The scorer cannot pass a KNOWN-WRONG output (adversarially checked).
+- [ ] Any model judge was frozen and checked against hand labels and paired traces. Fault and twin rates are separate, as are near misses and obvious errors.
+- [ ] Negative controls involving a model use a preset majority over at least three runs, with red counts recorded. Any “no regression” claim gives the baseline rate, trial count and smallest detectable drop.
 - [ ] Any detector/scan/gate whose result is "clean / nothing found" has been shown to go **RED on a known positive** (fixture, unpatched tree, planted defect) — this session, not historically.
 - [ ] Every guard AND every measurement PROBE IMPORTS the shipping module it protects/measures (a local re-implementation is satisfied by construction) and exercises the SHIPPING entry point, not a test-only sibling.
 - [ ] Any comment/docstring claiming an instrument MIRRORS or REPLICATES production has been VERIFIED this session, or the claim deleted — and the instrument IMPORTS what it claims to reproduce rather than restating it.

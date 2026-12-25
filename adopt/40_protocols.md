@@ -6,6 +6,10 @@ This repository exports three complementary patterns: a driver lock for concurre
 
 Before an agent edits a shared file, it reads a repository-root `.driver_lock`. With no lock, it writes one identifying the agent, UTC session start, task, claimed files, scope, and notes. Use `whole_file` when isolation is uncertain; use `regions` only after the strict isolation test. Before each write, check for a halt sentinel, re-read the lock, and re-hash claimed regions when applicable. Release or hand off the lock when the editing session ends.
 
+The lock covers the files it claims. It does not cover a limit that several writers share, such as a budget or a maximum number of entries: two agents that each check first and then write can both use up the last of it. Hold one lock across the check and the write there too. In one simulated company database, budget caps shared by parallel writers still needed database locks, even with a check before every commit (arXiv 2612.01881).
+
+If a write times out, read the state back before retrying. Repeat the write only if you can establish that it did not take effect.
+
 **ADOPTER COMMAND:**
 
 ```bash
