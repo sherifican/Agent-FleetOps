@@ -882,8 +882,9 @@ A trailing slash on the report name or a link to the file is an error. Just
 before renaming, the stage checks that the name still leads to the same path
 and that the same file is there or the file is still absent. A change it
 detects stops publication. Keep the directories and links stable throughout
-the stage. A change can still fall between the check and the rename, and
-`archive` opens `companions.json` by name again to copy it.
+the stage. A change can still fall between two of these checks, or between them
+and the rename, and `archive` opens `companions.json` by name again to copy it.
+If the directory itself is moved during the write, its `.part` file stays in it.
 
 ### Repeating a video run
 

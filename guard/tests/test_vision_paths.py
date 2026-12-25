@@ -761,8 +761,8 @@ def test_report_missing_with_final_slash(tmp_path, capsys, kind):
             (folder / "via").symlink_to("missing/")
         shown = str(link)
     before = {p: os.readlink(p) for p in folder.iterdir()}
-    with pytest.raises(SystemExit) as stopped, vi._report(shown) as fh:
-        fh.write("new")
+    with pytest.raises(SystemExit) as stopped, vi._report(shown):
+        pytest.fail("the report was opened for writing")
     _report_refusal(stopped, capsys, shown, "slash")
     assert {p: os.readlink(p) for p in folder.iterdir()} == before
 
