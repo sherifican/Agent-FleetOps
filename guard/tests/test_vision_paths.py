@@ -868,11 +868,15 @@ def _first_answer(monkeypatch, video, text):
     ('{"on_screen": "a table", "keep": "true", "companion_score": 9}', "_temp"),
     ('{"on_screen": "a menu", "keep": false, "undecided": "false"}', None),
     ('{"on_screen": "a table", "keep": true, "companion_score": 9, "undecided": true}', "keeps"),
+    ('{"on_screen": "a table", "keep": true, "companion_score": true}', "_temp"),
+    ('{"on_screen": "a table", "keep": true, "companion_score": false}', "_temp"),
+    ('{"on_screen": "a table", "keep": true, "companion_score": 1e999}', "_temp"),
 ], ids=["broken-no-decision", "no-decision", "null-decision", "no-score", "score-is-text", "broken-no-score",
         "broken-with-score", "broken-low-score", "broken-turned-down", "turned-down", "score-zero", "low-score",
         "error-text", "broken-score-of-ten", "broken-decimal-score", "broken-inside-score", "broken-quoted-score",
         "broken-huge-score", "broken-other-word", "keep-is-text-false", "keep-is-text-true", "own-mark-turned-down",
-        "own-mark-kept"])
+        "own-mark-kept",
+        "score-is-true", "score-is-false", "score-is-endless"])
 def test_gc_deletes_only_a_picture_that_was_turned_down(video, monkeypatch, capsys, text, place):
     (video / "vision/keeps/f.jpg").unlink()
     _first_answer(monkeypatch, video, text)

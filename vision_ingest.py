@@ -577,6 +577,8 @@ def _parse_json(text):
                 d["keep"], d["undecided"] = False, True
             elif d["keep"] is True:
                 try:
+                    if isinstance(d.get("companion_score"), bool):
+                        raise ValueError("true or false is no score")
                     int(d.get("companion_score"))
                 except (ValueError, TypeError):
                     d["undecided"] = True
