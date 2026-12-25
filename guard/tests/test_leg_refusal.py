@@ -204,6 +204,20 @@ def test_a_text_that_is_not_utf8_as_a_string_is_not_read_either():
     assert "text not read (" in v.reason and v.reason.endswith("so a refusal is not ruled out"), v.reason
 
 
+def test_the_refusal_text_limit_counts_bytes():
+    opening = "I’m sorry, but I can't help with that.".encode("utf-8")
+    for length, status, line in (
+        (5999, 3, "STOP refusal-guess "),
+        (6000, 3, "STOP refusal-guess "),
+        (6001, 1, "RETRYABLE short-artifact "),
+    ):
+        with _file(opening.ljust(length)) as answer:
+            rc, output = _cli(SHORT, "--leg-text-file", answer)
+        assert rc == status and output.startswith(line), (length, rc, output)
+        if length == 6001:
+            assert "text not read (longer than 6000 bytes)" in output, output
+
+
 def test_odd_input_never_raises():
     for text in (b"I can't help with that.", 5, "\udcff", "“" * 1900, "`" * 5000, "_" * 5900, "\n" * 5900):
         assert _verdict(SHORT, text=text).outcome == RETRYABLE, repr(text)[:30]

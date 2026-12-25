@@ -14,6 +14,7 @@ again, and set the link. Change LINES only when the evidence itself was reworded
 import os
 import re
 import subprocess
+from urllib.parse import unquote
 
 import pytest
 
@@ -22,11 +23,14 @@ DOCUMENT = (".md", ".md.template")
 MENTION = re.compile(r"#L\d")
 LINE_LINK = re.compile(r"\[(?P<label>[^\]]*)\]\((?P<path>[^)#\s]*)#L(?P<first>\d+)(?:-L(?P<last>\d+))?\)")
 HEADING_LINK = re.compile(r"\]\((?P<path>[^)#\s:]*)#(?P<anchor>(?!L\d)[^)\s]+)\)")
+FILE_LINK = re.compile(r"(?<!\\)\[(?:\\.|[^\]\\])*\]\(\s*(?:<([^>#]+)>|([^\s)#]+))"
+                       r"(?:\s+[\"'][^\"']*[\"'])?\s*\)")
+FILE_REFERENCE = re.compile(r"^ {0,3}\[[^\]]+\]:\s*(?:<([^>#]+)>|([^\s#]+))(?=\s|$)")
 
 LINES = {
-    "guard/specs/SPEC_artifact_txn.md:13-17": (
+    "guard/specs/SPEC_artifact_txn.md:15-19": (
         "stage to <file>.dl.tmp", "atomic replace", "restore every already-committed file", "in the common case."),
-    "guard/specs/SPEC_artifact_txn.md:47-59": (
+    "guard/specs/SPEC_artifact_txn.md:49-61": (
         "**commit()**", "atomic within a filesystem", "**rollback()**", "Rollback must be safe to call twice."),
     "skills/agent-memory-ops/SKILL.md:8-17": (
         "## Memory tiers", "authoritative tier", "Episodic tier", "search for an existing entry", "pointers only",
@@ -89,6 +93,8 @@ def problems(root, held):
     found, seen = [], set()
     for document in _documents(root):
         text = _read(root, document)
+        if document.split("/", 1)[0] in {"skills", "adopt", "templates"}:
+            found.extend(_missing_files(root, document, text))
         links = list(LINE_LINK.finditer(text))
         inside = [range(*link.span()) for link in links]
         for mention in MENTION.finditer(text):
@@ -126,17 +132,38 @@ def test_every_link_to_lines_shows_the_text_it_stands_for():
     assert problems(REPO, LINES) == []
 
 
-def _anchors(text):
-    """The anchors a Markdown page gives its headings."""
-    found, times, fence = set(), {}, ""
-    for line in text.splitlines():
+def _outside_fences(text):
+    fence = ""
+    for number, line in enumerate(text.splitlines(), 1):
         # A mark stands at most three blanks from the left; further in it is text.
         if fence:       # it ends with its own character, at least as many, and nothing after them
             if re.fullmatch(r" {0,3}%s{%d,}[ \t]*" % (fence[0], len(fence)), line):
                 fence = ""
             continue
         opened = re.match(r" {0,3}(`{3,}(?=[^`]*$)|~{3,})", line)
-        fence = opened[1] if opened else ""
+        if opened:
+            fence = opened[1]
+        else:
+            yield number, line
+
+
+def _missing_files(root, document, text):
+    for number, line in _outside_fences(text):
+        if line.startswith(("    ", "\t")):
+            continue
+        for link in (*FILE_LINK.finditer(line), *FILE_REFERENCE.finditer(line)):
+            path = (link[1] or link[2]).split("?", 1)[0]
+            if not path or path.startswith("/") or re.match(r"[a-zA-Z][a-zA-Z0-9+.-]*:", path):
+                continue
+            target = _target(document, unquote(path))
+            if not os.path.exists(os.path.join(root, target)):
+                yield f"{document}:{number}: {path} is missing"
+
+
+def _anchors(text):
+    """The anchors a Markdown page gives its headings."""
+    found, times = set(), {}
+    for _, line in _outside_fences(text):
         heading = re.match(r"#{1,6} +(.*?)[ #]*$", line)
         if heading:
             words = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", heading[1])
@@ -192,3 +219,22 @@ def test_a_link_that_went_wrong_is_named(tmp_path, page, source, said):
         (tmp_path / "docs" / "source.md").write_text(source)
     found = problems(str(tmp_path), HELD)
     assert not found if said is None else any(said in line for line in found), found
+
+
+@pytest.mark.parametrize("directory,suffix", [
+    ("skills", ".md"), ("adopt", ".md"), ("templates", ".md.template"),
+])
+def test_relative_file_links_in_instructions(tmp_path, directory, suffix):
+    subprocess.run(["git", "init", "-q", "--template=", str(tmp_path)], check=True)
+    folder = tmp_path / directory
+    folder.mkdir()
+    (folder / "guide.md").write_text("# Guide\n", encoding="utf-8")
+    (folder / ("page" + suffix)).write_text(
+        "[guide](guide.md)\n"
+        "   ~~~md\n[example](fenced.md)\n   ~~~\n"
+        "    [example](indented.md)\n\n"
+        "[web](https://example.invalid/missing.md)\n"
+        "[missing](missing.md)\n",
+        encoding="utf-8",
+    )
+    assert problems(str(tmp_path), {}) == [f"{directory}/page{suffix}:8: missing.md is missing"]

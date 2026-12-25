@@ -69,6 +69,12 @@ def test_control_the_minimum_artifact_is_6000_bytes_and_belongs_to_ok():
             (dict(artifact=6001), OK, "ok", 0)])
 
 
+def test_control_only_status_127_means_no_such_command():
+    _check([(dict(rc=126, stderr=5), RETRYABLE, "empty-with-output", 1),
+            (dict(rc=127, stderr=5), TERMINAL, "no-such-command", 2),
+            (dict(rc=128, stderr=5), RETRYABLE, "empty-with-output", 1)])
+
+
 def test_control_a_given_minimum_replaces_6000_with_the_same_bound():
     for artifact, word, status in ((99, RETRYABLE, 1), (100, OK, 0), (101, OK, 0)):
         rc, out = _cli(_args(artifact=artifact) + ["--min-artifact-bytes", "100"])

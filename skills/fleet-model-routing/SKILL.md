@@ -9,7 +9,7 @@ license: MIT
 1. Estimate task complexity, context size, external-research need, sensitivity, and sequential tool-call depth.
 2. Select the least expensive available role that clears both the capability and reliability requirements.
 3. For a task beyond a worker's tool or context budget, decompose it into bounded pieces or escalate one rung; do not retry-loop blindly.
-4. Reassess after a failure using the actual failure output.
+4. Reassess after a failure using the actual failure output. Before retrying, read the provider's reason for ending the answer. Do not repeat a refused request, even with different wording or after an outer process reports failure.
 
 ## Generic routing ladder
 | Task shape | Suggested role |

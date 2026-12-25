@@ -1,6 +1,6 @@
 # 20 — Adopt the skills library
 
-The `skills/` directory is a library of agent procedures. Do not assume a destination directory or skill-loader format: inspect the adopter's agent platform first, then copy only the selected skill directories and their referenced files as a unit.
+The `skills/` directory is a library of agent procedures. Do not assume a destination directory or skill-loader format: inspect the adopter's agent platform first, then copy only the selected skill directories and their referenced files as a unit. Read HTML comments outside code examples. Compare the length of the skill body with how much the adopter's loader reads.
 
 ## Step 1 — inventory the portable library
 

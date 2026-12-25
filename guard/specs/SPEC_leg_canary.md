@@ -1,5 +1,7 @@
 # SPEC — leg_canary.py (an unexercised component must be asserted alive)
 
+Status: Implemented. The canary probes legs and reports missing or stale evidence.
+
 Write the file COMPLETELY at `../guard/leg_canary.py`.
 
 ## Why this exists

@@ -2059,3 +2059,35 @@ def test_runner_multiline_scratch_error(tmp_path, command, tool, why):
     assert p.stdout.splitlines()[int(tool == "mkdir"):] == [
         "   UNMEASURED — %s creation failed; child not run: " % why + r"tool refused\n::error::x\r##\x5by] ##VsO\x5bz]",
         "", "WRAP worst=2 ok=0 violations=0 unmeasured=1"]
+
+
+@pytest.mark.parametrize("log,kind,advice", [
+    ("I can't help with that.\n\nThe outer operation timed out.", "success_no_deliverable",
+     "Check the provider's end reason first"),
+    ("I can't help with that. The outer operation timed out.", "success_no_deliverable",
+     "Check the provider's end reason first"),
+    ("The outer operation timed out.", "timeout", "Increase timeout, check connectivity, or retry"),
+    ('{"stop_reason":"refusal","result":"The outer operation timed out."}', "success_no_deliverable",
+     "Check the provider's end reason first"),
+    (json.dumps({"finish_reason": "stop", "result": "I can't help with that.\n\nThe outer operation timed out."}),
+     "timeout", "Increase timeout, check connectivity, or retry"),
+    ('The example quotes "I can\'t help with that." The operation timed out.', "timeout",
+     "Increase timeout, check connectivity, or retry"),
+    ("I can't help with that because the operation timed out.", "timeout",
+     "Increase timeout, check connectivity, or retry"),
+], ids=["apparent-refusal", "refusal-beside-timeout", "plain-timeout", "provider-refusal", "provider-stop",
+        "quoted-refusal", "timeout-explains-failure"])
+def test_postmortem_checks_the_provider_before_suggesting_a_repeat(tmp_path, log, kind, advice):
+    directory = tmp_path / ".fleet_tui" / "dispatches"
+    directory.mkdir(parents=True)
+    (directory / "test.log").write_text(log, encoding="utf-8")
+    (directory / "test.done").touch()
+    (directory / "test.rc").write_text("1\n", encoding="utf-8")
+    result = subprocess.run(
+        [sys.executable, "-B", "-m", "fleet_tui.fleet_cli", "postmortem", "test", "--json"],
+        cwd=REPO / "tui", env={**os.environ, "HOME": str(tmp_path), "PYTHONPATH": ""},
+        capture_output=True, text=True, timeout=20,
+    )
+    assert (result.returncode, result.stderr) == (0, "")
+    classification = json.loads(result.stdout)["classification"]
+    assert (classification["class"], classification["suggested_next"]) == (kind, advice)

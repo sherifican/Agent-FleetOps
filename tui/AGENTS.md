@@ -44,6 +44,8 @@ assuming presence is enough.
   The CLI traceback hook keeps frame names on one line. Its text is checked with the standalone
   copies in `guard/tests/test_report_lines_and_ci_commands.py`.
   The keys that say what a `--json` answer could not read are in `README.md` under JSON answers of the command line.
+  Postmortem reads the refusal rules through `fleet_tui/_leg_failure_class.py`, a link to the guard's source.
+  Keep the target with the TUI when copying the checkout.
 - `tests/fixtures/`       — deterministic state inputs; the crontab and job roster are synthetic
 - `tests/test_*.py`       — hermetic gates for the sources (`pytest`). **Not one file per source**:
                             64 test files and 28 source modules (tracked direct

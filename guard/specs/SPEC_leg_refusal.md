@@ -1,5 +1,7 @@
 # SPEC — leg_failure_class.py, refusals (a leg that refuses is not retried)
 
+Status: Implemented. The classifier can return STOP from a provider field or an apparent refusal.
+
 This adds one answer to `../leg_failure_class.py`. The answers from the sizes stay as they are in
 [SPEC_leg_failure_class.md](SPEC_leg_failure_class.md).
 

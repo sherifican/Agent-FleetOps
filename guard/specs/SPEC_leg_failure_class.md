@@ -1,5 +1,7 @@
 # SPEC — leg_failure_class.py (classify a leg failure: TERMINAL vs RETRYABLE)
 
+Status: Implemented. The classifier returns a verdict from sizes, elapsed time and exit status.
+
 Write the file COMPLETELY at `../guard/leg_failure_class.py`.
 
 ## Why

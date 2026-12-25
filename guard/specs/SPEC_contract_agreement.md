@@ -1,5 +1,7 @@
 # SPEC — contract_agreement.py (N surfaces must agree on one contract)
 
+Status: Implemented. The guard compares the declared vocabulary across the contract's surfaces.
+
 Write the file COMPLETELY at `../guard/contract_agreement.py`.
 
 ## Why this exists

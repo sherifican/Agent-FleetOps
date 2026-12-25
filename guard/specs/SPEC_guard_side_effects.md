@@ -1,5 +1,7 @@
 # SPEC — side effects of the hook guards (a guard does nothing that it does not declare)
 
+Status: Implemented as tests. The checks compare guard effects with the allowed effects.
+
 The check is `../tests/test_hook_side_effects.py`, its machinery `../tests/hook_side_effects_support.py`.
 
 ## Why this exists

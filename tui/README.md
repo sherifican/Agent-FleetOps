@@ -21,6 +21,10 @@ A CI service reads some lines of a log as commands: `##[...]` and `##vso[...]` a
 start of a line as `\x3a:`, in an error message and a traceback too. The traceback of `python -m fleet_tui.serve` is printed in the same way, and so is that of `python -m fleet_tui` if it cannot start. A name with a character that does not print is quoted as Python writes it if it is part of a
 usage error. In JSON the `[` is `\u005b`, which is the same text to a JSON reader. All other text is printed as it is.
 
+When `fleet postmortem` sees an apparent refusal, it points to the provider's end reason first and omits retry advice.
+A nonempty `stop_reason` or `finish_reason` in a JSON result takes precedence over the opening words.
+The words alone can be misleading when a log opens with a quoted refusal. An ordinary timeout keeps its retry advice.
+
 ## Panels with more lines than fit
 
 A panel whose text is longer than its place has a bar on the right, and its bottom border says how many lines are out of sight, for example

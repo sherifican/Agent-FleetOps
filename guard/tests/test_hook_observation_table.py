@@ -71,11 +71,24 @@ def _command_words(command):
     return list(lex)
 
 
+def _explicit_script(command, words):
+    """A direct path or a bare interpreter and script, with no shell expansion or extra arguments."""
+    if re.search(r"[$~`*?\[\]\n]", command):
+        return None
+    if len(words) == 1 and "/" in words[0] and "=" not in words[0].split("/", 1)[0]:
+        return words[0]
+    if (len(words) == 2 and re.fullmatch(r"python(?:3(?:\.\d+)?)?|sh|bash|zsh", words[0])
+            and not words[1].startswith("-") and ("/" in words[1] or re.search(r"\.(?:py|sh)$", words[1]))):
+        return words[1]
+    return None
+
+
 def _json_registrations(root, names):
     """§8:750: local command paths of shipped JSON hook registrations ({"hooks": {EVENT: [{"hooks": [...]}]}}).
     Command text is split into shell words (_command_words) and never executed. A file that is not JSON declares
     nothing."""
     found, problems = {}, []
+    root = root.resolve()
     for name in names:
         path = root / name
         try:
@@ -95,10 +108,15 @@ def _json_registrations(root, names):
                     except ValueError:
                         problems.append(("json-unsplittable", path.relative_to(root).as_posix()))
                         continue
+                    script = _explicit_script(command, words)
+                    if script is not None:
+                        target = (root / script).resolve()
+                        if root in target.parents and not target.is_file():
+                            problems.append(("json-missing-script", name, target.relative_to(root).as_posix()))
                     for word in words:
                         target = (root / PROJECT_DIR_RE.sub("", word)).resolve()
-                        if target.is_file() and root.resolve() in target.parents:
-                            found.setdefault(target.relative_to(root.resolve()).as_posix(), set()).add(event)
+                        if target.is_file() and root in target.parents:
+                            found.setdefault(target.relative_to(root).as_posix(), set()).add(event)
     return found, problems
 
 
@@ -539,3 +557,22 @@ def test_control_sdk_symbols_only_in_docs_and_tests():
     code = [f for f in _export() if not f.endswith(".md") and "tests" not in f.split("/")]
     assert GATE in code and "guard/hooks/pre-push" in code
     assert grep(ROOT, code, SDK_RE) == []
+
+
+@pytest.mark.parametrize("command,expected", [
+    ("./guard/hooks/post-merge", True),
+    ("python3 guard/missing.py", True),
+    ("python3 guard/missing.py --check", False),
+    ('python3 "$CLAUDE_PROJECT_DIR"/guard/missing.py', False),
+    ("python3 /outside/missing.py", False),
+    ("echo guard/missing.py", False),
+])
+def test_an_unambiguous_missing_hook_is_found_without_a_table_row(tmp_path, command, expected):
+    root = make_tree(tmp_path / "repo")
+    settings = "guard/settings.example.json"
+    _registration(command, "post-merge")(root)
+    target = "guard/hooks/post-merge" if command.startswith("./") else "guard/missing.py"
+    assert check(root) == ([("json-missing-script", settings, target)] if expected else [])
+    if command.startswith("./"):
+        _hook("post-merge")(root)
+        assert check(root) == [("unlisted", target)]

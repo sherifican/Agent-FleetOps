@@ -238,3 +238,13 @@ def test_a_place_in_the_leg_canary_is_named_and_not_numbered(rel, names):
                for node in ast.parse(read("guard/leg_canary.py")).body
                if isinstance(node, (ast.FunctionDef, ast.Assign))}
     assert set(names) <= defined
+
+
+def test_guard_specs_state_their_status_at_the_top():
+    specs = sorted((REPO / "guard" / "specs").glob("SPEC_*.md"))
+    assert specs
+    missing = [path.name for path in specs if not re.match(
+        r"(?:> )?(?:\*\*)?Status: \S",
+        next((line for line in path.read_text(encoding="utf-8").splitlines()[1:] if line.strip()), ""),
+    )]
+    assert not missing, missing

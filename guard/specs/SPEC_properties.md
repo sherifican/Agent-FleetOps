@@ -1,5 +1,7 @@
 # SPEC — research_properties.py (the property extractor)
 
+Status: Implemented. The extractor reads report properties from text or a file.
+
 Write the file COMPLETELY at `../guard/research_properties.py`.
 
 ## Why this exists

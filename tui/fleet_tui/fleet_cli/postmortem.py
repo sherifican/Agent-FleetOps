@@ -2,8 +2,47 @@
 Helper module for fleet postmortem analysis.
 """
 
+import json
 import re
+
+from fleet_tui._leg_failure_class import REFUSAL_STOP_REASONS, TEXT_LIMIT, refusal_words
 from fleet_tui.sources import dispatch
+
+_TIMEOUT = re.compile(r"timed out|timeout", re.I)
+_ANSWER_BREAK = re.compile(r"(?<=[.!?])\s+|\r?\n[ \t]*\r?\n")
+
+
+def _opens_like_refusal(text: str) -> bool:
+    return (len(text.encode("utf-8", errors="replace")) <= TEXT_LIMIT
+            and refusal_words(text) is not None)
+
+
+def _refusal_reason(text: str) -> str | None:
+    answer = text
+    if text.lstrip().startswith("{"):
+        try:
+            record = json.loads(text)
+        except (ValueError, RecursionError):
+            record = None
+        if isinstance(record, dict):
+            for key in ("stop_reason", "finish_reason"):
+                value = record.get(key)
+                if isinstance(value, str) and value.strip():
+                    if value.strip().lower() in REFUSAL_STOP_REASONS:
+                        return "The provider's end reason reports a refusal"
+                    return None
+            if isinstance(record.get("result"), str):
+                answer = record["result"]
+
+    if _opens_like_refusal(answer):
+        return "The dispatch output opens like a refusal"
+    # An outer timeout can follow an apparent refusal as a separate statement.
+    timeout = _TIMEOUT.search(answer)
+    if timeout:
+        cut = max((match.start() for match in _ANSWER_BREAK.finditer(answer, 0, timeout.start())), default=0)
+        if cut and _opens_like_refusal(answer[:cut]):
+            return "The dispatch output opens like a refusal"
+    return None
 
 
 def classify_failure(text: str) -> dict:
@@ -23,6 +62,14 @@ def classify_failure(text: str) -> dict:
             "suggested_next": "Check if the dispatch was started correctly"
         }
         
+    refusal = _refusal_reason(text)
+    if refusal:
+        return {
+            "class": "success_no_deliverable",
+            "reason": refusal,
+            "suggested_next": "Check the provider's end reason first",
+        }
+
     # Normalize text for matching
     lower_text = text.lower()
     
@@ -75,18 +122,18 @@ def classify_failure(text: str) -> dict:
         }
         
     # Timeout failures
-    if any(pattern in lower_text for pattern in ["timed out", "timeout"]):
+    if _TIMEOUT.search(text):
         return {
             "class": "timeout",
             "reason": "Operation timed out",
             "suggested_next": "Increase timeout, check connectivity, or retry"
         }
         
-    # Success but no deliverable (refusal cases)
-    if any(pattern in lower_text for pattern in ["i cannot", "cannot", "i refuse", "missing input", "need more context"]):
+    # Missing information can also leave a dispatch without a deliverable.
+    if any(pattern in lower_text for pattern in ["missing input", "need more context"]):
         return {
             "class": "success_no_deliverable",
-            "reason": "Completed execution but output is a refusal or non-deliverable",
+            "reason": "The output asks for more information",
             "suggested_next": "Check prompt for completeness or adjust parameters"
         }
         

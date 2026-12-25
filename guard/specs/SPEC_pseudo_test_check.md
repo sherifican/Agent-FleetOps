@@ -1,5 +1,7 @@
 # SPEC — pseudo_test_check.py (a test that only reads the source tests nothing)
 
+Status: Implemented. The checker flags tests that only inspect source text.
+
 The file is `../pseudo_test_check.py`, its gate `../tests/test_pseudo_test_check.py`.
 
 ## Why this exists

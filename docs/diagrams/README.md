@@ -285,7 +285,7 @@ Collision, unavailable atomic primitive, failed verification, or unproved inacti
 
 Contrast only, not support for this recipe: the transaction specification describes atomic replacement and rollback. It does not supply this recommendation's no-overwrite finalization primitive. Do not draw that implementation contrast on the figure.
 
-Contrast source: [guard/specs/SPEC_artifact_txn.md:13-17](../../guard/specs/SPEC_artifact_txn.md#L13-L17), [guard/specs/SPEC_artifact_txn.md:47-59](../../guard/specs/SPEC_artifact_txn.md#L47-L59).
+Contrast source: [guard/specs/SPEC_artifact_txn.md:15-19](../../guard/specs/SPEC_artifact_txn.md#L15-L19), [guard/specs/SPEC_artifact_txn.md:49-61](../../guard/specs/SPEC_artifact_txn.md#L49-L61).
 
 ### Recommendation: local reading
 

@@ -153,6 +153,7 @@ the patch is ready for review or work is paused—the driver deletes the lock or
 replaces it with the handoff target's lock. It must not leave a stale lock. A
 lock older than four hours is a warning: ask permission before deleting or
 replacing it.
+This four-hour rule is advice for the person handling the lock. No program warns based on lock age.
 
 ## Scope granularities
 

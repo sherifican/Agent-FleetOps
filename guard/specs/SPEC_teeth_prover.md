@@ -1,5 +1,7 @@
 # SPEC — teeth_prover.py (prove each judging check in research_properties can actually fail)
 
+Status: Implemented. The prover perturbs reports to check whether the properties detect each fault.
+
 Write the file COMPLETELY at `../guard/teeth_prover.py`.
 
 ## Why this exists

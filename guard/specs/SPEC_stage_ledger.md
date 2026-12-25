@@ -1,5 +1,7 @@
 # SPEC — stage_ledger.py (counts close, or it did not happen)
 
+Status: Implemented. The ledger checks record shape and whether stage counts close.
+
 Write the file COMPLETELY at `../guard/stage_ledger.py`.
 
 ## Why this exists

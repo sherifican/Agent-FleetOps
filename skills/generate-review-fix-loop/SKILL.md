@@ -11,7 +11,7 @@ For non-trivial implementation work, use three distinct stages: a coding model d
 ## Procedure
 1. Give the generator the full task contract, relevant code, constraints, and expected verification.
 2. Give a different reviewer the task contract and generated diff. Ask for concrete defects, missing cases, and unsupported assumptions. For each finding, state what must be true on that path after the repair, not only the symptom. Mark each finding `CONFIRMED` only if the reviewer executed the case and recorded observed values, otherwise `SUSPECTED` (reasoned only, including could-not-execute). Keep suspected findings in the review; do not apply them as repairs until confirmed or shown red by a test. See [`specs/the-silent-clear-problem.md`](../../specs/the-silent-clear-problem.md).
-3. Give the generator the review and require a revised final result. Preserve the review and final output. Repair only concrete defects, missing cases, and unsupported assumptions. Record and leave unapplied findings that are only style or idiom. A same-file fact the change alters remains in scope.
+3. Give the generator the review and require a revised final result. Preserve the review and final output. Repair only concrete defects, missing cases, and unsupported assumptions. Record and leave unapplied findings that are only style or idiom. A same-file fact the change alters remains in scope. At each repair, keep the result of each test and name the tests that newly fail or newly pass, with skips reported separately. Compare only tests present in both runs under like conditions.
 4. Functionally test the final result in the repository before reporting it as verified.
 
 ## Role selection

@@ -1,5 +1,7 @@
 # SPEC — artifact_txn.py (a transaction for artifacts that mutate in place)
 
+Status: Implemented. The transaction stages, replaces and rolls back files.
+
 Write the file COMPLETELY at `../guard/artifact_txn.py`.
 
 ## Why this exists
