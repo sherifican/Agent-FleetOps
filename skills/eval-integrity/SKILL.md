@@ -195,11 +195,13 @@ one judge that was fixed beforehand; with another panel the gap was negligible (
 Pair each planted fault with its correct twin. Report both rates — faults caught and correct twins passed.
 Set the lowest acceptable value of each beforehand. If the judge misses either, do not count its verdicts;
 test a changed judge on fresh labelled cases.
-In one pair, skip a required check but keep the final answer identical. Give the judge the action trace.
-Judges shown only the final answer are reported not to tell such runs apart (arXiv 2611.33012).
+If the judge has to say whether required steps were carried out, give it the action trace, in the test as in
+real grading, and in one pair skip a required check but keep the final answer identical. Judges shown only
+the final answer are reported not to tell such runs apart (arXiv 2611.33012).
 
-Among negatives, count near misses separately from obvious errors. One off-the-shelf verifier is reported
-to accept 64.7% of plausible but incorrect predictions (arXiv 2612.07265).
+Among negatives, count near misses separately from obvious errors. On one benchmark for locating
+screen elements, an off-the-shelf verifier is reported to accept 64.7% of plausible but incorrect predictions
+(arXiv 2612.07265).
 
 **And a FIX's success metric must be able to FALL when the fix gets worse.** A peer agent's re-keying fix
 reported a RISING "matched" count as it got *worse* — because "matched" counted matches without ever asking
@@ -213,9 +215,10 @@ of "verify a gain is a gain": a +1 that is really "the wrong item took the right
 regression wearing a plus sign.
 
 Before the comparison, set the largest loss you would accept. Report passes and trials for both versions, the
-observed change and the smallest drop the comparison could detect. Claim **“no regression”** only if the data
-rule out a loss larger than the one you set, for example with a one-sided confidence bound. If they establish a
-larger loss, report a regression; if they settle neither, report the result as inconclusive.
+observed change and the smallest drop the comparison could detect. If the data rule out a loss larger than the
+one you set, for example with a one-sided confidence bound, report exactly that and name the limit; do not shorten
+it to **“no regression”**, because a smaller loss may remain. If they establish a larger loss, report a regression;
+if they settle neither, report the result as inconclusive.
 
 A case the baseline never passes cannot show a loss; in one audited benchmark
 that was so for 60% of the pairs of configuration and task (arXiv 2611.33943). Report such cases as
@@ -480,8 +483,8 @@ you state rather than an absence you assume.
 - [ ] The control is genuinely clean/correct, verified by inspection (not assumption).
 - [ ] Every ground-truth label checked against the actual artifact.
 - [ ] The scorer cannot pass a KNOWN-WRONG output (adversarially checked).
-- [ ] Any model judge was frozen, saw the action traces, and was checked against hand labels and paired traces, including a pair with a skipped check and the same final answer. It met the minimum set beforehand for faults caught and for twins passed. Near misses and obvious errors are counted separately.
-- [ ] Negative controls involving a model use a preset majority over at least three runs, with red counts recorded. Any “no regression” claim gives passes and trials for both versions and the smallest detectable drop, and rules out a loss larger than the limit set beforehand.
+- [ ] Any model judge was frozen and checked against hand labels and fault/twin pairs, with the same evidence it gets in real grading. A judge of required steps saw the action traces and a pair with a skipped check and the same final answer. The judge met the minimum set beforehand for faults caught and for twins passed. Near misses and obvious errors are counted separately.
+- [ ] Negative controls involving a model use a preset majority over at least three runs, with red counts recorded. Any comparison for a regression reports passes and trials for both versions, the observed change and the smallest detectable drop. Where the data rule out a loss larger than the limit set beforehand, the report names that limit.
 - [ ] Any detector/scan/gate whose result is "clean / nothing found" has been shown to go **RED on a known positive** (fixture, unpatched tree, planted defect) — this session, not historically.
 - [ ] Every guard AND every measurement PROBE IMPORTS the shipping module it protects/measures (a local re-implementation is satisfied by construction) and exercises the SHIPPING entry point, not a test-only sibling.
 - [ ] Any comment/docstring claiming an instrument MIRRORS or REPLICATES production has been VERIFIED this session, or the claim deleted — and the instrument IMPORTS what it claims to reproduce rather than restating it.
