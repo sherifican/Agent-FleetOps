@@ -572,6 +572,15 @@ def _parse_json(text):
     if m:
         try:
             d = json.loads(m.group(0))
+            if d.get("keep") is None:
+                d["keep"], d["undecided"] = False, True
+            elif d["keep"] is True:
+                try:
+                    int(d.get("companion_score"))
+                except (ValueError, TypeError):
+                    d["undecided"] = True
+            elif d["keep"] is not False:
+                d["undecided"] = True
             d.setdefault("keep", False); d.setdefault("verbatim", "")
             d.setdefault("on_screen", ""); d.setdefault("keep_reason", "")
             try:
@@ -586,10 +595,16 @@ def _parse_json(text):
         fm = re.search(rf'"{name}"\s*:\s*"((?:[^"\\]|\\.)*)', text)  # may be unterminated
         return re.sub(r"\n{2,}", "\n", fm.group(1).encode().decode("unicode_escape", "ignore")).strip() if fm else ""
     km = re.search(r'"keep"\s*:\s*(true|false)', text)
+    sm = re.search(r'"companion_score"\s*:\s*"?(\d+)\b', text)
     on_s, vb = field("on_screen"), field("verbatim")
     if on_s or vb:
-        return {"on_screen": on_s, "verbatim": vb, "keep": bool(km and km.group(1) == "true"),
-                "keep_reason": "SALVAGED", "_raw": text[:300]}
+        keep = bool(km and km.group(1) == "true")
+        rec = {"on_screen": on_s, "verbatim": vb, "keep": keep,
+               "companion_score": int(sm.group(1)) if sm else 0,
+               "keep_reason": "SALVAGED", "_raw": text[:300]}
+        if not km or (keep and not sm):
+            rec["undecided"] = True
+        return rec
     return {"on_screen": text[:200], "verbatim": "", "keep": False, "keep_reason": "PARSE_FAIL", "_raw": text[:500]}
 
 
@@ -943,7 +958,7 @@ def crossmodal(root):
     vision leg is a free integrity root-of-trust; catches SOFT injection the phrase-detector misses)."""
     recs = _load_records(root); recs.sort(key=lambda r: r["ts"])
     visual = "\n".join(f"[{r['tc']}] {r.get('on_screen','')[:110]}"
-                       for r in recs if r.get("on_screen") and not r["on_screen"].startswith("ERROR"))[:5000]
+                       for r in recs if r.get("on_screen") and r.get("keep_reason") != "CALL_FAIL")[:5000]
     tp = f"{root}/source/transcript_clean.txt"
     tx = open(tp, encoding="utf-8", errors="replace").read() if os.path.exists(tp) else ""
     tx_s = tx if len(tx) <= 6500 else tx[:3300] + "\n…[middle omitted]…\n" + tx[-3300:]   # keep head+END (end-loaded attacks)
@@ -1061,8 +1076,8 @@ def _companion_cap(cands, dur_min):
 
 def gc(root):
     """COMPANION SELECTION: save only a STRICT handful of info-rich companion images; delete the rest.
-    If the first model call failed, was cut off or gave nothing readable, nobody turned the frame down:
-    its picture stays in _temp, unless an audit got it selected."""
+    If the first model call failed, was cut off, gave nothing readable, or gave no keep decision,
+    nobody turned the frame down: its picture stays in _temp, unless an audit got it selected."""
     with _record_lock(f"{root}/vision/_temp"):
         recs, identity = _record_set(root, destructive=True)
         if (any(not isinstance(r.get("frame"), str) or not r["frame"].endswith(".jpg")
@@ -1081,7 +1096,7 @@ def _dispose_frames(root, recs, identity):
     os.makedirs(keeps, exist_ok=True)
     # candidates = irreducible-visual (keep) AND companion_score >= MIN → dedup → duration-scaled strict cap.
     cands = _dedup_companions([r for r in recs if r.get("keep") and r.get("companion_score", 0) >= COMPANION_MIN
-                               and not (r.get("on_screen", "").startswith("ERROR") or r.get("keep_reason") == "CALL_FAIL")])
+                               and r.get("keep_reason") != "CALL_FAIL"])
     # SCORE first, then TEMPORAL SPREAD within a score tier (fix 2026-08-01).
     # The old key was (score, -ts) reverse=True, i.e. among equal scores the EARLIEST frame always won.
     # At 30s sampling ties were rare so this was invisible; at 2s sampling frames tie at 10 constantly, and
@@ -1114,7 +1129,7 @@ def _dispose_frames(root, recs, identity):
             shutil.move(fp, f"{keeps}/{stamp}"); moved += 1
         elif r["idx"] in res_idx:
             shutil.move(fp, f"{resdir}/{stamp}"); reserved += 1
-        elif r.get("keep_reason") in ("CALL_FAIL", "PARSE_FAIL"):   # not the text: a screen can show "ERROR 404"
+        elif r.get("keep_reason") in ("CALL_FAIL", "PARSE_FAIL") or r.get("undecided"):   # no decision: keep the picture
             left += 1
         else:
             os.remove(fp); deleted += 1
