@@ -45,22 +45,25 @@ def _report(path):
     shown, path = path, os.path.realpath(path)      # a link stays a link, and the file it names gets the report
     try:
         try:
-            mode = os.lstat(path).st_mode
+            earlier = os.lstat(path)
         except FileNotFoundError:
-            mode = None
-        if mode is not None:
-            if not stat.S_ISREG(mode):
-                raise OSError("is a directory" if stat.S_ISDIR(mode) else "not a regular file")
-            # Permission to replace a directory entry need not imply access to its contents.
-            with open(path, "r+b") as old:
+            earlier = None
+        if earlier is not None:
+            if not stat.S_ISREG(earlier.st_mode):
+                raise OSError("is a directory" if stat.S_ISDIR(earlier.st_mode) else "not a regular file")
+            # Permission to replace a directory entry need not imply access to its contents. Opened by the name it was
+            # given: realpath drops a slash at the end of a link, and with it the refusal to write to a file that way.
+            with open(shown, "r+b") as old:
                 old.read(1)
-        first = 0o666 if mode is None else 0o600      # a new report gets the usual mode; an old one may be private
+        first = 0o666 if earlier is None else 0o600      # a new report gets the usual mode; an old one may be private
         tmp = open(f"{path}.{uuid.uuid4().hex[:8]}.part", "x", encoding="utf-8", opener=lambda p, flags: os.open(p, flags, first))
         try:
             with tmp:
                 yield tmp
-            if mode is not None:
-                os.chmod(tmp.name, stat.S_IMODE(mode))
+            if earlier is not None:
+                if os.stat(tmp.name).st_gid != earlier.st_gid:      # the mode lets a group read: it has to be the same one
+                    os.chown(tmp.name, -1, earlier.st_gid)
+                os.chmod(tmp.name, stat.S_IMODE(earlier.st_mode))
             os.replace(tmp.name, path)
         except BaseException:
             with suppress(OSError):

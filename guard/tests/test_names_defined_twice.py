@@ -3,7 +3,9 @@
 Python keeps the last definition and says nothing. A test whose name comes again further down in its file is never
 collected, and the run is green without it. A JSON reader keeps the last value the same way.
 
-Not read: a definition inside an `if`, a `try` or a function, and a name that an assignment or an import takes over."""
+Compared are the definitions that stand directly in a module or in a class, wherever the class is. Not read: one that
+stands in another block, such as an `if`, a loop or a function, a second setter, and a name that an assignment or an
+import takes over."""
 import ast
 import json
 import os
@@ -13,7 +15,6 @@ import warnings
 import pytest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-AGAIN = {"setter", "getter", "deleter", "register", "overload"}      # decorators that need the name a second time
 
 
 def _files(ending):
@@ -25,11 +26,18 @@ def _files(ending):
     return [name for name in names if os.path.isfile(name)]
 
 
-def _needs_the_name_again(node):
-    for mark in node.decorator_list:
-        mark = mark.func if isinstance(mark, ast.Call) else mark
-        if getattr(mark, "attr", getattr(mark, "id", "")) in AGAIN:
-            return True
+def _is_kept(earlier, node):
+    """Does `earlier` still count when `node` takes its name? So do an overload, a property and a registered function."""
+    def marks(of):
+        return [mark.func if isinstance(mark, ast.Call) else mark for mark in of.decorator_list]
+
+    if any(getattr(mark, "attr", getattr(mark, "id", "")) == "overload" for mark in marks(earlier)):
+        return True
+    for mark in marks(node):
+        if isinstance(mark, ast.Attribute):
+            owner = getattr(mark.value, "id", None)
+            if mark.attr == "register" or mark.attr in {"setter", "getter", "deleter"} and owner == node.name:
+                return True
     return False
 
 
@@ -45,9 +53,9 @@ def _defined_twice(source):
         first = {}
         for node in owner.body:
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-                if node.name in first and not _needs_the_name_again(node):
-                    found.append((node.name, first[node.name], node.lineno))
-                first[node.name] = node.lineno
+                if node.name in first and not _is_kept(first[node.name], node):
+                    found.append((node.name, first[node.name].lineno, node.lineno))
+                first[node.name] = node
     return found
 
 
@@ -70,7 +78,13 @@ def _keys_twice(text):
     ("class T: pass\nclass T: pass\n", [("T", 1, 2)]),
     ("def test_a(): pass\nclass T:\n    def test_a(self): pass\n", []),
     ("class C:\n    @property\n    def x(self): pass\n    @x.setter\n    def x(self, v): pass\n", []),
+    ("class C:\n    @property\n    def x(self): pass\n    @y.setter\n    def x(self, v): pass\n", [("x", 3, 5)]),
     ("@show.register(int)\ndef _(v): pass\n@show.register(str)\ndef _(v): pass\n", []),
+    ("def f(): pass\n@register\ndef f(): pass\n", [("f", 1, 3)]),
+    ("@overload\ndef f(a): pass\n@typing.overload\ndef f(b): pass\ndef f(c): pass\n", []),
+    ("@overload\ndef f(a): pass\ndef f(b): pass\ndef f(c): pass\n", [("f", 3, 4)]),
+    ("def f(): pass\n@overload\ndef f(a): pass\ndef f(b): pass\n", [("f", 1, 3)]),
+    ("def f():\n    class T:\n        def a(self): pass\n        def a(self): pass\n", [("a", 3, 4)]),
 ])
 def test_what_counts_as_twice(source, twice):
     assert _defined_twice(source) == twice

@@ -632,6 +632,49 @@ def test_a_new_report_has_the_mode_that_open_gives(video):
     assert path.stat().st_mode == plain.stat().st_mode, "others can no longer read a new report"
 
 
+@pytest.mark.skipif(not hasattr(os, "getgroups"), reason="needs groups")
+def test_the_group_of_a_report_stays(video):
+    path = video / "vision/crossmodal.json"
+    path.write_text("earlier")
+    others = [group for group in os.getgroups() if group != path.stat().st_gid]
+    if not others:
+        pytest.skip("needs a user with a second group")
+    os.chown(path, -1, others[0])
+    path.chmod(0o640)
+    with vi._report(str(path)) as fh:
+        fh.write("{}")
+    assert path.stat().st_gid == others[0] and stat.S_IMODE(path.stat().st_mode) == 0o640
+
+
+def test_a_group_that_cannot_be_kept_keeps_the_earlier_report(video, monkeypatch, capsys):
+    path = video / "vision/crossmodal.json"
+    path.write_text("earlier")
+    real = os.lstat
+
+    def lstat(name, *args, **kwargs):
+        found = real(name, *args, **kwargs)
+        return os.stat_result([*found[:5], found.st_gid + 1, *found[6:10]]) if str(name) == str(path) else found
+
+    monkeypatch.setattr(vi.os, "lstat", lstat)
+    monkeypatch.setattr(vi.os, "chown", Mock(side_effect=PermissionError("not permitted")), raising=False)
+    with pytest.raises(SystemExit) as stopped, vi._report(str(path)) as fh:
+        fh.write("{}")
+    assert stopped.value.code == 2 and path.read_text() == "earlier"
+    assert "cannot publish" in capsys.readouterr().err
+    assert not list(path.parent.glob("*.part"))
+
+
+def test_a_link_with_a_slash_at_its_end_does_not_replace_a_file(video):
+    path, real = video / "vision/crossmodal.json", video / "vision/elsewhere.json"
+    real.write_text("not a report")
+    path.symlink_to("elsewhere.json/")
+    with pytest.raises(OSError):
+        open(path, "w")
+    with pytest.raises(SystemExit) as stopped, vi._report(str(path)) as fh:
+        fh.write("{}")
+    assert stopped.value.code == 2 and real.read_text() == "not a report"
+
+
 @pytest.mark.parametrize("target", ["there", "missing"])
 def test_a_report_that_is_a_link_stays_one(video, target):
     path, real = video / "vision/crossmodal.json", video / "elsewhere.json"
