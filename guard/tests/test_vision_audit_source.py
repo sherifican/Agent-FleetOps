@@ -120,6 +120,28 @@ def test_late_invalid_row_stops_gc_before_first_delete(run):
     assert failure.value.code == 2 and (work / "f.jpg").exists()
 
 
+@pytest.mark.parametrize("keep, saved", [("true", True), (1, True), (None, False)])
+def test_a_keep_that_is_no_boolean_does_not_block_gc(run, keep, saved):
+    root, work, stage, _ = run
+    stage("gemma", on_screen="second", keep=keep, companion_score=9)
+    vi.gc(root)
+    assert bool(list((root / "vision/keeps").glob("*.jpg"))) is saved
+    assert not (work / "f.jpg").exists()
+
+
+@pytest.mark.parametrize("name", ["gemma", "audit"])
+def test_a_missing_lock_is_reported_before_the_model_is_asked(run, monkeypatch, capsys, name):
+    root, work, stage, calls = run
+    before = {p.name: p.read_bytes() for p in work.iterdir()}
+    monkeypatch.setattr(fcntl, "flock", lambda *a: (_ for _ in ()).throw(OSError(95, "not supported")))
+    calls.clear()
+    with pytest.raises(SystemExit) as failure:
+        stage(name, keep=True)
+    assert failure.value.code == 2 and not calls
+    assert "cannot lock records" in capsys.readouterr().err
+    assert {p.name: p.read_bytes() for p in work.iterdir()} == before
+
+
 def test_whole_audit_is_checked_before_disposal(run, capsys):
     root, work, stage, _ = run
     manifest = work / "manifest.json"

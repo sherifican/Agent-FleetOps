@@ -587,6 +587,8 @@ def _record_lock(tmp):
 def _record_report(path, source=None):
     # Do not hold the lock during inference. Exit _report (including its rename) before unlocking.
     tmp = os.path.dirname(path)
+    with _record_lock(tmp):
+        pass  # a disk without this lock: say so before the model works, not after it
     with ExitStack() as locks, _report(path) as fh:
         yield fh
         locks.enter_context(_record_lock(tmp))
@@ -1011,7 +1013,7 @@ def gc(root):
         if (not recs or any(not isinstance(r.get("frame"), str) or not r["frame"].endswith(".jpg")
                             or os.path.basename(r["frame"]) != r["frame"] or not isinstance(r.get("tc"), str)
                             or not isinstance(r.get("idx"), int) or not isinstance(r.get("ts"), (int, float))
-                            or not isinstance(r.get("keep"), bool) or r.get("_run") != recs[0].get("_run")
+                            or "keep" not in r or r.get("_run") != recs[0].get("_run")
                             for r in recs)
                 or len({r["frame"] for r in recs}) != len(recs) or len({r["idx"] for r in recs}) != len(recs)):
             print("gc: incomplete frame records. Run gemma <root> then audit <root>.", file=sys.stderr)
