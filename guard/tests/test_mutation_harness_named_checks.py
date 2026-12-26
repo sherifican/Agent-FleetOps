@@ -268,12 +268,20 @@ def test_a_guard_that_cannot_be_started_at_first_stops_the_run(run, unstartable)
     assert "does not reproduce the clean tree" not in out and "UNMEASURED" in out, out
 
 
-def test_the_reason_for_no_answer_on_the_mutant_outlives_a_failed_restore(run, unstartable):
-    seen = []
-    unstartable(lambda name, mutated: seen.append(mutated) or True in seen)
+def test_the_reason_for_no_answer_on_the_mutant_outlives_a_failed_restore(run, monkeypatch):
+    real, runs = m.run_group, []
+
+    def run_group(cmd, timeout, **popen):
+        runs.append(cmd)
+        if len(runs) == 2:                                                   # the mutant of T1
+            raise BlockingIOError(11, "Resource temporarily unavailable")
+        if len(runs) == 3:                                                   # the restored file
+            raise PermissionError(13, "Permission denied")
+        return real(cmd, timeout, **popen)
+    monkeypatch.setattr(m, "run_group", run_group)
     rc, out = run({"tiny": ("  FAIL  alpha", 1)}, [("T1", "tiny", "alpha")])
-    assert rc == 2 and ("ERROR  T1  [tiny]  d  — clean re-verify failed — " + COULD_NOT
-                        + "; on the mutant: " + COULD_NOT + "\n") in out, out
+    assert rc == 2 and ("ERROR  T1  [tiny]  d  — clean re-verify failed — guard could not be run "
+                        "(PermissionError: [Errno 13] Permission denied); on the mutant: " + COULD_NOT + "\n") in out, out
 
 
 def test_a_guard_that_cannot_be_started_in_the_last_sweep_is_an_integrity_error(run, unstartable):

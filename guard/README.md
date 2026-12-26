@@ -922,7 +922,8 @@ whether a model could measure a frame.
 
 `audit` counts a frame as re-checked only if the second model answered `true`
 or `false` to `correct` and to `keep`, and a `keep` of `true` came with a
-score that can be read as a number. The other frames are printed as UNMEASURED
+score that Python's `int()` accepts and that is not itself `true` or `false`:
+`9`, `9.5` and `"9"` count, `"9.5"` does not. The other frames are printed as UNMEASURED
 and counted under three reasons: the picture is missing, the call failed or its
 answer was not usable, the answer was cut off at the token limit. Such a frame
 keeps the first model's answer, the audit is still written, and the stage exits
