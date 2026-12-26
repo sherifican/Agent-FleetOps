@@ -15,9 +15,11 @@ _ANSWER_BREAK = re.compile(r"(?<=[.!?])\s+|\r?\n[ \t]*\r?\n")
 _CAUSE = re.compile(r"\s*(?:(?:this|that|it)(?:\s+(?:is|was|happened)|'s)\s+)?(?:because|since|due to|caused by|as a result of)\b", re.I)
 
 _SPACE = re.compile(r"\s*")
-_BLANK_LINES = re.compile(r"\A(?:[^\S\n]*\n)+")
-# A line that starts a code block, in a quotation or a list too. "```word``` more" is code inside a sentence.
-_CODE_BLOCK = re.compile(r"(?:\s|[-*+>]|\d+[.)])*(?:```[^`]*$|~~~)")
+
+_RECORD = re.compile(r" {0,3}(?=\{)")
+# What follows such a line is quoted or part of a longer JSON text: the start of a code block, in a quotation or a list too,
+# or an open bracket or a comma at its end. "```word``` more" is code inside a sentence.
+_QUOTATION = re.compile(r"(?:\s|>|[-*+]\s|\d+[.)]\s)*(?:`{3,}[^`]*$|~{3})|.*[\[{,]$")
 
 
 def _opens_like_refusal(text: str) -> bool:
@@ -25,51 +27,62 @@ def _opens_like_refusal(text: str) -> bool:
             and refusal_words(text) is not None)
 
 
-def _tells_the_end(record: dict) -> bool:
-    return any(isinstance(record.get(key), str) and record[key].strip() for key in ("stop_reason", "finish_reason", "result"))
-
-
-def _last_record(text: str) -> tuple[dict | None, str]:
+def _last_record(text: str) -> dict | None:
     """The last record at the start of `text` with an end reason or a result: a log can hold one record per attempt,
-    and a wrapper can add a line after it. Also returns the text behind these records."""
+    and a wrapper can add a line after it."""
     last, place = None, 0
     while text.startswith("{", place):
         try:
             record, place = json.JSONDecoder().raw_decode(text, place)
         except (ValueError, RecursionError):
             break
-        if last is None or _tells_the_end(record):
+        if last is None or any(isinstance(record.get(key), str) and record[key].strip()
+                               for key in ("stop_reason", "finish_reason", "result")):
             last = record
         place = _SPACE.match(text, place).end()
-    return last, text[place:]
+    return last
+
+
+def _wrapped_record(text: str) -> dict | None:
+    """The last record with an end reason or a result behind at most three lines of a wrapper. It has to start its line,
+    after three spaces at most. Blank lines and the lines of a record do not count."""
+    last, place, lines = None, 0, 0
+    while place < len(text):
+        if start := _RECORD.match(text, place):
+            try:
+                record, place = json.JSONDecoder().raw_decode(text, start.end())
+            except (ValueError, RecursionError):
+                pass
+            else:
+                if any(isinstance(record.get(key), str) and record[key].strip() for key in ("stop_reason", "finish_reason", "result")):
+                    last = record
+                if not _RECORD.match(text, place):
+                    place = text.find("\n", place) + 1 or len(text)
+                continue
+        end = text.find("\n", place) + 1 or len(text)
+        line = text[place:end].strip()
+        lines += bool(line)
+        if lines > 3 or _QUOTATION.match(line):
+            break
+        place = end
+    return last
 
 
 def _refusal_reason(text: str) -> str | None:
     answer = text
-    record, rest = _last_record(text.lstrip("\ufeff \t\r\n"))
+    start = text.lstrip("\ufeff \t\r\n")
+    first = _last_record(start)
+    record = _wrapped_record(start) if first is None else first
     if record is not None:
         ends = [record.get(key) for key in ("stop_reason", "finish_reason")]
         ends = [end.strip().lower() for end in ends if isinstance(end, str) and end.strip()]
         if any(end in REFUSAL_STOP_REASONS for end in ends):
             return "The provider's end reason reports a refusal"
+    if first is not None:
         if ends:
             return None
         if isinstance(record.get("result"), str):
             answer = record["result"]
-    else:
-        # A wrapper can write a few lines before and between the records. In a code block, a record is only quoted.
-        rest = rest.lstrip()
-        for _ in range(3):
-            line, _, rest = rest.partition("\n")
-            if _CODE_BLOCK.match(line):
-                break
-            rest = _BLANK_LINES.sub("", rest)
-            if not rest.startswith(("    ", "\t")):
-                found, rest = _last_record(rest.lstrip())
-                record = found if found and _tells_the_end(found) else record
-        ends = [record.get(key) for key in ("stop_reason", "finish_reason")] if record else []
-        if any(isinstance(end, str) and end.strip().lower() in REFUSAL_STOP_REASONS for end in ends):
-            return "The provider's end reason reports a refusal"
 
     if _opens_like_refusal(answer):
         return "The dispatch output opens like a refusal"

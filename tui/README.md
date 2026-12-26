@@ -23,7 +23,7 @@ usage error. In JSON the `[` is `\u005b`, which is the same text to a JSON reade
 
 When `fleet postmortem` sees an apparent refusal, it points to the provider's end reason first and omits retry advice.
 A nonempty `stop_reason` or `finish_reason` in a JSON result takes precedence over the opening words.
-If the log does not start with JSON, up to three lines of a wrapper may stand before the last record, not counting blank ones. There, only an end reason that reports a refusal counts, and none behind the start of a code block or on a line indented by a tab or four spaces.
+If the log does not start with a JSON record, it also looks for one behind up to three lines of a wrapper, not counting blank ones. Such a record has to start its line, and it counts only if its end reason reports a refusal. The search stops at the start of a code block and at a line that ends with an open bracket or a comma.
 The words alone can be misleading when a log opens with a quoted refusal. An ordinary timeout keeps its retry advice.
 For a secret guard stop, check what the guard matched and refer a possible false positive to the fleet operator.
 In JSON, `brief_snippet` holds the first 200 characters of the stored brief or an empty string if it is absent.
