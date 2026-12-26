@@ -347,6 +347,14 @@ def population(kind, box, trees):
                ("--corpus", lists[0], "--checker", "%s {}" % checker, "--positives", lists[1]))
 
 
+@row("guard/omission_check.py")
+def omission(kind, box, trees):
+    name = odd("a%") if kind == "bytes" else "a"
+    before = put(box / name, b"\xff" if kind == "bytes" else json.dumps({"id": "é日"}))
+    after = put(box / "b", json.dumps({"id": "é日"}) if kind == "clean" else "")
+    return Run(*{"clean": (0, "1 approved "), "violation": (1, 'MISSING  "'), "bytes": (2, "NOT MEASURED  ")}[kind], (before, after, "--key", "id"))
+
+
 @row("guard/hook_allow_audit.py")
 def hook(kind, box, trees):
     say = 'cat >/dev/null; echo \'{"hookSpecificOutput": {"permissionDecision": "allow"}}\' # é'

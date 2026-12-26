@@ -497,7 +497,7 @@ COPIES = ["_tools/ref_gate.py", "_tools/scan_gate.py", "_tools/wall_check.py", "
     "guard/%s.py" % name for name in (
         "brief_scan", "comms_filing", "contract_agreement", "curation_gate", "delegation_tally", "doc_count_drift",
         "envelope_tap", "fd_ownership_check", "hook_allow_audit",
-        "leg_canary", "leg_failure_class", "org_lint", "pseudo_test_check", "reconcile_gate", "scrub_arm", "stage_ledger", "teeth_prover",
+        "leg_canary", "leg_failure_class", "omission_check", "org_lint", "pseudo_test_check", "reconcile_gate", "scrub_arm", "stage_ledger", "teeth_prover",
         "verify_running_build_pid", "voice_check")] + ["video_backlog_diff.py", "vision_ingest.py"]
 
 
@@ -973,8 +973,8 @@ TYPED = {"guard/leg_failure_class.py": ("--rc", 1), "guard/leg_canary.py": ("--m
          "vision_ingest.py": ("--sample", 2), "bench/gpu_bench.py": ("--backend", 2), "bench/device_split_bench.py": ("--reps", 2)}
 PARSERS = ["actionable_rollup.py", "video_backlog_diff.py", "vision_ingest.py", "bench/gpu_bench.py", "bench/device_split_bench.py"] + ["guard/%s.py" % name for name in (
     "brief_scan", "comms_filing", "curation_gate", "envelope_tap", "hook_allow_audit", "leg_canary", "leg_failure_class", "mutation_harness", "negative_control",
-    "one_writer_gate", "org_lint", "population_arm", "pseudo_test_check", "reconcile_gate", "scrub_arm", "stage_ledger", "teeth_prover")]
-NEEDED = {"guard/brief_scan.py": ["x"], "guard/hook_allow_audit.py": ["x"], "guard/pseudo_test_check.py": ["x"], "guard/leg_failure_class.py": LEG,
+    "omission_check", "one_writer_gate", "org_lint", "population_arm", "pseudo_test_check", "reconcile_gate", "scrub_arm", "stage_ledger", "teeth_prover")]
+NEEDED = {"guard/brief_scan.py": ["x"], "guard/hook_allow_audit.py": ["x"], "guard/omission_check.py": ["a", "b", "--key", "k"], "guard/pseudo_test_check.py": ["x"], "guard/leg_failure_class.py": LEG,
           "guard/stage_ledger.py": ["l", "--run-id", "r", "--stages", "a"],
           "video_backlog_diff.py": ["--known", "k", "--source", "s"], "vision_ingest.py": ["gemma", "r"],
           "bench/device_split_bench.py": ["m"],
@@ -1822,6 +1822,8 @@ REVIEWED = {
         "r['note'] ; r['verdict'] ; rc ; rc2 ; src.count(m['old']) ; state(verdict, code) ; why"),
     "guard/negative_control.py": (
         'why'),
+    "guard/omission_check.py": (                   # a fixed word; subject() shows each part by display_value
+        'subject(one, field) ; word'),
     "guard/one_writer_gate.py": (
         'cannot_check(args.repo, why) ; f ; line ; release(args.repo, args.owner)[1] ; str(again)'),
     "guard/org_lint.py": (

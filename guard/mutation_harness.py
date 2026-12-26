@@ -109,6 +109,7 @@ GUARDS = {
     "leg_refusal": ("guard/tests/test_leg_refusal.py", "LEG REFUSAL HAS TEETH - ALL CHECKS PASSED"),
     "pseudo":    ("guard/tests/test_pseudo_test_check.py", "PSEUDO TEST CHECK HAS TEETH - ALL CHECKS PASSED"),
     "hook_allow": ("guard/tests/test_hook_allow_audit.py", "HOOK ALLOW AUDIT HAS TEETH - ALL CHECKS PASSED"),
+    "omission": ("guard/tests/test_omission_check.py", "OMISSION CHECK HAS TEETH - ALL CHECKS PASSED"),
     # Two guards whose red/green case lives HERE rather than in a pytest module of their own. The
     # harness runs a guard as `python3 <path>` with no arguments, so each is reached through a thin
     # runnable proof beside it; the checks themselves stay in the module.
@@ -137,6 +138,7 @@ FILES = [
     "guard/specs/SPEC_leg_refusal.md",           # test_leg_refusal.py compares the rate with it
     "guard/pseudo_test_check.py",
     "guard/hook_allow_audit.py",
+    "guard/omission_check.py",
     "guard/fetch_gate.py",
     "guard/honesty_stop_gate.py",
     "guard/honesty_gate.config.example.json",
@@ -176,7 +178,8 @@ FAILED_CHECK = {
     "honesty_stop_gate": r"^SELF-TEST FAIL: ((?s:(?:(?!^SELF-TEST FAIL: ).)+?)) — "
                          r"(?:predicate false|expected BLOCK, got PASS|expected PASS, got BLOCK)$",
     **dict.fromkeys(("txn_mode", "scrub", "pid_bind", "population", "one_writer", "reader", "reconcile",
-                     "brief", "curation", "org_lint", "roster", "leg_failure", "leg_refusal", "pseudo", "hook_allow"),
+                     "brief", "curation", "org_lint", "roster", "leg_failure", "leg_refusal", "pseudo", "hook_allow",
+                     "omission"),
                     _TEST),
 }
 # Where a guard's check names are written, when that is not its own script.
@@ -1063,6 +1066,42 @@ MUTATIONS = [
       '    return 2 if unmeasured else (1 if allows else 0)\n',
       '    return 1 if allows else (2 if unmeasured else 0)\n',
       expect="test_each_hook_is_asked_and_an_unmeasured_one_comes_before_a_finding"),
+    M("OC1", "omission", "guard/omission_check.py",
+      'an item that is gone is no longer reported',
+      'an approved item that the output does not hold is a finding',
+      '            found.append(("MISSING", one, None))\n',
+      '            pass\n',
+      expect="test_an_item_that_is_gone_is_found"),
+    M("OC2", "omission", "guard/omission_check.py",
+      'true and 1 pass as the same value',
+      'two values are the same only with the same type',
+      '    if type(a) is not type(b):\n        return False\n',
+      '',
+      expect="test_values_that_only_look_alike_are_a_change"),
+    M("OC3", "omission", "guard/omission_check.py",
+      'only the first copy of an item is compared',
+      'a second copy of an item hides no change',
+      '        for copy in copies:\n',
+      '        for copy in copies[:1]:\n',
+      expect="test_an_item_that_stands_twice_hides_no_change"),
+    M("OC4", "omission", "guard/omission_check.py",
+      'a declaration for an item covers every difference of its fields',
+      'a declaration covers only what it names',
+      '        if word != "TWICE" and (one, field) in declared:\n',
+      '        field = field if (one, field) in declared else None\n        if word != "TWICE" and (one, field) in declared:\n',
+      expect="test_a_declaration_covers_only_what_it_names"),
+    M("OC5", "omission", "guard/omission_check.py",
+      'a declaration that fits nothing is kept quiet',
+      'a declared difference that is not there is a finding',
+      '        if (one, field) not in used:\n',
+      '        if False:\n',
+      expect="test_a_declared_difference_that_is_not_there_is_a_finding"),
+    M("OC6", "omission", "guard/omission_check.py",
+      'an input without an item counts as compared',
+      'an input that holds no item is NOT MEASURED',
+      '        if not approved:\n',
+      '        if False:\n',
+      expect="test_nothing_to_compare_with_is_not_measured"),
 ]
 
 
