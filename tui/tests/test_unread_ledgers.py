@@ -39,7 +39,8 @@ def test_a_file_that_cannot_be_read_sets_unread(tmp_path, read, how):
 def test_a_missing_an_empty_and_a_good_file_leave_unread_at_0(tmp_path, read, row):
     (tmp_path / "file").write_text("")
     (tmp_path / "good").write_text(row + "\nnope\n")
-    for path, rows, unusable in ((tmp_path / "missing", 0, 0), (tmp_path / "file" / "below", 0, 0),
+    (tmp_path / "dangling").symlink_to(tmp_path / "missing")   # a link to a file that is not there is a missing file
+    for path, rows, unusable in ((tmp_path / "missing", 0, 0), (tmp_path / "file" / "below", 0, 0), (tmp_path / "dangling", 0, 0),
                                  (tmp_path / "file", 0, 0), (tmp_path / "good", 1, 1)):
         found = read(str(path))
         assert (len(found), found.unusable, found.unread) == (rows, unusable, 0), path
@@ -91,6 +92,14 @@ def test_downloads_say_how_many_files_could_not_be_read(tmp_path, count):
     assert _plain(fmt.format_downloads(found)).split("\n")[1:] == [
         "⚠ 1 download row could not be used",
         "⚠ 1 download file could not be read" if count == 1 else "⚠ 2 download files could not be read"]
+
+
+def test_a_downloads_file_that_boxes_share_counts_once(tmp_path):
+    folder, loop = _unreadable(tmp_path, "folder"), _unreadable(tmp_path, "loop")
+    boxes = [FleetBox(name=str(i), downloads_path=path) for i, path in enumerate((folder, folder, loop, folder, loop))]
+    found = downloads.from_boxes(boxes)
+    assert found.unread == 2
+    assert _plain(fmt.format_downloads(downloads.from_boxes(boxes[:2]))) == "downloads: n/a\n⚠ 1 download file could not be read"
 
 
 def test_downloads_without_a_row_keep_na_above_the_note(tmp_path):

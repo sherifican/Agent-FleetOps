@@ -31,11 +31,12 @@ def read_downloads(path, default_box="local", limit=8):
 
 
 def from_boxes(boxes, limit=8):
-    rows, unusable, unread = [], 0, 0
+    rows, unusable, unread = [], 0, set()
     for box in boxes or []:
         if getattr(box, "downloads_path", ""):
             found = read_downloads(box.downloads_path, box.name, limit)
             rows.extend(found)
             unusable += found.unusable
-            unread += found.unread
-    return Rows(sorted(rows, key=lambda row: row.ts, reverse=True)[:limit], unusable, unread=unread)
+            if found.unread:
+                unread.add(box.downloads_path)
+    return Rows(sorted(rows, key=lambda row: row.ts, reverse=True)[:limit], unusable, unread=len(unread))
