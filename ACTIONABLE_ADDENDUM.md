@@ -30,9 +30,9 @@ Rate by **evidence in THIS video**, not by how interesting the project is:
 
 ## §5 — ACTIONABLE ITEMS (REQUIRED — the owner reads this section first)
 
-Write the heading `## §5 — ACTIONABLE ITEMS` on a line of its own; without it the checker finds no table and no
-`NONE` line. Below it, end with a decision-ready **ACTIONABLE ITEMS** table. It is harvested mechanically, so the
-FORMAT below is a contract: keep the column order and use the exact vocabularies.
+Write the heading `## §5 — ACTIONABLE ITEMS` on a line of its own; without a heading for this section the checker
+finds no table and no `NONE` line. Below it, end with a decision-ready **ACTIONABLE ITEMS** table. It is harvested
+mechanically, so the FORMAT below is a contract: keep the column order and use the exact vocabularies.
 
 Capture anything with real pull for our stack: **installable skills, workflows/methods, repos, tools,
 models, MCP servers, CLI utilities, prompts/techniques, services, papers.** A thing does not have to be

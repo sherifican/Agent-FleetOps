@@ -484,3 +484,33 @@ def test_a_second_header_below_an_empty_table_starts_its_own(dashes):
 def test_text_below_an_empty_table_ends_it():
     lines = clc.report_lines("| Item | Action |\n| --- | --- |\n\nA legend:\n\n| word | meaning |\n| pip | tool |\n")
     assert [len(rows) for _, rows in clc.find_tables(lines)] == [0]
+
+
+@pytest.mark.parametrize("dashes", ["---", "-"])
+@pytest.mark.parametrize("header", ["| Item | Action |", "| Item | Action |\n| --- | --- |", "| Item | Action |\n| - | - |"])
+def test_another_table_below_an_empty_one_is_not_read_as_its_rows(header, dashes):
+    """Its rows would be proposals that nobody made. GET stands in the action column, as in a legend of HTTP words."""
+    legend = f"| word | meaning |\n| {dashes} | {dashes} |\n| pip | GET |\n"
+    (columns, rows), = clc.find_tables(clc.report_lines(f"{header}\n\n{legend}"))
+    assert columns["action"] == 1 and rows == []
+
+
+def test_a_row_with_a_line_below_it_still_belongs_to_the_table_above_the_gap():
+    lines = clc.report_lines("| Item | Action |\n| --- | --- |\n\n| pip | TRY |\n| --- | --- |\n| uv | GET |\n")
+    (_columns, rows), = clc.find_tables(lines)
+    assert [row[0].strip() for row in rows] == ["pip", "uv"]
+
+
+@pytest.mark.parametrize("gap", ["\n", "\n\n"])
+def test_a_second_header_below_a_header_without_a_separator_starts_its_own(gap):
+    lines = clc.report_lines(f"| Item | Action |\n{gap}| Item name | Action |\n| - | - |\n| uv | GET |\n")
+    assert [[row[0].strip() for row in rows] for _, rows in clc.find_tables(lines)] == [[], ["uv"]]
+
+
+@pytest.mark.parametrize("action", ["Action trace collector | GET", "note | **Action pending**"])
+def test_a_first_row_that_reads_like_a_header_is_a_row_when_it_is_emphasised(action):
+    """`**Item cache**` with "Action trace" beside it has both names, and it took the next proposal with it."""
+    lines = clc.report_lines("| Item | What it is | Action |\n| --- | --- | --- |\n\n"
+                             f"| **Item cache** | {action} |\n| uv | package manager | TRY |\n")
+    (_columns, rows), = clc.find_tables(lines)
+    assert [row[0].strip() for row in rows] == ["**Item cache**", "uv"]
