@@ -38,7 +38,7 @@ def check(before, after, declared=None, args=("--key", "id")):
                 with open(paths[-1], "wb") as fh:
                     fh.write(text if isinstance(text, bytes) else text.encode())
         p = subprocess.run([sys.executable, SCRIPT, *paths[:2], *args, *(["--declared", paths[2]] if declared is not None else [])],
-                           capture_output=True, text=True, timeout=120)
+                           capture_output=True, text=True, timeout=120, env=dict(os.environ, PYTHONINTMAXSTRDIGITS="4300"))
         assert "Traceback" not in p.stderr, p.stderr[-600:]
         return p.returncode, p.stdout.splitlines(), p.stderr
 
@@ -59,8 +59,8 @@ def test_an_item_that_is_gone_is_found():
 
 
 def test_a_field_that_differs_is_found_and_no_value_is_printed():
-    for after, line in ((dict(B, seq=""), 'CHANGED  "b": seq'), ({"id": "b", "keep": False}, 'FIELD GONE  "b": seq'),
-                        (dict(B, note="new"), 'FIELD NEW  "b": note'), (dict(B, seq=None), 'CHANGED  "b": seq')):
+    for after, line in ((dict(B, seq=""), 'CHANGED  "b": "seq\"'), ({"id": "b", "keep": False}, 'FIELD GONE  "b": "seq\"'),
+                        (dict(B, note="new"), 'FIELD NEW  "b": "note\"'), (dict(B, seq=None), 'CHANGED  "b": "seq\"')):
         rc, lines, _ = check(jl(A, B), jl(A, after))
         assert (rc, lines) == (1, [line, SUMMARY % (2, 2, 1, 0)]), (after, lines)
         assert "GGT" not in "".join(lines), lines
@@ -76,16 +76,17 @@ def test_an_item_that_stands_twice_hides_no_change():
     assert (rc, lines) == (1, ['TWICE  "a"', SUMMARY % (2, 3, 1, 0)]), lines
     for copies in ((A, dict(A, seq="")), (dict(A, seq=""), A)):
         rc, lines, _ = check(jl(A), jl(*copies))
-        assert (rc, lines) == (1, ['TWICE  "a"', 'CHANGED  "a": seq', SUMMARY % (1, 2, 2, 0)]), lines
+        assert (rc, lines) == (1, ['TWICE  "a"', 'CHANGED  "a": "seq\"', SUMMARY % (1, 2, 2, 0)]), lines
     rc, lines, _ = check(jl(A), jl(A, C, C))
     assert (rc, lines) == (1, ['EXTRA  "c"', 'TWICE  "c"', SUMMARY % (1, 3, 2, 0)]), lines
 
 
 def test_values_that_only_look_alike_are_a_change():
-    for x, y in (("true", "1"), ("0", "false"), ("1", '"1"'), ("null", '""'), ("[1, 2]", "[2, 1]"), ("[true]", "[1]"), ('{"p": 1}', '{"p": true}'),
+    for x, y in (("true", "1"), ("0", "false"), ("1", '"1"'), ("1", "1.0"), ("[1]", "[1.0]"), ("null", '""'), ("[1, 2]", "[2, 1]"), ("[true]", "[1]"), ('{"p": 1}', '{"p": true}'),
                  ('{"p": 1}', '{"p": 1, "q": null}'), ("0.1", "0.1000000000000000055"), ("9007199254740993", "9007199254740992"), ("[]", "{}")):
-        rc, lines, _ = check('{"id": 1, "v": %s}\n' % x, '{"id": 1, "v": %s}\n' % y)
-        assert (rc, lines) == (1, ["CHANGED  1: v", SUMMARY % (1, 1, 1, 0)]), (x, y, lines)
+        for one, other in ((x, y), (y, x)):
+            rc, lines, _ = check('{"id": 1, "v": %s}\n' % one, '{"id": 1, "v": %s}\n' % other)
+            assert (rc, lines) == (1, ['CHANGED  1: "v"', SUMMARY % (1, 1, 1, 0)]), (one, other, lines)
     for x, y in (('{"p": 1, "q": 2}', '{"q": 2, "p": 1}'), ("1.50", "1.5"), ('"\\u00e9"', '"é"')):
         rc, lines, _ = check('{"id": 1, "v": %s}\n' % x, '{"id": 1, "v": %s}\n' % y)
         assert (rc, lines) == (0, [SUMMARY % (1, 1, 0, 0)]), (x, y, lines)
@@ -99,15 +100,15 @@ def test_the_number_1_and_the_text_1_are_two_items():
 def test_a_declared_difference_with_a_reason_is_shown_and_is_no_finding():
     said = jl({"key": "b", "reason": "asked for"}, {"key": "a", "field": "seq", "reason": "cut to 2 letters"}, {"key": "c", "reason": "added by hand"})
     rc, lines, _ = check(jl(A, B), jl(dict(A, seq="MK"), C), said)
-    assert rc == 0 and lines == ['DECLARED  CHANGED  "a": seq — cut to 2 letters', 'DECLARED  MISSING  "b" — asked for',
+    assert rc == 0 and lines == ['DECLARED  CHANGED  "a": "seq\" — cut to 2 letters', 'DECLARED  MISSING  "b" — asked for',
                                  'DECLARED  EXTRA  "c" — added by hand', SUMMARY % (2, 2, 0, 3)], lines
     rc, lines, _ = check(jl(A, B), jl(dict(A, keep=None)), jl({"key": "b", "reason": "asked for"}))
-    assert (rc, lines) == (1, ['CHANGED  "a": keep', 'DECLARED  MISSING  "b" — asked for', SUMMARY % (2, 1, 1, 1)]), lines
+    assert (rc, lines) == (1, ['CHANGED  "a": "keep\"', 'DECLARED  MISSING  "b" — asked for', SUMMARY % (2, 1, 1, 1)]), lines
 
 
 def test_a_declaration_covers_only_what_it_names():
-    for said, line in (({"key": "b", "reason": "x"}, 'CHANGED  "b": seq'), ({"key": "b", "field": "keep", "reason": "x"}, 'CHANGED  "b": seq'),
-                       ({"key": "a", "field": "seq", "reason": "x"}, 'CHANGED  "b": seq')):
+    for said, line in (({"key": "b", "reason": "x"}, 'CHANGED  "b": "seq\"'), ({"key": "b", "field": "keep", "reason": "x"}, 'CHANGED  "b": "seq\"'),
+                       ({"key": "a", "field": "seq", "reason": "x"}, 'CHANGED  "b": "seq\"')):
         rc, lines, _ = check(jl(A, B), jl(A, dict(B, seq="")), jl(said))
         assert rc == 1 and line in lines, (said, lines)
     rc, lines, _ = check(jl(A, B), jl(A), jl({"key": "b", "field": "seq", "reason": "x"}))      # a field was named, the item is gone
@@ -119,7 +120,7 @@ def test_a_declaration_covers_only_what_it_names():
 def test_a_declared_difference_that_is_not_there_is_a_finding():
     rc, lines, _ = check(jl(A, B), jl(A, B), jl({"key": "b", "reason": "left out"}, {"key": "a", "field": "seq", "reason": "cut"}))
     assert (rc, lines) == (1, ['NOT SO  declared, but there is no such difference: "b"',
-                               'NOT SO  declared, but there is no such difference: "a": seq', SUMMARY % (2, 2, 2, 0)]), lines
+                               'NOT SO  declared, but there is no such difference: "a": "seq"', SUMMARY % (2, 2, 2, 0)]), lines
 
 
 def test_a_declaration_that_cannot_be_used_is_not_measured():
@@ -139,12 +140,12 @@ def test_a_file_that_cannot_be_read_is_not_measured():
            "the key is null": '{"id": null}\n', "a name twice in one object": '{"id": "a", "seq": "MKV", "seq": "", "keep": true}\n',
            "no JSON number": '{"id": "a", "v": NaN}\n', "too deep": '{"id": "a", "v": ' + "[" * 100000 + "]" * 100000 + "}\n",
            "too large a number": '{"id": "a", "v": 1e99999999999999999999}\n',
-           "too many digits": '{"id": "a", "v": ' + "9" * 5000 + "}\n", "not UTF-8": b'{"id": "\xff"}\n', "text after the list": "[]\nx",
+           "too many digits": '{"id": "a", "v": ' + "9" * 5000 + "}\n", "not UTF-8": b'{"id": "a", "v": "\xff"}\n', "text after the list": "[]\nx",
            "a list that is cut off": '[{"id": "a"}'}
     for name, text in bad.items():
         for before, after in ((text, jl(A)), (jl(A), text)):
             rc, lines, _ = check(before, after)
-            assert rc == 2 and len(lines) == 1 and lines[0].startswith("NOT MEASURED  "), (name, rc, lines[:3])
+            assert rc == 2 and len(lines) == 1 and lines[0].startswith("NOT MEASURED  ") and "0xff" not in lines[0], (name, rc, lines[:3])
     with tempfile.TemporaryDirectory() as d:
         there = os.path.join(d, "there")
         with open(there, "w", encoding="utf-8") as fh:
@@ -178,7 +179,7 @@ def test_the_fields_of_the_answer_can_be_left_aside():
     rc, lines, _ = check(jl(A, B), jl(dict(A, label="x"), dict(B, label="y")), args=("--key", "id", "--new", "label"))
     assert (rc, lines) == (0, [SUMMARY % (2, 2, 0, 0)]), lines
     rc, lines, _ = check(jl(A, B), jl(dict(A, label="x"), dict(B, seq="")), args=("--key", "id", "--new", "label"))
-    assert (rc, lines) == (1, ['NOT FILLED  "b": label', 'CHANGED  "b": seq', SUMMARY % (2, 2, 2, 0)]), lines
+    assert (rc, lines) == (1, ['NOT FILLED  "b": "label\"', 'CHANGED  "b": "seq\"', SUMMARY % (2, 2, 2, 0)]), lines
     rc, lines, _ = check(jl(dict(A, label="old")), jl(dict(A, label="new")), args=("--key", "id", "--new", "label"))
     assert (rc, lines) == (0, [SUMMARY % (1, 1, 0, 0)]), lines
 
@@ -186,13 +187,26 @@ def test_the_fields_of_the_answer_can_be_left_aside():
 def test_a_field_to_be_filled_in_that_came_back_empty_is_found():
     for value in (None, "", "  \n", [], {}):
         rc, lines, _ = check(jl(A), jl(dict(A, label=value)), args=("--key", "id", "--new", "label"))
-        assert (rc, lines) == (1, ['NOT FILLED  "a": label', SUMMARY % (1, 1, 1, 0)]), (value, lines)
+        assert (rc, lines) == (1, ['NOT FILLED  "a": "label\"', SUMMARY % (1, 1, 1, 0)]), (value, lines)
         rc, lines, _ = check(jl(A), jl(dict(A, label=value)), jl({"key": "a", "field": "label", "reason": "no label fits"}),
                              args=("--key", "id", "--new", "label"))
-        assert rc == 0 and lines[0] == 'DECLARED  NOT FILLED  "a": label — no label fits', (value, lines)
+        assert rc == 0 and lines[0] == 'DECLARED  NOT FILLED  "a": "label\" — no label fits', (value, lines)
     for value in (0, False, "0", [None], 0.0):                    # an answer
         rc, lines, _ = check(jl(A), jl(dict(A, label=value)), args=("--key", "id", "--new", "label"))
         assert (rc, lines) == (0, [SUMMARY % (1, 1, 0, 0)]), (value, lines)
+
+
+def test_an_added_item_needs_the_field_to_be_filled_in_too():
+    for last, line in ((C, 'NOT FILLED  "c": "label"'), (dict(C, label=" "), 'NOT FILLED  "c": "label"'), (dict(C, label="z"), None)):
+        rc, lines, _ = check(jl(A), jl(dict(A, label="x"), last), jl({"key": "c", "reason": "added by hand"}), args=("--key", "id", "--new", "label"))
+        assert (rc, lines) == (1 if line else 0, ['DECLARED  EXTRA  "c" — added by hand'] + ([line] if line else [])
+                               + [SUMMARY % (1, 2, 1 if line else 0, 1)]), (last, lines)
+
+
+def test_two_names_of_fields_never_look_the_same():
+    names = ("##[x", "##\\x5bx", "a\nb", "a\\nb", "seq — cut", "seq", "")
+    seen = {check(jl({"id": "k", name: 0}), jl({"id": "k", name: 1}))[1][0] for name in names}
+    assert len(seen) == len(names), seen
 
 
 def test_outside_text_starts_no_line_of_its_own():

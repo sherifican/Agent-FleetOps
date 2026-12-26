@@ -32,23 +32,24 @@ and `1` is not `1.0`.
 | Line of the report | Meaning |
 |---|---|
 | `MISSING  "b7"` | an approved item that the output does not hold |
-| `CHANGED  "b7": seq` | a field with another value, also an empty one |
-| `FIELD GONE  "b7": seq` | a field that the output item does not have |
-| `NOT FILLED  "b7": label` | a `--new` field that is missing, `null`, empty or only white space; `0` and `false` are answers |
-| `FIELD NEW  "b7": note` | a field that nobody asked for |
+| `CHANGED  "b7": "seq"` | a field with another value, also an empty one |
+| `FIELD GONE  "b7": "seq"` | a field that the output item does not have |
+| `NOT FILLED  "b7": "label"` | a `--new` field that is missing, `null`, empty or only white space, also in an item that was added; `0` and `false` are answers |
+| `FIELD NEW  "b7": "note"` | a field that nobody asked for |
 | `EXTRA  "x1"` | an item that was not in the input |
-| `TWICE  "b7"` | an item that stands in the output more than once; every copy is compared |
+| `TWICE  "b7"` | an item that stands in the output more than once. Every copy is compared; a field that differs in several copies is named once |
 | `DECLARED  …  — reason` | one of the differences above that a declaration covers; no finding |
 | `NOT SO  …` | a declaration that fits no difference |
 
 A declaration is one object: `{"key": "b7", "reason": "a duplicate of b6"}` covers an item that is missing or was added,
-and with `"field": "seq"` it covers that one field of an item that is there. It never covers `TWICE`.
+but not a field that is not filled in inside an added one. With `"field": "seq"` it covers that one field of an item that
+is there. It never covers `TWICE`.
 
 | Exit status | Meaning |
 |---|---|
 | 0 | no undeclared difference |
 | 1 | at least one, or a declaration that fits none |
-| 2 | NOT MEASURED: a file could not be read as items, the input holds none, an item stands in it twice, a declaration has no reason, or both names lead to the same file; also wrong use. Nothing else is printed then |
+| 2 | NOT MEASURED: a file could not be read as items, the input holds none, an item stands in it twice, a declaration has no reason, or both names lead to the same file. The reason is the only line of the report. Also wrong use, with the usual message on standard error |
 
 A name that stands twice in one JSON object is an error here. Most readers keep the last value and say nothing, so a
 field could hold two answers.
@@ -61,4 +62,4 @@ field could hold two answers.
 - An item whose key was changed is reported as `MISSING` and as `EXTRA`, not as a change.
 - It reads JSON objects with a key. For running text, a table without keys, or records nested in other records, it has no answer.
 - Keys, names of fields and reasons are printed. Values of fields are not, so the report says where to look, not what stands there.
-- Both files are read into memory.
+- Both files are read into memory. A file name can also be a pipe, and the check waits until its writer is done.

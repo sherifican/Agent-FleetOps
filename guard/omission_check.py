@@ -86,6 +86,8 @@ def load(path):
                 # Decimal: a float would make two long numbers equal.
                 value = json.loads(part, parse_float=decimal.Decimal, parse_constant=no_constant, object_pairs_hook=unique)
                 items.extend(value if whole else [value])
+    except UnicodeDecodeError as exc:                       # its own text quotes the byte
+        raise Unmeasured("%s: not UTF-8 at byte %d" % (path, exc.start)) from None
     except (OSError, ValueError, ArithmeticError, RecursionError, MemoryError) as exc:
         raise Unmeasured("%s: %s" % (where, exc)) from None
     if not all(isinstance(item, dict) for item in items):
@@ -125,8 +127,12 @@ def empty(value):
     return value is None or isinstance(value, (str, list, dict)) and not (value.strip() if isinstance(value, str) else value)
 
 
+def unfilled(one, copy, new):
+    return [("NOT FILLED", one, name) for name in new if empty(copy.get(name))]
+
+
 def differences(approved, output, new):
-    """[(word, identity, field or None)]. Every copy of an item is compared, so a second one hides nothing."""
+    """[(word, identity, field or None)], each once. Every copy of an item is compared, so a second one hides nothing."""
     found = []
     for one, (item,) in approved.items():
         copies = output.get(one, [])
@@ -135,7 +141,7 @@ def differences(approved, output, new):
         if len(copies) > 1:
             found.append(("TWICE", one, None))
         for copy in copies:
-            found += [("NOT FILLED", one, name) for name in new if empty(copy.get(name))]
+            found += unfilled(one, copy, new)
             for name in item:
                 if name not in new and name not in copy:
                     found.append(("FIELD GONE", one, name))
@@ -147,6 +153,7 @@ def differences(approved, output, new):
             found.append(("EXTRA", one, None))
             if len(copies) > 1:
                 found.append(("TWICE", one, None))
+            found += [finding for extra in copies for finding in unfilled(one, extra, new)]
     return list(dict.fromkeys(found))
 
 
@@ -169,9 +176,8 @@ def declarations(path):
 
 
 def subject(one, field):
-    """The item, and the field if there is one, as part of a report line."""
-    name = display_value(json.dumps(one[1], ensure_ascii=False))
-    return name if field is None else "%s: %s" % (name, display_value(field))
+    """The item, and the field if there is one, as part of a report line. In quotes, so two names never look the same."""
+    return ": ".join(display_value(json.dumps(name, ensure_ascii=False)) for name in (one[1], field) if name is not None)
 
 
 def main(argv=None):
