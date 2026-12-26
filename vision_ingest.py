@@ -1485,6 +1485,10 @@ def _at_backup(path, digest):
 def _usable_row(row):
     """A row of the companion list that archive can work with. Lists of an earlier version have no "file"."""
     tc, name = row.get("tc"), row.get("file", "a.jpg")
+    try:
+        os.fsencode(name)
+    except (TypeError, ValueError):
+        return False
     return (isinstance(tc, str) and bool(tc.strip()) and isinstance(name, str) and name == os.path.basename(name)
             and name.endswith(".jpg") and bool(name[:-4].strip()) and "\0" not in name)
 
@@ -1545,7 +1549,7 @@ def _backup_name(row, copied, pictures, everywhere):
 
 def _archive_files(root, keeps, mount, slug, dest, cp, comp, before):
     os.makedirs(dest, exist_ok=True)
-    moved, corrupt = [], 0
+    moved, corrupt, suspect, unlisted = [], 0, set(), set()
     manifest_copied = synthesis_copied = False
     pictures = sorted(glob.glob(f"{keeps}/*.jpg"))
     for fp in pictures:
@@ -1554,7 +1558,11 @@ def _archive_files(root, keeps, mount, slug, dest, cp, comp, before):
             corrupt += 1
             print(f"archive: ⚠ no usable destination inside the configured mount for {display_value(os.path.basename(fp))} — KEPT on primary")
             continue
-        src_h = hashlib.sha256(open(fp, "rb").read()).hexdigest()
+        src_h, leaf = hashlib.sha256(open(fp, "rb").read()).hexdigest(), os.path.basename(fp)
+        hashes = [c["sha256"] for c in comp if c.get("file") == leaf and c.get("sha256")]
+        if hashes and src_h not in hashes:       # copying it could replace the right picture at the backup
+            print(f"archive: {display_value(leaf)} is not the picture that companions.json lists, not copied — KEPT on primary")
+            continue
         shutil.copy2(fp, dst)
         # HASH-verify the READ-BACK — the original backup enclosure SILENTLY corrupted data
         # (size alone is insufficient; it returns garbage with matching size + no error). See reference-backup-drive-usb-nvme.
@@ -1566,6 +1574,7 @@ def _archive_files(root, keeps, mount, slug, dest, cp, comp, before):
             moved.append(fp)                                     # hash-verified read-back → deleted when the list is written
         else:
             corrupt += 1
+            suspect.add(leaf)
             print(f"archive: ⚠ HASH MISMATCH (silent corruption on the backup drive?) for {display_value(os.path.basename(fp))} — KEPT on primary; backup copy is SUSPECT")
     if corrupt:
         c = _configured_path("VI_ALERT_SCRIPT")
@@ -1580,11 +1589,18 @@ def _archive_files(root, keeps, mount, slug, dest, cp, comp, before):
                 # The hash that gc wrote decides. Without one, only a picture that this run copied and compared counts.
                 if name and (digest and _sha256_of(f"{dest}/{name}") == digest if "sha256" in c else name in copied):
                     c["backup_path"] = f"{dest}/{name}"
-                elif c.get("file") in names - copied or not _at_backup(c.get("backup_path"), digest):
-                    c.pop("backup_path", None)      # not archived, gone, or another picture is there
+                    continue
+                if name in copied:
+                    unlisted.add(name)              # no row vouches for this copy: the picture stays here too
+                path = c.get("backup_path")
+                if not _at_backup(path, digest) or os.path.basename(path) in suspect:
+                    c.pop("backup_path", None)      # gone, another picture is there, or written over just now
             json.dump(comp, fh, indent=1)
             if _bytes_of(cp) != before:
                 raise OSError("the list changed during the archive. No picture was deleted: run archive <root> again")
+    for name in sorted(unlisted):
+        print(f"archive: the copy of {display_value(name)} does not match its row in companions.json — KEPT on primary")
+    moved = [fp for fp in moved if os.path.basename(fp) not in unlisted]
     for fp in moved:
         os.remove(fp)
     if before is not None or os.path.exists(cp):

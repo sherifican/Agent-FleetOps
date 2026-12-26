@@ -109,6 +109,8 @@ def test_a_picture_that_cannot_be_deleted_is_named(video, monkeypatch, capsys):
     monkeypatch.setattr(vi.os, "remove", lambda p: (_ for _ in ()).throw(PermissionError(13, "Permission denied")))
     assert vi.gc(video) == 2
     out = capsys.readouterr().out
+    kept = {n for n in ("f1.jpg", "f2.jpg", "f3.jpg") if (video / "vision/_temp" / n).exists()}
+    assert len(kept) == 2 and all(any(n in line for line in out.splitlines() if "NOT DELETED" in line) for n in kept)
     assert out.count("NOT DELETED") == 2 and "Permission denied" in out and "deleted 0" in out
     assert len(listed(video)) == 1
 
@@ -206,9 +208,9 @@ def test_the_command_exits_2_when_a_picture_is_missing(video):
 @pytest.mark.parametrize("bad", [{}, {"tc": None}, {"tc": 5}, {"tc": ""}, {"tc": "  "}, {"tc": "00:02", "file": ""},
                                  {"tc": "00:02", "file": None}, {"tc": "00:02", "file": ".jpg"},
                                  {"tc": "00:02", "file": "f2.png"}, {"tc": "00:02", "file": "../f2.jpg"},
-                                 {"tc": "00:02", "file": "f2\0.jpg"}],
+                                 {"tc": "00:02", "file": "f2\0.jpg"}, {"tc": "00:02", "file": "f2\ud800.jpg"}],
                          ids=["no time", "null", "a number", "empty", "blank", "empty file", "null file", "only an ending",
-                              "no picture", "another folder", "a zero byte"])
+                              "no picture", "another folder", "a zero byte", "no name for a file"])
 def test_archive_checks_the_rows_before_the_first_copy(video, two_kept, backup, capsys, bad):
     vi.gc(video)
     rows = listed(video)
@@ -228,7 +230,7 @@ def test_archive_checks_the_rows_before_the_first_copy(video, two_kept, backup, 
 def test_a_list_that_changed_meanwhile_is_not_overwritten(video, two_kept, backup, monkeypatch, capsys, change):
     vi.gc(video)
     path = video / "vision/companions.json"
-    first = path.read_text()
+    first, pictures = path.read_text(), names(video)
     if change == "appeared":
         path.unlink()
     copy, done = vi.shutil.copy2, []
@@ -244,6 +246,7 @@ def test_a_list_that_changed_meanwhile_is_not_overwritten(video, two_kept, backu
         vi.archive(str(video))
     assert stopped.value.code == 2 and "changed" in capsys.readouterr().err
     assert path.read_text() == ("[]\n" if change == "other text" else first)
+    assert names(video) == pictures and len(pictures) == 2
     if change == "appeared":            # a later run finds the pictures at the backup and completes the list
         monkeypatch.setattr(vi.shutil, "copy2", copy)
         vi.archive(str(video))
@@ -448,6 +451,7 @@ def test_an_empty_hash_is_not_the_missing_hash_of_an_earlier_version(video, two_
     vi.archive(str(video))
     first, second = listed(video)
     assert "backup_path" not in first and "backup_path" in second
+    assert names(video) == [first["file"]]        # no row vouches for the copy
 
 
 def test_a_list_that_is_a_pipe_does_not_stop_archive(video, two_kept, backup, capsys):
@@ -479,3 +483,80 @@ def test_an_older_picture_at_the_backup_shares_the_time(video, backup):
     (video / "vision/companions.json").write_text(json.dumps([{"tc": "00:01"}, {"tc": "00:01"}]))
     vi.archive(str(video))
     assert names(video) == [] and not any("backup_path" in r for r in listed(video))
+
+
+@pytest.mark.parametrize("archived", [False, True])
+def test_a_picture_that_is_not_the_one_of_its_row_stays_here(video, two_kept, backup, capsys, archived):
+    """It is not copied over a good backup, and it is not deleted."""
+    vi.gc(video)
+    if archived:
+        vi.archive(str(video))
+    before = listed(video)
+    name, keeps = before[0]["file"], video / "vision/keeps"
+    keeps.mkdir(exist_ok=True)
+    (keeps / name).write_bytes(b"another one")
+    capsys.readouterr()
+    vi.archive(str(video))
+    out = capsys.readouterr().out
+    there = backup / "companions" / name
+    assert (keeps / name).read_bytes() == b"another one" and names(video) == [name]
+    assert any(name in line and "KEPT on primary" in line for line in out.splitlines())
+    if archived:
+        assert hashlib.sha256(there.read_bytes()).hexdigest() == before[0]["sha256"] and listed(video) == before
+    else:
+        assert not there.exists() and "backup_path" not in listed(video)[0] and "backup_path" in listed(video)[1]
+
+
+def test_a_copy_that_turns_bad_before_the_list_is_written_is_not_the_only_one(video, two_kept, backup, monkeypatch, capsys):
+    vi.gc(video)
+    name = listed(video)[0]["file"]
+    report, there = vi._report, backup / "companions" / name
+
+    def and_then_it_turns_bad(path):
+        if there.exists():
+            there.write_bytes(b"bad")
+        return report(path)
+
+    monkeypatch.setattr(vi, "_report", and_then_it_turns_bad)
+    vi.archive(str(video))
+    assert names(video) == [name] and "backup_path" not in listed(video)[0] and "backup_path" in listed(video)[1]
+    assert any(name in line and "KEPT on primary" in line for line in capsys.readouterr().out.splitlines())
+
+
+def archived_and_back(video):
+    """Two archived pictures, the first one lies in keeps again."""
+    vi.gc(video)
+    vi.archive(str(video))
+    rows = listed(video)
+    (video / "vision/keeps").mkdir(exist_ok=True)
+    shutil.copy(rows[0]["backup_path"], video / "vision/keeps")
+    return rows
+
+
+def test_a_good_backup_path_stays_if_the_picture_is_not_copied_again(video, two_kept, backup, monkeypatch):
+    rows = archived_and_back(video)
+    usable = vi._file_destination_ok
+    monkeypatch.setattr(vi, "_file_destination_ok", lambda p, m: not p.endswith(".jpg") and usable(p, m))
+    vi.archive(str(video))
+    assert listed(video) == rows and names(video) == [rows[0]["file"]]
+
+
+def test_a_failed_copy_takes_the_path_of_a_row_without_a_hash_back(video, two_kept, backup, monkeypatch):
+    rows = archived_and_back(video)
+    old = [{"tc": r["tc"], "backup_path": r["backup_path"]} for r in rows]
+    (video / "vision/companions.json").write_text(json.dumps(old))
+    copy = vi.shutil.copy2
+    monkeypatch.setattr(vi.shutil, "copy2", lambda a, b: (copy(a, b), str(b).endswith(".jpg") and open(b, "wb").write(b"bad")))
+    vi.archive(str(video))
+    first, second = listed(video)
+    assert "backup_path" not in first and second["backup_path"] == rows[1]["backup_path"]
+    assert names(video) == [rows[0]["file"]]
+
+
+def test_a_copy_that_cannot_be_read_when_the_list_is_written_is_not_the_only_one(video, two_kept, backup, monkeypatch, capsys):
+    rows = archived_and_back(video)
+    monkeypatch.setattr(vi, "_sha256_of", lambda path: None)
+    capsys.readouterr()
+    vi.archive(str(video))
+    assert names(video) == [rows[0]["file"]]
+    assert any(rows[0]["file"] in line and "KEPT on primary" in line for line in capsys.readouterr().out.splitlines())

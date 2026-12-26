@@ -970,9 +970,11 @@ picture is gone from the backup or another one is there. If listed pictures have
 no backup path, `archive` prints how many. Pictures are deleted here only after
 the list has been written. If the list changes while they are copied, it is left
 alone and `archive` exits 2: every picture is still in place, and another run
-completes the list. A picture whose copy could not be verified stays in place.
-An entry edited by hand under an
-unchanged stamp is not noticed. Cascade replay skips a folder without an audit
+completes the list. A picture whose copy could not be verified stays in place,
+and so does one whose SHA-256 is not the one in its row: it is not copied either,
+so it cannot replace the right picture at the backup. For a row without a SHA-256
+only a missing file is noticed there, not a replaced one.
+An entry edited by hand under an unchanged stamp is not noticed. Cascade replay skips a folder without an audit
 file. It requires a current audit, checks any companion list, and names the
 audited videos it leaves out.
 
