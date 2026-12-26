@@ -170,21 +170,26 @@ def run_group(cmd, timeout, text=False, **popen):
     also after a program that ended in time, whatever is still in its process group is stopped and
     waited for. trouble is "" or says that this failed; it says nothing about the program. The output
     goes to files, not pipes, so a child that keeps it open delays nothing. Not covered: a child that
-    made a session or a group of its own has left this one, so it is neither stopped nor seen."""
-    mode = "w+" if text else "w+b"
-    with tempfile.TemporaryFile(mode) as out, tempfile.TemporaryFile(mode) as err:
-        proc = subprocess.Popen(cmd, stdout=out, stderr=err, start_new_session=True, **popen)
-        try:
-            status = proc.wait(timeout)
-        except subprocess.TimeoutExpired:
-            status = None
-        finally:
-            trouble = _stop_group(proc)
-        if status is None:                       # half an output can end within a character
-            return subprocess.CompletedProcess(cmd, None), trouble
-        out.seek(0)
-        err.seek(0)
-        return subprocess.CompletedProcess(cmd, status, out.read(), err.read()), trouble
+    made a session or a group of its own has left this one, so it is neither stopped nor seen. An OSError
+    that leaves this function has `started`: False if the program was never started."""
+    mode, proc = "w+" if text else "w+b", None
+    try:
+        with tempfile.TemporaryFile(mode) as out, tempfile.TemporaryFile(mode) as err:
+            proc = subprocess.Popen(cmd, stdout=out, stderr=err, start_new_session=True, **popen)
+            try:
+                status = proc.wait(timeout)
+            except subprocess.TimeoutExpired:
+                status = None
+            finally:
+                trouble = _stop_group(proc)
+            if status is None:                   # half an output can end within a character
+                return subprocess.CompletedProcess(cmd, None), trouble
+            out.seek(0)
+            err.seek(0)
+            return subprocess.CompletedProcess(cmd, status, out.read(), err.read()), trouble
+    except OSError as exc:
+        exc.started = proc is not None
+        raise
 
 
 def end_through_cleanup():

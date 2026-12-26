@@ -137,7 +137,7 @@ def test_a_record_that_acts_on_nothing_does_not_praise_its_claims():
     for claims in ([], [hold], [hold, hold]):
         rc, out = _printed({"claims": claims})
         assert rc == 0, "a record without an ACT is not refused: %r" % out
-        assert "every acted claim" not in out and "0 of %d claims" % len(claims) in out, out
+        assert out == "reconcile gate clean — nothing to judge: ACT on 0 of %d claims\n" % len(claims), out
 
 
 def test_the_clean_line_counts_the_claims_it_judged():

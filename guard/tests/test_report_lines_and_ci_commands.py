@@ -1819,7 +1819,7 @@ REVIEWED = {
         "NAMES_IN.get(m['guard'], GUARDS[m['guard']][0]) ; content.count(m['old']) ; e ; expected(r) ; finding(r) ; "
         "finding(results[-1]) ; key ; kind.__name__ ; m['claims'] ; m['desc'] ; m['file'] ; m['guard'] ; m['id'] ; main() ; mid "
         "; n ; note ; observation.returncode ; r['caught_elsewhere'] ; r['claims'] ; r['desc'] ; r['guard'] ; r['id'] ; "
-        "r['note'] ; r['verdict'] ; rc ; src.count(m['old']) ; state(verdict, code) ; why"),
+        "r['note'] ; r['verdict'] ; rc ; rc2 ; src.count(m['old']) ; state(verdict, code) ; why"),
     "guard/negative_control.py": (
         'why'),
     "guard/one_writer_gate.py": (

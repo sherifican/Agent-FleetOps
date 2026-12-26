@@ -257,14 +257,48 @@ def test_a_guard_that_cannot_be_started_again_after_the_restore_is_an_integrity_
 def test_a_guard_that_cannot_be_started_in_the_sweep_is_named_there(run, unstartable):
     unstartable(lambda name, mutated: mutated and name == "stuck")
     rc, out = run(dict.fromkeys(["tiny", "stuck", "late"], ("TINY OK", 0)), [("T1", "tiny", "alpha")])
-    assert rc == 1 and "caught elsewhere: unknown · no result: stuck (ERROR)\n" in out and "NO guard" not in out, out
+    assert rc == 1 and "caught elsewhere: unknown · no result: stuck (ERROR: " + COULD_NOT + ")\n" in out, out
+    assert "NO guard" not in out, out
 
 
 def test_a_guard_that_cannot_be_started_at_first_stops_the_run(run, unstartable):
     unstartable(lambda name, mutated: True)
     rc, out = run({"tiny": ("  FAIL  alpha", 1)}, [("T1", "tiny", "alpha")])
-    assert rc == 2 and COULD_NOT in out and "SCOREBOARD" not in out, out
+    assert rc == 2 and "  ?     tiny: " + COULD_NOT + "\n" in out and "SCOREBOARD" not in out, out
     assert "does not reproduce the clean tree" not in out and "UNMEASURED" in out, out
+
+
+def test_the_reason_for_no_answer_on_the_mutant_outlives_a_failed_restore(run, unstartable):
+    seen = []
+    unstartable(lambda name, mutated: seen.append(mutated) or True in seen)
+    rc, out = run({"tiny": ("  FAIL  alpha", 1)}, [("T1", "tiny", "alpha")])
+    assert rc == 2 and ("ERROR  T1  [tiny]  d  — clean re-verify failed — " + COULD_NOT
+                        + "; on the mutant: " + COULD_NOT + "\n") in out, out
+
+
+def test_a_guard_that_cannot_be_started_in_the_last_sweep_is_an_integrity_error(run, unstartable):
+    runs = []
+    unstartable(lambda name, mutated: runs.append(name) or len(runs) > 3)    # baseline, mutant, restore
+    rc, out = run({"tiny": ("  FAIL  alpha", 1)}, [("T1", "tiny", "alpha")])
+    assert "caught by the named check: T1" in out and len(runs) == 4, out
+    assert rc == 2 and "final sweep: tiny not green on pristine sandbox — " + COULD_NOT in out, out
+
+
+def test_a_guard_whose_run_fails_after_its_start_stops_the_harness(run, monkeypatch):
+    """What it started may still be there, so it is not a guard that could not be run."""
+    real, runs = m._stop_group, []
+
+    def stop(proc):
+        real(proc)
+        runs.append(proc)
+        if len(runs) == 2:                                                   # the mutant of T1
+            raise OSError(5, "Input/output\n::error error")
+        return ""
+    monkeypatch.setattr(m, "_stop_group", stop)
+    rc, out = run({"tiny": ("  FAIL  alpha", 1)}, [("T1", "tiny", "alpha"), ("T2", "tiny", "alpha")])
+    assert rc == 2 and len(runs) == 2 and "could not be run" not in out, out
+    assert ("guard tiny was started, but its run did not end as it should "
+            "(OSError: [Errno 5] Input/output\\n::error error)") in out and "0 of 2 mutations were judged" in out, out
 
 
 @pytest.mark.parametrize("says,expect,others", [

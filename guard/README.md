@@ -922,9 +922,9 @@ whether a model could measure a frame.
 
 `audit` counts a frame as re-checked only if the second model answered `true`
 or `false` to `correct` and to `keep`, and a `keep` of `true` came with a
-number as its score. The other frames are printed as UNMEASURED and counted
-under three reasons: the picture is missing, the call failed or its answer
-was not usable, the answer was cut off at the token limit. Such a frame
+score that can be read as a number. The other frames are printed as UNMEASURED
+and counted under three reasons: the picture is missing, the call failed or its
+answer was not usable, the answer was cut off at the token limit. Such a frame
 keeps the first model's answer, the audit is still written, and the stage exits
 2. `gc`, `assemble` and the other readers use such an audit and say on stderr
 how many frames have no second opinion. An audit that would replace a fuller

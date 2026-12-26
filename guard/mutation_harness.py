@@ -1138,21 +1138,26 @@ def run_group(cmd, timeout, text=False, **popen):
     also after a program that ended in time, whatever is still in its process group is stopped and
     waited for. trouble is "" or says that this failed; it says nothing about the program. The output
     goes to files, not pipes, so a child that keeps it open delays nothing. Not covered: a child that
-    made a session or a group of its own has left this one, so it is neither stopped nor seen."""
-    mode = "w+" if text else "w+b"
-    with tempfile.TemporaryFile(mode) as out, tempfile.TemporaryFile(mode) as err:
-        proc = subprocess.Popen(cmd, stdout=out, stderr=err, start_new_session=True, **popen)
-        try:
-            status = proc.wait(timeout)
-        except subprocess.TimeoutExpired:
-            status = None
-        finally:
-            trouble = _stop_group(proc)
-        if status is None:                       # half an output can end within a character
-            return subprocess.CompletedProcess(cmd, None), trouble
-        out.seek(0)
-        err.seek(0)
-        return subprocess.CompletedProcess(cmd, status, out.read(), err.read()), trouble
+    made a session or a group of its own has left this one, so it is neither stopped nor seen. An OSError
+    that leaves this function has `started`: False if the program was never started."""
+    mode, proc = "w+" if text else "w+b", None
+    try:
+        with tempfile.TemporaryFile(mode) as out, tempfile.TemporaryFile(mode) as err:
+            proc = subprocess.Popen(cmd, stdout=out, stderr=err, start_new_session=True, **popen)
+            try:
+                status = proc.wait(timeout)
+            except subprocess.TimeoutExpired:
+                status = None
+            finally:
+                trouble = _stop_group(proc)
+            if status is None:                   # half an output can end within a character
+                return subprocess.CompletedProcess(cmd, None), trouble
+            out.seek(0)
+            err.seek(0)
+            return subprocess.CompletedProcess(cmd, status, out.read(), err.read()), trouble
+    except OSError as exc:
+        exc.started = proc is not None
+        raise
 
 
 def end_through_cleanup():
@@ -1166,7 +1171,8 @@ def end_through_cleanup():
 
 
 class CleanupFailed(Exception):
-    """Processes of a guard could not be stopped, so the sandbox may still change under the next one."""
+    """Processes of a guard could not be stopped, or nobody can say so, so the sandbox may still change under the
+    next one."""
 
 
 NOT_UTF8 = "<guard printed bytes that are not UTF-8: "
@@ -1193,7 +1199,10 @@ def run_guard(sandbox, guard_key, timeout=180):
     try:
         p, trouble = run_group([sys.executable, os.path.join(sandbox, rel)], timeout, cwd=sandbox, env=env)
     except OSError as exc:
-        return None, in_line(f"guard could not be run ({type(exc).__name__}: {exc})")
+        why = in_line(f"({type(exc).__name__}: {exc})")
+        if getattr(exc, "started", False):
+            raise CleanupFailed(f"guard {guard_key} was started, but its run did not end as it should {why}") from exc
+        return None, "guard could not be run " + why
     rc, out = (-1, "<TIMEOUT>") if p.returncode is None else (p.returncode, _guard_text(p))
     if trouble:
         raise CleanupFailed(f"clean-up after guard {guard_key} (rc={rc}) failed: {trouble}")
@@ -1306,7 +1315,7 @@ def main():
         for key in GUARDS:
             rc, out = run_guard(sandbox, key)
             if rc is None:
-                print(f"  ?     {key}: {out}")
+                print(f"  ?     {key}: {in_line(out)}")
                 print("2 UNMEASURED — a guard could not be run, so no mutation was run")
                 return 2
             ok = guard_green(key, rc, out)
@@ -1336,9 +1345,10 @@ def main():
                 open(path, "w", encoding="utf-8").write(content)      # restore pristine copy
             rc2, out2 = run_guard(sandbox, m["guard"])                 # step 4: clean re-verify
             if not guard_green(m["guard"], rc2, out2):
-                why = f" — {out2}" if rc2 is None else f" (rc={rc2})"
+                why = f" — {in_line(out2)}" if rc2 is None else f" (rc={rc2})"
                 integrity_errors.append(f"{m['id']}: guard NOT green after restore{why}")
-                verdict, note = "ERROR", "clean re-verify failed" + why
+                before = f"; on the mutant: {in_line(out)}" if rc is None else ""
+                verdict, note = "ERROR", "clean re-verify failed" + why + before
             how, failed = caught_by(m, out) if verdict == "KILLED" else ("", [])
             results.append({**m, "verdict": verdict, "note": note, "out": out, "how": how, "failed": failed})
             flag = {"KILLED": "killed", "SURVIVED": "SURVIVED ⚠", "ABSTAINED": "ABSTAINED ⚠",
@@ -1367,11 +1377,11 @@ def main():
                         trouble = exc
                         unresolved += [f"{key} (clean-up failed)"] + [f"{k} (not run)" for k in others[i + 1:]]
                         break
-                    v, _ = classify(key, rc, out)
+                    v, note = classify(key, rc, out)
                     if v == "KILLED":
                         caught.append(key)
                     elif v != "SURVIVED":
-                        unresolved.append(f"{key} ({v})")
+                        unresolved.append(f"{key} ({v}: {note})" if rc is None else f"{key} ({v})")
             finally:
                 open(path, "w", encoding="utf-8").write(pristine[r["file"]])
             if caught:

@@ -6,6 +6,7 @@ the output open turned a program that had answered in time into a timeout.
 """
 import importlib
 import inspect
+import io
 import os
 import shutil
 import signal
@@ -267,8 +268,20 @@ def test_control_text_is_decoded_as_subprocess_run_does(module, box):
 
 
 def test_control_a_program_that_cannot_start_raises_as_before(module, box):
-    with pytest.raises(FileNotFoundError):
+    with pytest.raises(FileNotFoundError) as caught:
         module.run_group([str(box / "absent")], NO_LIMIT)
+    assert caught.value.started is False
+
+
+def test_an_error_after_the_start_says_that_the_program_was_started(module, box, monkeypatch):
+    class Unreadable(io.FileIO):
+        def read(self, *_args):
+            raise OSError(5, "Input/output error")
+    names = iter((box / "out", box / "err"))
+    monkeypatch.setattr(module.tempfile, "TemporaryFile", lambda _mode: Unreadable(next(names), "w+"))
+    with pytest.raises(OSError, match="Input/output error") as caught:
+        module.run_group(write_program(box, "print('answer')\n"), NO_LIMIT, cwd=box)
+    assert caught.value.started is True
 
 
 # --- the mutation harness ------------------------------------------------------------------------
