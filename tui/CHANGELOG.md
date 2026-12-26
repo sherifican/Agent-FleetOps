@@ -1,5 +1,8 @@
 ## Unreleased
 
+- `fleet tail` prints the last lines of a dispatch's output, or of its log. Before, it printed no output at all, even for a finished dispatch.
+  Its JSON has `running`, `outcome`, `rc` and one list, `tail`, in the place of `out_tail` and `log_tail`. A dispatch that has no output yet is told from one that does not exist.
+- If the output of a dispatch cannot be read, the output window and `fleet postmortem` still show the brief and the status, and name the reason.
 - RECEIPTS and DOWNLOADS say so if a file is there and could not be read: `desk: receipts file could not be read`, `1 download file could not be
   read`. Before, such a file looked like one that has no rows. A missing file is no fault and is not named.
 - The bottom border of a scrolled panel says how many lines are above and below also in a narrow panel: `3 above · 9 below` if
