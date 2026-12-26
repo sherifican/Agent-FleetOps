@@ -851,8 +851,10 @@ def audit(root):
                 if truncated:
                     cut += 1
                     rec["truncated"] = True
-                else:
+                elif os.path.exists(fp):
                     failed += 1
+                else:                             # it was there before the call
+                    gone += 1
             else:
                 checked += 1
                 d = "⚠DIFF" if rec["audit"].get("disagree") else "ok"
@@ -862,9 +864,10 @@ def audit(root):
             recs[0]["_audit_source"] = [source, _audit_digest(source, recs)]
         for rec in recs:
             fh.write(json.dumps(rec) + "\n")
+        if gone or failed or cut:                 # said here, so also when the audit is not published
+            print(f"audit: {gone + failed + cut} of {len(recs)} frames UNMEASURED ({gone} picture missing, {failed} call or reply failed, {cut} token limit)")
     print(f"audit: {checked} frames re-checked by {display_value(AUDITOR_MODEL)} · {disagree} disagreements · {corrected} corrected/augmented → records_audited.jsonl")
     if gone or failed or cut:
-        print(f"audit: {gone + failed + cut} of {len(recs)} frames UNMEASURED ({gone} picture missing, {failed} call or reply failed, {cut} token limit)")
         return 2
 
 

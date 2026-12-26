@@ -920,15 +920,15 @@ and all audited rows. The stamp identifies the input. It says nothing about
 whether a model could measure a frame.
 
 `audit` counts a frame as re-checked only if the second model answered `true`
-or `false` to `correct`. A missing picture, a failed call, an answer without
-that yes or no, and an answer cut off at the token limit are printed as
-UNMEASURED and counted apart. Such a frame keeps the first model's answer, the
-audit is still written, and the stage exits 2. `gc`, `assemble` and the other
-readers use such an audit and say on stderr how many frames have no second
-opinion. An audit that would replace a fuller one of the same records, for
-example because `gc` has removed pictures in between, is not written: the
-stage says so and exits 2, and the fuller one stays. Move that one away to
-replace it all the same.
+or `false` to `correct`. The other frames are printed as UNMEASURED and counted
+under three reasons: the picture is missing, the call failed or its answer had
+no such yes or no, the answer was cut off at the token limit. Such a frame
+keeps the first model's answer, the audit is still written, and the stage exits
+2. `gc`, `assemble` and the other readers use such an audit and say on stderr
+how many frames have no second opinion. An audit that would replace a fuller
+one of the same records, for example because `gc` has removed pictures in
+between, is not written: the stage says so and exits 2, and the fuller one
+stays. Move that one away to replace it all the same.
 
 `gc`, `crossmodal` and `assemble` prefer a verified current audit. With no
 audit they use the primary records. An intact audit from another run stays

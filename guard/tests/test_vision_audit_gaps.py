@@ -7,6 +7,7 @@ import pytest
 import vision_ingest as vi
 
 GOOD = '{"correct": true, "keep": true, "companion_score": 9, "missed": "", "note": "fine"}'
+WRONG = '{"correct": false, "keep": false, "companion_score": 0, "missed": "words only the auditor saw", "note": "wrong"}'
 
 
 @pytest.fixture
@@ -47,6 +48,14 @@ def test_control_a_full_audit(video, monkeypatch, capsys):
     assert capsys.readouterr().err == ""
 
 
+def test_a_no_is_a_second_opinion(video, monkeypatch, capsys):
+    assert audit(video, monkeypatch, GOOD, WRONG, GOOD) in (None, 0)
+    out = capsys.readouterr().out
+    assert "audit: 3 frames re-checked" in out and "1 corrected" in out and "UNMEASURED" not in out
+    row = rows(video)[1]
+    assert (row["audit"]["correct"], row["audit_vetoed"], row["keep"]) == (False, True, False)
+
+
 def test_a_missing_picture_is_named_and_counted(video, monkeypatch, capsys):
     (video / "vision/_temp/f2.jpg").unlink()
     assert audit(video, monkeypatch, GOOD, GOOD) == 2
@@ -81,6 +90,16 @@ def test_every_kind_is_counted_apart(video, monkeypatch, capsys):
     assert [bool(r.get("truncated")) for r in rows(video)] == [False, False, True]
 
 
+def test_a_picture_that_goes_during_the_call_is_a_missing_picture(video, monkeypatch, capsys):
+    def goes(path, row):
+        (video / "vision/_temp" / row["frame"]).unlink()
+        return open(path, "rb").read()
+
+    monkeypatch.setattr(vi, "_ollama_audit_call", goes)
+    assert vi.audit(video) == 2
+    assert "audit: 3 of 3 frames UNMEASURED (3 picture missing, 0 call or reply failed, 0 token limit)" in capsys.readouterr().out
+
+
 @pytest.mark.parametrize("gap", ["picture", "reply", "token limit"])
 def test_a_poorer_audit_does_not_replace_a_fuller_one(video, monkeypatch, capsys, gap):
     audit(video, monkeypatch, GOOD, GOOD, GOOD)
@@ -94,8 +113,9 @@ def test_a_poorer_audit_does_not_replace_a_fuller_one(video, monkeypatch, capsys
     with pytest.raises(SystemExit) as stop:
         audit(video, monkeypatch, *answers)
     assert stop.value.code == 2 and path.read_bytes() == before
-    err = capsys.readouterr().err
+    out, err = capsys.readouterr()
     assert "records_audited.jsonl" in err and "checked more frames" in err
+    assert "audit: 1 of 3 frames UNMEASURED" in out and "re-checked" not in out
     assert not list(path.parent.glob("*.part"))
 
 
@@ -120,30 +140,37 @@ def test_only_an_intact_audit_of_these_records_is_protected(video, monkeypatch, 
 
 
 def test_a_fuller_audit_that_ends_meanwhile_is_protected(video, monkeypatch, capsys):
-    original, begun = vi._ollama_audit_call, []
+    """The other audit ends at the last moment: just before this one gets the lock to publish."""
+    original, lock, begun = vi._ollama_audit_call, vi._record_lock, []
 
-    def overlapping(path, row):
-        if not begun:
-            begun.append(1)
+    def lock_after_the_other(tmp):
+        begun.append(1)
+        if len(begun) == 2:             # 1 = before the first call, 2 = to publish, more = the other audit's own
             with monkeypatch.context() as patch:
                 patch.setattr(vi, "_ollama_audit_call", original)
                 audit(video, patch, GOOD, GOOD, GOOD)
-        return "no"
+        return lock(tmp)
 
-    monkeypatch.setattr(vi, "_ollama_audit_call", overlapping)
+    monkeypatch.setattr(vi, "_ollama_audit_call", lambda path, row: "no")
+    monkeypatch.setattr(vi, "_record_lock", lock_after_the_other)
     with pytest.raises(SystemExit) as stop:
         vi.audit(video)
     assert stop.value.code == 2 and [r["audit"]["correct"] for r in rows(video)] == [True] * 3
+    assert "checked more frames" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize("stage", ["gc", "assemble"])
 def test_the_readers_say_that_the_audit_has_gaps(video, monkeypatch, capsys, stage):
     (video / "source").mkdir()
     (video / "source/transcript_clean.txt").write_text("transcript")
-    audit(video, monkeypatch, GOOD, "no", GOOD)
+    audit(video, monkeypatch, WRONG, "no", GOOD)
     capsys.readouterr()
     getattr(vi, stage)(video)
     err = capsys.readouterr().err
+    if stage == "gc":
+        assert [r["companion_score"] for r in json.loads((video / "vision/companions.json").read_text())] == [9]
+    else:
+        assert any("words only the auditor saw" in p.read_text() for p in (video / "vision").rglob("*") if p.is_file() and "_temp" not in str(p))
     assert err.count("\n") == 1 and "1 of 3 frames" in err and "no second opinion" in err
 
 
