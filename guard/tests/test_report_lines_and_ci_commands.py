@@ -2199,6 +2199,20 @@ def test_runner_multiline_scratch_error(tmp_path, command, tool, why):
      "Increase timeout, check connectivity, or retry"),
     ('{}\nwrapper\n{"stop_reason":"refusal","result":"The operation timed out."}\n', "timeout",
      "Increase timeout, check connectivity, or retry"),
+    ('wrapper\n{"usage":1},\n{"stop_reason":"refusal","result":"The operation timed out."}\n', "timeout",
+     "Increase timeout, check connectivity, or retry"),
+    ('wrapper\n{"usage":1} [\n{"stop_reason":"refusal","result":"The operation timed out."}\n]\n', "timeout",
+     "Increase timeout, check connectivity, or retry"),
+    ('wrapper\n{"stop_reason":"refusal"} {"usage":1},\n{"finish_reason":"error"}\n]\ntimed out\n', "timeout",
+     "Increase timeout, check connectivity, or retry"),
+    ('wrapper\n\n    archived output\n\n{"stop_reason":"refusal","result":"The operation timed out."}\n', "timeout",
+     "Increase timeout, check connectivity, or retry"),
+    ('wrapper\n \tarchived output\n{"stop_reason":"refusal","result":"The operation timed out."}\n', "timeout",
+     "Increase timeout, check connectivity, or retry"),
+    ('wrapper\n    \n{"stop_reason":"refusal","result":"The operation timed out."}\n', "success_no_deliverable",
+     "Check the provider's end reason first"),
+    ('wrapper\n{"usage":1} {"stop_reason":"refusal","result":"The operation timed out."}\n', "success_no_deliverable",
+     "Check the provider's end reason first"),
 ], ids=["apparent-refusal", "refusal-beside-timeout", "plain-timeout", "provider-refusal", "provider-stop",
         "quoted-refusal", "timeout-explains-failure", "timeout-explains-in-its-own-sentence", "timeout-explains-after-since",
         "refusal-without-end-reason",
@@ -2215,7 +2229,11 @@ def test_runner_multiline_scratch_error(tmp_path, command, tool, why):
         "refusal-behind-a-hyphen-and-backticks", "text-behind-an-attempt",
         "text-behind-a-record", "refusal-in-an-array",
         "refusal-later-in-an-array", "attempts-on-one-line",
-        "refusal-after-an-empty-record"])
+        "refusal-after-an-empty-record",
+        "refusal-behind-a-record-and-a-comma", "refusal-behind-a-record-and-a-bracket",
+        "attempts-on-one-line-in-an-array", "refusal-behind-an-indented-block",
+        "refusal-behind-a-line-with-a-tab", "refusal-behind-a-line-of-spaces",
+        "refusal-behind-usage-on-one-line"])
 def test_postmortem_checks_the_provider_before_suggesting_a_repeat(tmp_path, log, kind, advice):
     classification = json.loads(_postmortem(tmp_path, log))["classification"]
     assert (classification["class"], classification["suggested_next"]) == (kind, advice)

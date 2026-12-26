@@ -17,6 +17,7 @@ _CAUSE = re.compile(r"\s*(?:(?:this|that|it)(?:\s+(?:is|was|happened)|'s)\s+)?(?
 _SPACE = re.compile(r"\s*")
 
 _RECORD = re.compile(r" {0,3}(?=\{)")
+_INDENTED = re.compile(r" {4}| {0,3}\t")
 # What follows such a line is quoted or part of a longer JSON text: the start of a code block, in a quotation or a list too,
 # or an open bracket or a comma at its end. "```word``` more" is code inside a sentence.
 _QUOTATION = re.compile(r"(?:\s|>|[-*+]\s|\d+[.)]\s)*(?:`{3,}[^`]*$|~{3})|.*[\[{,]$")
@@ -45,24 +46,26 @@ def _last_record(text: str) -> dict | None:
 
 def _wrapped_record(text: str) -> dict | None:
     """The last record with an end reason or a result behind at most three lines of a wrapper. It has to start its line,
-    after three spaces at most. Blank lines and the lines of a record do not count."""
+    after three spaces at most, or follow another record on it. Blank lines and the lines of a record do not count."""
     last, place, lines = None, 0, 0
     while place < len(text):
         if start := _RECORD.match(text, place):
             try:
-                record, place = json.JSONDecoder().raw_decode(text, start.end())
+                record, after = json.JSONDecoder().raw_decode(text, start.end())
             except (ValueError, RecursionError):
                 pass
             else:
+                end = text.find("\n", after) + 1 or len(text)
+                if _QUOTATION.match(text[after:end].strip()):
+                    break
                 if any(isinstance(record.get(key), str) and record[key].strip() for key in ("stop_reason", "finish_reason", "result")):
                     last = record
-                if not _RECORD.match(text, place):
-                    place = text.find("\n", place) + 1 or len(text)
+                place = after if _RECORD.match(text, after) else end
                 continue
         end = text.find("\n", place) + 1 or len(text)
         line = text[place:end].strip()
         lines += bool(line)
-        if lines > 3 or _QUOTATION.match(line):
+        if lines > 3 or line and _INDENTED.match(text, place) or _QUOTATION.match(line):
             break
         place = end
     return last
