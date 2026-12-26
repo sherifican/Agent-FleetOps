@@ -1289,7 +1289,7 @@ def video(tmp_path, monkeypatch):
     (root / "vision/_temp/manifest.json").write_text(json.dumps([record]))
     (root / "vision/_temp/records.jsonl").write_text(json.dumps(record) + "\n")
     (root / "source/transcript_clean.txt").write_text("x")
-    answer = json.dumps({"on_screen": SAID, "verbatim": "", "keep": True, "keep_reason": SAID, "note": SAID, "companion_score": 8, "verdict": SAID,
+    answer = json.dumps({"on_screen": SAID, "verbatim": "", "correct": True, "keep": True, "keep_reason": SAID, "note": SAID, "companion_score": 8, "verdict": SAID,
                          "topical_coherence": SAID, "injected_segments": [{"quote": "q " + AZURE, "why": SAID}]})
     for call in ("_gemma_call", "_ollama_text_call", "_ollama_audit_call"):
         monkeypatch.setattr(v, call, lambda *a: answer)
@@ -1800,7 +1800,7 @@ REVIEWED = {
     "video_backlog_diff.py": (
         'kind.__name__'),
     "vision_ingest.py": (
-        "COMPANION_MIN ; PHASH_DIST ; Q ; RESERVE_EXTRA ; cap ; dur_floor ; g[0] ; kind.__name__ ; ledger ; "
+        "COMPANION_MIN ; PHASH_DIST ; Q ; RESERVE_EXTRA ; _unmeasured(rows) ; cap ; dur_floor ; g[0] ; kind.__name__ ; ledger ; "
         "n_dropped ; name ; pf_stats['unreadable'] ; target"),}
 
 
