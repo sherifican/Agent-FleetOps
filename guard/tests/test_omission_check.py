@@ -139,7 +139,7 @@ def test_a_file_that_cannot_be_read_is_not_measured():
            "the key is a list": '{"id": ["a"]}\n', "the key is true": '{"id": true}\n', "the key is a fraction": '{"id": 1.5}\n',
            "the key is null": '{"id": null}\n', "a name twice in one object": '{"id": "a", "seq": "MKV", "seq": "", "keep": true}\n',
            "no JSON number": '{"id": "a", "v": NaN}\n', "too deep": '{"id": "a", "v": ' + "[" * 100000 + "]" * 100000 + "}\n",
-           "too large a number": '{"id": "a", "v": 1e99999999999999999999}\n',
+           "too large a number": '{"id": "a", "v": 1E+99999999999999999999}\n',
            "too many digits": '{"id": "a", "v": ' + "9" * 5000 + "}\n", "not UTF-8": b'{"id": "a", "v": "\xff"}\n', "text after the list": "[]\nx",
            "a list that is cut off": '[{"id": "a"}'}
     for name, text in bad.items():
