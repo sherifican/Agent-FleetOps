@@ -226,32 +226,24 @@ def test_archive_checks_the_rows_before_the_first_copy(video, two_kept, backup, 
     assert (video / "vision/companions.json").read_text() == text
 
 
-@pytest.mark.parametrize("change", ["other text", "appeared"])
-def test_a_list_that_changed_meanwhile_is_not_overwritten(video, two_kept, backup, monkeypatch, capsys, change):
+def test_a_list_that_changed_meanwhile_is_not_overwritten(video, two_kept, backup, monkeypatch, capsys):
     vi.gc(video)
     path = video / "vision/companions.json"
-    first, pictures = path.read_text(), names(video)
-    if change == "appeared":
-        path.unlink()
+    pictures = names(video)
     copy, done = vi.shutil.copy2, []
 
     def and_then_the_list_changes(src, dst):
         copy(src, dst)
         if not done:
-            path.write_text("[]\n" if change == "other text" else first)
+            path.write_text("[]\n")
         done.append(dst)
 
     monkeypatch.setattr(vi.shutil, "copy2", and_then_the_list_changes)
     with pytest.raises(SystemExit) as stopped:
         vi.archive(str(video))
     assert stopped.value.code == 2 and "changed" in capsys.readouterr().err
-    assert path.read_text() == ("[]\n" if change == "other text" else first)
+    assert path.read_text() == "[]\n"
     assert names(video) == pictures and len(pictures) == 2
-    if change == "appeared":            # a later run finds the pictures at the backup and completes the list
-        monkeypatch.setattr(vi.shutil, "copy2", copy)
-        vi.archive(str(video))
-        wanted = [dict(r, backup_path=str(backup / "companions" / r["file"])) for r in json.loads(first)]
-        assert listed(video) == wanted and all(os.path.isfile(r["backup_path"]) for r in wanted)
 
 
 @pytest.mark.parametrize("shape", ["a directory", "unreadable"])
@@ -560,3 +552,105 @@ def test_a_copy_that_cannot_be_read_when_the_list_is_written_is_not_the_only_one
     vi.archive(str(video))
     assert names(video) == [rows[0]["file"]]
     assert any(rows[0]["file"] in line and "KEPT on primary" in line for line in capsys.readouterr().out.splitlines())
+
+
+def other_records(video, change=" and more"):
+    """The same frames read again: names, times and scores stay, the text and with it the stamp of the records change."""
+    path = video / "vision/_temp/records.jsonl"
+    rows = [json.loads(line) for line in path.read_text().splitlines()]
+    for row in rows:
+        row["on_screen"] += change
+    run = vi._run_id("t" * 32, rows)
+    path.write_text("".join(json.dumps(dict(r, _run=run)) + "\n" for r in rows))
+
+
+@pytest.mark.parametrize("folder,name", [("keeps", "companions.json"), ("reserve", "reserve.json")])
+@pytest.mark.parametrize("hashed", [True, False])
+def test_a_picture_of_other_records_is_not_taken_for_the_missing_one(video, two_kept, capsys, folder, name, hashed):
+    """It has the right name, and the list of the other records names it. gc stops, and a second run says the same."""
+    vi.gc(video)
+    path = video / "vision" / name
+    if not hashed:
+        path.write_text(json.dumps([{k: v for k, v in r.items() if k != "sha256"} for r in listed(video, name)]))
+    other_records(video)
+    old = path.read_bytes()
+    for keep in {"keeps", "reserve"} - {folder}:      # only the folder under test still holds pictures
+        shutil.rmtree(video / "vision" / keep)
+    held = names(video, folder)
+    for _ in range(2):
+        with pytest.raises(SystemExit) as stopped:
+            vi.gc(video)
+        err = capsys.readouterr().err
+        assert stopped.value.code == 2 and path.read_bytes() == old and names(video, folder) == held
+        assert all(n in err for n in held) and "other records" in err and "no picture was moved" in err
+
+
+def test_a_run_that_was_cut_off_is_completed_although_a_list_of_other_records_is_there(video, two_kept):
+    """The pictures had moved, the list had not been written: their bytes are not those that the old list names."""
+    vi.gc(video)
+    old = {n: (video / "vision" / n).read_bytes() for n in ("companions.json", "reserve.json")}
+    other_records(video)
+    for keep in ("keeps", "reserve"):
+        for picture in (video / "vision" / keep).glob("*.jpg"):
+            picture.write_bytes(b"new " + picture.read_bytes())
+    assert vi.gc(video) in (None, 0)
+    assert [r["file"] for r in listed(video)] == names(video) and all("and more" in r["on_screen"] for r in listed(video))
+    assert (video / "vision/companions.json").read_bytes() != old["companions.json"]
+
+
+def test_a_new_picture_replaces_the_one_of_other_records(video, two_kept):
+    vi.gc(video)
+    other_records(video)
+    for i in (1, 2, 3):
+        (video / f"vision/_temp/f{i}.jpg").write_bytes(b"new picture %d" % i)
+    assert vi.gc(video) in (None, 0)
+    for row in listed(video):
+        data = (video / "vision/keeps" / row["file"]).read_bytes()
+        assert data.startswith(b"new") and row["sha256"] == hashlib.sha256(data).hexdigest()
+
+
+@pytest.mark.parametrize("folder", ["keeps", "reserve"])
+def test_a_folder_that_cannot_be_made_stops_gc_before_the_first_move(video, two_kept, capsys, folder):
+    (video / "vision" / folder).write_text("a file is in the way")
+    with pytest.raises(SystemExit) as stopped:
+        vi.gc(video)
+    assert stopped.value.code == 2
+    err = capsys.readouterr().err
+    assert err.startswith("gc: ") and folder in err and "no picture was moved" in err
+    assert sorted(p.name for p in (video / "vision/_temp").glob("*.jpg")) == ["f1.jpg", "f2.jpg", "f3.jpg"]
+    assert not (video / "vision/companions.json").exists()
+
+
+@pytest.mark.parametrize("depth", ["run", "companions"])
+def test_a_folder_that_cannot_be_made_stops_archive_before_the_first_copy(video, two_kept, backup, capsys, depth):
+    vi.gc(video)
+    before = listed(video), names(video)
+    blocked = backup if depth == "run" else backup / "companions"
+    blocked.parent.mkdir(parents=True)
+    blocked.write_text("a file is in the way")
+    with pytest.raises(SystemExit) as stopped:
+        vi.archive(str(video))
+    err = capsys.readouterr().err
+    assert stopped.value.code == 2 and err.startswith("archive: ") and "no picture was moved" in err
+    assert (listed(video), names(video)) == before
+
+
+def test_archive_moves_no_picture_without_a_list(video, two_kept, backup, capsys):
+    """At the backup nothing would say what they show, and gc would not find them again."""
+    vi.gc(video)
+    (video / "vision/companions.json").unlink()
+    held = names(video)
+    with pytest.raises(SystemExit) as stopped:
+        vi.archive(str(video))
+    err = capsys.readouterr().err
+    assert stopped.value.code == 2 and "companions.json is missing" in err and "gc <root>" in err
+    assert names(video) == held and not list(backup.rglob("*.jpg"))
+    assert vi.gc(video) in (None, 0)
+    vi.archive(str(video))
+    assert all("backup_path" in r for r in listed(video)) and names(video) == []
+
+
+def test_archive_without_pictures_and_without_a_list_still_copies_the_synthesis(video, backup):
+    (video / "vision/SYNTHESIS_x.md").write_text("text")
+    vi.archive(str(video))
+    assert (backup / "SYNTHESIS_x.md").read_text() == "text"

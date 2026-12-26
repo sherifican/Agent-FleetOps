@@ -154,6 +154,7 @@ def test_archive_mount_and_hash_control(monkeypatch, tmp_path):
     keeps.mkdir(parents=True)
     image = keeps / 'fixture.jpg'
     image.write_bytes(b'fixture image')
+    (primary / 'vision' / 'companions.json').write_text('[{"tc": "00:01"}]')
     mount = tmp_path / 'backup'
     monkeypatch.setattr(vi, 'BACKUP_MOUNT', str(mount))
     monkeypatch.setattr(vi, 'BACKUP_ROOT', str(mount / 'archive'))
@@ -187,6 +188,7 @@ def _staged(tmp_path, monkeypatch, payload=b'fixture image'):
     keeps.mkdir(parents=True)
     image = keeps / 'fixture.jpg'
     image.write_bytes(payload)
+    (primary / 'vision' / 'companions.json').write_text('[{"tc": "00:01"}]')
     mount = tmp_path / 'backup'
     monkeypatch.setattr(vi, 'BACKUP_MOUNT', str(mount))
     monkeypatch.setattr(vi, 'BACKUP_ROOT', str(mount / 'archive'))
@@ -421,7 +423,7 @@ def test_the_synthesis_copy_lands_at_its_own_leaf_inside_the_run_directory(monke
     assert landed.is_file(), \
         'the synthesis must be copied to a leaf named for its source, not left to copy2 to choose'
     assert landed.read_text(encoding='utf-8') == 'the synthesis\n', 'and it must carry the bytes'
-    assert sorted(p.name for p in run_dir.iterdir()) == ['SYNTHESIS_run.md', 'companions'], \
+    assert sorted(p.name for p in run_dir.iterdir()) == ['SYNTHESIS_run.md', 'companions', 'companions.json'], \
         'nothing else may appear in the run directory'
 
 
@@ -581,10 +583,13 @@ def test_report_publication(video, monkeypatch, stage, leaf, existing):
         path.write_text("[]" if stage == "archive" else "earlier report")
         path.chmod(0o2640)
         earlier = path.stat()
-    assert getattr(vi, stage)(str(video)) in (None, 0)
-    if stage == "archive" and not existing:
-        assert not path.exists() and (mount / "archive/source/companions/fixture.jpg").is_file()
+    elif stage == "archive":      # without its list nothing moves
+        path.unlink()
+        with pytest.raises(SystemExit) as stopped:
+            vi.archive(str(video))
+        assert stopped.value.code == 2 and not path.exists() and not list(mount.rglob("*.jpg"))
         return
+    assert getattr(vi, stage)(str(video)) in (None, 0)
     text = path.read_text()
     if stage == "assemble":
         assert "### [00:01] text" in text

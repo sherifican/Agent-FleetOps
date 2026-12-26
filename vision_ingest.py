@@ -1132,8 +1132,18 @@ def gc(root):
         return _dispose_frames(root, recs, identity)
 
 
-def _earlier_rows(path, identity):
-    """The rows of a list that an earlier gc wrote from the same records, by the name of their picture."""
+def _folder(stage, path):
+    """Make a folder. A stage that cannot have it stops here, before the first picture moves."""
+    try:
+        os.makedirs(path, exist_ok=True)
+    except OSError as exc:
+        print(f"{stage}: a folder cannot be made ({display_value(str(exc))}), no picture was moved", file=sys.stderr)
+        raise SystemExit(2)
+
+
+def _earlier_rows(path, identity, *, same=True):
+    """The rows of a list that an earlier gc wrote from the same records, by the name of their picture.
+    With `same` off: the rows that carry the stamp of other records."""
     if not os.path.isfile(path):      # a pipe would block the reader
         return {}
     try:
@@ -1143,16 +1153,21 @@ def _earlier_rows(path, identity):
         return {}
     found = {}
     for r in rows if isinstance(rows, list) else ():
-        if isinstance(r, dict) and r.get("_records_sha256") == identity:
+        if isinstance(r, dict) and isinstance(r.get("_records_sha256"), str) and (r["_records_sha256"] == identity) == same:
             name = r.get("file") or r.get("backup_path")      # a list of an earlier version has no "file"
             if isinstance(name, str):
                 found[os.path.basename(name)] = r
     return found
 
 
+def _kept_name(r):
+    """The name that a chosen picture gets in keeps/ or reserve/."""
+    return f"{r['tc'].replace(':', 'm')}_s{r.get('companion_score', 0)}_{r['frame']}"
+
+
 def _dispose_frames(root, recs, identity):
     tmp = f"{root}/vision/_temp"; keeps = f"{root}/vision/keeps"
-    os.makedirs(keeps, exist_ok=True)
+    _folder("gc", keeps)
     # candidates = irreducible-visual (keep) AND companion_score >= MIN → dedup → duration-scaled strict cap.
     cands = _dedup_companions([r for r in recs if r.get("keep") and r.get("companion_score", 0) >= COMPANION_MIN
                                and r.get("keep_reason") != "CALL_FAIL"])
@@ -1177,16 +1192,29 @@ def _dispose_frames(root, recs, identity):
     res_idx = {r["idx"] for r in reserve}
     resdir = f"{root}/vision/reserve"
     if reserve:
-        os.makedirs(resdir, exist_ok=True)
+        _folder("gc", resdir)
     lists = [f"{root}/vision/{name}" for name in ("companions.json", "reserve.json")]
     earlier = [_earlier_rows(path, identity) for path in lists]
+    # A picture of the right name can be left over from other records: their list names it, and its bytes are the same.
+    others, foreign = [_earlier_rows(path, identity, same=False) for path in lists], []
+    for rows, folder, chosen in ((others[0], keeps, selected), (others[1], resdir, reserve)):
+        for r in chosen:
+            stamp, old = _kept_name(r), rows.get(_kept_name(r))
+            if (old and not os.path.exists(f"{tmp}/{r['frame']}") and os.path.isfile(f"{folder}/{stamp}")
+                    and (not old.get("sha256") or _sha256_of(f"{folder}/{stamp}") in (None, old["sha256"]))):
+                foreign.append(stamp)
+    if foreign:
+        for stamp in foreign:
+            print(f"gc: {display_value(stamp)} is a picture of other records, and the one of these records is missing", file=sys.stderr)
+        print("gc: no picture was moved. Move the named pictures away, or run extract <root> and gemma <root> again", file=sys.stderr)
+        raise SystemExit(2)
     moved = reserved = deleted = left = again = 0
     lost, stuck, logs = [], [], ([], [])
     # Both lists are opened before the first picture moves: a list that cannot be written stops gc while nothing has changed.
     with _report(lists[0]) as sel_fh, _report(lists[1]) as res_fh:
         for r in sorted(recs, key=lambda r: r["ts"]):
             fp = f"{tmp}/{r['frame']}"
-            stamp = f"{r['tc'].replace(':', 'm')}_s{r.get('companion_score',0)}_{r['frame']}"
+            stamp = _kept_name(r)
             if r["idx"] in keep_idx or r["idx"] in res_idx:
                 n, folder = (0, keeps) if r["idx"] in keep_idx else (1, resdir)
                 row = {"_records_sha256": identity, "tc": r["tc"], "file": stamp, "companion_score": r.get("companion_score", 0),
@@ -1509,7 +1537,7 @@ def archive(root):
     run_dir = f"{BACKUP_ROOT}/{slug}"
     if not _contained(run_dir, mount):
         print("archive: destination escapes the configured mount — SKIP (companions stay on primary)"); return
-    os.makedirs(run_dir, exist_ok=True)
+    _folder("archive", run_dir)
     dest = f"{run_dir}/companions"
     if not _contained(dest, mount):
         print("archive: destination escapes the configured mount — SKIP (companions stay on primary)"); return
@@ -1534,6 +1562,9 @@ def archive(root):
             print("archive: companions.json has a row without a time or with an unusable file name, nothing was copied. "
                   "Run gc <root> to write the list again.", file=sys.stderr)
             raise SystemExit(2)
+        if before is None and glob.glob(f"{glob.escape(keeps)}/*.jpg"):
+            print("archive: companions.json is missing, nothing was copied. Run gc <root> to write it.", file=sys.stderr)
+            raise SystemExit(2)
         _archive_files(root, keeps, mount, slug, dest, cp, comp, before)
 
 
@@ -1548,7 +1579,7 @@ def _backup_name(row, copied, pictures, everywhere):
 
 
 def _archive_files(root, keeps, mount, slug, dest, cp, comp, before):
-    os.makedirs(dest, exist_ok=True)
+    _folder("archive", dest)
     moved, corrupt, suspect, unlisted = [], 0, set(), set()
     manifest_copied = synthesis_copied = False
     pictures = sorted(glob.glob(f"{keeps}/*.jpg"))

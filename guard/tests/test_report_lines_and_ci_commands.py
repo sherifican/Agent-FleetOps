@@ -1348,6 +1348,7 @@ def test_the_archive_of_a_video(video, capsys, monkeypatch, tmp_path):
     monkeypatch.setattr(v, "BACKUP_ROOT", str(tmp_path / "b" / ODD))
     monkeypatch.setattr(v.os.path, "ismount", lambda _p: True)
     keep.write_bytes(b"x")
+    (root / "vision/companions.json").write_text('[{"tc": "00:01"}]')
     there.mkdir(parents=True)
     v.archive(str(root))
     assert_no_command(capsys.readouterr().out, "configured mount for %s.jpg' — KEPT" % SHOWN, "/%s/v\\n::error::v/companions' (verified)" % SHOWN[1:])
