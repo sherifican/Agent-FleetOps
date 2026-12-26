@@ -11,15 +11,17 @@ class Rows(list):
     """A reader's rows: an ordinary list that also says how many rows were left out.
 
     `unusable` counts rows that are not blank and could not be used; `by_box` splits that count by box.
-    `unread` counts files that are there and could not be read; the readers of background agents, jobs, boxes and playlists
-    set it. The last three also count their entries in `unusable`.
+    `unread` counts files that are there and could not be read; the readers of receipts, downloads, background agents, jobs,
+    boxes and playlists set it. The last three also count their entries in `unusable`. `unread_boxes` names the boxes whose
+    receipts file that is.
     """
 
-    def __init__(self, rows=(), unusable=0, by_box=None, unread=0):
+    def __init__(self, rows=(), unusable=0, by_box=None, unread=0, unread_boxes=()):
         super().__init__(rows)
         self.unusable = unusable
         self.by_box = dict(by_box or {})
         self.unread = unread
+        self.unread_boxes = list(unread_boxes)
 
 
 class _Written(float):
@@ -159,7 +161,8 @@ def _status(rc, size):
 
 
 def read_receipts(path, box="local", limit=8):
-    """Read JSONL receipts newest-first; bad rows are skipped and counted, unavailable paths are empty.
+    """Read JSONL receipts newest-first; bad rows are skipped and counted.
+    No rows for a missing file; `unread` set for one that is there and could not be read.
 
     The keys are documented in tui/README.md under "Receipt fields".
     """
@@ -181,15 +184,22 @@ def read_receipts(path, box="local", limit=8):
             except Exception:
                 unusable += 1
         return Rows(sorted(rows, key=lambda row: row.ts.order, reverse=True)[:limit], unusable, {box: unusable})
-    except Exception:
+    except (FileNotFoundError, NotADirectoryError):
         return Rows()
+    except Exception:
+        return Rows(unread=1)
 
 
 def from_boxes(boxes, limit=8):
     rows, by_box = [], {}
+    unread = []
+    files = 0
     for box in boxes or []:
         if getattr(box, "receipts_path", ""):
             found = read_receipts(box.receipts_path, box.name, limit)
             rows.extend(found)
             by_box[box.name] = by_box.get(box.name, 0) + found.unusable
-    return Rows(sorted(rows, key=lambda row: row.ts.order, reverse=True)[:limit], sum(by_box.values()), by_box)
+            files += found.unread
+            if found.unread != 0 and box.name not in unread:
+                unread.append(box.name)
+    return Rows(sorted(rows, key=lambda row: row.ts.order, reverse=True)[:limit], sum(by_box.values()), by_box, unread=files, unread_boxes=unread)

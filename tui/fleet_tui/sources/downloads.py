@@ -5,8 +5,9 @@ from fleet_tui.sources.receipts import Rows, json_rows, screen_text
 
 
 def read_downloads(path, default_box="local", limit=8):
-    """Read JSONL downloads newest-first; bad rows are skipped and counted, unavailable paths are empty. A row whose `ts` is `true`
-    or `false` is a bad one, as one with a text that is no number: neither is a time."""
+    """Read JSONL downloads newest-first; bad rows are skipped and counted. No rows for a missing file; `unread` set for one
+    that is there and could not be read. A row whose `ts` is `true` or `false` is a bad one, as one with a text that is no
+    number: neither is a time."""
     try:
         rows, unusable = [], 0
         with open(path, "rb", opener=regular) as f:
@@ -23,15 +24,18 @@ def read_downloads(path, default_box="local", limit=8):
             except Exception:
                 unusable += 1
         return Rows(sorted(rows, key=lambda row: row.ts, reverse=True)[:limit], unusable)
-    except Exception:
+    except (FileNotFoundError, NotADirectoryError):
         return Rows()
+    except Exception:
+        return Rows(unread=1)
 
 
 def from_boxes(boxes, limit=8):
-    rows, unusable = [], 0
+    rows, unusable, unread = [], 0, 0
     for box in boxes or []:
         if getattr(box, "downloads_path", ""):
             found = read_downloads(box.downloads_path, box.name, limit)
             rows.extend(found)
             unusable += found.unusable
-    return Rows(sorted(rows, key=lambda row: row.ts, reverse=True)[:limit], unusable)
+            unread += found.unread
+    return Rows(sorted(rows, key=lambda row: row.ts, reverse=True)[:limit], unusable, unread=unread)

@@ -1036,6 +1036,7 @@ def format_receipt_grid(rows, boxes, width=58):
                        + ([(_receipt_row(row, width), width) for row in records[:6]] or [("[dim]n/a[/]", 3)]))
     # Under the grid, so a note never shifts one column and a box without a column is named too.
     notes = [format_unusable(count, "receipt ", name) for name, count in getattr(rows, "by_box", {}).items() if count]
+    notes += [f"[yellow]⚠ {_literal(screen_text(name))}: receipts file could not be read[/]" for name in getattr(rows, "unread_boxes", ())]
     if len(columns) == 1:
         return "\n".join([cell for cell, _ in columns[0]] + notes)
     left, right = columns
@@ -1110,4 +1111,8 @@ def format_downloads(rows):
     lines = [(_tagged("gray", _one_line(str(row.file))) + _tagged("cyan", _one_line(str(row.agent or "?")))
               + _tagged("gold", _one_line(str(row.box)))).rstrip() for row in rows or []]
     note = format_unusable(getattr(rows, "unusable", 0), "download ")
-    return "\n".join((lines or ["[dim]downloads: n/a[/]"]) + ([note] if note else []))
+    unread = getattr(rows, "unread", 0)
+    notes = [note] if note else []
+    if unread:
+        notes.append(f"[yellow]⚠ {unread} download file{'s' * (unread > 1)} could not be read[/]")
+    return "\n".join((lines or ["[dim]downloads: n/a[/]"]) + notes)

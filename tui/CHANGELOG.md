@@ -1,5 +1,7 @@
 ## Unreleased
 
+- RECEIPTS and DOWNLOADS say so if a file is there and could not be read: `desk: receipts file could not be read`, `1 download file could not be
+  read`. Before, such a file looked like one that has no rows. A missing file is no fault and is not named.
 - The bottom border of a scrolled panel says how many lines are above and below also in a narrow panel: `3 above · 9 below` if
   `more lines: 3 above · 9 below` does not fit, and `↑3 ↓9` if that does not either. Before, the text was cut under 37 columns or so, the lines below first.
 - HEALTH, `fleet status` and `fleet context` say `ollama did not answer: its loaded models are not known` if so, as MODELS does. Before, HEALTH
