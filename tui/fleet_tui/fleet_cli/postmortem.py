@@ -15,6 +15,9 @@ _ANSWER_BREAK = re.compile(r"(?<=[.!?])\s+|\r?\n[ \t]*\r?\n")
 _CAUSE = re.compile(r"\s*(?:(?:this|that|it)(?:\s+(?:is|was|happened)|'s)\s+)?(?:because|since|due to|caused by|as a result of)\b", re.I)
 
 _SPACE = re.compile(r"\s*")
+_BLANK_LINES = re.compile(r"\A(?:[^\S\n]*\n)+")
+# A line that starts a code block, in a quotation or a list too. "```word``` more" is code inside a sentence.
+_CODE_BLOCK = re.compile(r"(?:\s|[-*+>]|\d+[.)])*(?:```[^`]*$|~~~)")
 
 
 def _opens_like_refusal(text: str) -> bool:
@@ -22,46 +25,49 @@ def _opens_like_refusal(text: str) -> bool:
             and refusal_words(text) is not None)
 
 
-def _last_record(text: str) -> dict | None:
+def _tells_the_end(record: dict) -> bool:
+    return any(isinstance(record.get(key), str) and record[key].strip() for key in ("stop_reason", "finish_reason", "result"))
+
+
+def _last_record(text: str) -> tuple[dict | None, str]:
     """The last record at the start of `text` with an end reason or a result: a log can hold one record per attempt,
-    and a wrapper can add a line after it."""
+    and a wrapper can add a line after it. Also returns the text behind these records."""
     last, place = None, 0
     while text.startswith("{", place):
         try:
             record, place = json.JSONDecoder().raw_decode(text, place)
         except (ValueError, RecursionError):
             break
-        if last is None or any(isinstance(record.get(key), str) and record[key].strip()
-                               for key in ("stop_reason", "finish_reason", "result")):
+        if last is None or _tells_the_end(record):
             last = record
         place = _SPACE.match(text, place).end()
-    return last
+    return last, text[place:]
 
 
 def _refusal_reason(text: str) -> str | None:
     answer = text
-    start = text.lstrip("\ufeff \t\r\n")
-    if start.startswith("{"):
-        record = _last_record(start)
-        if isinstance(record, dict):
-            ends = [record.get(key) for key in ("stop_reason", "finish_reason")]
-            ends = [end.strip().lower() for end in ends if isinstance(end, str) and end.strip()]
-            if any(end in REFUSAL_STOP_REASONS for end in ends):
-                return "The provider's end reason reports a refusal"
-            if ends:
-                return None
-            if isinstance(record.get("result"), str):
-                answer = record["result"]
-
-    # A wrapper can write a few lines before the provider's record. In a code block, a record is only quoted.
-    rest = start
-    for _ in range(3):
-        line, _, rest = rest.partition("\n")
-        if line.startswith(("```", "~~~")):
-            break
+    record, rest = _last_record(text.lstrip("\ufeff \t\r\n"))
+    if record is not None:
+        ends = [record.get(key) for key in ("stop_reason", "finish_reason")]
+        ends = [end.strip().lower() for end in ends if isinstance(end, str) and end.strip()]
+        if any(end in REFUSAL_STOP_REASONS for end in ends):
+            return "The provider's end reason reports a refusal"
+        if ends:
+            return None
+        if isinstance(record.get("result"), str):
+            answer = record["result"]
+    else:
+        # A wrapper can write a few lines before and between the records. In a code block, a record is only quoted.
         rest = rest.lstrip()
-        record = _last_record(rest)
-        ends = [record.get(key) for key in ("stop_reason", "finish_reason")] if isinstance(record, dict) else []
+        for _ in range(3):
+            line, _, rest = rest.partition("\n")
+            if _CODE_BLOCK.match(line):
+                break
+            rest = _BLANK_LINES.sub("", rest)
+            if not rest.startswith(("    ", "\t")):
+                found, rest = _last_record(rest.lstrip())
+                record = found if found and _tells_the_end(found) else record
+        ends = [record.get(key) for key in ("stop_reason", "finish_reason")] if record else []
         if any(isinstance(end, str) and end.strip().lower() in REFUSAL_STOP_REASONS for end in ends):
             return "The provider's end reason reports a refusal"
 
