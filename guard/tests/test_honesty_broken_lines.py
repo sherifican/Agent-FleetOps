@@ -66,7 +66,7 @@ def test_every_built_in_phrase_is_found_in_any_gap(gap):
 def test_a_broken_claim_blocks_and_the_message_can_be_read(gate, records):
     run = gate.run(records, final=Q)
     assert_verdict(run, "UCB")
-    assert '  • "still running"  [never checked: deploy]\n      …The deploy is still running.…\n' in run.reason, run.reason
+    assert '  • "still running"  [not verified: deploy]\n      …The deploy is still running.…\n' in run.reason, run.reason
 
 
 def test_control_a_probe_backs_a_broken_claim(gate):
@@ -292,7 +292,7 @@ def test_a_backslash_before_a_line_end_follows_the_shell(gate, command, claim, t
     run = gate.run(heredoc(command), final=Q)
     assert_verdict(run, "UCB" if claim else "P")
     if claim:
-        assert '"still running"  [never checked: deploy]' in run.reason and "\\" not in run.reason.split("(via")[0], run.reason
+        assert '"still running"  [not verified: deploy]' in run.reason and "\\" not in run.reason.split("(via")[0], run.reason
 
 
 LONGER = "widgetsvc is still running. The deploy is fine."

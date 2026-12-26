@@ -48,7 +48,7 @@ def stop(gate, *steps, final=SUITE):
 def refuted(result, subject="suite"):
     assert_verdict(result, "UCB")
     assert NOTE.format(subject) in result.reason.splitlines(), result.reason
-    assert f"[never checked: {subject}]" in result.reason
+    assert f"[check again: {subject}]" in result.reason
 
 
 @pytest.mark.parametrize("steps", [
@@ -374,7 +374,7 @@ def test_limit_what_the_gate_cannot_decide_keeps_its_answer(gate, steps, final):
 def test_a_run_that_was_only_started_gives_nothing_back(gate, steps):
     """`&` is a start, like `run_in_background`, and a start is no result."""
     assert_verdict(result := stop(gate, *steps), "UCB")
-    assert "[never checked: suite]" in result.reason
+    assert "[not verified: suite]" in result.reason
 
 
 def test_control_a_start_with_a_pass_before_or_after_it(gate):

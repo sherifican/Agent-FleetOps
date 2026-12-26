@@ -122,7 +122,7 @@ def assert_block(run, n, missing, note=None, written=None):
     assert_record(run, scanned("UCB", records_inspected=n), stderr="")
     lines = run.reason.splitlines()
     tags = [line for line in lines if line.startswith('  • "')]
-    assert len(tags) == 1 and tags[0].endswith(f"  [never checked: {missing}]"), lines
+    assert len(tags) == 1 and tags[0].endswith(f"  [not verified: {missing}]"), lines
     assert [line for line in lines if line.startswith("  • Probe of ")] == ([note] if note else []), lines
     if written is not None:
         assert [line for line in lines if line.startswith("      written to ")] == [

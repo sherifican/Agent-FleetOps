@@ -183,6 +183,40 @@ def test_cross_sweep_names_guards_without_a_result(run, monkeypatch, caught):
     assert ("            caught elsewhere: " + ("other" if caught else "unknown") + gaps) in board, out
 
 
+@pytest.mark.parametrize("caught", [False, True])
+def test_a_sweep_that_a_failed_clean_up_ends_keeps_what_it_saw(run, monkeypatch, caught):
+    """The answers of the guards before it were dropped, and the report said "not measured"."""
+    answers = {"broken": (127, ""), **({"other": (1, "FAIL")} if caught else {})}
+    asked, real = [], m.run_guard
+
+    def guard(sandbox, key):
+        if key != "tiny" and "value = 2" in Path(sandbox, "guard/tiny.py").read_text():
+            asked.append(key)
+            if key == "stuck":
+                raise m.CleanupFailed("clean-up after guard stuck failed")
+            return answers[key]
+        return real(sandbox, key)
+
+    monkeypatch.setattr(m, "run_guard", guard)
+    rc, out = run(dict.fromkeys(["tiny", *answers, "stuck", "late", "last"], ("TINY OK", 0)),
+                  [("T1", "tiny", "alpha"), ("T2", "tiny", "alpha")])
+    assert rc == 2 and asked == [*answers, "stuck"] and "NO guard" not in out, out
+    sweep, board = out.split("SCOREBOARD")
+    gaps = " · no result: broken (ERROR), stuck (clean-up failed), late (not run), last (not run)\n"
+    assert ("  T1    " + ("caught by other guard(s): other" if caught else "inconclusive") + gaps) in sweep, out
+    assert ("            caught elsewhere: " + ("other" if caught else "unknown") + gaps) in board, out
+    assert board.count("caught elsewhere: not measured\n") == 1        # T2 was not swept
+    assert "clean-up after guard stuck failed. The sandbox may still change, so the run stopped there; " \
+           "2 of 2 mutations were judged before it" in board, out
+
+
+@pytest.mark.parametrize("says,expect,others", [
+    ("alpha w x y z", ("alpha", "beta"), "w | x | y | z"), ("v w x y z", "alpha", "v | w | x | y | z")], ids=["partly", "other"])
+def test_a_kill_that_leaves_a_named_check_open_lists_every_other_failure(run, says, expect, others):
+    rc, out = run({"tiny": ("\n".join("  FAIL  " + n for n in says.split()), 1)}, [("T1", "tiny", expect)])
+    assert rc == 1 and "            other checks that failed: %s\n" % others in out, out
+
+
 def test_survivor_reports_the_declaration_and_the_observed_pass(run):
     rc, out = run({"tiny": ("TINY OK", 0), "other": ("TINY OK", 0)}, [("T1", "tiny", "alpha")])
     assert rc == 1 and "caught by NO guard at all" in out and "caught elsewhere: NO guard" in out, out

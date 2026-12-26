@@ -54,7 +54,8 @@ def stop(gate, *steps, final=CLAIM, config=CONFIG):
 
 def no_result(result, note=None, subject="suite"):
     assert_verdict(result, "UCB")
-    assert f"[never checked: {subject}]" in result.reason and "\0" not in result.reason
+    label = "check again" if (note or "").startswith("  • Test run") else "not verified"      # a run that had counted
+    assert f"[{label}: {subject}]" in result.reason and "\0" not in result.reason
     assert [line for line in result.reason.splitlines() if line.startswith(("  • Probe", "  • Test run"))] == [note or LIST.format(subject)]
 
 
@@ -178,11 +179,20 @@ def test_control_what_does_not_clearly_say_a_result(gate, text):
     assert_verdict(stop(gate, probe, final=text, config={**CONFIG, "non_subjects": ["and"]}), "P")
 
 
+def test_only_a_check_that_had_counted_is_to_be_made_again():
+    """All of them were "never checked", also a test run that had passed before the last write."""
+    lost, open_ = {"stopped", "written", "rerun", "failed"}, {"listed", "asked", "background", "later", "or"}
+    for cause in [*lost, *open_, None]:
+        text = module.block_message([("is passing", ["suite", "worker"], "x", None)], "run it", {0: {"suite": cause} if cause else {}})
+        tag = "[check again: suite; not verified: worker]" if cause in lost else "[not verified: suite, worker]"
+        assert f'  • "is passing"  {tag}\n' in text and "never checked" not in text, (cause, text)
+
+
 def test_the_subject_of_the_list_is_the_one_that_is_named(gate):
     final = "The suite and the deploy are passing."
     no_result(stop(gate, LISTED, ok("./verify deploy", "ok"), final=final))
     result = stop(gate, LISTED, final=final)                    # nothing looked at the deploy, not even a list
-    assert "[never checked: deploy, suite]" in result.reason
+    assert "[not verified: deploy, suite]" in result.reason
     assert LIST.format("suite") in result.reason and "Probe of deploy" not in result.reason
     masked = stop(gate, LISTED, ok("pgrep -af deploy; echo done"), final=final)
     assert LIST.format("suite") in masked.reason and MASKED.replace("suite", "deploy") in masked.reason

@@ -39,7 +39,7 @@ def run(gate, *steps, final=CLAIM, config=CONFIG):
 def stale(result):
     assert_verdict(result, "UCB")
     assert result.reason.count("  • ") == 2 and NOTE in result.reason.splitlines(), result.reason
-    assert "[never checked: suite]" in result.reason
+    assert "[check again: suite]" in result.reason
 
 
 @pytest.mark.parametrize("name", ["Write", "Edit", "NotebookEdit"])
@@ -108,7 +108,7 @@ def test_a_new_run_that_fails_is_the_reason(gate, steps):
     result = run(gate, *steps)
     assert_verdict(result, "UCB")
     assert result.reason.count("  • ") == 2 and FAILED_AGAIN in result.reason.splitlines(), result.reason
-    assert "[never checked: suite]" in result.reason
+    assert "[check again: suite]" in result.reason
 
 
 def test_control_what_is_no_failed_run_after_the_write_keeps_its_sentence(gate):
@@ -300,7 +300,7 @@ def test_text_in_the_string_of_a_shell_is_no_command(gate, command):
     """Nothing runs in it but the shell's own test and what only says something, so it checked no suite."""
     result = run(gate, ran(cmd=command), final="The suite is passing.", config=SHELLS)
     assert_verdict(result, "UCB")
-    assert "[never checked: suite]" in result.reason
+    assert "[not verified: suite]" in result.reason
 
 
 @pytest.mark.parametrize("command", [
@@ -310,7 +310,7 @@ def test_unset_and_readonly_look_at_nothing(gate, command):
     """Like `export`: beside them the text of an `echo` is still only text."""
     result = run(gate, ran(cmd=command), final="The suite is passing.", config=SHELLS)
     assert_verdict(result, "UCB")
-    assert "[never checked: suite]" in result.reason
+    assert "[not verified: suite]" in result.reason
 
 
 @pytest.mark.parametrize("command", [
@@ -379,7 +379,7 @@ def test_stop_withdraws_only_older_liveness_credit(gate, command):
     stopped = [H(), *first, U("s", command), R("s", body="")]
     blocked = gate.run(stopped)
     assert_verdict(blocked, "UCB", contains=[STOP_NOTE])
-    assert "never checked: deploy" not in blocked.reason
+    assert "[check again: deploy]" in blocked.reason
     assert_verdict(gate.run([*stopped, *observed("again")]), "P")
     if "77" not in command:
         assert_verdict(gate.run(stopped, final="The build is still running."), "P")
@@ -462,7 +462,7 @@ def test_stop_in_the_background_counts_without_a_result(gate):
 def test_stop_names_only_the_stopped_subject_for_a_new_check(gate):
     both = "The deploy and the build are still running."
     rows = [H(), *observed(), U("s", "pkill -f deploy"), R("s", body="")]
-    assert_verdict(gate.run(rows, final=both), "UCB", contains=["[check again: deploy; never checked: build]"])
+    assert_verdict(gate.run(rows, final=both), "UCB", contains=["[check again: deploy; not verified: build]"])
 
 
 def test_stop_keeps_test_results_separate(gate):

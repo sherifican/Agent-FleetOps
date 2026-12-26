@@ -2464,6 +2464,8 @@ def _launched(use, content):
 
 # Why a call in the background earned nothing: its result reports the start, or it only asked for one and reports none.
 _NO_END = ("background", "asked")
+# A check had counted and no longer does. For every other subject only "not verified" is sure: something may have run.
+_CHECK_AGAIN = frozenset({"stopped", "written", "rerun", "failed"})
 
 
 def _ended(code, output):
@@ -2952,9 +2954,9 @@ def block_message(bad, verify_hint, status_notes=None, *, file_findings=()):
             lines.append(f"  • CANNOT CHECK {where}: {ctx}")
             continue
         notes = (status_notes or {}).get(index, {})
-        again = [subject for subject in missing if notes.get(subject) == "stopped"]
-        never = [subject for subject in missing if subject not in again]
-        tag = "; ".join(f"{label}: {', '.join(names)}" for label, names in (("check again", again), ("never checked", never))
+        again = [subject for subject in missing if notes.get(subject) in _CHECK_AGAIN]
+        rest = [subject for subject in missing if subject not in again]
+        tag = "; ".join(f"{label}: {', '.join(names)}" for label, names in (("check again", again), ("not verified", rest))
                         if names)
         tag = f"  [{tag or 'no subject named / not measured'}]"
         lines.append(f'  • "{claim}"{tag}')

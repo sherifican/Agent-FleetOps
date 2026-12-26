@@ -1342,13 +1342,17 @@ def main():
             print("\ncross-sweep — running the other guards against each survivor:")
         for r in survivors:
             path = os.path.join(sandbox, r["file"])
-            caught, unresolved = [], []
+            caught, unresolved, trouble = [], [], None
+            others = [key for key in GUARDS if key != r["guard"]]
             try:
                 open(path, "w", encoding="utf-8").write(pristine[r["file"]].replace(r["old"], r["new"]))
-                for key in GUARDS:
-                    if key == r["guard"]:
-                        continue
-                    rc, out = run_guard(sandbox, key)
+                for i, key in enumerate(others):
+                    try:
+                        rc, out = run_guard(sandbox, key)
+                    except CleanupFailed as exc:
+                        trouble = exc
+                        unresolved += [f"{key} (clean-up failed)"] + [f"{k} (not run)" for k in others[i + 1:]]
+                        break
                     v, _ = classify(key, rc, out)
                     if v == "KILLED":
                         caught.append(key)
@@ -1366,6 +1370,8 @@ def main():
             gaps = " · no result: " + ", ".join(unresolved) if unresolved else ""
             r["caught_elsewhere"] = in_line(where + gaps)
             print(f"  {r['id']:6s}" + in_line(summary + gaps))
+            if trouble:
+                raise trouble                    # the report keeps what the sweep saw before it
 
         # final integrity: whole sandbox pristine → every guard green once more
         for key in GUARDS:
@@ -1423,7 +1429,7 @@ def main():
         print(f"            named, failed: {' | '.join(n for n in expected(r) if n in r['failed']) or 'none'}")
         print(f"            named, did not fail: {' | '.join(n for n in expected(r) if n not in r['failed'])}")
         print("            other checks that failed: "
-              + (shown([n for n in r["failed"] if n not in expected(r)]) or "none"))
+              + (in_line(" | ".join(n for n in r["failed"] if n not in expected(r))) or "none"))
     for r in other:
         print(f"\n  {r['verdict']}  {r['id']}  [{r['guard']}]  {r['desc']}  — {r['note']}")
     if unnamed:
