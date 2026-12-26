@@ -1134,6 +1134,8 @@ def gc(root):
 
 def _earlier_rows(path, identity):
     """The rows of a list that an earlier gc wrote from the same records, by the name of their picture."""
+    if not os.path.isfile(path):      # a pipe would block the reader
+        return {}
     try:
         with open(path, encoding="utf-8") as fh:
             rows = json.load(fh)
@@ -1190,18 +1192,24 @@ def _dispose_frames(root, recs, identity):
                 row = {"_records_sha256": identity, "tc": r["tc"], "file": stamp, "companion_score": r.get("companion_score", 0),
                        "on_screen": r.get("on_screen", "")[:140], "keep_reason": r.get("keep_reason", "")[:100]}
                 old = earlier[n].get(stamp)
+                saved = f"{folder}/{stamp}"
                 if os.path.exists(fp):
                     try:
-                        shutil.move(fp, f"{folder}/{stamp}")
+                        shutil.move(fp, saved)
                     except OSError as exc:
-                        lost.append((r["tc"], str(exc)))
+                        lost.append((r["tc"], r["frame"], str(exc)))
                         continue
                     moved, reserved = moved + (n == 0), reserved + (n == 1)
-                elif os.path.isfile(f"{folder}/{stamp}") or old and old.get("backup_path"):      # saved by an earlier run
-                    row, again = old or row, again + 1
+                elif os.path.isfile(saved):      # saved by an earlier run
+                    again += 1
+                elif old and old.get("backup_path") and (os.path.isfile(old["backup_path"])
+                                                         or not os.path.isdir(os.path.dirname(old["backup_path"]))):
+                    row, again = dict(old, file=stamp), again + 1      # archived, or the backup is not connected
                 else:
-                    lost.append((r["tc"], "picture missing"))
+                    lost.append((r["tc"], r["frame"], "picture missing"))
                     continue
+                if os.path.isfile(saved):
+                    row["sha256"] = _sha256_of(saved)
                 logs[n].append(row)
             elif not os.path.exists(fp):
                 continue
@@ -1211,7 +1219,7 @@ def _dispose_frames(root, recs, identity):
                 try:
                     os.remove(fp); deleted += 1
                 except OSError as exc:
-                    stuck.append((r["tc"], str(exc)))
+                    stuck.append((r["tc"], r["frame"], str(exc)))
         sel_log, res_log = logs
         json.dump(sel_log, sel_fh, indent=1)
         json.dump(res_log, res_fh, indent=1)
@@ -1225,10 +1233,10 @@ def _dispose_frames(root, recs, identity):
         print(no_command(f"    ✎ [{r['tc']}] score {r['companion_score']} — {r['on_screen']}"))
     for r in res_log:
         print(no_command(f"    ⧗ RESERVE [{r['tc']}] score {r['companion_score']} — {r['on_screen']}"))
-    for tc, why in lost:
-        print(no_command(f"    ⚠ [{tc}] NOT SAVED {display_value(why)}"))
-    for tc, why in stuck:
-        print(no_command(f"    ⚠ [{tc}] NOT DELETED {display_value(why)}"))
+    for tc, frame, why in lost:
+        print(no_command(f"    ⚠ [{tc}] {display_value(frame)} NOT SAVED {display_value(why)}"))
+    for tc, frame, why in stuck:
+        print(no_command(f"    ⚠ [{tc}] {display_value(frame)} NOT DELETED {display_value(why)}"))
     if lost:
         print(f"gc: {len(lost)} of {len(selected) + len(reserve)} chosen pictures were not saved and are not listed")
     return 2 if lost or stuck else None
@@ -1446,6 +1454,21 @@ def _bytes_of(path):
         return None
 
 
+def _sha256_of(path):
+    """The hash of a picture, None if it cannot be read."""
+    try:
+        return hashlib.sha256(_bytes_of(path) or b"").hexdigest() if os.path.isfile(path) else None
+    except OSError:
+        return None
+
+
+def _usable_row(row):
+    """A row of the companion list that archive can work with. Lists of an earlier version have no "file"."""
+    tc, name = row.get("tc"), row.get("file", "a.jpg")
+    return (isinstance(tc, str) and bool(tc.strip()) and isinstance(name, str) and name == os.path.basename(name)
+            and name.endswith(".jpg") and bool(name[:-4].strip()))
+
+
 def archive(root):
     """Move the SAVED companion images to the BACKUP drive so the primary stays lean (owner 2026-07-15).
     Copy → verify (size match) → delete the primary copy. Leaves companions.json annotated with backup paths +
@@ -1471,17 +1494,33 @@ def archive(root):
     with ExitStack() as stack:
         if os.path.isdir(tmp):
             stack.enter_context(_record_lock(tmp))  # gc replaces the list and the kept pictures under it
-        before = _bytes_of(cp)
+        try:
+            before = _bytes_of(cp)
+        except OSError as exc:
+            print(f"archive: companions.json cannot be read ({display_value(str(exc))}), nothing was copied", file=sys.stderr)
+            raise SystemExit(2)
         # gc writes the list and the kept pictures together: a list without a stamp is from an earlier version.
         comp = _selection(cp, None, strict=True, legacy=True) if not _stamped(cp) else None
         if comp is None:
             _, identity = _record_set(root, destructive=True)
             comp = _selection(cp, identity, strict=True)
-        if any(not isinstance(c.get("tc"), str) or not isinstance(c.get("file", ""), str) for c in comp):
+        if not all(_usable_row(c) for c in comp):
             print("archive: companions.json has a row without a time or with an unusable file name, nothing was copied. "
                   "Run gc <root> to write the list again.", file=sys.stderr)
             raise SystemExit(2)
         _archive_files(root, keeps, mount, slug, dest, cp, comp, before)
+
+
+def _backup_name(row, copied, keeps):
+    """The name of a row's picture if the copy at the backup is known to be good, else None."""
+    if "file" in row:
+        name = row["file"]
+    else:      # a list of an earlier version names only the time, which starts the name of the picture
+        found = [n for n in copied if n.startswith(row["tc"].replace(":", "m") + "_s")]
+        name = found[0] if len(found) == 1 else None
+    if name is None or os.path.lexists(f"{keeps}/{name}"):
+        return None
+    return name
 
 
 def _archive_files(root, keeps, mount, slug, dest, cp, comp, before):
@@ -1512,20 +1551,22 @@ def _archive_files(root, keeps, mount, slug, dest, cp, comp, before):
         c is not None and os.path.exists(c) and subprocess.run([c, "--raise", "vision_archive_corrupt",
             f"{corrupt} companion image(s) FAILED hash-verify writing to the configured backup mount — kept on primary. Stop archiving to this suspect drive."], check=False)
     if before is not None or os.path.exists(cp):
-        # At the backup and no longer here: this run or an earlier one compared the two copies before it removed the first.
-        there = {os.path.basename(p): p for p in sorted(glob.glob(f"{dest}/*.jpg"))
-                 if not os.path.lexists(f"{keeps}/{os.path.basename(p)}")}
+        copied = {os.path.basename(p) for p in moved}
         with _report(cp) as fh:
             for c in comp:
-                if "file" in c:
-                    path = there.get(c["file"])
-                else:      # a list of an earlier version names only the time, which starts the name of the picture
-                    path = next((p for n, p in there.items() if n.startswith(c["tc"].replace(":", "m") + "_s")), None)
-                if path:
-                    c["backup_path"] = path
+                name = _backup_name(c, copied, keeps)
+                # The hash that gc wrote decides. Without one, only a picture that this run copied and compared counts.
+                at_backup = name and _sha256_of(f"{dest}/{name}")
+                if name and (at_backup == c["sha256"] if c.get("sha256") else name in copied):
+                    c["backup_path"] = f"{dest}/{name}"
+                elif c.get("sha256") and at_backup or "file" in c and os.path.lexists(f"{keeps}/{c['file']}"):
+                    c.pop("backup_path", None)      # another picture is there, or this one was not archived
             json.dump(comp, fh, indent=1)
             if _bytes_of(cp) != before:
                 raise OSError("the list changed during the archive. The pictures are at the backup: run archive <root> again")
+        bare = sum("backup_path" not in c for c in comp)
+        if bare:
+            print(f"archive: {bare} of {len(comp)} listed pictures have no backup path")
         cp_dest = f"{BACKUP_ROOT}/{slug}/companions.json"
         if not _file_destination_ok(cp_dest, mount):
             print("archive: companions.json has no usable destination inside the configured mount — SKIP copy")
