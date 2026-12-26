@@ -28,6 +28,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
 from unittest import mock
 
@@ -2111,6 +2112,37 @@ def test_a_named_holder_process_decides_whether_the_lock_is_stale():
     assert cleared[0] == 0 and free, cleared
     assert born_stale[0] == 2 and still_free, (
         "a lock naming a process that does not exist is stale from birth: %r" % (born_stale,))
+
+
+def test_the_lock_document_states_what_the_lock_does_not_do():
+    """The document says that a release compares the owner name only and that the lock does not
+    write-protect the tree. If the program changes, the document has to change with it."""
+    text = " ".join((Path(__file__).resolve().parents[2] / "specs" / "driver-lock-protocol.md")
+                    .read_text(encoding="utf-8").split())
+    with tempfile.TemporaryDirectory() as t:
+        d = _repo(t)
+        first = _cli(d, "--acquire", "--owner", "job-a")
+        ended = _cli(d, "--release", "--owner", "job-a")
+        second = _cli(d, "--acquire", "--owner", "job-b")
+        other = _cli(d, "--release", "--owner", "job-a")
+        kept = (gate.held_by(d) or {}).get("owner")
+        late = _cli(d, "--release", "--owner", "job-b")
+        again = _cli(d, "--acquire", "--owner", "job-b")
+        old = _cli(d, "--release", "--owner", "job-b")
+        free = gate.held_by(d) is None
+        third = _cli(d, "--acquire", "--owner", "job-c")
+        stray = Path(d) / "written-without-the-lock.txt"
+        stray.write_text("x")
+        held = (gate.held_by(d) or {}).get("owner")
+        written = stray.read_text()
+    assert [r[0] for r in (first, ended, second, late, again, third)] == [0] * 6
+    assert other[0] == 1 and kept == "job-b", (other, kept)
+    assert held == "job-c" and written == "x", (held, written)
+    assert old[0] == 0 and free, old
+    for said in ("It does not write-protect the tree",
+                 "`--release` compares the owner name and nothing else.",
+                 "So give every acquisition its own owner name."):
+        assert text.count(said) == 1, said
 
 
 def test_an_unusable_pid_option_is_a_usage_error_and_takes_no_lock():

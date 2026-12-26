@@ -45,6 +45,11 @@ needs the same `--repo` as the acquire. Only exit 0 means that the lock is held:
 other end of a pipe can get "proceed" from a command that then fails and gives the lock back. A Python
 caller of `acquire()` or `open_transaction()` is its own holder by default.
 
+The lock binds only the jobs that ask for it. It does not write-protect the tree: a job that does
+not ask can still change files, and so can one whose lock was released. `--release` compares the
+owner name and nothing else. If two jobs use the same name, or one job uses its name again, an old
+release can remove the newer lock. So give every acquisition its own owner name.
+
 **2. The dirty-tree refusal, evaluated under the lock.** A working tree carrying another job's
 dirty files means someone edited without the lock, and the pass still refuses to start — commit
 or stash between passes. The refusal names only real paths, verbatim from the version-control
