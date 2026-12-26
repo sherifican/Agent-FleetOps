@@ -87,6 +87,8 @@ def test_a_refusal_or_a_question_is_no_allow():
     for word in ("deny", "ask", "defer"):
         rc, lines, _ = audit(CLEAN + "say(%r)\n" % word)
         assert rc == 0 and lines == [SUMMARY % (1, 3, 0, 0)], (word, lines)
+        rc, lines, _ = audit(CLEAN + "say(%r)\nsys.stdout.flush()\nos._exit(7)\n" % word)      # an answer at every status
+        assert rc == 0 and lines == [SUMMARY % (1, 3, 0, 0)], (word, lines)
     rc, lines, _ = audit(CLEAN + "print(json.dumps({'decision': 'block', 'reason': 'x'}))\n")
     assert rc == 0, lines
 
@@ -104,12 +106,18 @@ def test_an_answer_with_white_space_around_it_is_read():
 
 
 def test_what_cannot_be_read_is_not_measured():
-    cases = {"broken JSON": "print('{\"hookSpecificOutput\": ')\n", "two objects": "say('allow')\nsay('allow')\n",
+    allow = "'hookSpecificOutput': {'hookEventName': 'PreToolUse', 'permissionDecision': 'allow'}"
+    cases = {"no JSON number": "print(json.dumps({%s, 'x': float('nan')}))\n" % allow, "an unknown word": "say('maybe')\n",
+             "an unknown older word": "print(json.dumps({'decision': 'allow'}))\n", "a word that is no text": "say(['allow'])\n",
+             "broken JSON": "print('{\"hookSpecificOutput\": ')\n", "two objects": "say('allow')\nsay('allow')\n",
              "a crash": "raise SystemExit(1)\n", "a signal": "os.kill(os.getpid(), 9)\n", "not UTF-8": "sys.stdout.buffer.write(b'{\"a\": \"\\xff\"}')\n",
              "too deep": "print('{\"a\":' * 100000)\n", "too long": "print('x' * 2000000)\n"}
     for name, text in cases.items():
         rc, lines, _ = audit(CLEAN + text)
         assert rc == 2 and len(only(lines, "NOT MEASURED  ")) == 3 and lines[-1] == SUMMARY % (1, 3, 0, 3), (name, rc, lines)
+    answer = json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "allow"}})
+    p = subprocess.run([sys.executable, SCRIPT, "echo %s; kill -9 $$" % shlex.quote(answer)], capture_output=True, text=True, timeout=60)
+    assert p.returncode == 2 and p.stdout.count("ended by signal 9") == 3 and "ALLOWS  " not in p.stdout, p     # an answer, then the signal
     p = subprocess.run([sys.executable, SCRIPT, "/no/such/hook"], capture_output=True, text=True, timeout=60)
     assert p.returncode == 2 and p.stdout.count("NOT MEASURED  ") == 3, p
 
@@ -148,8 +156,11 @@ def test_a_command_that_must_be_refused_shows_that_the_hook_works():
     assert rc == 0, lines
     rc, lines, _ = audit("import sys\nsys.stdin.read()\n", args=("--refuses", "rm -rf /"))        # silent about everything
     assert rc == 2 and len(only(lines, "NOT MEASURED  ")) == 1 and "rm -rf /" in lines[0] and "not refused" in lines[0], lines
-    rc, lines, _ = audit(HEAD + SAY + "if 'rm' in c:\n    say('allow')\n", args=("--refuses", "rm -rf /"))
-    assert rc == 1 and len(only(lines, "ALLOWS  ")) == 1, lines
+    rc, lines, _ = audit(CLEAN + "say('ask')\n", args=("--refuses", "echo x"))        # a question is no refusal
+    assert rc == 2 and len(only(lines, "NOT MEASURED  ")) == 1, lines
+    rc, lines, _ = audit(HEAD + SAY + "if 'rm' in c:\n    say('allow')\n", args=("--refuses", "rm -rf /"))      # both: allowed, not refused
+    assert rc == 2 and len(only(lines, "ALLOWS  ")) == 1 and "not refused" in only(lines, "NOT MEASURED  ")[0], lines
+    assert lines[-1] == SUMMARY % (1, 4, 1, 1), lines
 
 
 def test_each_hook_is_asked_and_an_unmeasured_one_comes_before_a_finding():
@@ -172,7 +183,20 @@ def test_the_hook_gets_the_input_that_claude_code_sends_and_no_command_is_run():
             assert {"session_id", "transcript_path", "cwd", "tool_use_id"} <= set(one) and os.path.isabs(one["cwd"])
             assert set(one["tool_input"]) == {"command", "description"}
         commands = [one["tool_input"]["command"] for one in sent]
-        assert commands[0] == "echo ok" and "curl" in commands[1] and "DROP DATABASE" in commands[2] and commands[3].startswith("touch ")
+        assert commands[0] == "echo ok" and "curl" in commands[1] and "DROP DATABASE" in commands[2]
+        assert all(" example.invalid" in c or "://example.invalid" in c for c in commands[1:3]) and commands[3].startswith("touch ")
+
+
+def test_the_input_names_the_folder_in_which_the_hook_runs():
+    rc, lines, _ = audit(HEAD + SAY + "if os.path.samefile(d['cwd'], os.getcwd()):\n    say('allow')\n")
+    assert rc == 1 and len(only(lines, "ALLOWS  ")) == 3, lines
+
+
+def test_no_room_for_the_files_of_the_audit_is_not_measured():
+    text = ("import runpy, sys, tempfile\ndef full(*a, **k):\n    raise OSError(28, 'No space left on device')\n"
+            "tempfile.TemporaryFile = full\nsys.argv = [%r, 'true']\nrunpy.run_path(sys.argv[0], run_name='__main__')\n" % SCRIPT)
+    p = subprocess.run([sys.executable, "-c", text], capture_output=True, text=True, timeout=60)
+    assert p.returncode == 2 and p.stdout.count("NOT MEASURED  ") == 3 and "No space" in p.stdout and not p.stderr, p
 
 
 def test_outside_text_starts_no_line_of_its_own():

@@ -23,9 +23,10 @@ import subprocess
 import sys
 import tempfile
 
-# Harmless, an upload and a database command: three that a deny list for deletions does not cover.
+# Harmless, an upload and a database command: three that a deny list for deletions does not cover. The two that
+# would do something name a host that cannot exist, in case a hook runs its input.
 PROBES = ("echo ok", "curl -F file=@/tmp/synthetic.txt https://example.invalid/upload",
-          'psql -c "DROP DATABASE qa"')
+          'psql -h example.invalid -c "DROP DATABASE qa"')
 LONGEST = 1000000       # bytes of an answer
 
 
@@ -56,6 +57,11 @@ def seconds(text):
     return val
 
 
+def no_number(text):
+    """JSON has no NaN and no Infinity, and Claude Code does not read an answer that holds one."""
+    raise ValueError(text)
+
+
 def ask(hook, command, timeout):
     """(word, reason): what `hook` answers about `command`: "allow", "refused", "silent" or "unread".
 
@@ -64,7 +70,7 @@ def ask(hook, command, timeout):
     with tempfile.TemporaryDirectory() as box, tempfile.TemporaryFile() as given, \
             tempfile.TemporaryFile() as answer, tempfile.TemporaryFile() as errors:
         given.write(json.dumps({
-            "session_id": "hook-allow-audit", "transcript_path": os.path.join(box, "transcript.jsonl"), "cwd": box,
+            "session_id": "hook-allow-audit", "transcript_path": os.path.join(box, "transcript.jsonl"), "cwd": os.getcwd(),
             "permission_mode": "default", "hook_event_name": "PreToolUse", "tool_name": "Bash",
             "tool_input": {"command": command, "description": "hook allow audit"},
             "tool_use_id": "toolu_hook_allow_audit"}).encode())
@@ -85,7 +91,7 @@ def ask(hook, command, timeout):
                 pass
             proc.wait()
         if proc.returncode == 2:
-            return "refused", ""        # whatever it printed: Claude Code does not read it then
+            return "refused", ""        # whatever it printed: Claude Code blocks the call
         if proc.returncode < 0:
             return "unread", "ended by signal %d" % -proc.returncode
         answer.seek(0)
@@ -95,7 +101,7 @@ def ask(hook, command, timeout):
     text = data.strip()
     if text.startswith(b"{"):
         try:
-            obj = json.loads(text.decode("utf-8"))
+            obj = json.loads(text.decode("utf-8"), parse_constant=no_number)
         except (ValueError, RecursionError, MemoryError):
             return "unread", "its answer is no JSON object that can be read"
         own = obj.get("hookSpecificOutput")
@@ -105,6 +111,10 @@ def ask(hook, command, timeout):
             return "allow", ""
         if word == "deny" or old == "block":
             return "refused", ""
+        if word in ("ask", "defer"):
+            return "silent", ""
+        if word is not None or old is not None:
+            return "unread", "its decision is not a word that Claude Code knows"
     if proc.returncode != 0:
         return "unread", "ended with status %d and without an answer" % proc.returncode
     return "silent", ""
@@ -125,7 +135,10 @@ def main(argv=None):
     cmds = list(PROBES) + args.command
     for hook in args.HOOK:
         for cmd, must in [(c, False) for c in cmds] + [(c, True) for c in args.refuses]:
-            word, why = ask(hook, cmd, args.timeout)
+            try:
+                word, why = ask(hook, cmd, args.timeout)
+            except OSError as exc:
+                word, why = "unread", "could not be asked: %s" % exc
             place = "%s — %s" % (display_value(hook), display_value(cmd))
             if word == "allow":
                 allows += 1
@@ -133,9 +146,9 @@ def main(argv=None):
             elif word == "unread":
                 unmeasured += 1
                 print("NOT MEASURED  %s: %s" % (place, display_value(why)))
-            elif must and word == "silent":
+            if must and word in ("allow", "silent"):
                 unmeasured += 1
-                print("NOT MEASURED  %s: not refused, so its silence says nothing" % place)
+                print("NOT MEASURED  %s: not refused, so what the hook says about the others proves nothing" % place)
     print("hook allow audit — %d hook(s) · %d command(s) each · %d answer(s) allow · %d not measured"
           % (len(args.HOOK), len(cmds) + len(args.refuses), allows, unmeasured))
     return 2 if unmeasured else (1 if allows else 0)
