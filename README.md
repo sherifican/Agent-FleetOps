@@ -1022,6 +1022,28 @@ open-source work. Each is credited inline where it lives; consolidated here:
 - **`guard/` verification stack** — adapted from the `_breaker/` layer of the desktop application this
   project was exported from. (ParaKit)
 
+### Related work: what a passing check proves
+
+Others have written about results that pass without proving what they seem to prove. Each source below describes a
+different case and a procedure of its own, and none of them describes this repository. Read on December 26, 2026.
+
+- **Erik Perttu**, in the note of December 8, 2026 at the head of
+  [this article](https://dontcodethisathome.com/proving-a-generated-test-can-fail-mutation-testing-as-a-sufficiency-gate-for-an-ai-coding-agent):
+  a generated test must fail on the unfixed code before any code is written, and that failing test is then
+  committed as the "red baseline".
+- **Yuyao Ge**, in a [post](https://geyuyao.com/post/doc2harness-devlog-02-en/) of October 29, 2026 about
+  [Doc2Harness](https://arxiv.org/abs/2610.20344), a paper by Ge and ten co-authors: a test that something must not
+  happen also passes if the feature never ran. Ge's rule is to pair it with a check that requires an effect to appear. If
+  that cannot be written in the same scenario, it goes into a neighboring one that differs in a single variable, and
+  Ge calls that a positive control.
+- **Jagan Yetukuri**, [Completion without evidence](https://raizenai.com/blog/papers/completion-without-evidence.pdf)
+  (August 22, 2026): "vacuous green" is a verification command that reports success while it runs no tests or otherwise
+  establishes no relevant behavior. Such a result is not valid evidence that a task is complete.
+- **Shreshth Rajan**, [Auditing Reward Hackability in Code RL Training Environments](https://arxiv.org/abs/2606.16062v4)
+  (version 4, December 9, 2026): here the tests do run, but they accept a patch that behaves differently from the
+  reference ("gold") patch. A test added to repair such a suite counts only if it passes on the gold patch and fails on
+  that other patch, the exploit.
+
 If I've adapted your work and the credit here is wrong or missing, open an issue — I'd rather correct
 it than leave it implicit.
 
