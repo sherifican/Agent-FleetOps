@@ -919,6 +919,17 @@ of the exact `records.jsonl` bytes read and a checksum covering that digest
 and all audited rows. The stamp identifies the input. It says nothing about
 whether a model could measure a frame.
 
+`audit` counts a frame as re-checked only if the second model answered `true`
+or `false` to `correct`. A missing picture, a failed call, an answer without
+that yes or no, and an answer cut off at the token limit are printed as
+UNMEASURED and counted apart. Such a frame keeps the first model's answer, the
+audit is still written, and the stage exits 2. `gc`, `assemble` and the other
+readers use such an audit and say on stderr how many frames have no second
+opinion. An audit that would replace a fuller one of the same records, for
+example because `gc` has removed pictures in between, is not written: the
+stage says so and exits 2, and the fuller one stays. Move that one away to
+replace it all the same.
+
 `gc`, `crossmodal` and `assemble` prefer a verified current audit. With no
 audit they use the primary records. An intact audit from another run stays
 in place and the stage warns before using the primary records. For a
@@ -930,7 +941,7 @@ An empty records file or an empty audit carries no ID. If only one of the two is
 empty, `gc` stops until `audit <root>` has run again.
 To keep an earlier audit for reference, save a copy before rerunning
 `python vision_ingest.py audit <root>` with the original frames present.
-Restore missing frames first. A missing picture passes through unchecked.
+Restore missing frames first.
 
 The record publishers, `gc` and `archive` use an advisory lock on the `_temp` directory
 (requires directory `flock` support). An audit overtaken by a full run stops

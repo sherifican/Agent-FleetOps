@@ -115,7 +115,7 @@ def test_audit_counts_only_its_own_cutoffs(video, monkeypatch, capsys, end):
     other = dict(frame="other.jpg", tc="00:03", keep=True)
     (work / "other.jpg").write_bytes(b"x")
     records.write_text("".join(json.dumps(r) + "\n" for r in (primary, missing, other)))
-    replies = [io.BytesIO(json.dumps({"done_reason": reason, "message": {"content": '{"keep":true}'}}).encode())
+    replies = [io.BytesIO(json.dumps({"done_reason": reason, "message": {"content": '{"correct":true,"keep":true}'}}).encode())
                for reason in ("stop", end)]
     request = Mock(side_effect=replies)
     monkeypatch.setattr(vi.urllib.request, "urlopen", request)
@@ -124,14 +124,14 @@ def test_audit_counts_only_its_own_cutoffs(video, monkeypatch, capsys, end):
     out = capsys.readouterr().out
     first, passed, last = map(json.loads, (work / "records_audited.jsonl").read_text().splitlines())
     assert first["truncated"] is True and passed == missing
-    assert "[00:01] ok " in out and "[00:02]" not in out
+    assert "[00:01] ok " in out and "[00:02] UNMEASURED picture missing" in out and status == 2
     if end == "length":
-        assert status == 2 and last["truncated"] is True
-        assert "[00:03] UNMEASURED" in out and "audit: 1 UNMEASURED" in out
+        assert last["truncated"] is True and "[00:03] UNMEASURED" in out
         assert "audit: 1 frames re-checked" in out
+        assert "audit: 2 of 3 frames UNMEASURED (1 picture missing, 0 call or reply failed, 1 token limit)" in out
     else:
-        assert status in (None, 0) and "UNMEASURED" not in out
-        assert "audit: 2 frames re-checked" in out
+        assert "[00:03] ok " in out and "audit: 2 frames re-checked" in out
+        assert "audit: 1 of 3 frames UNMEASURED (1 picture missing, 0 call or reply failed, 0 token limit)" in out
 
 
 def test_archive_unconfigured_no_io(monkeypatch, capsys):

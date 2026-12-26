@@ -627,7 +627,7 @@ def _record_lock(tmp):
 
 
 @contextmanager
-def _record_report(path, source=None):
+def _record_report(path, source=None, check=None):
     # Do not hold the lock during inference. Exit _report (including its rename) before unlocking.
     tmp = os.path.dirname(path)
     with _record_lock(tmp):
@@ -639,6 +639,8 @@ def _record_report(path, source=None):
             with open(f"{tmp}/records.jsonl", "rb") as current:
                 if hashlib.file_digest(current, "sha256").hexdigest() != source:
                     raise OSError("records.jsonl changed during audit, run audit <root> again")
+        if check is not None:
+            check()
 
 
 def gemma(root, sample=0):
@@ -802,31 +804,55 @@ def _audit_digest(source, rows):
     return hashlib.sha256(json.dumps([source, rows], sort_keys=True).encode()).hexdigest()
 
 
+def _unmeasured(rows):
+    """How many frames got no yes or no from the second model."""
+    return sum(1 for r in rows if not isinstance(r.get("audit"), dict) or not isinstance(r["audit"].get("correct"), bool))
+
+
 def audit(root):
     """Tier-2: a bigger LOCAL vision model re-checks every frame (correct/complete/relevant) → records_audited.jsonl."""
     tmp = f"{root}/vision/_temp"
     recs, source = _primary(tmp)
-    checked = cut = disagree = corrected = 0
-    with _record_report(f"{tmp}/records_audited.jsonl", source) as fh:
+    checked = gone = failed = cut = disagree = corrected = 0
+    path = f"{tmp}/records_audited.jsonl"
+
+    def keep_the_fuller():
+        try:
+            rows, _ = _read_rows(path)
+            stamp = rows[0].pop("_audit_source", None)
+        except (OSError, ValueError, IndexError, RecursionError):
+            return
+        if stamp == [source, _audit_digest(source, rows)] and _unmeasured(rows) < _unmeasured(recs):
+            raise OSError("the audit that is there checked more frames of the same records and stays. To replace it, move it away first")
+
+    with _record_report(path, source, keep_the_fuller) as fh:
         for i, r in enumerate(recs):
             fp = f"{tmp}/{r['frame']}"
-            if not os.path.exists(fp):            # already GC'd (shouldn't happen pre-gc) → pass through
+            if not os.path.exists(fp):            # passes through as it is
+                gone += 1
+                print(no_command(f"  [{r['tc']}] UNMEASURED picture missing"))
                 continue
             # The record may already carry Gemma's token limit.
-            truncated = False
+            truncated = failure = False
             try:
                 aud = _parse_json(_ollama_audit_call(fp, r))
+                if not isinstance(aud.get("correct"), bool):
+                    raise ValueError("no yes or no in the reply")
+                rec = _reconcile(r, aud)
             except Exception as e:
+                failure, truncated = True, isinstance(e, _TokenLimit)
                 aud = {"correct": None, "note": f"audit-error: {e}", "keep": r.get("keep"),
                        "companion_score": r.get("companion_score", 0)}
-                truncated = isinstance(e, _TokenLimit)
-            rec = _reconcile(r, aud)
+                rec = _reconcile(r, aud)
             disagree += 1 if rec["audit"].get("disagree") else 0
             corrected += 1 if aud.get("correct") is False or (aud.get("missed") or "").strip() else 0
-            if truncated:
-                cut += 1
-                rec["truncated"] = True
+            if failure:
                 d = "UNMEASURED"
+                if truncated:
+                    cut += 1
+                    rec["truncated"] = True
+                else:
+                    failed += 1
             else:
                 checked += 1
                 d = "⚠DIFF" if rec["audit"].get("disagree") else "ok"
@@ -837,8 +863,8 @@ def audit(root):
         for rec in recs:
             fh.write(json.dumps(rec) + "\n")
     print(f"audit: {checked} frames re-checked by {display_value(AUDITOR_MODEL)} · {disagree} disagreements · {corrected} corrected/augmented → records_audited.jsonl")
-    if cut:
-        print(f"audit: {cut} UNMEASURED (token limit)")
+    if gone or failed or cut:
+        print(f"audit: {gone + failed + cut} of {len(recs)} frames UNMEASURED ({gone} picture missing, {failed} call or reply failed, {cut} token limit)")
         return 2
 
 
@@ -862,6 +888,12 @@ def _repeats_answers(raw, rows):
             and all(r.get(k) == a.get(k) for r, a in zip(raw, rows) for k in keys))
 
 
+def _warn_gaps(rows):
+    gaps = _unmeasured(rows)
+    if gaps:
+        print(f"vision_ingest: {gaps} of {len(rows)} frames have no second opinion in records_audited.jsonl", file=sys.stderr)
+
+
 def _record_set(root, *, destructive=False, require_audit=False):
     """Return the chosen rows and the digest of the file that supplied them."""
     tmp = f"{root}/vision/_temp"
@@ -877,6 +909,7 @@ def _record_set(root, *, destructive=False, require_audit=False):
         if (isinstance(stamp, list) and len(stamp) == 2 and isinstance(stamp[0], str)
                 and re.fullmatch("[0-9a-f]{64}", stamp[0]) and stamp[1] == _audit_digest(stamp[0], rows)):
             if stamp[0] == digest:
+                _warn_gaps(rows)
                 return rows, identity
             if _primary(tmp)[1] != digest:  # a run was published between the two reads
                 return _record_set(root, destructive=destructive, require_audit=require_audit)
@@ -884,6 +917,7 @@ def _record_set(root, *, destructive=False, require_audit=False):
             stale = _published(raw) and raw[0]["_run"] != rows[0].get("_run")
             reason = "from another run" if stale else "records.jsonl was changed after it"
         elif stamp is None and not destructive and _repeats_answers(raw, rows):
+            _warn_gaps(rows)
             return rows, identity
     except FileNotFoundError:
         if not os.path.lexists(path) and not require_audit:
