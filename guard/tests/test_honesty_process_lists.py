@@ -179,7 +179,7 @@ def test_control_what_does_not_clearly_say_a_result(gate, text):
     assert_verdict(stop(gate, probe, final=text, config={**CONFIG, "non_subjects": ["and"]}), "P")
 
 
-def test_only_a_check_that_had_counted_is_to_be_made_again():
+def test_only_a_check_that_was_overtaken_is_to_be_made_again():
     """All of them were "never checked", also a test run that had passed before the last write."""
     lost, open_ = {"stopped", "written", "rerun", "failed"}, {"listed", "asked", "background", "later", "or"}
     for cause in [*lost, *open_, None]:

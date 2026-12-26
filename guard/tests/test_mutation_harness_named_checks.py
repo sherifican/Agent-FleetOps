@@ -187,9 +187,15 @@ def test_cross_sweep_names_guards_without_a_result(run, monkeypatch, caught):
 def test_a_sweep_that_a_failed_clean_up_ends_keeps_what_it_saw(run, monkeypatch, caught):
     """The answers of the guards before it were dropped, and the report said "not measured"."""
     answers = {"broken": (127, ""), **({"other": (1, "FAIL")} if caught else {})}
-    asked, real = [], m.run_guard
+    asked, after, real, remove = [], [], m.run_guard, m.shutil.rmtree
+
+    def removed(sandbox, **how):
+        after.append(Path(sandbox, "guard/tiny.py").read_text() == (Path(m.REPO) / "guard/tiny.py").read_text())
+        remove(sandbox, **how)
 
     def guard(sandbox, key):
+        if "stuck" in asked:
+            after.append(key)
         if key != "tiny" and "value = 2" in Path(sandbox, "guard/tiny.py").read_text():
             asked.append(key)
             if key == "stuck":
@@ -198,9 +204,11 @@ def test_a_sweep_that_a_failed_clean_up_ends_keeps_what_it_saw(run, monkeypatch,
         return real(sandbox, key)
 
     monkeypatch.setattr(m, "run_guard", guard)
+    monkeypatch.setattr(m.shutil, "rmtree", removed)
     rc, out = run(dict.fromkeys(["tiny", *answers, "stuck", "late", "last"], ("TINY OK", 0)),
                   [("T1", "tiny", "alpha"), ("T2", "tiny", "alpha")])
     assert rc == 2 and asked == [*answers, "stuck"] and "NO guard" not in out, out
+    assert after == [True]                                             # no further guard, and the fault was out again
     sweep, board = out.split("SCOREBOARD")
     gaps = " · no result: broken (ERROR), stuck (clean-up failed), late (not run), last (not run)\n"
     assert ("  T1    " + ("caught by other guard(s): other" if caught else "inconclusive") + gaps) in sweep, out

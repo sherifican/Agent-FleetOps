@@ -2464,7 +2464,7 @@ def _launched(use, content):
 
 # Why a call in the background earned nothing: its result reports the start, or it only asked for one and reports none.
 _NO_END = ("background", "asked")
-# A check had counted and no longer does. For every other subject only "not verified" is sure: something may have run.
+# It was checked, and something later took the check its worth. Of every other subject only "not verified" is sure.
 _CHECK_AGAIN = frozenset({"stopped", "written", "rerun", "failed"})
 
 
