@@ -953,23 +953,24 @@ Run `gc <root>` again on the current frames to rebuild companion and reserve
 lists after changing records. `assemble` ignores unverified entries.
 `gc` lists only pictures that are in place or at the backup, each with its file
 name. A picture that is in place also gets its SHA-256. A chosen picture that is
-missing or cannot be moved, or one that cannot be deleted, is named in the output
-and the stage exits 2. Both lists are opened before the first picture moves, so a
+missing or cannot be moved or read, or one that cannot be deleted, is named in the
+output and the stage exits 2. Both lists are opened before the first picture moves, so a
 list that cannot be opened stops `gc` with every picture still where it was. A
 list can still fail to be written after the pictures have moved: then `gc` exits
 2 and another run writes it. A second run on the same records keeps the rows of
 archived pictures with their backup paths, unless the picture is gone from a
-backup folder that can be seen.
+backup folder that can be seen, or the file there has another SHA-256.
 `archive` stops before copying pictures if the companion list cannot be read,
 carries a stamp other than that of the current records, or has an entry without a
 time or with an unusable file name. A listed picture gets a backup path only if
 the copy at the backup has the SHA-256 of its row. A row of an earlier version
 has none: it gets a path only for a picture that this run copied and compared,
-and none if two pictures share its time. `archive` prints how many listed
-pictures have no backup path. If the list changes while the pictures are copied,
-it is left alone and `archive` exits 2: the copied pictures are at the backup,
-and another run completes the list. A picture whose copy could not be verified
-stays in place.
+and none if two pictures share its time. An old path is taken back when the
+picture is gone from the backup or another one is there. If listed pictures have
+no backup path, `archive` prints how many. Pictures are deleted here only after
+the list has been written. If the list changes while they are copied, it is left
+alone and `archive` exits 2: every picture is still in place, and another run
+completes the list. A picture whose copy could not be verified stays in place.
 An entry edited by hand under an
 unchanged stamp is not noticed. Cascade replay skips a folder without an audit
 file. It requires a current audit, checks any companion list, and names the
