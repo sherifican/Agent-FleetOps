@@ -1630,6 +1630,56 @@ def test_the_older_way_to_install_the_hooks(kit):
     assert_no_command(out + "\n" + err, HARMLESS)
 
 
+def program(folder, name, body):
+    """A shell program, and the PATH that finds it first."""
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / name).write_text("#!/bin/bash\n" + body + "\n")
+    (folder / name).chmod(0o755)
+    return "%s:%s" % (folder, os.environ["PATH"])
+
+
+@pytest.mark.parametrize("fault, shown", [("mode", "parity: %s is not executable"), ("sha256sum", "parity: cannot hash %s"),
+                                          ("cmp", "parity: cmp reports %s differs from guard/hooks/pre-push")])
+@pytest.mark.parametrize("kit", ["k " + AZURE], indirect=True)
+def test_what_the_check_of_an_installed_hook_says(kit, tmp_path, monkeypatch, fault, shown):
+    tree, install = kit
+    assert install("--pre-push-config")[0] == 0
+    hook = tree / ".git/hooks/pre-push"
+    if fault == "mode":
+        hook.chmod(0o644)
+    else:
+        body = {"cmp": "exit 1", "sha256sum": 'case "$1" in *.git/hooks/pre-push) exit 1;; esac\nexec %s "$@"' % shutil.which("sha256sum")}
+        monkeypatch.setenv("PATH", program(tmp_path / "bin", fault, body[fault]))
+    rc, out, err = install("--check-pre-push-config")
+    assert rc == 1
+    assert_no_command(out + "\n" + err)
+    assert shown % str(hook).replace(AZURE, HARMLESS) in err.splitlines(), err
+
+
+@pytest.mark.parametrize("kit", ["k"], indirect=True)
+def test_a_second_place_for_temporary_files_that_cannot_be_made(kit, tmp_path, monkeypatch):
+    """What mktemp says names the folder for temporary files. The hook says it in its own words."""
+    body = 'if [ "$1" = -d ]; then echo "%s" >&2; exit 1; fi\nexec %s "$@"' % (AZURE, shutil.which("mktemp"))
+    monkeypatch.setenv("PATH", program(tmp_path / "bin", "mktemp", body))
+    rc, out, err = bash(kit[0] / "guard/hooks/pre-push", "o", "u", cwd=kit[0], GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
+    assert rc == 1
+    assert_no_command(out + "\n" + err, "cannot create temporary workspace.")
+
+
+def test_the_teeth_of_the_passback_check_name_their_file(tmp_path):
+    replies = tmp_path / "outbox/replies"
+    replies.mkdir(parents=True)
+    (replies / AZURE).write_text("hello\n")
+    program(tmp_path, "recipient", "exit 1")
+    env = {**os.environ, "PASSBACK_OUTBOX": str(tmp_path / "outbox"), "PASSBACK_TEETH_TARGET": AZURE, "TEETH_BACKUP": str(tmp_path / "backup"),
+           "PASSBACK_RECIPIENT_SHELL": str(tmp_path / "recipient")}
+    p = subprocess.run([sys.executable, "-B", str(REPO / "guard/tests/teeth_passback_send_check.py")], cwd=REPO, env=env,
+                       capture_output=True, text=True, timeout=60)
+    assert p.stdout.startswith("target: %s  sha=" % HARMLESS), p.stdout + p.stderr
+    assert_no_command(p.stdout + p.stderr)
+    assert (replies / AZURE).read_text() == "hello\n"
+
+
 # ---- a program that has no rule at all -------------------------------------------------------------------------
 ESCAPES = {"display_value", "no_command", "shown", "_shown", "quoted", "_first", "_no_log_command", "in_line"}
 SAME_TEXT = {"replace", "strip", "lstrip", "rstrip", "encode", "decode"}
