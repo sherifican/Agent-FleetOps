@@ -132,8 +132,10 @@ def find_tables(lines):
     Outside any table, a header needs no separator on the first line of a block of `|` lines, or for the first
     table. If the block ends there, the next line is skipped, and the rows may follow; above a heading it is no table.
     Blank lines between a header, or its separator, and the first row do not end the table, unless the line below them is
-    a header or, above a separator, does not look like a row. Known limit: below the first row they do; a block of rows
-    after them that has no header is not read, and nothing says so.
+    a header or, above a separator, does not look like a row. There a line with both names is a row if its action cell
+    holds one of the words and nothing else, or if it has a priority. Known limit: another table there is read as rows if
+    its header holds one of ACTIONS in that cell, such as `| Field | GET |`. Known limit: blank lines below the first row
+    do end the table; a block of rows after them that has no header is not read, and nothing says so.
     "First" counts from the last heading, so a section is read the same alone and inside its report.
     Known limit: a second header is read as a row of the table above it when single dashes divide it from its
     rows and its action is in the same column, or when its names are in emphasis. In emphasis, an action in another
@@ -186,14 +188,20 @@ def find_tables(lines):
         words = re.findall(r"[^\W\d_]+", cells[action]) if action < len(cells) else ["?"]
         return not words or any(w in BANNED or w.upper() in ACTIONS for w in words)
 
+    def sure_row(cells, columns):        # nothing but one of the words in its action cell, or P0, P1 or P2
+        action, prio = "".join(cells[columns["action"]:][:1]), columns["priority"]
+        return bool(action_token(action) or clean_cell(action).strip() in BANNED
+                    or prio is not None and prio < len(cells) and priority_token(cells[prio]))
+
     # table: (columns, rows) being read; columns None: not ours. first: none of ours yet below the last heading
     tables, table, first, i = [], None, True, 0
     while i < len(lines):
         if not lines[i].strip() and table and table[0] and not table[1]:
             below = next((k for k in range(i, len(lines)) if lines[k].strip()), i)
             cells, columns = split(lines[below]), header(split(lines[below]))
-            names = columns and not (marked(cells, columns) and not exact(cells, columns))
-            if piped(below) and not names and (is_row(cells, table[0]) or not separator(below + 1)):
+            ruled = separator(below + 1)
+            names = columns and (ruled or not marked(cells, columns) or exact(cells, columns))
+            if piped(below) and (sure_row(cells, table[0]) or not names and (not ruled or is_row(cells, table[0]))):
                 i = below                  # the first rows of the table above
                 continue
         if not piped(i):

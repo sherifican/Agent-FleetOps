@@ -3,6 +3,7 @@
 Every arm writes a whole report to disk and calls `check()`, so the file read (which already turns CR and
 CRLF into LF) is part of what is measured. Arms named `control_*` pin behaviour that must not change.
 """
+import itertools
 import os
 import subprocess
 import sys
@@ -514,3 +515,46 @@ def test_a_first_row_that_reads_like_a_header_is_a_row_when_it_is_emphasised(act
                              f"| **Item cache** | {action} |\n| uv | package manager | TRY |\n")
     (_columns, rows), = clc.find_tables(lines)
     assert [row[0].strip() for row in rows] == ["**Item cache**", "uv"]
+
+
+@pytest.mark.parametrize("ruler", ["", "| --- | --- | --- | --- |\n"])
+@pytest.mark.parametrize("cells", ["Item Cache | Action trace collector | GET |", "**Item** | Action | GET |",
+                                   "Item Cache | Action trace collector | TRY |", "Item cache | Action trace | SKIP | P1"])
+def test_a_first_row_with_an_action_in_the_action_cell_is_a_row_whatever_its_names_say(ruler, cells):
+    """`| Item Cache | Action trace collector | GET |` was taken for a header, and lost."""
+    lines = clc.report_lines(f"| Item | What it is | Action | Priority |\n{ruler}\n"
+                             f"| {cells} |\n| uv | package manager | VET | P2 |\n")
+    (columns, rows), = clc.find_tables(lines)
+    assert columns["action"] == 2 and [row[0].strip() for row in rows] == [cells.split(" |")[0], "uv"]
+
+
+@pytest.mark.parametrize("above", ["| Item | Action |\n| --- | --- |\n\n", "| Item | Action |\n\n\n"])
+@pytest.mark.parametrize("dashes", ["---", "-"])
+def test_a_second_header_in_emphasis_above_its_separator_starts_its_own(above, dashes):
+    """The word "watch" in its second cell is no action, and `uv` had "package manager" as its action."""
+    second = f"| **Item name** | What to watch | Action |\n| {dashes} | {dashes} | {dashes} |\n"
+    tables = clc.find_tables(clc.report_lines(above + second + "| uv | package manager | GET |\n"))
+    assert [(columns["action"], [row[0].strip() for row in rows]) for columns, rows in tables] == [(1, []), (2, ["uv"])]
+
+
+def test_every_first_row_and_every_second_header_below_a_gap_is_read_as_it_was_made():
+    """All combinations of cells that begin like a column's name or hold an action word."""
+    def line(*cells):
+        return "| " + " | ".join(cells) + " |\n"
+
+    names = ["Item", "Item cache", "**Item**", "**Item name**", "tool"]
+    texts = ["Action", "Action trace", "**Action**", "What to watch", "Suggested by TEST", "note"]
+    wrong = []
+    for dashes, ruled, gap, first, second in itertools.product(["-", "---"], [0, 1], [1, 2], names, texts):
+        top = line("Item", "What it is", "Action") + line(dashes, dashes, dashes) * ruled + "\n" * gap
+        made = [(line(first, second, action) + line("uv", "tool", "VET"), [(2, [first, "uv"])])
+                for action in ["GET", "**WATCH**", "TRY"]]
+        if first != "tool" and not second.strip("*").startswith("Action"):
+            made += [(line(first, second, "Why", "Action") + line(*[below] * 4) + line("uv", "tool", "fast", "GET"),
+                      [(2, []), (3, ["uv"])]) for below in ["-", "---"]]
+        for text, want in made:
+            tables = clc.find_tables(clc.report_lines(top + text))
+            got = [(columns and columns["action"], [row[0].strip() for row in rows]) for columns, rows in tables]
+            if got != want:
+                wrong.append((top + text, got))
+    assert not wrong
