@@ -323,11 +323,16 @@ def _perceptual_prefilter(frames, dist=None):
     return kept, dropped, {"unreadable": unreadable}
 
 
+def _files(folder, pattern):
+    """The files of one folder that fit a pattern. Brackets in the folder's own name are letters, not a pattern."""
+    return glob.glob(f"{glob.escape(str(folder))}/{pattern}")
+
+
 def whisperx(root):
     """Transcript SLOT-2: transcribe the downloaded video's AUDIO locally with WhisperX. Poison-resistant (it
     hears the real audio, so a poisoned caption FILE can't touch it) + word-level timestamps. Writes a VTT that
     the `transcript` stage then cleans. Returns 0 on success, 1 if no video / WhisperX failed (→ caller falls to ASR)."""
-    src = glob.glob(f"{root}/source/*.mp4") + glob.glob(f"{root}/source/*.mkv") + glob.glob(f"{root}/source/*.webm")
+    src = _files(f"{root}/source", "*.mp4") + _files(f"{root}/source", "*.mkv") + _files(f"{root}/source", "*.webm")
     if not src:
         print("whisperx: no video to transcribe"); return 1
     wav = f"{root}/source/_wx_audio.wav"
@@ -353,10 +358,10 @@ def transcript(root):
     """Clean a downloaded .vtt → timestamped, de-duplicated plain text. Prefer MANUAL/high-quality subs over ASR;
     among multiple manual tracks pick the SMALLEST (dodges bloated poison tracks — a legit track is normal-sized,
     a stuffed anti-scrape track is huge). The poison detector still gates whatever we pick."""
-    manual = sorted(glob.glob(f"{root}/source/manual_*.vtt"), key=os.path.getsize)   # smallest manual first
+    manual = sorted(_files(f"{root}/source", "manual_*.vtt"), key=os.path.getsize)   # smallest manual first
     # priority: manual (high-quality) → WhisperX (local poison-resistant ASR) → yt-dlp auto-subs → legacy
-    vtts = (manual or glob.glob(f"{root}/source/whisperx_*.vtt") or glob.glob(f"{root}/source/auto_*.vtt")
-            or [f for f in glob.glob(f"{root}/source/*.vtt") if ".en" in f] or glob.glob(f"{root}/source/*.vtt"))
+    vtts = (manual or _files(f"{root}/source", "whisperx_*.vtt") or _files(f"{root}/source", "auto_*.vtt")
+            or [f for f in _files(f"{root}/source", "*.vtt") if ".en" in f] or _files(f"{root}/source", "*.vtt"))
     if not vtts:
         print(f"transcript: no .vtt in {display_value(root)}/source/"); return
     src = vtts[0]
@@ -400,13 +405,13 @@ def transcript(root):
 
 def extract(root):
     """Two-pass extraction (scene-change UNION periodic floor) -> ordered frames + manifest.json."""
-    src = glob.glob(f"{root}/source/*.mp4") + glob.glob(f"{root}/source/*.mkv") + glob.glob(f"{root}/source/*.webm")
+    src = _files(f"{root}/source", "*.mp4") + _files(f"{root}/source", "*.mkv") + _files(f"{root}/source", "*.webm")
     if not src:
         sys.exit(f"extract: no video in {display_value(root)}/source/")
     video = src[0]
     tmp = f"{root}/vision/_temp"
     os.makedirs(tmp, exist_ok=True)
-    for f in glob.glob(f"{tmp}/*.jpg"):
+    for f in _files(tmp, "*.jpg"):
         os.remove(f)
 
     # pass 1: scene-change
@@ -415,7 +420,7 @@ def extract(root):
              "-vf", f"select='gt(scene,{SCENE_THRESH})',showinfo,scale={FRAME_W}:-2",
              "-vsync", "vfr", "-q:v", "3", f"{scene_dir}/f_%04d.jpg"])
     scene_ts = _showinfo_ts(r.stderr)
-    scene_frames = sorted(glob.glob(f"{scene_dir}/f_*.jpg"))
+    scene_frames = sorted(_files(scene_dir, "f_*.jpg"))
     scene = [{"ts": scene_ts[i] if i < len(scene_ts) else 0.0, "path": p, "src": "scene"}
              for i, p in enumerate(scene_frames)]
 
@@ -425,7 +430,7 @@ def extract(root):
               "-vf", f"fps=1/{FLOOR_SECS},showinfo,scale={FRAME_W}:-2",
               "-q:v", "3", f"{floor_dir}/f_%04d.jpg"])
     floor_ts = _showinfo_ts(r2.stderr)
-    floor_frames = sorted(glob.glob(f"{floor_dir}/f_*.jpg"))
+    floor_frames = sorted(_files(floor_dir, "f_*.jpg"))
     floor = [{"ts": floor_ts[i] if i < len(floor_ts) else i * FLOOR_SECS, "path": p, "src": "floor"}
              for i, p in enumerate(floor_frames)]
 
@@ -1165,6 +1170,12 @@ def _kept_name(r):
     return f"{r['tc'].replace(':', 'm')}_s{r.get('companion_score', 0)}_{r['frame']}"
 
 
+def _left_over(rows, folder, name):
+    """Is this file the picture that a list of other records names? Its bytes say so, or the list is too old to know them."""
+    old, path = rows.get(name), f"{folder}/{name}"
+    return bool(old) and os.path.isfile(path) and (not old.get("sha256") or _sha256_of(path) in (None, old["sha256"]))
+
+
 def _dispose_frames(root, recs, identity):
     tmp = f"{root}/vision/_temp"; keeps = f"{root}/vision/keeps"
     _folder("gc", keeps)
@@ -1196,12 +1207,17 @@ def _dispose_frames(root, recs, identity):
     lists = [f"{root}/vision/{name}" for name in ("companions.json", "reserve.json")]
     earlier = [_earlier_rows(path, identity) for path in lists]
     # A picture of the right name can be left over from other records: their list names it, and its bytes are the same.
+    # A change of the score can also have moved it from one folder to the other.
     others, foreign = [_earlier_rows(path, identity, same=False) for path in lists], []
-    for rows, folder, chosen in ((others[0], keeps, selected), (others[1], resdir, reserve)):
+    places = list(zip(others, (keeps, resdir)))
+    for (rows, folder), chosen in zip(places, (selected, reserve)):
         for r in chosen:
-            stamp, old = _kept_name(r), rows.get(_kept_name(r))
-            if (old and not os.path.exists(f"{tmp}/{r['frame']}") and os.path.isfile(f"{folder}/{stamp}")
-                    and (not old.get("sha256") or _sha256_of(f"{folder}/{stamp}") in (None, old["sha256"]))):
+            stamp = _kept_name(r)
+            if os.path.exists(f"{tmp}/{r['frame']}"):
+                continue
+            if os.path.isfile(f"{folder}/{stamp}") and not _left_over(rows, folder, stamp):
+                continue      # its own picture, moved by a run that was cut off
+            if any(_left_over(*place, stamp) for place in places):
                 foreign.append(stamp)
     if foreign:
         for stamp in foreign:
@@ -1360,7 +1376,7 @@ def reprune(root):
     """Re-classify the existing keeps/ frames under the CURRENT keep rule (e.g. after tightening it) and delete
     the ones that no longer qualify. Idempotent-ish; on a gemma error a frame is KEPT (never lose data on a glitch)."""
     keeps = f"{root}/vision/keeps"
-    frames = sorted(glob.glob(f"{keeps}/*.jpg"))
+    frames = sorted(_files(keeps, "*.jpg"))
     if not frames:
         print(f"reprune: no keeps in {display_value(keeps)}"); return
     kept = dropped = errored = 0
@@ -1392,7 +1408,7 @@ def reprune(root):
 
 def harvest(root, title="", vid=""):
     """Extract the ACTIONABLE ITEMS + STANDOUTS sections from the synthesis into running cross-video ledgers."""
-    syn = glob.glob(f"{root}/vision/SYNTHESIS_*.md")
+    syn = _files(f"{root}/vision", "SYNTHESIS_*.md")
     if not syn:
         print("harvest: no synthesis found"); return
     t = open(syn[0], encoding="utf-8", errors="replace").read()
@@ -1562,7 +1578,7 @@ def archive(root):
             print("archive: companions.json has a row without a time or with an unusable file name, nothing was copied. "
                   "Run gc <root> to write the list again.", file=sys.stderr)
             raise SystemExit(2)
-        if before is None and glob.glob(f"{glob.escape(keeps)}/*.jpg"):
+        if before is None and _files(keeps, "*.jpg"):
             print("archive: companions.json is missing, nothing was copied. Run gc <root> to write it.", file=sys.stderr)
             raise SystemExit(2)
         _archive_files(root, keeps, mount, slug, dest, cp, comp, before)
@@ -1582,7 +1598,7 @@ def _archive_files(root, keeps, mount, slug, dest, cp, comp, before):
     _folder("archive", dest)
     moved, corrupt, suspect, unlisted = [], 0, set(), set()
     manifest_copied = synthesis_copied = False
-    pictures = sorted(glob.glob(f"{keeps}/*.jpg"))
+    pictures = sorted(_files(keeps, "*.jpg"))
     for fp in pictures:
         dst = f"{dest}/{os.path.basename(fp)}"
         if not _file_destination_ok(dst, mount):
@@ -1613,7 +1629,7 @@ def _archive_files(root, keeps, mount, slug, dest, cp, comp, before):
             f"{corrupt} companion image(s) FAILED hash-verify writing to the configured backup mount — kept on primary. Stop archiving to this suspect drive."], check=False)
     if before is not None or os.path.exists(cp):
         copied, names = ({os.path.basename(p) for p in paths} for paths in (moved, pictures))
-        everywhere = names | {os.path.basename(p) for p in glob.glob(f"{glob.escape(dest)}/*.jpg")}
+        everywhere = names | {os.path.basename(p) for p in _files(dest, "*.jpg")}
         with _report(cp) as fh:
             for c in comp:
                 name, digest = _backup_name(c, copied, names, everywhere), c.get("sha256")
@@ -1644,7 +1660,7 @@ def _archive_files(root, keeps, mount, slug, dest, cp, comp, before):
         else:
             shutil.copy2(cp, cp_dest)
             manifest_copied = True
-    syn = glob.glob(f"{root}/vision/SYNTHESIS_*.md")
+    syn = _files(f"{root}/vision", "SYNTHESIS_*.md")
     if syn:
         # copy2 onto a DIRECTORY picks the leaf itself, so the effective destination — the file
         # actually written — is the one that must be checked, not the directory holding it.

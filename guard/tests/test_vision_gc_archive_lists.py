@@ -564,6 +564,17 @@ def other_records(video, change=" and more"):
     path.write_text("".join(json.dumps(dict(r, _run=run)) + "\n" for r in rows))
 
 
+def picture_source(name):
+    """The frame of a kept picture: its name is time, score and frame."""
+    return name.split("_", 2)[2]
+
+
+def everything(video):
+    """Every file under vision/ with its bytes, the lock files apart."""
+    return {str(p.relative_to(video)): p.read_bytes() for p in sorted((video / "vision").rglob("*"))
+            if p.is_file() and "lock" not in p.name}
+
+
 @pytest.mark.parametrize("folder,name", [("keeps", "companions.json"), ("reserve", "reserve.json")])
 @pytest.mark.parametrize("hashed", [True, False])
 def test_a_picture_of_other_records_is_not_taken_for_the_missing_one(video, two_kept, capsys, folder, name, hashed):
@@ -573,15 +584,18 @@ def test_a_picture_of_other_records_is_not_taken_for_the_missing_one(video, two_
     if not hashed:
         path.write_text(json.dumps([{k: v for k, v in r.items() if k != "sha256"} for r in listed(video, name)]))
     other_records(video)
-    old = path.read_bytes()
-    for keep in {"keeps", "reserve"} - {folder}:      # only the folder under test still holds pictures
-        shutil.rmtree(video / "vision" / keep)
     held = names(video, folder)
+    for keep in {"keeps", "reserve"} - {folder}:      # the pictures of the other folder are fresh ones, ready to move
+        for picture in names(video, keep):
+            (video / "vision/_temp" / picture_source(picture)).write_bytes(b"fresh")
+        shutil.rmtree(video / "vision" / keep)
+        (video / "vision" / keep).mkdir()
+    before = everything(video)
     for _ in range(2):
         with pytest.raises(SystemExit) as stopped:
             vi.gc(video)
         err = capsys.readouterr().err
-        assert stopped.value.code == 2 and path.read_bytes() == old and names(video, folder) == held
+        assert stopped.value.code == 2 and everything(video) == before
         assert all(n in err for n in held) and "other records" in err and "no picture was moved" in err
 
 
@@ -594,8 +608,13 @@ def test_a_run_that_was_cut_off_is_completed_although_a_list_of_other_records_is
         for picture in (video / "vision" / keep).glob("*.jpg"):
             picture.write_bytes(b"new " + picture.read_bytes())
     assert vi.gc(video) in (None, 0)
-    assert [r["file"] for r in listed(video)] == names(video) and all("and more" in r["on_screen"] for r in listed(video))
-    assert (video / "vision/companions.json").read_bytes() != old["companions.json"]
+    for keep, name, count in (("keeps", "companions.json", 2), ("reserve", "reserve.json", 1)):
+        rows = listed(video, name)
+        assert sorted(r["file"] for r in rows) == names(video, keep) and len(rows) == count
+        assert all("and more" in r["on_screen"] for r in rows) and (video / "vision" / name).read_bytes() != old[name]
+        for r in rows:
+            data = (video / "vision" / keep / r["file"]).read_bytes()
+            assert data.startswith(b"new ") and r["sha256"] == hashlib.sha256(data).hexdigest()
 
 
 def test_a_new_picture_replaces_the_one_of_other_records(video, two_kept):
@@ -604,9 +623,55 @@ def test_a_new_picture_replaces_the_one_of_other_records(video, two_kept):
     for i in (1, 2, 3):
         (video / f"vision/_temp/f{i}.jpg").write_bytes(b"new picture %d" % i)
     assert vi.gc(video) in (None, 0)
-    for row in listed(video):
-        data = (video / "vision/keeps" / row["file"]).read_bytes()
-        assert data.startswith(b"new") and row["sha256"] == hashlib.sha256(data).hexdigest()
+    for keep, name, count in (("keeps", "companions.json", 2), ("reserve", "reserve.json", 1)):
+        assert len(listed(video, name)) == count
+        for row in listed(video, name):
+            data = (video / "vision" / keep / row["file"]).read_bytes()
+            assert data.startswith(b"new") and row["sha256"] == hashlib.sha256(data).hexdigest()
+            assert "and more" in row["on_screen"]
+    assert not list((video / "vision/_temp").glob("*.jpg"))
+
+
+def swapped_records(video):
+    """Read again, and the picture of the reserve now scores best: one companion falls into the reserve.
+    Gives the new name of the one that went up, and the unchanged names of the one that fell and the one that stays."""
+    path = video / "vision/_temp/records.jsonl"
+    rows = [json.loads(line) for line in path.read_text().splitlines()]
+    spare = listed(video, "reserve.json")[0]["tc"]
+    for row in rows:
+        row["companion_score"] += row["tc"] == spare
+    run = vi._run_id("t" * 32, rows)
+    path.write_text("".join(json.dumps(dict(r, _run=run)) + "\n" for r in rows))
+    order = [vi._kept_name(r) for r in vi._order_companions(rows)]
+    up, stays, down = order
+    assert up not in names(video) + names(video, "reserve") and {stays, down} == set(names(video))      # the case is there
+    return up, stays, down
+
+
+def test_a_picture_of_other_records_in_the_other_folder_is_seen_too(video, two_kept, capsys):
+    """The companion of the other records is a reserve now. Its picture lies in keeps/, where it no longer belongs."""
+    vi.gc(video)
+    up, stays, down = swapped_records(video)
+    for picture in (up, stays):
+        (video / "vision/_temp" / picture_source(picture)).write_bytes(b"fresh")
+    before = everything(video)
+    for _ in range(2):
+        with pytest.raises(SystemExit) as stopped:
+            vi.gc(video)
+        err = capsys.readouterr().err
+        assert stopped.value.code == 2 and everything(video) == before
+        assert down in err and "other records" in err and "no picture was moved" in err
+
+
+def test_an_old_picture_in_the_other_folder_does_not_stop_a_run_that_has_its_own(video, two_kept):
+    """The same change of places, but the pictures had moved before the run was cut off."""
+    vi.gc(video)
+    up, stays, down = swapped_records(video)
+    for keep, picture in (("reserve", down), ("keeps", up), ("keeps", stays)):
+        (video / "vision" / keep / picture).write_bytes(b"new " + picture.encode())
+    assert vi.gc(video) in (None, 0)
+    assert [r["file"] for r in listed(video, "reserve.json")] == [down]
+    assert sorted(r["file"] for r in listed(video)) == sorted([up, stays])
 
 
 @pytest.mark.parametrize("folder", ["keeps", "reserve"])
@@ -648,6 +713,50 @@ def test_archive_moves_no_picture_without_a_list(video, two_kept, backup, capsys
     assert vi.gc(video) in (None, 0)
     vi.archive(str(video))
     assert all("backup_path" in r for r in listed(video)) and names(video) == []
+
+
+def test_archive_takes_no_picture_of_a_folder_with_a_similar_name(video, two_kept, backup):
+    """Brackets in the name of the run are letters, not a pattern: `run[1]` is not `run1`."""
+    vi.gc(video)
+    root, beside = video.with_name("run[1]"), video.with_name("run1")
+    shutil.move(video, beside)
+    held = names(beside)
+    (root / "vision/keeps").mkdir(parents=True)
+    (beside / "vision/SYNTHESIS_x.md").write_text("of the other run")
+    vi.archive(str(root))
+    assert names(beside) == held and len(held) == 2
+    assert not list(backup.parent.rglob("*.jpg")) and not list(backup.parent.rglob("SYNTHESIS_*"))
+
+
+def test_extract_clears_no_folder_with_a_similar_name(video, monkeypatch):
+    """`extract` empties its own _temp first. That of `run1` is not its own, and neither is the film of `run1`."""
+    root, beside = video.with_name("run[1]"), video.with_name("run1")
+    shutil.move(video, beside)
+    for run in (root, beside):
+        (run / "source").mkdir(parents=True)
+        (run / "source/film.mp4").write_bytes(b"film")
+    (root / "vision/_temp").mkdir(parents=True)
+    (root / "vision/_temp/old.jpg").write_bytes(b"old")
+    called = []
+
+    def stop(args):
+        called.append(args)
+        raise RuntimeError("far enough")
+
+    monkeypatch.setattr(vi, "_sh", stop)
+    with pytest.raises(RuntimeError, match="far enough"):
+        vi.extract(str(root))
+    assert str(root / "source/film.mp4") in called[0] and not (root / "vision/_temp/old.jpg").exists()
+    assert sorted(p.name for p in (beside / "vision/_temp").glob("*.jpg")) == ["f1.jpg", "f2.jpg", "f3.jpg"]
+
+
+def test_reprune_reads_no_folder_with_a_similar_name(video, two_kept, capsys):
+    vi.gc(video)
+    root, beside = video.with_name("run[1]"), video.with_name("run1")
+    shutil.move(video, beside)
+    (root / "vision/keeps").mkdir(parents=True)
+    vi.reprune(str(root))
+    assert "reprune: no keeps" in capsys.readouterr().out and len(names(beside)) == 2
 
 
 def test_archive_without_pictures_and_without_a_list_still_copies_the_synthesis(video, backup):

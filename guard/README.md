@@ -958,12 +958,14 @@ missing or cannot be moved or read, or one that cannot be deleted, is named in t
 output and the stage exits 2. Both lists are opened before the first picture moves, so a
 list that cannot be opened stops `gc` with every picture still where it was, and so does
 a folder that cannot be made. `gc` also stops there if a chosen picture is missing and the
-file of that name in `keeps` or `reserve` belongs to other records, as their list says. A
+file of that name belongs to other records: `companions.json` says so for `keeps`,
+`reserve.json` for `reserve`, and both folders are looked at. A
 list can still fail to be written after the pictures have moved: then `gc` exits
 2 and another run writes it. A second run on the same records keeps the rows of
 archived pictures with their backup paths, unless the picture is gone from a
 backup folder that can be seen, or the file there has another SHA-256.
-`archive` stops before copying pictures if the companion list is missing or cannot be read,
+`archive` stops before copying pictures if the companion list cannot be read, is
+missing while `keeps` holds pictures (without pictures it still copies the synthesis),
 carries a stamp other than that of the current records, or has an entry without a
 time or with an unusable file name. A listed picture gets a backup path only if
 the copy at the backup has the SHA-256 of its row. A row of an earlier version
