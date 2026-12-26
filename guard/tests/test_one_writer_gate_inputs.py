@@ -2130,18 +2130,21 @@ def test_the_lock_document_states_what_the_lock_does_not_do():
         again = _cli(d, "--acquire", "--owner", "job-b")
         old = _cli(d, "--release", "--owner", "job-b")
         free = gate.held_by(d) is None
-        third = _cli(d, "--acquire", "--owner", "job-c")
+        third = _cli(d, "--acquire", "--owner", "job-c", "--pid", str(os.getpid()))
+        wrong = _cli(d, "--release", "--owner", "job-a")
         stray = Path(d) / "written-without-the-lock.txt"
         stray.write_text("x")
         held = (gate.held_by(d) or {}).get("owner")
         written = stray.read_text()
     assert [r[0] for r in (first, ended, second, late, again, third)] == [0] * 6
     assert other[0] == 1 and kept == "job-b", (other, kept)
+    assert wrong[0] == 1, wrong
     assert held == "job-c" and written == "x", (held, written)
     assert old[0] == 0 and free, old
-    for said in ("It does not write-protect the tree",
+    for said in ("It does not write-protect the tree: a job that does not ask can still change "
+                 "files, and so can one whose lock was released.",
                  "`--release` compares the owner name and nothing else.",
-                 "So give every acquisition its own owner name."):
+                 "So give every acquisition its own owner name, and release it once."):
         assert text.count(said) == 1, said
 
 
