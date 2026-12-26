@@ -90,7 +90,8 @@ def test_the_shipping_entry_point_reads_the_newly_scoped_files(monkeypatch):
     # 49 -> 50 with guard/specs/SPEC_pseudo_test_check.md.
     # 50 -> 51 with guard/specs/SPEC_guard_side_effects.md.
     # 51 -> 52 with docs/screenshots/README.md.
-    assert "scanned 52 text file(s)" in run.stdout, (
+    # 52 -> 53 with guard/specs/SPEC_hook_allow_audit.md.
+    assert "scanned 53 text file(s)" in run.stdout, (
         "the front-facing files did not join the scanned set: " + run.stdout)
     assert "1 declared exemption(s)" in run.stdout, (
         "the addendum's exemption is not being counted: " + run.stdout)

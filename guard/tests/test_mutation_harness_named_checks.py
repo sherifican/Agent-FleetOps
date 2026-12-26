@@ -227,7 +227,7 @@ EXAMPLES = [
         ("SELF-TEST FAIL: incomplete — BLOCK\nmore\nSELF-TEST FAIL: b: # <<EOF\nc — BLOCK — expected BLOCK, got PASS\n"
          "SELF-TEST FAIL: cut off", ["b: # <<EOF\nc — BLOCK"])]),
     (["txn_mode", "scrub", "pid_bind", "population", "one_writer", "reader", "reconcile", "brief", "curation",
-      "org_lint", "roster", "leg_failure", "leg_refusal", "pseudo"], [
+      "org_lint", "roster", "leg_failure", "leg_refusal", "pseudo", "hook_allow"], [
         ("  FAIL  test_a: selftest red:\n  FAIL  a stray must be named (rc=0)\n  ok    test_b\nRESULT: 1 check(s) RED", ["test_a"]),
         ("  FAIL  test_a:   FAIL  [x/y] did not flag its plant\n  FAIL  [x/z] test_b: c\n  FAIL  test_a_longer: ",
          ["test_a", "test_a_longer"]),
@@ -257,7 +257,7 @@ ALMOST = [
                                  "predicate false", "expected BLOCK, got PASS", "expected PASS, got BLOCK")
                                for form in ["SELF-TEST FAIL: a — " + end] for at, char in enumerate(form) if char == " ")]),
     (["txn_mode", "scrub", "pid_bind", "population", "one_writer", "reader", "reconcile", "brief", "curation",
-      "org_lint", "roster", "leg_failure", "leg_refusal", "pseudo"],
+      "org_lint", "roster", "leg_failure", "leg_refusal", "pseudo", "hook_allow"],
      ["  FAIL test_a: b", " FAIL  test_a: b", "   FAIL  test_a: b", "  FAIL   test_a: b", "  FAIL  test_a:b",
       "  FAIL  test_a : b"]),
 ]

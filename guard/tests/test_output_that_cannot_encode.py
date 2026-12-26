@@ -347,6 +347,13 @@ def population(kind, box, trees):
                ("--corpus", lists[0], "--checker", "%s {}" % checker, "--positives", lists[1]))
 
 
+@row("guard/hook_allow_audit.py")
+def hook(kind, box, trees):
+    say = 'cat >/dev/null; echo \'{"hookSpecificOutput": {"permissionDecision": "allow"}}\' # é'
+    return Run(*{"clean": (0, "1 hook(s) "), "violation": (1, "ALLOWS  "), "bytes": (2, "NOT MEASURED  ")}[kind],
+               ({"clean": "cat >/dev/null # é", "violation": say, "bytes": odd("exit 1 # %")}[kind],))
+
+
 @row("guard/pseudo_test_check.py")
 def pseudo(kind, box, trees):
     text = "def test_%s():\n    assert %s\n" % (("a", "1") if kind == "clean" else ("é", "'x' in open('a.py').read()"))

@@ -105,6 +105,7 @@ GUARDS = {
                     "LEG FAILURE CLASS HAS TEETH - ALL CHECKS PASSED"),
     "leg_refusal": ("guard/tests/test_leg_refusal.py", "LEG REFUSAL HAS TEETH - ALL CHECKS PASSED"),
     "pseudo":    ("guard/tests/test_pseudo_test_check.py", "PSEUDO TEST CHECK HAS TEETH - ALL CHECKS PASSED"),
+    "hook_allow": ("guard/tests/test_hook_allow_audit.py", "HOOK ALLOW AUDIT HAS TEETH - ALL CHECKS PASSED"),
     # Two guards whose red/green case lives HERE rather than in a pytest module of their own. The
     # harness runs a guard as `python3 <path>` with no arguments, so each is reached through a thin
     # runnable proof beside it; the checks themselves stay in the module.
@@ -132,6 +133,7 @@ FILES = [
     "guard/tests/refusal_cases.py",
     "guard/specs/SPEC_leg_refusal.md",           # test_leg_refusal.py compares the rate with it
     "guard/pseudo_test_check.py",
+    "guard/hook_allow_audit.py",
     "guard/fetch_gate.py",
     "guard/honesty_stop_gate.py",
     "guard/honesty_gate.config.example.json",
@@ -171,7 +173,7 @@ FAILED_CHECK = {
     "honesty_stop_gate": r"^SELF-TEST FAIL: ((?s:(?:(?!^SELF-TEST FAIL: ).)+?)) — "
                          r"(?:predicate false|expected BLOCK, got PASS|expected PASS, got BLOCK)$",
     **dict.fromkeys(("txn_mode", "scrub", "pid_bind", "population", "one_writer", "reader", "reconcile",
-                     "brief", "curation", "org_lint", "roster", "leg_failure", "leg_refusal", "pseudo"),
+                     "brief", "curation", "org_lint", "roster", "leg_failure", "leg_refusal", "pseudo", "hook_allow"),
                     _TEST),
 }
 # Where a guard's check names are written, when that is not its own script.
@@ -1028,6 +1030,36 @@ MUTATIONS = [
       "                found |= self._by_caller(self.giving.get(self._callee(c), set()), c, scope)\n",
       "",
       expect="test_a_test_that_only_reads_text_is_listed"),
+    M("HA1", "hook_allow", "guard/hook_allow_audit.py",
+      'an answer that allows is no longer reported',
+      'an answer that allows a command is a finding',
+      '        if word == "allow" or old == "approve":\n',
+      '        if old == "approve":\n',
+      expect="test_allow_for_everything_else_is_found"),
+    M("HA2", "hook_allow", "guard/hook_allow_audit.py",
+      'the older word for the same answer is no longer known',
+      'the deprecated `approve` counts as allow',
+      ' or old == "approve":',
+      ':',
+      expect="test_the_old_approve_is_found"),
+    M("HA3", "hook_allow", "guard/hook_allow_audit.py",
+      'an answer counts only when the hook ends with status 0',
+      'an answer counts at every status but 2',
+      '    if text.startswith(b"{"):\n',
+      '    if text.startswith(b"{") and proc.returncode == 0:\n',
+      expect="test_allow_counts_at_every_status_but_2"),
+    M("HA4", "hook_allow", "guard/hook_allow_audit.py",
+      'a hook that refuses nothing passes as one that keeps silent',
+      'a --refuses command that is not refused is NOT MEASURED',
+      '            elif must and word == "silent":\n',
+      '            elif False:\n',
+      expect="test_a_command_that_must_be_refused_shows_that_the_hook_works"),
+    M("HA5", "hook_allow", "guard/hook_allow_audit.py",
+      'a finding hides that a hook was not measured',
+      '2 comes before 1',
+      '    return 2 if unmeasured else (1 if allows else 0)\n',
+      '    return 1 if allows else (2 if unmeasured else 0)\n',
+      expect="test_each_hook_is_asked_and_an_unmeasured_one_comes_before_a_finding"),
 ]
 
 

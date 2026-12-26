@@ -23,6 +23,7 @@ Use a deployment's documented handoff channel for routine cross-machine or cross
 - Quote paths that can contain spaces or shell-special characters.
 - Do not directly control a remote environment when the deployment requires an auditable handoff instead.
 - Name research legs and artifacts according to the project convention so reconciliation can attribute them.
+- A Claude Code PreToolUse hook that refuses some commands must give no decision about the others: print nothing and exit 0. An "allow" there makes Claude Code skip its own permission check for that command. `python3 guard/hook_allow_audit.py --refuses 'rm -rf /' '<hook command>'` finds hooks that do this. See [its specification](../../guard/specs/SPEC_hook_allow_audit.md).
 - For unattended Claude Code runs with a Stop hook, use print mode with `--max-turns` and `--max-budget-usd`, leave headroom for estimated spend to overshoot, and set a wall-clock time limit around the process. Tool calls can reset the client's Stop-hook continuation count. See the [Stop gate specification](../../specs/honesty-stop-gate.md#the-two-failure-modes-it-holds-apart).
 
 ## Verification checklist
