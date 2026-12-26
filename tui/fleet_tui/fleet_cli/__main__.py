@@ -322,18 +322,12 @@ def fleet_tail(args) -> None:
         if not output or (output.get("text", "").strip() == "" or output.get("text") == "(no output yet)"):
             handle_error(f"No output found for dispatch '{args.id}'")
             
-        out_lines = output.get("out", "").split("\n") if isinstance(output.get("out"), str) else []
-        log_lines = output.get("log", "").split("\n") if isinstance(output.get("log"), str) else []
-        
-        # Get last N lines
-        tail_lines = out_lines[-args.n:] + log_lines[-args.n:]
-        tail_lines = [line for line in tail_lines if line.strip()]
+        if output.get("unread"):
+            handle_error(output["text"])
 
-        result = {
-            "id": args.id,
-            "out_tail": out_lines[-args.n:],
-            "log_tail": log_lines[-args.n:]
-        }
+        lines = output["text"].splitlines()
+        tail_lines = lines[-args.n:] if args.n > 0 else []
+        result = {"id": args.id, "running": output["running"], "outcome": output["outcome"], "rc": output["rc"], "tail": tail_lines}
         
         if args.json:
             say_json(result, default=str)

@@ -186,7 +186,8 @@ def status_markup(outcome: str | None, rc: int | None) -> str:
 
 def full_output(base_name: str) -> dict:
     """The COMPLETE output of one dispatch (by its base name, from recent()['base']): the full .out (or
-    .log) text + status + the brief. Lets the TUI open/watch a dispatch's result."""
+    .log) text + status + the brief. Lets the TUI open/watch a dispatch's result.
+    A file that cannot be read gives its name and the reason in place of its text; "unread" is True if that is the output."""
     outcome, rc = "unknown", None
     try:
         base = os.path.join(DISPATCH_DIR, base_name)
@@ -195,22 +196,24 @@ def full_output(base_name: str) -> dict:
         # A base absent from the dispatch directory has no known status.
         if outcome == "running" and not exists:
             outcome = "unknown"
-        text = ""
+        text, unread = "", False
         for f in (base + ".out", base + ".log"):
-            if os.path.exists(f):
-                with open(f, errors="replace", opener=regular) as out:
-                    text = out.read()
-                if text.strip():
-                    break
-        brief = ""
-        if os.path.exists(base + ".brief"):
-            with open(base + ".brief", errors="replace", opener=regular) as f:
-                brief = f.read()
+            found = read_text(f)
+            reason = getattr(found, "reason", "")
+            if reason:
+                text, unread = f"{os.path.basename(f)} could not be read: {reason}", True
+                break
+            text = found or text
+            if text.strip():
+                break
+        brief_found = read_text(base + ".brief")
+        brief_reason = getattr(brief_found, "reason", "")
+        brief = f"{base_name}.brief could not be read: {brief_reason}" if brief_reason else brief_found
         return {"text": text or "(no output yet)", "running": outcome == "running", "brief": brief,
-                "partial": _is_partial(base), "outcome": outcome, "rc": rc}
+                "partial": _is_partial(base), "outcome": outcome, "rc": rc, "unread": unread}
     except Exception:
         return {"text": "(unavailable)", "running": False, "brief": "", "partial": False,
-                "outcome": outcome, "rc": rc}
+                "outcome": outcome, "rc": rc, "unread": True}
 
 
 def recent(limit=8) -> list:

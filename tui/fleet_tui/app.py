@@ -370,8 +370,9 @@ class DispatchOutputModal(FleetModal):
         self.query_one("#modaltitle", Static).update(f"DISPATCH OUTPUT — {_line(self._label)} · {status}")
         # keep the last ~300 lines (a long agentic run can be huge), color-coded
         text = "\n".join(o["text"].splitlines()[-300:])
-        # when done, surface a failure classification (reason + next action) if it looks like a failure
-        if not o["running"]:
+        # when done, surface a failure classification (reason + next action) if it looks like a failure;
+        # an output that could not be read says nothing about the job
+        if not o["running"] and not o.get("unread"):
             try:
                 from fleet_tui.fleet_cli import postmortem
                 cls = postmortem.classify_failure(o["text"])

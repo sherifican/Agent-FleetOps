@@ -188,7 +188,11 @@ def postmortem(base_name: str) -> dict:
         "running": full_output.get("running", False),
         "brief_snippet": (full_output.get("brief") or "")[:200],
         "output_tail": output_text[-800:] if len(output_text) > 800 else output_text,
-        "classification": classify_failure(output_text)
+        "classification": (
+            {"class": "unknown", "reason": output_text, "suggested_next": "Make the output file readable, then run the postmortem again"}
+            if full_output.get("unread")
+            else classify_failure(output_text)
+        )
     }
     
     return result

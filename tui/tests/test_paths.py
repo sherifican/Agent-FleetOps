@@ -261,7 +261,7 @@ def test_an_output_that_could_not_be_read_costs_the_list_no_row(files, name, row
         text = dispatch.full_output(name[2])["text"]
     why = "Not a regular file" if how == "pipe" else "Permission denied"
     assert tails == {**{"one": "done", "two": "working"}, row: f"{name[2:]} could not be read: {why}"}
-    assert text == "(unavailable)"
+    assert text == tails[row]
 
 
 def test_a_pipe_in_place_of_a_brief_does_not_hold_the_window_of_its_dispatch(files):
@@ -273,7 +273,7 @@ def test_a_pipe_in_place_of_a_brief_does_not_hold_the_window_of_its_dispatch(fil
     os.mkfifo(brief)
     with _at_most(5):
         found = dispatch.full_output("a")
-    assert (found["brief"], found["text"]) == ("", "(unavailable)")
+    assert (found["brief"], found["text"]) == ("a.brief could not be read: Not a regular file", files["d/a.out"].read_text())
 
 
 @pytest.mark.parametrize("how,shown", [("pipe", "could not be read"), ("no-permission", "could not be read"), ("missing", "none"), ("quiet", "none"),
