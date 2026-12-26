@@ -319,14 +319,15 @@ def fleet_tail(args) -> None:
     """Handle 'fleet tail' command."""
     try:
         output = dispatch.full_output(args.id)
-        if not output or (output.get("text", "").strip() == "" or output.get("text") == "(no output yet)"):
+        if not output["found"]:
             handle_error(f"No output found for dispatch '{args.id}'")
-            
+
         if output.get("unread"):
             handle_error(output["text"])
 
         lines = output["text"].splitlines()
-        tail_lines = lines[-args.n:] if args.n > 0 else []
+        none_yet = output["text"] == dispatch.NO_OUTPUT
+        tail_lines = lines[-args.n:] if args.n > 0 and not none_yet else []
         result = {"id": args.id, "running": output["running"], "outcome": output["outcome"], "rc": output["rc"], "tail": tail_lines}
         
         if args.json:
@@ -334,7 +335,7 @@ def fleet_tail(args) -> None:
         else:
             # Print human-readable tail
             say(f"=== Tail of dispatch '{args.id}' (last {args.n} lines) ===")
-            for line in tail_lines:
+            for line in [dispatch.NO_OUTPUT] if none_yet else tail_lines:
                 say(line)
             
     except Exception as e:
