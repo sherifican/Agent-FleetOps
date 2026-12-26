@@ -1129,7 +1129,23 @@ def gc(root):
                 or len({r["frame"] for r in recs}) != len(recs) or len({r["idx"] for r in recs}) != len(recs)):
             print("gc: incomplete frame records. Run gemma <root> then audit <root>.", file=sys.stderr)
             raise SystemExit(2)
-        _dispose_frames(root, recs, identity)
+        return _dispose_frames(root, recs, identity)
+
+
+def _earlier_rows(path, identity):
+    """The rows of a list that an earlier gc wrote from the same records, by the name of their picture."""
+    try:
+        with open(path, encoding="utf-8") as fh:
+            rows = json.load(fh)
+    except (OSError, ValueError, RecursionError):
+        return {}
+    found = {}
+    for r in rows if isinstance(rows, list) else ():
+        if isinstance(r, dict) and r.get("_records_sha256") == identity:
+            name = r.get("file") or r.get("backup_path")      # a list of an earlier version has no "file"
+            if isinstance(name, str):
+                found[os.path.basename(name)] = r
+    return found
 
 
 def _dispose_frames(root, recs, identity):
@@ -1160,39 +1176,62 @@ def _dispose_frames(root, recs, identity):
     resdir = f"{root}/vision/reserve"
     if reserve:
         os.makedirs(resdir, exist_ok=True)
-    moved = reserved = deleted = left = 0
-    for r in recs:
-        fp = f"{tmp}/{r['frame']}"
-        if not os.path.exists(fp):
-            continue
-        stamp = f"{r['tc'].replace(':', 'm')}_s{r.get('companion_score',0)}_{r['frame']}"
-        if r["idx"] in keep_idx:
-            shutil.move(fp, f"{keeps}/{stamp}"); moved += 1
-        elif r["idx"] in res_idx:
-            shutil.move(fp, f"{resdir}/{stamp}"); reserved += 1
-        elif r.get("keep_reason") in ("CALL_FAIL", "PARSE_FAIL") or r.get("undecided"):   # no decision: keep the picture
-            left += 1
-        else:
-            os.remove(fp); deleted += 1
-    sel_log = [{"_records_sha256": identity, "tc": r["tc"], "companion_score": r.get("companion_score", 0),
-                "on_screen": r.get("on_screen", "")[:140], "keep_reason": r.get("keep_reason", "")[:100]}
-               for r in sorted(selected, key=lambda r: r["ts"])]
-    with _report(f"{root}/vision/companions.json") as fh:
-        json.dump(sel_log, fh, indent=1)
-    res_log = [{"_records_sha256": identity, "tc": r["tc"], "companion_score": r.get("companion_score", 0),
-                "on_screen": r.get("on_screen", "")[:140], "keep_reason": r.get("keep_reason", "")[:100]}
-               for r in sorted(reserve, key=lambda r: r["ts"])]
-    with _report(f"{root}/vision/reserve.json") as fh:
-        json.dump(res_log, fh, indent=1)
+    lists = [f"{root}/vision/{name}" for name in ("companions.json", "reserve.json")]
+    earlier = [_earlier_rows(path, identity) for path in lists]
+    moved = reserved = deleted = left = again = 0
+    lost, stuck, logs = [], [], ([], [])
+    # Both lists are opened before the first picture moves: a list that cannot be written stops gc while nothing has changed.
+    with _report(lists[0]) as sel_fh, _report(lists[1]) as res_fh:
+        for r in sorted(recs, key=lambda r: r["ts"]):
+            fp = f"{tmp}/{r['frame']}"
+            stamp = f"{r['tc'].replace(':', 'm')}_s{r.get('companion_score',0)}_{r['frame']}"
+            if r["idx"] in keep_idx or r["idx"] in res_idx:
+                n, folder = (0, keeps) if r["idx"] in keep_idx else (1, resdir)
+                row = {"_records_sha256": identity, "tc": r["tc"], "file": stamp, "companion_score": r.get("companion_score", 0),
+                       "on_screen": r.get("on_screen", "")[:140], "keep_reason": r.get("keep_reason", "")[:100]}
+                old = earlier[n].get(stamp)
+                if os.path.exists(fp):
+                    try:
+                        shutil.move(fp, f"{folder}/{stamp}")
+                    except OSError as exc:
+                        lost.append((r["tc"], str(exc)))
+                        continue
+                    moved, reserved = moved + (n == 0), reserved + (n == 1)
+                elif os.path.isfile(f"{folder}/{stamp}") or old and old.get("backup_path"):      # saved by an earlier run
+                    row, again = old or row, again + 1
+                else:
+                    lost.append((r["tc"], "picture missing"))
+                    continue
+                logs[n].append(row)
+            elif not os.path.exists(fp):
+                continue
+            elif r.get("keep_reason") in ("CALL_FAIL", "PARSE_FAIL") or r.get("undecided"):   # no decision: keep the picture
+                left += 1
+            else:
+                try:
+                    os.remove(fp); deleted += 1
+                except OSError as exc:
+                    stuck.append((r["tc"], str(exc)))
+        sel_log, res_log = logs
+        json.dump(sel_log, sel_fh, indent=1)
+        json.dump(res_log, res_fh, indent=1)
     n_keep = len([r for r in recs if r.get("keep")])
     print(f"gc: {len(recs)} frames · {n_keep} irreducible-visual · {len(cands)} scored ≥{COMPANION_MIN} (deduped) "
           f"→ SAVED {moved} companions (Q={Q} · {dur_min:.0f}min floor {dur_floor} → target {target}, cap {cap}) · "
           f"RESERVE {reserved}/{RESERVE_EXTRA} · deleted {deleted}"
-          + (f" · {left} not measured, left in _temp" if left else ""))
+          + (f" · {left} not measured, left in _temp" if left else "")
+          + (f" · {again} saved by an earlier run" if again else ""))
     for r in sel_log:
         print(no_command(f"    ✎ [{r['tc']}] score {r['companion_score']} — {r['on_screen']}"))
     for r in res_log:
         print(no_command(f"    ⧗ RESERVE [{r['tc']}] score {r['companion_score']} — {r['on_screen']}"))
+    for tc, why in lost:
+        print(no_command(f"    ⚠ [{tc}] NOT SAVED {display_value(why)}"))
+    for tc, why in stuck:
+        print(no_command(f"    ⚠ [{tc}] NOT DELETED {display_value(why)}"))
+    if lost:
+        print(f"gc: {len(lost)} of {len(selected) + len(reserve)} chosen pictures were not saved and are not listed")
+    return 2 if lost or stuck else None
 
 
 def _selection(path, identity, *, strict=False, legacy=False):
@@ -1398,6 +1437,15 @@ def _stamped(path):
         return False  # _selection says what is wrong with it
 
 
+def _bytes_of(path):
+    """What a file holds, None if there is none."""
+    try:
+        with open(path, "rb") as fh:
+            return fh.read()
+    except FileNotFoundError:
+        return None
+
+
 def archive(root):
     """Move the SAVED companion images to the BACKUP drive so the primary stays lean (owner 2026-07-15).
     Copy → verify (size match) → delete the primary copy. Leaves companions.json annotated with backup paths +
@@ -1423,15 +1471,20 @@ def archive(root):
     with ExitStack() as stack:
         if os.path.isdir(tmp):
             stack.enter_context(_record_lock(tmp))  # gc replaces the list and the kept pictures under it
+        before = _bytes_of(cp)
         # gc writes the list and the kept pictures together: a list without a stamp is from an earlier version.
         comp = _selection(cp, None, strict=True, legacy=True) if not _stamped(cp) else None
         if comp is None:
             _, identity = _record_set(root, destructive=True)
             comp = _selection(cp, identity, strict=True)
-        _archive_files(root, keeps, mount, slug, dest, cp, comp)
+        if any(not isinstance(c.get("tc"), str) or not isinstance(c.get("file", ""), str) for c in comp):
+            print("archive: companions.json has a row without a time or with an unusable file name, nothing was copied. "
+                  "Run gc <root> to write the list again.", file=sys.stderr)
+            raise SystemExit(2)
+        _archive_files(root, keeps, mount, slug, dest, cp, comp, before)
 
 
-def _archive_files(root, keeps, mount, slug, dest, cp, comp):
+def _archive_files(root, keeps, mount, slug, dest, cp, comp, before):
     os.makedirs(dest, exist_ok=True)
     moved, corrupt = [], 0
     manifest_copied = synthesis_copied = False
@@ -1458,13 +1511,21 @@ def _archive_files(root, keeps, mount, slug, dest, cp, comp):
         c = _configured_path("VI_ALERT_SCRIPT")
         c is not None and os.path.exists(c) and subprocess.run([c, "--raise", "vision_archive_corrupt",
             f"{corrupt} companion image(s) FAILED hash-verify writing to the configured backup mount — kept on primary. Stop archiving to this suspect drive."], check=False)
-    if os.path.exists(cp):
+    if before is not None or os.path.exists(cp):
+        # At the backup and no longer here: this run or an earlier one compared the two copies before it removed the first.
+        there = {os.path.basename(p): p for p in sorted(glob.glob(f"{dest}/*.jpg"))
+                 if not os.path.lexists(f"{keeps}/{os.path.basename(p)}")}
         with _report(cp) as fh:
             for c in comp:
-                for m in moved:
-                    if c["tc"].replace(":", "m") in os.path.basename(m):
-                        c["backup_path"] = m
+                if "file" in c:
+                    path = there.get(c["file"])
+                else:      # a list of an earlier version names only the time, which starts the name of the picture
+                    path = next((p for n, p in there.items() if n.startswith(c["tc"].replace(":", "m") + "_s")), None)
+                if path:
+                    c["backup_path"] = path
             json.dump(comp, fh, indent=1)
+            if _bytes_of(cp) != before:
+                raise OSError("the list changed during the archive. The pictures are at the backup: run archive <root> again")
         cp_dest = f"{BACKUP_ROOT}/{slug}/companions.json"
         if not _file_destination_ok(cp_dest, mount):
             print("archive: companions.json has no usable destination inside the configured mount — SKIP copy")
@@ -1516,7 +1577,7 @@ if __name__ == "__main__":
     elif a.cmd == "gemma":
         sys.exit(gemma(a.root, a.sample))
     elif a.cmd == "gc":
-        gc(a.root)
+        sys.exit(gc(a.root))
     elif a.cmd == "assemble":
         assemble(a.root)
     elif a.cmd == "reprune":

@@ -951,8 +951,18 @@ not model calls or programs that ignore the lock.
 
 Run `gc <root>` again on the current frames to rebuild companion and reserve
 lists after changing records. `assemble` ignores unverified entries.
+`gc` lists only pictures that are in place, each with its file name. A chosen
+picture that is missing or cannot be moved, or one that cannot be deleted, is
+named in the output and the stage exits 2. Both lists are opened before the
+first picture moves, so a list that cannot be written stops `gc` with every
+picture still where it was. A second run on the same records keeps the rows of
+pictures already saved, including the backup paths that `archive` added.
 `archive` stops before moving pictures if the companion list carries a stamp
-other than that of the current records. An entry edited by hand under an
+other than that of the current records, or has an entry without a time. If the
+list changes while the pictures are copied, it is left alone and `archive`
+exits 2: the copied pictures are at the backup, and another run completes the
+list. A picture whose copy could not be verified stays in place and gets no
+backup path. An entry edited by hand under an
 unchanged stamp is not noticed. Cascade replay skips a folder without an audit
 file. It requires a current audit, checks any companion list, and names the
 audited videos it leaves out.
