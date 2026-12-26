@@ -23,6 +23,9 @@ def run(tmp_path, monkeypatch):
     calls = []
 
     def stage(name, end="stop", **answer):
+        if name == "audit":                      # the prompt asks for a score too
+            answer.setdefault("companion_score", 0)
+
         def reply(request, **kw):
             calls.append(json.loads(request.data)["messages"][0]["content"])
             message = {"message": {"content": json.dumps(answer)}}

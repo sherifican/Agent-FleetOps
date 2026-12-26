@@ -13,12 +13,16 @@ harness anchors on.
 """
 import contextlib
 import io
+import json
 import os
+import subprocess
 import sys
+import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 from guard.reconcile_gate import gate, selftest  # noqa: E402
 
+GATE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "reconcile_gate.py")
 MARKER = "RECONCILE GATE HAS TEETH - ALL CHECKS PASSED"
 
 
@@ -116,6 +120,30 @@ def test_hold_is_not_blocked():
 def test_invalid_record_is_cannot_check():
     rc, out = gate({"claims": "not-a-list"})
     assert rc == 2, "an unreadable record must be loud, never green: %r" % out
+
+
+def _printed(record):
+    """(exit status, output) of the program itself for this record."""
+    with tempfile.NamedTemporaryFile("w", suffix=".json", encoding="utf-8") as fh:
+        json.dump(record, fh)
+        fh.flush()
+        done = subprocess.run([sys.executable, GATE, fh.name], capture_output=True, text=True)
+    return done.returncode, done.stdout
+
+
+def test_a_record_that_acts_on_nothing_does_not_praise_its_claims():
+    """It said that every acted claim carries verified premises, also when there was none."""
+    hold = _record(verified=False, action="HOLD")["claims"][0]
+    for claims in ([], [hold], [hold, hold]):
+        rc, out = _printed({"claims": claims})
+        assert rc == 0, "a record without an ACT is not refused: %r" % out
+        assert "every acted claim" not in out and "0 of %d claims" % len(claims) in out, out
+
+
+def test_the_clean_line_counts_the_claims_it_judged():
+    act, hold = (_record(verified=True, action=a)["claims"][0] for a in ("ACT", "HOLD"))
+    rc, out = _printed({"claims": [act, hold, act]})
+    assert rc == 0 and "every acted claim" in out and "2 of 3 claims" in out, out
 
 
 def test_selftest_is_green():

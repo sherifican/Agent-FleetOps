@@ -218,6 +218,55 @@ def test_a_sweep_that_a_failed_clean_up_ends_keeps_what_it_saw(run, monkeypatch,
            "2 of 2 mutations were judged before it" in board, out
 
 
+@pytest.fixture
+def unstartable(monkeypatch):
+    """The run of a guard whose name fits `when(name, mutated)` cannot be started."""
+    def plan(when):
+        real = m.run_group
+
+        def run_group(cmd, timeout, **popen):
+            mutated = any("value = 2" in p.read_text() for p in Path(popen["cwd"], "guard").glob("*.py"))
+            if when(Path(cmd[-1]).stem, mutated):
+                raise BlockingIOError(11, "Resource temporarily unavailable")
+            return real(cmd, timeout, **popen)
+        monkeypatch.setattr(m, "run_group", run_group)
+    return plan
+
+
+COULD_NOT = "guard could not be run (BlockingIOError: [Errno 11] Resource temporarily unavailable)"
+
+
+def test_a_guard_that_cannot_be_started_is_an_error_of_that_mutation(run, unstartable):
+    """The run ended in a traceback with exit 1, the status of a surviving fault, and without a scoreboard."""
+    unstartable(lambda name, mutated: mutated and name == "tiny")
+    rc, out = run({"other": ("  FAIL  alpha", 1), "tiny": ("  FAIL  alpha", 1)},
+                  [("T1", "other", "alpha"), ("T2", "tiny", "alpha"), ("T3", "other", "alpha")])
+    assert "SCOREBOARD  3 mutations · 2 KILLED · 0 SURVIVED · 1 abstained/anomaly/error" in out, out
+    assert "ERROR  T2  [tiny]  d  — " + COULD_NOT in out.split("SCOREBOARD")[1], out
+    assert rc == 1 and "caught by the named check: T1, T3" in out, out
+
+
+def test_a_guard_that_cannot_be_started_again_after_the_restore_is_an_integrity_error(run, unstartable):
+    seen = []
+    unstartable(lambda name, mutated: seen.append(mutated) or (not mutated and True in seen))
+    rc, out = run({"tiny": ("  FAIL  alpha", 1)}, [("T1", "tiny", "alpha")])
+    assert rc == 2 and "0 KILLED" in out and "INTEGRITY ERRORS:" in out, out
+    assert "T1: guard NOT green after restore — " + COULD_NOT in out and "rc=" not in out.split("SCOREBOARD")[1], out
+
+
+def test_a_guard_that_cannot_be_started_in_the_sweep_is_named_there(run, unstartable):
+    unstartable(lambda name, mutated: mutated and name == "stuck")
+    rc, out = run(dict.fromkeys(["tiny", "stuck", "late"], ("TINY OK", 0)), [("T1", "tiny", "alpha")])
+    assert rc == 1 and "caught elsewhere: unknown · no result: stuck (ERROR)\n" in out and "NO guard" not in out, out
+
+
+def test_a_guard_that_cannot_be_started_at_first_stops_the_run(run, unstartable):
+    unstartable(lambda name, mutated: True)
+    rc, out = run({"tiny": ("  FAIL  alpha", 1)}, [("T1", "tiny", "alpha")])
+    assert rc == 2 and COULD_NOT in out and "SCOREBOARD" not in out, out
+    assert "does not reproduce the clean tree" not in out and "UNMEASURED" in out, out
+
+
 @pytest.mark.parametrize("says,expect,others", [
     ("alpha w x y z", ("alpha", "beta"), "w | x | y | z"), ("v w x y z", "alpha", "v | w | x | y | z")], ids=["partly", "other"])
 def test_a_kill_that_leaves_a_named_check_open_lists_every_other_failure(run, says, expect, others):

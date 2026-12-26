@@ -115,7 +115,7 @@ def test_audit_counts_only_its_own_cutoffs(video, monkeypatch, capsys, end):
     other = dict(frame="other.jpg", tc="00:03", keep=True)
     (work / "other.jpg").write_bytes(b"x")
     records.write_text("".join(json.dumps(r) + "\n" for r in (primary, missing, other)))
-    replies = [io.BytesIO(json.dumps({"done_reason": reason, "message": {"content": '{"correct":true,"keep":true}'}}).encode())
+    replies = [io.BytesIO(json.dumps({"done_reason": reason, "message": {"content": '{"correct":true,"keep":true,"companion_score":0}'}}).encode())
                for reason in ("stop", end)]
     request = Mock(side_effect=replies)
     monkeypatch.setattr(vi.urllib.request, "urlopen", request)

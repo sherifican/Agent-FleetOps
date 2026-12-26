@@ -273,8 +273,13 @@ def main():
     for ln in lines:                            # a refusal can begin with the id in the record
         print(display_value(repr(ln) if ln.lstrip().startswith("::") else ln))
     if rc == 0:
-        print("reconcile gate clean — every acted claim carries verified shared premises "
-              "and both verdicts held")
+        total = len(record["claims"])
+        act_count = sum(1 for c in record["claims"] if c.get("action") == "ACT")
+        if act_count > 0:
+            print("reconcile gate clean — every acted claim carries verified shared premises "
+                  "and both verdicts held (ACT on %d of %d claims)" % (act_count, total))
+        else:
+            print("reconcile gate clean — nothing to judge: ACT on 0 of %d claims" % total)
     return rc
 
 

@@ -843,6 +843,8 @@ def audit(root):
                 aud = _parse_json(_ollama_audit_call(fp, r))
                 if not isinstance(aud.get("correct"), bool):
                     raise ValueError("no yes or no in the reply")
+                if aud.get("undecided"):          # read as a no, it would throw the picture out
+                    raise ValueError("no usable keep or score in the reply")
                 rec = _reconcile(r, aud)
             except Exception as e:
                 failure, truncated = True, isinstance(e, _TokenLimit)

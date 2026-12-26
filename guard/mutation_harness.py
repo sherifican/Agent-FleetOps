@@ -49,6 +49,8 @@ Integrity rules baked in:
   * A mutation whose target string does not match exactly once is a hard ERROR, never a verdict.
   * A guard that prints bytes that are not UTF-8 cannot be read: ERROR for that mutation, whatever its exit
     status, and the run goes on. In a control run the guard does not count as green.
+  * A guard that cannot be run, for example because the system starts no more processes, is an ERROR for that
+    mutation too, with the reason. After a restore and in the last sweep it is an integrity error.
   * Each guard runs in a session of its own. At the time limit, and also when the guard ended in time,
     every process still in its group is stopped and waited for before the sandbox is used again. A
     clean-up that fails is an integrity error, never a verdict on the mutation: the run stops there,
@@ -65,6 +67,7 @@ Exit: 0 all killed, none of them only by another check · 1 at least one SURVIVE
       failure or unavailable Git observation · 3 observed working-tree status changed
       Exit 1 also when a mutation has an `expect` and the run saw no failed check to compare it with.
       Exit 2 also when a file cannot be read: it is named, and no baseline and no mutation is run.
+      Exit 2 also when a guard cannot be run in the baseline: it is named, and no mutation is run.
 
 When both Git status observations succeed but their porcelain outputs differ, exit 3 is returned
 after any accumulated integrity errors are printed, including target-match, restored-control,
@@ -1181,12 +1184,16 @@ def _guard_text(p):
 
 
 def run_guard(sandbox, guard_key, timeout=180):
-    """Run one guard from the sandbox. Returns (rc, combined_output), or raises CleanupFailed."""
+    """Run one guard from the sandbox. Returns (rc, combined_output), or raises CleanupFailed.
+    rc is None if it could not be run, and the output then says why."""
     rel, _marker = GUARDS[guard_key]
     # failed_checks() reads the guard's lines, so it prints them as they are, whatever this program's own output
     # can encode.
     env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1", PYTHONIOENCODING="utf-8")
-    p, trouble = run_group([sys.executable, os.path.join(sandbox, rel)], timeout, cwd=sandbox, env=env)
+    try:
+        p, trouble = run_group([sys.executable, os.path.join(sandbox, rel)], timeout, cwd=sandbox, env=env)
+    except OSError as exc:
+        return None, in_line(f"guard could not be run ({type(exc).__name__}: {exc})")
     rc, out = (-1, "<TIMEOUT>") if p.returncode is None else (p.returncode, _guard_text(p))
     if trouble:
         raise CleanupFailed(f"clean-up after guard {guard_key} (rc={rc}) failed: {trouble}")
@@ -1201,6 +1208,8 @@ def guard_green(guard_key, rc, out):
 
 def classify(guard_key, rc, out):
     """Verdict for a MUTANT run of guard_key."""
+    if rc is None:
+        return "ERROR", out
     if "Traceback (most recent call last)" in out:
         return "ERROR", "guard printed a traceback"
     if rc == -1:
@@ -1296,6 +1305,10 @@ def main():
         print("baseline (control) — every guard must pass from the sandbox before any mutation:")
         for key in GUARDS:
             rc, out = run_guard(sandbox, key)
+            if rc is None:
+                print(f"  ?     {key}: {out}")
+                print("2 UNMEASURED — a guard could not be run, so no mutation was run")
+                return 2
             ok = guard_green(key, rc, out)
             print(f"  {'ok  ' if ok else 'FAIL'}  {key} (rc={rc})")
             if not ok:
@@ -1323,8 +1336,9 @@ def main():
                 open(path, "w", encoding="utf-8").write(content)      # restore pristine copy
             rc2, out2 = run_guard(sandbox, m["guard"])                 # step 4: clean re-verify
             if not guard_green(m["guard"], rc2, out2):
-                integrity_errors.append(f"{m['id']}: guard NOT green after restore (rc={rc2})")
-                verdict, note = "ERROR", f"clean re-verify failed (rc={rc2})"
+                why = f" — {out2}" if rc2 is None else f" (rc={rc2})"
+                integrity_errors.append(f"{m['id']}: guard NOT green after restore{why}")
+                verdict, note = "ERROR", "clean re-verify failed" + why
             how, failed = caught_by(m, out) if verdict == "KILLED" else ("", [])
             results.append({**m, "verdict": verdict, "note": note, "out": out, "how": how, "failed": failed})
             flag = {"KILLED": "killed", "SURVIVED": "SURVIVED ⚠", "ABSTAINED": "ABSTAINED ⚠",
@@ -1377,7 +1391,8 @@ def main():
         for key in GUARDS:
             rc, out = run_guard(sandbox, key)
             if not guard_green(key, rc, out):
-                integrity_errors.append(f"final sweep: {key} not green on pristine sandbox (rc={rc})")
+                integrity_errors.append(f"final sweep: {key} not green on pristine sandbox"
+                                        + (f" — {out}" if rc is None else f" (rc={rc})"))
     except CleanupFailed as exc:
         integrity_errors.append(f"{exc}. The sandbox may still change, so the run stopped there; "
                                 f"{len(results)} of {len(muts)} mutations were judged before it")

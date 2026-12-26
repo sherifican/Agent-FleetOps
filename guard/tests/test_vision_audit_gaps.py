@@ -83,6 +83,20 @@ def test_a_reply_without_a_verdict_is_no_second_opinion(video, monkeypatch, caps
     assert (row["keep"], row["companion_score"], row["verbatim"]) == (True, 7, ""), "the first model's answer stays"
 
 
+@pytest.mark.parametrize("correct", ["true", "false"])
+@pytest.mark.parametrize("keep", ['"keep": "false", "companion_score": 0', '"keep": "true", "companion_score": 9', '"keep": 0',
+                                  '"keep": null', '"companion_score": 9', '"keep": true', '"keep": true, "companion_score": "high"'])
+def test_a_reply_without_a_usable_keep_decides_nothing(video, monkeypatch, capsys, correct, keep):
+    """With "correct": false such a reply threw the picture out, and the frame counted as checked twice."""
+    assert audit(video, monkeypatch, GOOD, '{"correct": %s, %s, "missed": "more words"}' % (correct, keep), GOOD) == 2
+    out = capsys.readouterr().out
+    assert "UNMEASURED" in next(x for x in out.splitlines() if "[00:02]" in x)
+    assert "audit: 2 frames re-checked" in out and "0 disagreements" in out and "0 corrected" in out
+    row = rows(video)[1]
+    assert row["audit"]["correct"] is None and row["audit_vetoed"] is False and "undecided" not in row
+    assert (row["keep"], row["companion_score"], row["verbatim"]) == (True, 7, ""), "the first model's answer stays"
+
+
 def test_every_kind_is_counted_apart(video, monkeypatch, capsys):
     (video / "vision/_temp/f1.jpg").unlink()
     assert audit(video, monkeypatch, "no", ("length", "{")) == 2
