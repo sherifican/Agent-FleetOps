@@ -53,6 +53,18 @@ def _refusal_reason(text: str) -> str | None:
             if isinstance(record.get("result"), str):
                 answer = record["result"]
 
+    # A wrapper can write a few lines before the provider's record. In a code block, a record is only quoted.
+    rest = start
+    for _ in range(3):
+        line, _, rest = rest.partition("\n")
+        if line.startswith(("```", "~~~")):
+            break
+        rest = rest.lstrip()
+        record = _last_record(rest)
+        ends = [record.get(key) for key in ("stop_reason", "finish_reason")] if isinstance(record, dict) else []
+        if any(isinstance(end, str) and end.strip().lower() in REFUSAL_STOP_REASONS for end in ends):
+            return "The provider's end reason reports a refusal"
+
     if _opens_like_refusal(answer):
         return "The dispatch output opens like a refusal"
     # An outer timeout can follow an apparent refusal as a separate statement.
