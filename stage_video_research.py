@@ -115,7 +115,7 @@ for line in open(NEWVIDS):
     sl = slug(title)
     tpath = f"{BASE}/transcript_{sl}_{vid}.txt"
     words = 0
-    vtts = sorted(glob.glob(f"{VTT_DIR}/{vid}*.vtt"))
+    vtts = sorted(glob.glob(glob.escape(f"{VTT_DIR}/{vid}") + "*.vtt"))
     if vtts:
         text = parse_vtt(vtts[0]); open(tpath, "w").write(text); words = len(text.split())
     brief = f"""# VIDEO-RESEARCH BRIEF — {title}

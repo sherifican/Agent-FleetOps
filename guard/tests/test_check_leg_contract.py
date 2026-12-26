@@ -460,3 +460,27 @@ def test_the_document_says_what_the_check_does_with_text_after_a_rating(tmp_path
     _rows, violations = clc.check(str(path))
     assert ["is no entry" in v for v in violations] == [True, False], violations
     assert violations[1] == "RELEVANCE lines missing for: Memory"                # "counts as not rated"
+
+
+@pytest.mark.parametrize("gap", ["\n", "\n\n", "\n \n\t\n"])
+@pytest.mark.parametrize("header", ["| Item | Action |", "| Item | Action |\n| --- | --- |", "| Item | Action |\n| - | - |"])
+def test_blank_lines_before_the_first_row_do_not_end_the_table(header, gap):
+    """Two proposals of a real report stood below a blank line. Nothing read them, and the report was clean."""
+    lines = clc.report_lines(f"{header}\n{gap}| pip | TRY |\n| uv | GET |\n")
+    (columns, rows), = clc.find_tables(lines)
+    assert columns["item"] == 0 and columns["action"] == 1
+    assert [[cell.strip() for cell in row] for row in rows] == [["pip", "TRY"], ["uv", "GET"]]
+
+
+@pytest.mark.parametrize("dashes", ["---", "-"])
+def test_a_second_header_below_an_empty_table_starts_its_own(dashes):
+    empty = f"| Item | Action |\n| {dashes} | {dashes} |\n"
+    second = f"| Action | Item name |\n| {dashes} | {dashes} |\n| GET | uv |\n"
+    tables = clc.find_tables(clc.report_lines(empty + "\n\n" + second))
+    assert [len(rows) for _, rows in tables] == [0, 1]
+    assert tables[1][0]["action"] == 0 and tables[1][0]["item"] == 1
+
+
+def test_text_below_an_empty_table_ends_it():
+    lines = clc.report_lines("| Item | Action |\n| --- | --- |\n\nA legend:\n\n| word | meaning |\n| pip | tool |\n")
+    assert [len(rows) for _, rows in clc.find_tables(lines)] == [0]

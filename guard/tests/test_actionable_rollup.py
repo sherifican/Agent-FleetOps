@@ -11,6 +11,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 import actionable_rollup as rollup  # noqa: E402
+from check_leg_contract import section5_lines  # noqa: E402
 
 TABLE = ("| Item | What it is | Bucket | Action | Priority | Why | [MM:SS] |\n"
          "| :--- | :--- | :---: | :---: | :---: | :--- | :---: |\n"
@@ -206,3 +207,60 @@ def test_a_note_goes_when_another_source_gave_the_value(order):
     part = ("FINAL", WIDE + "| Foo | y | Memory | GET | P9 | s | 00:00 |\n")
     row = _shown(*[old, part, old][::order])["Foo"]
     assert "Bucket" not in row and row.count("no Priority column") == 1 and "unusable Priority cell" in row
+
+
+def run_on(folder, reports, out):
+    """The rollup as a program, over `reports` (name: text) in `folder`."""
+    results = folder / "research" / "results"
+    results.mkdir(parents=True, exist_ok=True)
+    for name, text in reports.items():
+        (results / name).write_text(text, encoding="utf-8")
+    return subprocess.run([sys.executable, "-B", rollup.__file__, "--out", str(out)],
+                          capture_output=True, text=True, encoding="utf-8", timeout=60,
+                          env=dict(os.environ, VIDEO_ROOT=str(folder), PYTHONIOENCODING="utf-8"))
+
+
+def test_a_folder_name_with_brackets_is_no_pattern(tmp_path):
+    """The rollup of `run[1]` held the reports of its neighbour `run1`, and none of its own."""
+    folder, sibling = tmp_path / "run[1]", tmp_path / "run1"
+    row = WIDE + "| %s | x | Memory | GET | P1 | r | 00:00 |\n"
+    assert run_on(sibling, {"RESULT_other.md": row % "other"}, tmp_path / "other.md").returncode == 0
+    run = run_on(folder, {"RESULT_mine.md": row % "mine"}, tmp_path / "mine.md")
+    assert run.returncode == 0, run.stderr
+    body = (tmp_path / "mine.md").read_text(encoding="utf-8")
+    assert "| **mine** |" in body and "other" not in body
+
+
+def test_the_old_rollup_stays_when_the_new_one_cannot_be_made(tmp_path):
+    out = tmp_path / "rollup.md"
+    out.write_text("the list from before\n", encoding="utf-8")
+    code = ("import runpy, sys, collections\n"
+            "def broken(*a): raise RuntimeError('made up')\n"
+            "collections.Counter = broken\n"                       # render() counts the buckets first
+            "sys.argv = [%r, '--out', %r]\n"
+            "runpy.run_path(sys.argv[0], run_name='__main__')\n" % (rollup.__file__, str(out)))
+    run = subprocess.run([sys.executable, "-B", "-c", code], capture_output=True, text=True, timeout=60,
+                         cwd=Path(rollup.__file__).parent, env=dict(os.environ, VIDEO_ROOT=str(tmp_path)))
+    assert run.returncode != 0 and "made up" in run.stderr, run.stderr
+    assert out.read_text(encoding="utf-8") == "the list from before\n"
+
+
+def test_the_instructions_ask_for_the_heading_that_the_checker_needs():
+    text = (Path(rollup.__file__).parent / "ACTIONABLE_ADDENDUM.md").read_text(encoding="utf-8")
+    heading = re.search(r"Write the heading `(.+?)` on a line of its own", text)[1]
+    assert section5_lines([heading, "", "| x |"]) == [heading, "", "| x |"]
+    assert section5_lines(["**ACTIONABLE ITEMS**", "", "| x |"]) == []
+
+
+def test_the_staging_program_finds_a_transcript_in_a_folder_with_brackets(tmp_path):
+    base = tmp_path / "batch[1]"
+    (base / "_staging_transcripts").mkdir(parents=True)
+    (base / "_staging_transcripts" / "abcdefghijk.en.vtt").write_text(
+        "WEBVTT\n\n00:00.000 --> 00:01.000\nfour plain words here\n", encoding="utf-8")
+    (tmp_path / "new.txt").write_text("abcdefghijk|A made-up video\n", encoding="utf-8")
+    env = dict(os.environ, VIDEO_ROOT=str(base), VIDEO_NEWVIDS=str(tmp_path / "new.txt"))
+    done = subprocess.run([sys.executable, str(Path(rollup.__file__).with_name("stage_video_research.py"))],
+                          env=env, capture_output=True, text=True, timeout=60)
+    assert done.returncode == 0, done.stderr
+    transcript = base / "transcript_a-made-up-video_abcdefghijk.txt"
+    assert transcript.read_text(encoding="utf-8") == "four plain words here"

@@ -131,6 +131,8 @@ def find_tables(lines):
     separator starts a table. Single dashes will do when its cells are just Item and Action, or for the first table.
     Outside any table, a header needs no separator on the first line of a block of `|` lines, or for the first
     table. If the block ends there, the next line is skipped, and the rows may follow; above a heading it is no table.
+    Blank lines between a header, or its separator, and the first row do not end the table. Known limit: below the first
+    row they do; a block of rows after them that has no header is not read, and nothing says so.
     "First" counts from the last heading, so a section is read the same alone and inside its report.
     Known limit: a second header is read as a row of the table above it when single dashes divide it from its
     rows and its action is in the same column, or when its names are in emphasis. In emphasis, an action in another
@@ -186,6 +188,11 @@ def find_tables(lines):
     # table: (columns, rows) being read; columns None: not ours. first: none of ours yet below the last heading
     tables, table, first, i = [], None, True, 0
     while i < len(lines):
+        if not lines[i].strip() and table and table[0] and not table[1]:
+            below = next((k for k in range(i, len(lines)) if lines[k].strip()), i)
+            if piped(below) and not header(split(lines[below])):
+                i = below                  # the first rows of the table above
+                continue
         if not piped(i):
             table, first, i = None, first or bool(HEADING.match(lines[i])), i + 1
             continue

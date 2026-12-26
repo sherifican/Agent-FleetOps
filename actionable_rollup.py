@@ -169,9 +169,10 @@ def collect(left_out=None):
         # the ledger is the ONLY multi-video file -> heading-tracking is correct there and only there
         rows += parse_tables(open(led, encoding="utf-8", errors="replace").read(), "LEDGER",
                              "(vision ledger)", track_headings=True, left_out=left_out)
-    for pat, lab in ((f"{BASE}/video/**/SYNTHESIS_*.md", "SYNTHESIS"),
-                     (f"{BASE}/research/finals/**/FINAL_*.md", "FINAL"),
-                     (f"{BASE}/research/results/**/RESULT_*.md", "RESULT")):
+    root = glob.escape(BASE)                  # a folder name is no pattern
+    for pat, lab in ((f"{root}/video/**/SYNTHESIS_*.md", "SYNTHESIS"),
+                     (f"{root}/research/finals/**/FINAL_*.md", "FINAL"),
+                     (f"{root}/research/results/**/RESULT_*.md", "RESULT")):
         for f in glob.glob(pat, recursive=True):
             # derive a readable video label from the filename, not from in-document headings
             b = os.path.basename(f)
@@ -337,7 +338,9 @@ if __name__ == "__main__":
     left_out = []
     raw = collect(left_out)
     items = dedup(raw)
-    open(a.out, "w", encoding="utf-8").write(render(items))
+    text = render(items)                      # before the old list is emptied
+    with open(a.out, "w", encoding="utf-8") as out:
+        out.write(text)
     print(f"rollup: {len(raw)} rows -> {len(items)} distinct items -> {display_value(a.out)}")
     bc = collections.Counter(i["bucket"] for i in items)
     pc = collections.Counter(i["prio"] for i in items)
