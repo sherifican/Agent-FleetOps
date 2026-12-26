@@ -22,14 +22,14 @@ permission check still decides. The fields are described in the
 
 ## What it does
 
-    python3 guard/hook_allow_audit.py --refuses 'rm -rf /' 'python3 my_hook.py'
+    python3 guard/hook_allow_audit.py --refuses 'rm -rf /no/such/folder' 'python3 my_hook.py'
 
 Each `HOOK` is the `command` of one PreToolUse hook as it stands in `settings.json`, and is run by `sh -c`. It gets the
 input that Claude Code sends for a call of the Bash tool, once for each of three commands: a harmless one, an upload
 of a file, and one that drops a database. The folder in it is the one the audit runs in, so run it in your project; the
 session and its transcript are made up. `--command` adds more. **The commands are text in the input; the
 audit never runs them.** A hook that runs its own input would, so the upload and the database command name a host that
-cannot exist, and what you add yourself should be as harmless.
+cannot exist, and what you add yourself should be as harmless: `rm -rf /no/such/folder` instead of `rm -rf /`.
 
 `--refuses` names a command that every hook must refuse. Use it: a hook that never starts properly is also silent, and
 only a refusal shows that the deny list works. A hook that allows such a command is listed and also counts as not measured.
