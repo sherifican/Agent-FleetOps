@@ -121,13 +121,14 @@ def test_late_invalid_row_stops_gc_before_first_delete(run):
     assert failure.value.code == 2 and (work / "f.jpg").exists()
 
 
-@pytest.mark.parametrize("keep, saved", [("true", True), (1, True), (None, False)])
-def test_a_keep_that_is_no_boolean_does_not_block_gc(run, keep, saved):
+@pytest.mark.parametrize("keep", ["true", 1, None])
+def test_a_keep_that_is_no_boolean_does_not_block_gc(run, keep):
+    """No decision can be read from it: gc goes on, does not save the picture as kept, and leaves it in place."""
     root, work, stage, _ = run
     stage("gemma", on_screen="second", keep=keep, companion_score=9)
     vi.gc(root)
-    assert bool(list((root / "vision/keeps").glob("*.jpg"))) is saved
-    assert not (work / "f.jpg").exists()
+    assert not list((root / "vision/keeps").glob("*.jpg"))
+    assert (work / "f.jpg").read_bytes() == b"picture"
 
 
 @pytest.mark.parametrize("name", ["gemma", "audit"])
