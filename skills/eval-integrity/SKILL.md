@@ -177,6 +177,22 @@ helps them; the full-232 re-test was a **WASH** (+38 real/+16 phantom, F1 +0.000
 selection-bias twin of "verify on the FULL set" above and the sample-side twin of threshold-selection
 leakage; endorse your own scope-caveat OVER a flattering subset number.
 
+## When a review can look at only a part, keep a random share
+A review that takes the items a monitor finds most suspicious looks where that monitor already sees. A kind of
+fault the monitor misses can then be caught less often than random checks would catch it, and the overall catch
+rate does not show that. One study (arXiv 2612.41276; 10,800 labelled decisions) measured this for a ranking
+built from the scores of two monitors: at every budget tested, random auditing would have caught more of the kind
+of violation that one of the two misses.
+
+- Draw a fixed share of the review at random from ALL items, whatever their score. Set the share before you
+  look. I know of no share that is right everywhere.
+- Report the two parts separately, each with the number of items looked at and the number of faults found per
+  kind of fault. Only the random part can be used to estimate how common a fault is among all items.
+- A kind of fault that the reviewer could not have seen in the material at hand is **not measured**, not absent.
+  In that study one blind spot came largely from missing information.
+- Start with this plain mixture. The study's more elaborate method was significantly better than the best mixture
+  of ranking and random checks only in settings where a kind of fault was severely starved of checks.
+
 ## Ground-truth by hand
 Every expected answer / pass-criterion is verified against the ACTUAL artifact by a careful check — never
 assumed from the intended value. Generating the data does not exempt you from checking the render.

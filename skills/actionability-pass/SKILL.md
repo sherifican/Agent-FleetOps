@@ -27,5 +27,7 @@ Incoming external info — a dependency-watch digest, research/eval findings, a 
 ## Output
 `⚡ [now|soon|fyi] <item> → <specific action> (operator-gated: y/n)` per actionable item, plus a one-line "nothing else actionable in this batch" sweep so silent omissions are visible. Then propose; do not act.
 
+That line covers only what the orchestrator itself judged. List under it what a pre-filter took out before that: each item by its id, with the reason. Then let a program compare the ids of the raw input with the ids that were judged and the ids in that list. An id found in neither was lost on the way: judge it now.
+
 ## Codify, don't improvise
 Run this the SAME way each time so actionability isn't ad-hoc. The coarse pre-filter only narrows the candidates; the judgment here is the orchestrator's and is **not delegable** — a judge only judges what it's grounded in, and the grounding here is the whole system stack.
