@@ -184,14 +184,17 @@ rate does not show that. One study (arXiv 2612.41276; 10,800 labelled decisions)
 built from the scores of two monitors: at every budget tested, random auditing would have caught more of the kind
 of violation that one of the two misses.
 
-- Draw a fixed share of the review at random from ALL items, whatever their score. Set the share before you
-  look. I know of no share that is right everywhere.
-- Report the two parts separately, each with the number of items looked at and the number of faults found per
-  kind of fault. Only the random part can be used to estimate how common a fault is among all items.
+- Draw the random part first, from ALL items, whatever their score, and set its size before you look. Then fill
+  the rest of the review with the most suspicious items that were not drawn. I know of no share that is right
+  everywhere.
+- Report the two parts separately. For each kind of fault, say in how many items it could be judged, in how many
+  it was found, and in how many it could not be judged. Only the random part can be used to estimate how common a
+  fault is among all items, and only if it could be judged in nearly all of them.
 - A kind of fault that the reviewer could not have seen in the material at hand is **not measured**, not absent.
   In that study one blind spot came largely from missing information.
-- Start with this plain mixture. The study's more elaborate method was significantly better than the best mixture
-  of ranking and random checks only in settings where a kind of fault was severely starved of checks.
+- Start with this plain mixture. The study also tried a more elaborate method, with labels for all calibration
+  data. It was significantly better than the best mixture of ranking and random checks only in settings where a
+  kind of fault was severely starved of checks.
 
 ## Ground-truth by hand
 Every expected answer / pass-criterion is verified against the ACTUAL artifact by a careful check — never
