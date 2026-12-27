@@ -1,4 +1,5 @@
 """An audit names the frames it could not check, and never replaces one that checked more."""
+import errno
 import io
 import json
 from unittest.mock import Mock
@@ -171,6 +172,29 @@ def test_a_fuller_audit_that_ends_meanwhile_is_protected(video, monkeypatch, cap
         vi.audit(video)
     assert stop.value.code == 2 and [r["audit"]["correct"] for r in rows(video)] == [True] * 3
     assert "checked more frames" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("last", ["no", GOOD])
+def test_an_audit_that_cannot_be_read_to_its_end_goes_only_for_a_full_one(video, monkeypatch, capsys, last):
+    audit(video, monkeypatch, GOOD, GOOD, GOOD)
+    path, read = video / "vision/_temp/records_audited.jsonl", vi._read_rows
+    before = path.read_bytes()
+
+    def fails_later(name):
+        if str(name) == str(path):
+            raise OSError(errno.EIO, "Input/output error")
+        return read(name)
+
+    monkeypatch.setattr(vi, "_read_rows", fails_later)
+    if last == GOOD:
+        assert audit(video, monkeypatch, GOOD, GOOD, last) in (None, 0)
+        return
+    with pytest.raises(SystemExit) as stop:
+        audit(video, monkeypatch, GOOD, GOOD, last)
+    assert stop.value.code == 2 and path.read_bytes() == before
+    err = capsys.readouterr().err
+    assert "records_audited.jsonl" in err and "Input/output error" in err and "stays" in err
+    assert not list(path.parent.glob("*.part"))
 
 
 @pytest.mark.parametrize("stage", ["gc", "assemble"])

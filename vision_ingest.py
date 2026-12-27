@@ -826,8 +826,12 @@ def audit(root):
         try:
             rows, _ = _read_rows(path)
             stamp = rows[0].pop("_audit_source", None)
-        except (OSError, ValueError, IndexError, RecursionError):
+        except (FileNotFoundError, ValueError, IndexError, RecursionError):
             return
+        except OSError as exc:      # nobody knows what it checked, so only an audit without gaps takes its place
+            if not _unmeasured(recs):
+                return
+            raise OSError(f"the audit that is there cannot be read ({exc}) and stays. To replace it, move it away first") from exc
         if stamp == [source, _audit_digest(source, rows)] and _unmeasured(rows) < _unmeasured(recs):
             raise OSError("the audit that is there checked more frames of the same records and stays. To replace it, move it away first")
 
