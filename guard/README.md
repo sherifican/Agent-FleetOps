@@ -996,8 +996,9 @@ already sorted, `assemble`, `crossmodal` and cascade replay use the audit if it 
 records and repeats the frame, time code, on-screen text and keep reason of each.
 Other differences are taken for the audit's own changes. In the same way
 `assemble`, `archive` and `gc` take the unstamped lists, and `gc` writes the stamp
-into the rows it keeps. If the records do carry a run ID, unstamped rows are not taken:
-`gc` then names a picture that is only at the backup as missing and exits 2.
+into the rows it keeps. If the records do carry a run ID, `assemble` and `gc` do not take
+unstamped rows: `gc` then names a picture that is only at the backup as missing and exits 2.
+`archive` compares no unstamped list with the records and takes it in both cases.
 Equal answers do not prove that the audit saw the same pictures.
 Regenerate synthesis separately before harvesting. Neither harvesting an
 external synthesis nor reclassifying kept images verifies their origin.

@@ -1152,7 +1152,7 @@ def _folder(stage, path):
 def _earlier_rows(path, identity, *, same=True, legacy=False):
     """The rows of a list that an earlier gc wrote from the same records, by the name of their picture.
     With `same` off: the rows that carry the stamp of other records.
-    `legacy` also takes rows without a stamp: the records are as old as the list."""
+    `legacy` takes a list in which no row has a stamp: the records are as old as the list."""
     if not os.path.isfile(path):      # a pipe would block the reader
         return {}
     try:
@@ -1160,12 +1160,11 @@ def _earlier_rows(path, identity, *, same=True, legacy=False):
             rows = json.load(fh)
     except (OSError, ValueError, RecursionError):
         return {}
-    found = {}
-    for r in rows if isinstance(rows, list) else ():
-        if not isinstance(r, dict):
-            continue
+    found, rows = {}, [r for r in rows if isinstance(r, dict)] if isinstance(rows, list) else []
+    legacy = legacy and not any("_records_sha256" in r for r in rows)
+    for r in rows:
         stamp = r.get("_records_sha256")
-        if (stamp == identity) == same if isinstance(stamp, str) else legacy and "_records_sha256" not in r:
+        if (stamp == identity) == same if isinstance(stamp, str) else legacy:
             name = r.get("file") or r.get("backup_path")      # a list of an earlier version has no "file"
             if isinstance(name, str):
                 found[os.path.basename(name)] = r
@@ -1255,7 +1254,7 @@ def _dispose_frames(root, recs, identity):
                 elif os.path.isfile(saved):
                     pass      # saved by an earlier run
                 elif old and _at_backup(old):
-                    logs[n].append(dict(old, file=stamp, _records_sha256=identity))      # archived by an earlier run
+                    logs[n].append({**row, **old, "file": stamp, "_records_sha256": identity})      # archived by an earlier run
                     again += 1
                     continue
                 else:
@@ -1587,7 +1586,9 @@ def archive(root):
             raise SystemExit(2)
         # gc writes the list and the kept pictures together: a list without a stamp is from an earlier version.
         # Every step works with what was read above: another list can be there for a moment.
-        comp = _selection(cp, None, strict=True, legacy=True, data=before) if not _stamped(before) else None
+        comp = [] if before is None else None
+        if before is not None and not _stamped(before):
+            comp = _selection(cp, None, strict=True, legacy=True, data=before)
         if comp is None:
             _, identity = _record_set(root, destructive=True)
             comp = _selection(cp, identity, strict=True, data=before)
@@ -1613,7 +1614,7 @@ def _backup_name(row, copied, pictures, everywhere):
 
 def _archive_files(root, keeps, mount, slug, dest, cp, comp, before):
     _folder("archive", dest)
-    moved, corrupt, suspect, unlisted, unnamed = [], 0, set(), set(), set()
+    moved, corrupt, suspect, unlisted, matched = [], 0, set(), set(), set()
     manifest_copied = synthesis_copied = False
     pictures = sorted(_files(keeps, "*.jpg"))
     for fp in pictures:
@@ -1626,6 +1627,9 @@ def _archive_files(root, keeps, mount, slug, dest, cp, comp, before):
         hashes = [c["sha256"] for c in comp if c.get("file") == leaf and c.get("sha256")]
         if hashes and src_h not in hashes:       # copying it could replace the right picture at the backup
             print(f"archive: {display_value(leaf)} is not the picture that companions.json lists, not copied — KEPT on primary")
+            continue
+        if not hashes and os.path.exists(dst) and _sha256_of(dst) != src_h:      # it may be the only copy of that one
+            print(f"archive: another picture has the name {display_value(leaf)} at the backup, not copied — KEPT on primary")
             continue
         shutil.copy2(fp, dst)
         # HASH-verify the READ-BACK — the original backup enclosure SILENTLY corrupted data
@@ -1653,6 +1657,7 @@ def _archive_files(root, keeps, mount, slug, dest, cp, comp, before):
                 # The hash that gc wrote decides. Without one, only a picture that this run copied and compared counts.
                 if name and (digest and _sha256_of(f"{dest}/{name}") == digest if "sha256" in c else name in copied):
                     c["backup_path"] = f"{dest}/{name}"
+                    matched.add(name)
                     continue
                 if name in copied:
                     unlisted.add(name)              # no row vouches for this copy: the picture stays here too
@@ -1662,10 +1667,9 @@ def _archive_files(root, keeps, mount, slug, dest, cp, comp, before):
             json.dump(comp, fh, indent=1)
             if _bytes_of(cp) != before:
                 raise OSError("the list changed during the archive. No picture was deleted: run archive <root> again")
-        named = {os.path.basename(c["backup_path"]) for c in comp if isinstance(c.get("backup_path"), str)}
-        unnamed = copied - named - unlisted
     for name in sorted(unlisted):
         print(f"archive: the copy of {display_value(name)} does not match its row in companions.json — KEPT on primary")
+    unnamed = {os.path.basename(fp) for fp in moved} - matched - unlisted
     for name in sorted(unnamed):
         print(f"archive: no row of companions.json can be matched to {display_value(name)} — KEPT on primary")
     moved = [fp for fp in moved if os.path.basename(fp) not in unlisted | unnamed]
