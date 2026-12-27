@@ -932,7 +932,9 @@ keeps the first model's answer, the audit is still written, and the stage exits
 how many frames have no second opinion. An audit that would replace a fuller
 one of the same records, for example because `gc` has removed pictures in
 between, is not written: the stage says so and exits 2, and the fuller one
-stays. Move that one away to replace it all the same.
+stays. An audit whose file is there but cannot be read to its end is replaced
+only by one without such frames. Move the old one away to replace it all the
+same.
 
 `gc`, `crossmodal` and `assemble` prefer a verified current audit. With no
 audit they use the primary records. An intact audit from another run stays
