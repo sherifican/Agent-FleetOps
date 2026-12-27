@@ -1149,9 +1149,10 @@ def _folder(stage, path):
         raise SystemExit(2)
 
 
-def _earlier_rows(path, identity, *, same=True):
+def _earlier_rows(path, identity, *, same=True, legacy=False):
     """The rows of a list that an earlier gc wrote from the same records, by the name of their picture.
-    With `same` off: the rows that carry the stamp of other records."""
+    With `same` off: the rows that carry the stamp of other records.
+    `legacy` also takes rows without a stamp: the records are as old as the list."""
     if not os.path.isfile(path):      # a pipe would block the reader
         return {}
     try:
@@ -1161,7 +1162,10 @@ def _earlier_rows(path, identity, *, same=True):
         return {}
     found = {}
     for r in rows if isinstance(rows, list) else ():
-        if isinstance(r, dict) and isinstance(r.get("_records_sha256"), str) and (r["_records_sha256"] == identity) == same:
+        if not isinstance(r, dict):
+            continue
+        stamp = r.get("_records_sha256")
+        if (stamp == identity) == same if isinstance(stamp, str) else legacy and "_records_sha256" not in r:
             name = r.get("file") or r.get("backup_path")      # a list of an earlier version has no "file"
             if isinstance(name, str):
                 found[os.path.basename(name)] = r
@@ -1208,7 +1212,8 @@ def _dispose_frames(root, recs, identity):
     if reserve:
         _folder("gc", resdir)
     lists = [f"{root}/vision/{name}" for name in ("companions.json", "reserve.json")]
-    earlier = [_earlier_rows(path, identity) for path in lists]
+    legacy = not any("_run" in r for r in recs)      # the same rule as in assemble
+    earlier = [_earlier_rows(path, identity, legacy=legacy) for path in lists]
     # A picture of the right name can be left over from other records: their list names it, and its bytes are the same.
     # A change of the score can also have moved it from one folder to the other.
     others, foreign = [_earlier_rows(path, identity, same=False) for path in lists], []
@@ -1249,8 +1254,8 @@ def _dispose_frames(root, recs, identity):
                         continue
                 elif os.path.isfile(saved):
                     pass      # saved by an earlier run
-                elif old and _at_backup(old.get("backup_path"), old.get("sha256")):
-                    logs[n].append(dict(old, file=stamp))      # archived by an earlier run
+                elif old and _at_backup(old):
+                    logs[n].append(dict(old, file=stamp, _records_sha256=identity))      # archived by an earlier run
                     again += 1
                     continue
                 else:
@@ -1260,6 +1265,8 @@ def _dispose_frames(root, recs, identity):
                 if row["sha256"] is None:
                     lost.append((r["tc"], r["frame"], f"cannot be read in {os.path.basename(folder)}/"))
                     continue
+                if old and old.get("sha256") == row["sha256"] and _at_backup(old):
+                    row["backup_path"] = old["backup_path"]      # the same picture is at the backup too
                 logs[n].append(row)
                 moved, reserved, again = moved + (fresh and n == 0), reserved + (fresh and n == 1), again + (not fresh)
             elif not os.path.exists(fp):
@@ -1293,11 +1300,14 @@ def _dispose_frames(root, recs, identity):
     return 2 if lost or stuck else None
 
 
-def _selection(path, identity, *, strict=False, legacy=False):
-    """Read a companion or reserve list. `legacy` takes a list that an earlier version wrote without a stamp."""
+def _selection(path, identity, *, strict=False, legacy=False, data=None):
+    """Read a companion or reserve list. `legacy` takes a list that an earlier version wrote without a stamp.
+    `data` is what the file held when the caller read it."""
     try:
-        with open(path, encoding="utf-8") as fh:
-            selected = json.load(fh)
+        if data is None:
+            with open(path, "rb") as fh:
+                data = fh.read()
+        selected = json.loads(data.decode("utf-8"))
     except FileNotFoundError:
         return []
     except (OSError, ValueError, RecursionError):
@@ -1491,11 +1501,10 @@ def _file_destination_ok(path, mount):
     return not (os.path.lexists(path) and not os.path.isfile(path))
 
 
-def _stamped(path):
+def _stamped(data):
     try:
-        with open(path, encoding="utf-8") as fh:
-            return any(isinstance(c, dict) and "_records_sha256" in c for c in json.load(fh))
-    except (OSError, ValueError, TypeError, RecursionError):
+        return any(isinstance(c, dict) and "_records_sha256" in c for c in json.loads(data.decode("utf-8")))
+    except (AttributeError, ValueError, TypeError, RecursionError):
         return False  # _selection says what is wrong with it
 
 
@@ -1517,9 +1526,10 @@ def _sha256_of(path):
         return None
 
 
-def _at_backup(path, digest):
+def _at_backup(row):
     """False if a listed picture is known to be gone from the backup, or to be another one there. Not seeing it is no proof."""
-    if not isinstance(path, str):
+    path, digest = row.get("backup_path"), row.get("sha256")
+    if not isinstance(path, str) or "sha256" in row and not digest:      # an empty hash is no missing hash
         return False
     try:
         there = stat.S_ISREG(os.stat(path).st_mode)
@@ -1576,10 +1586,11 @@ def archive(root):
             print(f"archive: companions.json cannot be read ({display_value(str(exc))}), nothing was copied", file=sys.stderr)
             raise SystemExit(2)
         # gc writes the list and the kept pictures together: a list without a stamp is from an earlier version.
-        comp = _selection(cp, None, strict=True, legacy=True) if not _stamped(cp) else None
+        # Every step works with what was read above: another list can be there for a moment.
+        comp = _selection(cp, None, strict=True, legacy=True, data=before) if not _stamped(before) else None
         if comp is None:
             _, identity = _record_set(root, destructive=True)
-            comp = _selection(cp, identity, strict=True)
+            comp = _selection(cp, identity, strict=True, data=before)
         if not all(_usable_row(c) for c in comp):
             print("archive: companions.json has a row without a time or with an unusable file name, nothing was copied. "
                   "Run gc <root> to write the list again.", file=sys.stderr)
@@ -1602,7 +1613,7 @@ def _backup_name(row, copied, pictures, everywhere):
 
 def _archive_files(root, keeps, mount, slug, dest, cp, comp, before):
     _folder("archive", dest)
-    moved, corrupt, suspect, unlisted = [], 0, set(), set()
+    moved, corrupt, suspect, unlisted, unnamed = [], 0, set(), set(), set()
     manifest_copied = synthesis_copied = False
     pictures = sorted(_files(keeps, "*.jpg"))
     for fp in pictures:
@@ -1646,14 +1657,18 @@ def _archive_files(root, keeps, mount, slug, dest, cp, comp, before):
                 if name in copied:
                     unlisted.add(name)              # no row vouches for this copy: the picture stays here too
                 path = c.get("backup_path")
-                if not _at_backup(path, digest) or os.path.basename(path) in suspect:
+                if not _at_backup(c) or os.path.basename(path) in suspect:
                     c.pop("backup_path", None)      # gone, another picture is there, or written over just now
             json.dump(comp, fh, indent=1)
             if _bytes_of(cp) != before:
                 raise OSError("the list changed during the archive. No picture was deleted: run archive <root> again")
+        named = {os.path.basename(c["backup_path"]) for c in comp if isinstance(c.get("backup_path"), str)}
+        unnamed = copied - named - unlisted
     for name in sorted(unlisted):
         print(f"archive: the copy of {display_value(name)} does not match its row in companions.json — KEPT on primary")
-    moved = [fp for fp in moved if os.path.basename(fp) not in unlisted]
+    for name in sorted(unnamed):
+        print(f"archive: no row of companions.json can be matched to {display_value(name)} — KEPT on primary")
+    moved = [fp for fp in moved if os.path.basename(fp) not in unlisted | unnamed]
     for fp in moved:
         os.remove(fp)
     if before is not None or os.path.exists(cp):

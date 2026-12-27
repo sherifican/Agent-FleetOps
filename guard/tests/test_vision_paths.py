@@ -154,7 +154,7 @@ def test_archive_mount_and_hash_control(monkeypatch, tmp_path):
     keeps.mkdir(parents=True)
     image = keeps / 'fixture.jpg'
     image.write_bytes(b'fixture image')
-    (primary / 'vision' / 'companions.json').write_text('[{"tc": "00:01"}]')
+    (primary / 'vision' / 'companions.json').write_text('[{"tc": "00:01", "file": "fixture.jpg"}]')
     mount = tmp_path / 'backup'
     monkeypatch.setattr(vi, 'BACKUP_MOUNT', str(mount))
     monkeypatch.setattr(vi, 'BACKUP_ROOT', str(mount / 'archive'))
@@ -188,7 +188,7 @@ def _staged(tmp_path, monkeypatch, payload=b'fixture image'):
     keeps.mkdir(parents=True)
     image = keeps / 'fixture.jpg'
     image.write_bytes(payload)
-    (primary / 'vision' / 'companions.json').write_text('[{"tc": "00:01"}]')
+    (primary / 'vision' / 'companions.json').write_text('[{"tc": "00:01", "file": "fixture.jpg"}]')
     mount = tmp_path / 'backup'
     monkeypatch.setattr(vi, 'BACKUP_MOUNT', str(mount))
     monkeypatch.setattr(vi, 'BACKUP_ROOT', str(mount / 'archive'))
@@ -269,7 +269,7 @@ def test_archive_refuses_a_linked_companions_json_destination(monkeypatch, tmp_p
     """
     primary, image, mount = _staged(tmp_path, monkeypatch)
     manifest = primary / 'vision' / 'companions.json'
-    manifest.write_text('[{"tc": "00:00:01"}]', encoding='utf-8')
+    manifest.write_text('[{"tc": "00:00:01", "file": "fixture.jpg"}]', encoding='utf-8')
     vi.archive(str(primary))
     assert not image.exists(), 'CONTROL: an ordinary run archives and clears the primary'
     meta = mount / 'archive' / 'source' / 'companions.json'
@@ -279,7 +279,7 @@ def test_archive_refuses_a_linked_companions_json_destination(monkeypatch, tmp_p
     keeps = primary / 'vision' / 'keeps'
     keeps.mkdir(parents=True, exist_ok=True)
     image.write_bytes(b'the only copy')
-    manifest.write_text('[{"tc": "00:00:01"}]', encoding='utf-8')
+    manifest.write_text('[{"tc": "00:00:01", "file": "fixture.jpg"}]', encoding='utf-8')
     victim = tmp_path / 'victim.json'
     victim.write_text('{"someone else": true}', encoding='utf-8')
     meta.unlink()

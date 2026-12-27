@@ -62,4 +62,4 @@ field could hold two answers.
 - An item whose key was changed is reported as `MISSING` and as `EXTRA`, not as a change.
 - It reads JSON objects with a key. For running text, a table without keys, or records nested in other records, it has no answer.
 - Keys, names of fields and reasons are printed. Values of fields are not, so the report says where to look, not what stands there.
-- Both files are read into memory. A file name can also be a pipe, and the check waits until its writer is done.
+- Both files are read into memory. A file name can also be a pipe, and the check waits until its writer is done, or for a writer if there is none yet.

@@ -177,16 +177,17 @@ def test_a_backup_that_cannot_be_seen_keeps_its_rows(video, two_kept, backup):
     assert vi.gc(video) in (None, 0) and listed(video) == before
 
 
-def test_a_picture_that_is_back_loses_the_old_backup_path(video, two_kept, backup):
-    """gc lists it as a picture in place; the next archive adds the path again."""
+def test_a_picture_that_is_back_keeps_its_backup_path_while_the_backup_has_it(video, two_kept, backup):
     vi.gc(video)
     fresh = listed(video)
     vi.archive(str(video))
-    first = listed(video)[0]
+    before = listed(video)
     (video / "vision/keeps").mkdir(exist_ok=True)
-    shutil.copy(first["backup_path"], video / "vision/keeps")
-    vi.gc(video)
-    assert listed(video)[0] == fresh[0] and "backup_path" in listed(video)[1]
+    shutil.copy(before[0]["backup_path"], video / "vision/keeps")
+    assert vi.gc(video) in (None, 0) and listed(video) == before
+    with open(before[0]["backup_path"], "wb") as fh:
+        fh.write(b"another picture")
+    assert vi.gc(video) in (None, 0) and listed(video) == [fresh[0], before[1]]
 
 
 def test_a_list_that_is_a_pipe_does_not_stop_the_reader(video):
@@ -293,7 +294,7 @@ def test_two_pictures_of_one_time_name_neither(video, backup):
         (keeps / name).write_bytes(name.encode())
     (video / "vision/companions.json").write_text(json.dumps([{"tc": "00:01"}, {"tc": "00:01"}]))
     vi.archive(str(video))
-    assert not any("backup_path" in r for r in listed(video)) and names(video) == []
+    assert not any("backup_path" in r for r in listed(video)) and names(video) == ["00m01_s8_f2.jpg", "00m01_s9_f1.jpg"]
 
 
 def test_a_failed_copy_takes_an_older_backup_path_back(video, two_kept, backup, monkeypatch):
@@ -432,7 +433,7 @@ def test_one_of_two_pictures_of_a_time_names_neither(video, backup, monkeypatch)
     copy = vi.shutil.copy2
     monkeypatch.setattr(vi.shutil, "copy2", lambda a, b: (copy(a, b), str(b).endswith("f2.jpg") and open(b, "wb").write(b"bad")))
     vi.archive(str(video))
-    assert names(video) == ["00m01_s8_f2.jpg"] and not any("backup_path" in r for r in listed(video))
+    assert names(video) == ["00m01_s8_f2.jpg", "00m01_s9_f1.jpg"] and not any("backup_path" in r for r in listed(video))
 
 
 def test_an_empty_hash_is_not_the_missing_hash_of_an_earlier_version(video, two_kept, backup):
@@ -474,7 +475,7 @@ def test_an_older_picture_at_the_backup_shares_the_time(video, backup):
     (backup / "companions/00m01_s8_f2.jpg").write_bytes(b"older")
     (video / "vision/companions.json").write_text(json.dumps([{"tc": "00:01"}, {"tc": "00:01"}]))
     vi.archive(str(video))
-    assert names(video) == [] and not any("backup_path" in r for r in listed(video))
+    assert names(video) == ["00m01_s9_f1.jpg"] and not any("backup_path" in r for r in listed(video))
 
 
 @pytest.mark.parametrize("archived", [False, True])
@@ -763,3 +764,91 @@ def test_archive_without_pictures_and_without_a_list_still_copies_the_synthesis(
     (video / "vision/SYNTHESIS_x.md").write_text("text")
     vi.archive(str(video))
     assert (backup / "SYNTHESIS_x.md").read_text() == "text"
+
+
+# --- a second look at findings that had been turned down (2026-12-27) ---
+
+@pytest.mark.parametrize("left", [0, 1])
+def test_a_picture_that_no_row_names_stays_here(video, two_kept, backup, capsys, left):
+    """The list is the only record of what the backup holds: without a row nobody finds the picture there."""
+    vi.gc(video)
+    here, path = names(video), video / "vision/companions.json"
+    rows = [r for r in listed(video) if r["file"] in here[:left]]
+    path.write_text(json.dumps(rows))
+    vi.archive(str(video))
+    out = capsys.readouterr().out
+    assert names(video) == here[left:] and [r["file"] for r in listed(video)] == here[:left]
+    assert all(f"no row of companions.json can be matched to {n} — KEPT on primary" in out for n in here[left:])
+    assert f"moved {left} companions" in out and "RETAINED" in out
+
+
+def test_archive_works_with_the_list_that_it_compares(video, two_kept, backup, monkeypatch):
+    """Another list was there for a moment, after the first look and until the first copy."""
+    vi.gc(video)
+    path = video / "vision/companions.json"
+    whole, rows, look, copy = path.read_bytes(), listed(video), vi._bytes_of, shutil.copy2
+    swapped = []
+
+    def look_then_swap(p):
+        data = look(p)
+        if str(p) == str(path) and not swapped:
+            swapped.append(True)
+            path.write_text("[]")
+        return data
+
+    def swap_back_then_copy(src, dst, **more):
+        if len(swapped) == 1:
+            swapped.append(True)
+            path.write_bytes(whole)
+        return copy(src, dst, **more)
+
+    monkeypatch.setattr(vi, "_bytes_of", look_then_swap)
+    monkeypatch.setattr(vi.shutil, "copy2", swap_back_then_copy)
+    vi.archive(str(video))
+    assert len(swapped) == 2 and [r["file"] for r in listed(video)] == [r["file"] for r in rows]
+    assert all("backup_path" in r for r in listed(video))
+
+
+def test_gc_keeps_the_backup_paths_when_archive_could_not_delete(video, two_kept, backup, monkeypatch):
+    vi.gc(video)
+    with monkeypatch.context() as m:
+        m.setattr(vi.os, "remove", lambda p: (_ for _ in ()).throw(PermissionError(13, "Permission denied")))
+        with pytest.raises(PermissionError):
+            vi.archive(str(video))
+    before = listed(video)
+    assert all("backup_path" in r for r in before) and len(names(video)) == 2
+    assert vi.gc(video) in (None, 0) and listed(video) == before
+
+
+@pytest.mark.parametrize("marked", [False, True])
+def test_gc_takes_a_list_without_a_stamp_only_for_records_without_a_run(video, two_kept, backup, capsys, marked):
+    """Both came with the same version. A list that has no stamp says nothing about records that have a run."""
+    records = video / "vision/_temp/records.jsonl"
+    if not marked:
+        rows = [json.loads(line) for line in records.read_text().splitlines()]
+        records.write_text("".join(json.dumps({k: v for k, v in r.items() if k != "_run"}) + "\n" for r in rows))
+    vi.gc(video)
+    vi.archive(str(video))
+    done = listed(video)
+    old = [{k: v for k, v in r.items() if k not in ("file", "sha256", "_records_sha256")} for r in done]
+    (video / "vision/companions.json").write_text(json.dumps(old))
+    if marked:
+        assert vi.gc(video) == 2 and listed(video) == [] and "NOT SAVED picture missing" in capsys.readouterr().out
+        return
+    assert vi.gc(video) in (None, 0)
+    assert listed(video) == [{k: v for k, v in r.items() if k != "sha256"} for r in done]
+    vi.archive(str(video))                       # takes the list: every row has the stamp again
+    assert [r["backup_path"] for r in listed(video)] == [r["backup_path"] for r in done]
+
+
+@pytest.mark.parametrize("empty", ["", None])
+def test_gc_does_not_trust_a_row_with_an_empty_hash(video, two_kept, backup, capsys, empty):
+    vi.gc(video)
+    vi.archive(str(video))
+    rows = listed(video)
+    rows[0]["sha256"] = empty
+    (video / "vision/companions.json").write_text(json.dumps(rows))
+    with open(rows[0]["backup_path"], "wb") as fh:
+        fh.write(b"another picture")
+    assert vi.gc(video) == 2 and listed(video) == rows[1:]
+    assert "NOT SAVED picture missing" in capsys.readouterr().out
