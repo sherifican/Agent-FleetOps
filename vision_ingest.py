@@ -1262,13 +1262,18 @@ def _dispose_frames(root, recs, identity):
                     again += 1
                     continue
                 else:
-                    lost.append((r["tc"], r["frame"], "picture missing"))
+                    empty = old and "sha256" in old and not old["sha256"]
+                    lost.append((r["tc"], r["frame"], "picture missing" + (", its row has an empty SHA-256" if empty else "")))
                     continue
                 row["sha256"] = _sha256_of(saved)
                 if row["sha256"] is None:
                     lost.append((r["tc"], r["frame"], f"cannot be read in {os.path.basename(folder)}/"))
                     continue
-                if old and old.get("sha256") == row["sha256"] and _at_backup(old):
+                if old and old.get("sha256") and not fresh and _at_backup(old):
+                    if old["sha256"] != row["sha256"]:      # put back by hand and cut off, for example: the good one is listed
+                        print(f"gc: {display_value(stamp)} is not the picture that its row lists at the backup, and the row stays as it is")
+                    row = {**row, "sha256": old["sha256"], "backup_path": old["backup_path"]}
+                elif old and old.get("sha256") == row["sha256"] and _at_backup(old):
                     row["backup_path"] = old["backup_path"]      # the same picture is at the backup too
                 logs[n].append(row)
                 moved, reserved, again = moved + (fresh and n == 0), reserved + (fresh and n == 1), again + (not fresh)
@@ -1507,7 +1512,7 @@ def _file_destination_ok(path, mount):
 def _stamped(data):
     try:
         return any(isinstance(c, dict) and "_records_sha256" in c for c in json.loads(data.decode("utf-8")))
-    except (AttributeError, ValueError, TypeError, RecursionError):
+    except (ValueError, TypeError, RecursionError):
         return False  # _selection says what is wrong with it
 
 

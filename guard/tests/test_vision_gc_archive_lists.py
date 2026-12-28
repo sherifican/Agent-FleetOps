@@ -2,6 +2,7 @@
 import hashlib
 import json
 import os
+import pathlib
 import shutil
 import signal
 import subprocess
@@ -188,6 +189,60 @@ def test_a_picture_that_is_back_keeps_its_backup_path_while_the_backup_has_it(vi
     with open(before[0]["backup_path"], "wb") as fh:
         fh.write(b"another picture")
     assert vi.gc(video) in (None, 0) and listed(video) == [fresh[0], before[1]]
+
+
+def test_a_picture_put_back_with_other_bytes_does_not_replace_the_one_at_the_backup(video, two_kept, backup, capsys):
+    """A copy that was cut off: gc must not take its hash into the row, or archive writes it over the good one."""
+    vi.gc(video)
+    vi.archive(str(video))
+    before = listed(video)
+    good, name = before[0]["backup_path"], before[0]["file"]
+    data = pathlib.Path(good).read_bytes()
+    (video / "vision/keeps").mkdir(exist_ok=True)
+    (video / "vision/keeps" / name).write_bytes(data[:4])
+    capsys.readouterr()
+    assert vi.gc(video) in (None, 0) and listed(video) == before
+    assert f"{name} is not the picture that its row lists at the backup" in capsys.readouterr().out
+    vi.archive(str(video))
+    assert pathlib.Path(good).read_bytes() == data and names(video) == [name] and listed(video) == before
+
+
+def test_gc_says_that_the_row_of_an_archived_picture_has_an_empty_hash(video, two_kept, backup, capsys):
+    vi.gc(video)
+    vi.archive(str(video))
+    rows = listed(video)
+    rows[0]["sha256"] = ""
+    (video / "vision/companions.json").write_text(json.dumps(rows))
+    capsys.readouterr()
+    assert vi.gc(video) == 2 and listed(video) == rows[1:]
+    assert "NOT SAVED picture missing, its row has an empty SHA-256" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("gone", [False, True])
+def test_a_picture_with_other_bytes_gets_no_path_to_the_earlier_one(video, two_kept, backup, gone):
+    """With nothing good at the backup the picture that is here is the one to list, without a path."""
+    vi.gc(video)
+    vi.archive(str(video))
+    before = listed(video)
+    copy, name = pathlib.Path(before[0]["backup_path"]), before[0]["file"]
+    copy.unlink() if gone else copy.write_bytes(b"a third picture")
+    (video / "vision/keeps").mkdir(exist_ok=True)
+    (video / "vision/keeps" / name).write_bytes(b"other bytes")
+    assert vi.gc(video) in (None, 0)
+    row = listed(video)[0]
+    assert "backup_path" not in row and row["sha256"] == hashlib.sha256(b"other bytes").hexdigest()
+
+
+def test_a_new_picture_of_the_same_name_still_replaces_the_one_at_the_backup(video, two_kept, backup):
+    """It comes from _temp, so it was made again on purpose."""
+    vi.gc(video)
+    vi.archive(str(video))
+    before = listed(video)
+    temp = video / "vision/_temp"
+    (temp / f"f{int(before[0]['tc'][-2:])}.jpg").write_bytes(b"made again")
+    assert vi.gc(video) in (None, 0) and "backup_path" not in listed(video)[0]
+    vi.archive(str(video))
+    assert pathlib.Path(before[0]["backup_path"]).read_bytes() == b"made again" and names(video) == []
 
 
 def test_a_list_that_is_a_pipe_does_not_stop_the_reader(video):

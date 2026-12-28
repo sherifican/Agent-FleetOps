@@ -933,8 +933,9 @@ how many frames have no second opinion. An audit that would replace a fuller
 one of the same records, for example because `gc` has removed pictures in
 between, is not written: the stage says so and exits 2, and the fuller one
 stays. An audit whose file is there but cannot be read to its end is replaced
-only by one without such frames. Move the old one away to replace it all the
-same.
+only by one without such frames, and if not even its first byte can be read,
+the stage stops before the first model call. Move the old one away to replace
+it all the same.
 
 `gc`, `crossmodal` and `assemble` prefer a verified current audit. With no
 audit they use the primary records. An intact audit from another run stays
@@ -968,8 +969,11 @@ file of that name belongs to other records: `companions.json` says so for `keeps
 list can still fail to be written after the pictures have moved: then `gc` exits
 2 and another run writes it. A second run on the same records keeps the rows of
 archived pictures with their backup paths, unless the picture is gone from a
-backup folder that can be seen, or the file there has another SHA-256. A picture that is
-in place again keeps its path in the same way, if its own SHA-256 is still the one in its row.
+backup folder that can be seen, or the file there has another SHA-256, or the SHA-256 in
+the row is empty. A picture that is in place again keeps its path in the same way. If its
+own SHA-256 is not the one in its row, for example after a copy that was cut off, `gc` names
+it and leaves the row as it is, so `archive` does not copy it over the one at the backup.
+Delete the file in place to go on with the one at the backup.
 `archive` stops before copying pictures if the companion list cannot be read, is
 missing while `keeps` holds pictures (without pictures it still copies the synthesis),
 carries a stamp other than that of the current records, or has an entry without a
@@ -981,13 +985,17 @@ picture is gone from the backup or another one is there. If listed pictures have
 no backup path, `archive` prints how many. Pictures are deleted here only after
 the list has been written, and only if a row can be matched to them: one that no
 row fits is copied, named in the output, and stays in place. That holds for every
-picture if the list is empty. If the list changes while they are copied, it is left
-alone and `archive` exits 2: every picture is still in place, and another run
-completes the list. A picture whose copy could not be verified stays in place,
-and so does one whose SHA-256 is not the one in its row: it is not copied either,
-so it cannot replace the right picture at the backup. For a row without a SHA-256
-only a missing file is noticed there, not a replaced one. A row whose SHA-256 is
-empty gets no path.
+picture if the list is empty. The copy counts too when a row that names only a time is
+matched: to remove a picture that shares the time, remove it at the backup as well. If
+a different picture of the same name is at the backup and no row has the SHA-256 of the
+new one, nothing is copied: the output names the picture and it stays in place. Move the
+one at the backup away to archive the new one. If the list changes while they are
+copied, it is left alone and `archive` exits 2: every picture is still in place, and
+another run completes the list. A picture whose copy could not be verified stays in
+place, and so does one whose SHA-256 is not the one in its row: it is not copied either,
+so it cannot replace the right picture at the backup. For a row without a SHA-256 only a
+missing file is noticed there, not a replaced one. A row whose SHA-256 is empty gets no
+path.
 An entry edited by hand under an unchanged stamp is not noticed. Cascade replay skips a folder without an audit
 file. It requires a current audit, checks any companion list, and names the
 audited videos it leaves out.
@@ -1000,6 +1008,8 @@ Other differences are taken for the audit's own changes. In the same way
 `assemble`, `archive` and `gc` take the unstamped lists, and `gc` writes the stamp
 into the rows it keeps. If the records do carry a run ID, `assemble` and `gc` do not take
 unstamped rows: `gc` then names a picture that is only at the backup as missing and exits 2.
+It also writes the list without those rows, and the next `archive` copies that list over the
+one at the backup. Save a copy of the list first if you need its paths.
 `archive` compares no unstamped list with the records and takes it in both cases.
 Equal answers do not prove that the audit saw the same pictures.
 Regenerate synthesis separately before harvesting. Neither harvesting an
