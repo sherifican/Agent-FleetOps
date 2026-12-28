@@ -960,20 +960,27 @@ Run `gc <root>` again on the current frames to rebuild companion and reserve
 lists after changing records. `assemble` ignores unverified entries.
 `gc` lists only pictures that are in place or at the backup, each with its file
 name. A picture that is in place also gets its SHA-256. A chosen picture that is
-missing or cannot be moved or read, or one that cannot be deleted, is named in the
-output and the stage exits 2. Both lists are opened before the first picture moves, so a
+missing or cannot be copied or read, or one that cannot be deleted, is named in the
+output and the stage exits 2. A row that an earlier run wrote for a picture that is not
+chosen now is left out and named. Both lists are opened before the first picture is copied, so a
 list that cannot be opened stops `gc` with every picture still where it was, and so does
 a folder that cannot be made. `gc` also stops there if a chosen picture is missing and the
 file of that name belongs to other records: `companions.json` says so for `keeps`,
 `reserve.json` for `reserve`, and both folders are looked at. A
-list can still fail to be written after the pictures have moved: then `gc` exits
-2 and another run writes it. A second run on the same records keeps the rows of
+list can still fail to be written after the pictures have been copied: then `gc` exits
+2 and another run writes it. A chosen picture leaves `_temp` only after both lists have been
+written, so that run still knows a new picture from an old one. A second run on the same records keeps the rows of
 archived pictures with their backup paths, unless the picture is gone from a
 backup folder that can be seen, or the file there has another SHA-256, or the SHA-256 in
 the row is empty. A picture that is in place again keeps its path in the same way. If its
-own SHA-256 is not the one in its row, for example after a copy that was cut off, `gc` names
-it and leaves the row as it is, so `archive` does not copy it over the one at the backup.
-Delete the file in place to go on with the one at the backup.
+own SHA-256 is not the one in its row, for example after a copy that was cut off, or if it
+cannot be read, `gc` names it and leaves the row as it is, so `archive` does not copy it over
+the one at the backup. The same holds for a row without a SHA-256 if the two pictures differ,
+and for a copy that an interrupted `archive` had made before it could write the list.
+Delete the file in place to go on with the one at the backup, but not while the output says
+that the one at the backup cannot be checked. If the SHA-256 in the row is empty and the
+picture at the backup is another one or cannot be read, `gc` stops with 2 before it changes
+anything: compare the two pictures, move the wrong one away and run it again.
 `archive` stops before copying pictures if the companion list cannot be read, is
 missing while `keeps` holds pictures (without pictures it still copies the synthesis),
 carries a stamp other than that of the current records, or has an entry without a
@@ -1007,8 +1014,8 @@ records and repeats the frame, time code, on-screen text and keep reason of each
 Other differences are taken for the audit's own changes. In the same way
 `assemble`, `archive` and `gc` take the unstamped lists, and `gc` writes the stamp
 into the rows it keeps. If the records do carry a run ID, `assemble` and `gc` do not take
-unstamped rows: `gc` then names a picture that is only at the backup as missing and exits 2.
-It also writes the list without those rows, and the next `archive` copies that list over the
+unstamped rows: `gc` then names a chosen picture that is only at the backup as missing and
+exits 2. It also writes the list without those rows, and the next `archive` copies that list over the
 one at the backup. Save a copy of the list first if you need its paths.
 `archive` compares no unstamped list with the records and takes it in both cases.
 Equal answers do not prove that the audit saw the same pictures.

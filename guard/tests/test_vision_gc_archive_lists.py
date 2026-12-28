@@ -88,20 +88,22 @@ def test_no_picture_moves_if_a_list_cannot_be_written(video, two_kept, name, cap
 
 
 def test_a_move_that_fails_is_named_and_the_rest_goes_on(video, two_kept, monkeypatch, capsys):
-    move = vi.shutil.move
+    copy = vi.shutil.copy2
 
     def one_fails(src, dst):
         if str(src).endswith("f1.jpg"):
+            pathlib.Path(dst).write_bytes(b"cut")
             raise OSError(28, "No space left on device")
-        return move(src, dst)
+        return copy(src, dst)
 
     monkeypatch.setattr(vi, "_order_companions", lambda c: sorted(c, key=lambda r: r["ts"]))
-    monkeypatch.setattr(vi.shutil, "move", one_fails)
+    monkeypatch.setattr(vi.shutil, "copy2", one_fails)
     assert vi.gc(video) == 2
     out = capsys.readouterr().out
     assert "[00:01] f1.jpg NOT SAVED" in out and "No space left on device" in out
     assert [r["tc"] for r in listed(video)] == ["00:02"] and (video / "vision/_temp/f1.jpg").exists()
     assert "gc: 1 of 3 chosen pictures were not saved and are not listed" in out
+    assert not list((video / "vision").glob("*/*.part"))
 
 
 def test_a_picture_that_cannot_be_deleted_is_named(video, monkeypatch, capsys):
@@ -111,8 +113,8 @@ def test_a_picture_that_cannot_be_deleted_is_named(video, monkeypatch, capsys):
     assert vi.gc(video) == 2
     out = capsys.readouterr().out
     kept = {n for n in ("f1.jpg", "f2.jpg", "f3.jpg") if (video / "vision/_temp" / n).exists()}
-    assert len(kept) == 2 and all(any(n in line for line in out.splitlines() if "NOT DELETED" in line) for n in kept)
-    assert out.count("NOT DELETED") == 2 and "Permission denied" in out and "deleted 0" in out
+    assert len(kept) == 3 and all(any(n in line for line in out.splitlines() if "NOT DELETED" in line) for n in kept)
+    assert out.count("NOT DELETED") == 3 and "Permission denied" in out and "deleted 0" in out
     assert len(listed(video)) == 1
 
 
@@ -450,7 +452,7 @@ def test_a_chosen_picture_without_a_hash_is_named_and_not_listed(video, two_kept
     out = capsys.readouterr().out
     assert [r["tc"] for r in listed(video)] == ["00:02"] and "[00:01] f1.jpg NOT SAVED" in out and "SAVED 1 companions" in out
     if shape == "unreadable":
-        (video / "vision/keeps/00m01_s9_f1.jpg").chmod(0o600)
+        picture.chmod(0o600)      # it never left _temp
         assert vi.gc(video) in (None, 0)
         assert [r["sha256"] for r in listed(video)] == [hashlib.sha256(b"picture %d" % i).hexdigest() for i in (1, 2)]
 
@@ -990,3 +992,156 @@ def test_another_picture_at_the_backup_is_not_written_over(video, two_kept, back
     assert (backup / "companions" / name).read_bytes() == (data if known else b"another picture")
     assert names(video) == ([] if known else [name, other])
     assert (f"another picture has the name {name} at the backup, not copied — KEPT on primary" in out) is not known
+
+
+def test_a_new_picture_is_listed_after_a_run_that_could_not_write_its_list(video, two_kept, backup, monkeypatch, capsys):
+    """The new one had already left _temp, and the next run took it for a damaged copy of the one at the backup."""
+    vi.gc(video)
+    vi.archive(str(video))
+    before = listed(video)
+    good, name = pathlib.Path(before[0]["backup_path"]), before[0]["file"]
+    (video / "vision/_temp" / f"f{int(before[0]['tc'][-2:])}.jpg").write_bytes(b"made again")
+    dump = vi.json.dump
+
+    def full(*_, **__):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(vi.json, "dump", full)
+    with pytest.raises((OSError, SystemExit)):
+        vi.gc(video)
+    monkeypatch.setattr(vi.json, "dump", dump)
+    assert listed(video) == before
+    assert vi.gc(video) in (None, 0)
+    row = listed(video)[0]
+    assert row["file"] == name and row["sha256"] == hashlib.sha256(b"made again").hexdigest() and "backup_path" not in row
+    vi.archive(str(video))
+    assert good.read_bytes() == b"made again" and names(video) == []
+    assert not list((video / "vision/_temp").glob("*.jpg"))
+
+
+def test_a_row_that_stays_keeps_all_its_fields(video, two_kept, backup):
+    vi.gc(video)
+    vi.archive(str(video))
+    rows = listed(video)
+    rows[0].update(note="shown in the talk", on_screen="corrected by hand")
+    (video / "vision/companions.json").write_text(json.dumps(rows))
+    (video / "vision/keeps").mkdir(exist_ok=True)
+    (video / "vision/keeps" / rows[0]["file"]).write_bytes(b"cut")
+    assert vi.gc(video) in (None, 0) and listed(video) == rows
+
+
+def test_gc_says_when_the_picture_at_the_backup_cannot_be_checked(video, two_kept, backup, capsys):
+    """Nobody should delete the one in place on the word of a list alone."""
+    vi.gc(video)
+    vi.archive(str(video))
+    before = listed(video)
+    (video / "vision/keeps").mkdir(exist_ok=True)
+    (video / "vision/keeps" / before[0]["file"]).write_bytes(b"cut")
+    capsys.readouterr()
+    assert vi.gc(video) in (None, 0) and "cannot be checked" not in capsys.readouterr().out
+    backup.parent.rename(backup.parent.with_name("unplugged"))
+    assert vi.gc(video) in (None, 0) and listed(video) == before
+    assert "cannot be checked now, so delete neither" in capsys.readouterr().out
+
+
+def test_gc_stops_at_an_empty_hash_with_another_picture_at_the_backup(video, two_kept, backup, capsys):
+    """Its own hash in the row would let archive write the cut one over the good one."""
+    vi.gc(video)
+    vi.archive(str(video))
+    rows = listed(video)
+    good, name = pathlib.Path(rows[0]["backup_path"]), rows[0]["file"]
+    data, rows[0]["sha256"] = good.read_bytes(), ""
+    (video / "vision/companions.json").write_text(json.dumps(rows))
+    (video / "vision/keeps").mkdir(exist_ok=True)
+    kept = video / "vision/keeps" / name
+    kept.write_bytes(data[:4])
+    with pytest.raises(SystemExit) as stopped:
+        vi.gc(video)
+    assert stopped.value.code == 2 and f"the row of {name} has an empty SHA-256" in capsys.readouterr().err
+    vi.archive(str(video))
+    assert good.read_bytes() == data and kept.read_bytes() == data[:4]
+    (video / "vision/companions.json").write_text(json.dumps(rows))
+    kept.write_bytes(data)      # the same picture: nothing can go wrong
+    assert vi.gc(video) in (None, 0) and listed(video)[0]["sha256"] == hashlib.sha256(data).hexdigest()
+
+
+def test_gc_names_a_row_whose_picture_is_no_longer_chosen(video, two_kept, backup, monkeypatch, capsys):
+    vi.gc(video)
+    vi.archive(str(video))
+    before = listed(video)
+    capsys.readouterr()
+    assert vi.gc(video) in (None, 0) and "is not chosen now" not in capsys.readouterr().out
+    monkeypatch.setattr(vi, "_companion_cap", lambda rows, minutes: (1, 1, len(rows), 1))
+    monkeypatch.setattr(vi, "RESERVE_EXTRA", 0)
+    vi.gc(video)
+    after, out = listed(video), capsys.readouterr().out
+    gone, = [r["file"] for r in before if r not in after]
+    assert f"{gone} was listed before and is not chosen now" in out
+
+
+def test_a_picture_that_cannot_leave_temp_is_listed_and_named(video, two_kept, monkeypatch, capsys):
+    monkeypatch.setattr(vi.os, "remove", lambda p: (_ for _ in ()).throw(PermissionError(13, "Permission denied")))
+    assert vi.gc(video) == 2 and capsys.readouterr().out.count("NOT DELETED") == 3
+    assert [r["file"] for r in listed(video)] == names(video)
+    monkeypatch.undo()
+    monkeypatch.setattr(vi, "_companion_cap", lambda rows, minutes: (2, 2, len(rows), 2))
+    assert vi.gc(video) in (None, 0) and not list((video / "vision/_temp").glob("*.jpg"))
+
+
+@pytest.mark.parametrize("cut", [False, True])
+def test_a_picture_that_is_back_beside_a_row_without_a_hash(video, two_kept, backup, capsys, cut):
+    """Rows of an earlier version have none: the same picture completes its row, another one changes nothing."""
+    vi.gc(video)
+    vi.archive(str(video))
+    rows = listed(video)
+    good, name, digest = pathlib.Path(rows[0]["backup_path"]), rows[0]["file"], rows[0].pop("sha256")
+    data = good.read_bytes()
+    (video / "vision/companions.json").write_text(json.dumps(rows))
+    (video / "vision/keeps").mkdir(exist_ok=True)
+    (video / "vision/keeps" / name).write_bytes(data[:4] if cut else data)
+    capsys.readouterr()
+    assert vi.gc(video) in (None, 0)
+    out = capsys.readouterr().out
+    assert listed(video)[0] == (rows[0] if cut else dict(rows[0], sha256=digest)) and ("delete neither" in out) == cut
+    vi.archive(str(video))
+    assert good.read_bytes() == data and names(video) == ([name] if cut else [])
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads every file")
+def test_a_picture_that_is_back_and_cannot_be_read_costs_no_row(video, two_kept, backup, capsys):
+    vi.gc(video)
+    vi.archive(str(video))
+    before = listed(video)
+    (video / "vision/keeps").mkdir(exist_ok=True)
+    kept = video / "vision/keeps" / before[0]["file"]
+    kept.write_bytes(b"cut")
+    kept.chmod(0)
+    capsys.readouterr()
+    assert vi.gc(video) in (None, 0) and listed(video) == before
+    assert f"{before[0]['file']} cannot be read, and the row stays as it is" in capsys.readouterr().out
+
+
+def test_an_archive_that_was_cut_off_does_not_cost_the_only_good_copy(video, two_kept, backup):
+    """It had copied the picture, but the list does not say so, and then the one in place is damaged."""
+    vi.gc(video)
+    row = listed(video)[0]
+    kept, copy = video / "vision/keeps" / row["file"], backup / "companions" / row["file"]
+    copy.parent.mkdir(parents=True)
+    data = kept.read_bytes()
+    copy.write_bytes(data)
+    kept.write_bytes(data[:4])
+    assert vi.gc(video) in (None, 0) and listed(video)[0] == dict(row, backup_path=str(copy))
+    vi.archive(str(video))
+    assert copy.read_bytes() == data and kept.read_bytes() == data[:4]
+
+
+def test_the_reserve_list_is_kept_in_the_same_way(video, two_kept, backup):
+    vi.gc(video)
+    rows = listed(video, "reserve.json")
+    kept, copy = video / "vision/reserve" / rows[0]["file"], backup / "spare" / rows[0]["file"]
+    copy.parent.mkdir(parents=True)
+    shutil.copy(kept, copy)
+    rows[0]["backup_path"] = str(copy)
+    (video / "vision/reserve.json").write_text(json.dumps(rows))
+    kept.write_bytes(b"cut")
+    assert vi.gc(video) in (None, 0) and listed(video, "reserve.json") == rows

@@ -1186,6 +1186,35 @@ def _left_over(rows, folder, name):
     return bool(old) and os.path.isfile(path) and (not old.get("sha256") or _sha256_of(path) in (None, old["sha256"]))
 
 
+def _put(source, target):
+    """Copy a picture to its place in one step. The source stays until the list that names the picture is written:
+    a run that is cut off before leaves it in _temp, and the next run still knows it as a new one."""
+    part = f"{target}.part"
+    try:
+        shutil.copy2(source, part)
+        os.replace(part, target)
+    except OSError:
+        with suppress(OSError):
+            os.remove(part)
+        raise
+
+
+def _with_its_copy(old, root):
+    """The row with the path of its copy, if an archive that was cut off had already made one."""
+    if old and old.get("sha256") and "backup_path" not in old and BACKUP_ROOT is not None:
+        path = f"{BACKUP_ROOT}/{os.path.basename(str(root).rstrip('/'))}/companions/{os.path.basename(str(old.get('file')))}"
+        if _sha256_of(path) == old["sha256"]:
+            return {**old, "backup_path": path}
+    return old
+
+
+def _unknown_there(old, saved):
+    """Is something at the backup that a row with an empty hash cannot tell from the picture in place?"""
+    if not old or "sha256" not in old or old["sha256"] or not isinstance(old.get("backup_path"), str) or not os.path.isfile(saved):
+        return False
+    return _at_backup({"backup_path": old["backup_path"]}) and _sha256_of(old["backup_path"]) != _sha256_of(saved)
+
+
 def _dispose_frames(root, recs, identity):
     tmp = f"{root}/vision/_temp"; keeps = f"{root}/vision/keeps"
     _folder("gc", keeps)
@@ -1219,13 +1248,15 @@ def _dispose_frames(root, recs, identity):
     earlier = [_earlier_rows(path, identity, legacy=legacy) for path in lists]
     # A picture of the right name can be left over from other records: their list names it, and its bytes are the same.
     # A change of the score can also have moved it from one folder to the other.
-    others, foreign = [_earlier_rows(path, identity, same=False) for path in lists], []
+    others, foreign, unknown = [_earlier_rows(path, identity, same=False) for path in lists], [], []
     places = list(zip(others, (keeps, resdir)))
-    for (rows, folder), chosen in zip(places, (selected, reserve)):
+    for (rows, folder), chosen, own in zip(places, (selected, reserve), earlier):
         for r in chosen:
             stamp = _kept_name(r)
             if os.path.exists(f"{tmp}/{r['frame']}"):
                 continue
+            if _unknown_there(own.get(stamp), f"{folder}/{stamp}"):
+                unknown.append(stamp)
             if os.path.isfile(f"{folder}/{stamp}") and not _left_over(rows, folder, stamp):
                 continue      # its own picture, moved by a run that was cut off
             if any(_left_over(*place, stamp) for place in places):
@@ -1235,8 +1266,14 @@ def _dispose_frames(root, recs, identity):
             print(f"gc: {display_value(stamp)} is a picture of other records, and the one of these records is missing", file=sys.stderr)
         print("gc: no picture was moved. Move the named pictures away, or run extract <root> and gemma <root> again", file=sys.stderr)
         raise SystemExit(2)
+    if unknown:      # with the hash of the one in place in its row, archive would write it over the other one
+        for stamp in unknown:
+            print(f"gc: the row of {display_value(stamp)} has an empty SHA-256, and the picture at the backup is another one "
+                  "or cannot be read", file=sys.stderr)
+        print("gc: no picture was moved. Compare the two pictures, move the wrong one away and run gc <root> again", file=sys.stderr)
+        raise SystemExit(2)
     moved = reserved = deleted = left = again = 0
-    lost, stuck, logs = [], [], ([], [])
+    lost, stuck, logs, placed = [], [], ([], []), []
     # Both lists are opened before the first picture moves: a list that cannot be written stops gc while nothing has changed.
     with _report(lists[0]) as sel_fh, _report(lists[1]) as res_fh:
         for r in sorted(recs, key=lambda r: r["ts"]):
@@ -1246,15 +1283,16 @@ def _dispose_frames(root, recs, identity):
                 n, folder = (0, keeps) if r["idx"] in keep_idx else (1, resdir)
                 row = {"_records_sha256": identity, "tc": r["tc"], "file": stamp, "companion_score": r.get("companion_score", 0),
                        "on_screen": r.get("on_screen", "")[:140], "keep_reason": r.get("keep_reason", "")[:100]}
-                old = earlier[n].get(stamp)
+                old = _with_its_copy(earlier[n].get(stamp), root)
                 saved = f"{folder}/{stamp}"
                 fresh = os.path.exists(fp)
                 if fresh:
                     try:
-                        shutil.move(fp, saved)
+                        _put(fp, saved)
                     except OSError as exc:
                         lost.append((r["tc"], r["frame"], str(exc)))
                         continue
+                    placed.append((r, fp))
                 elif os.path.isfile(saved):
                     pass      # saved by an earlier run
                 elif old and _at_backup(old):
@@ -1266,13 +1304,21 @@ def _dispose_frames(root, recs, identity):
                     lost.append((r["tc"], r["frame"], "picture missing" + (", its row has an empty SHA-256" if empty else "")))
                     continue
                 row["sha256"] = _sha256_of(saved)
-                if row["sha256"] is None:
+                archived = old and not fresh and _at_backup(old)
+                copy = _sha256_of(old["backup_path"]) if archived else None
+                if archived and row["sha256"] != (old.get("sha256") or copy or ""):
+                    # Put back by hand and cut off, for example. The hash of this one in the row would let archive write
+                    # it over the copy, which can be the only good one.
+                    why = "cannot be read" if row["sha256"] is None else "is not the picture that its row lists at the backup"
+                    print(f"gc: {display_value(stamp)} {why}, and the row stays as it is"
+                          + ("" if copy and copy == old.get("sha256") else ". The one at the backup cannot be checked now, so delete neither"))
+                    del row["sha256"]      # only a hash that the row had counts
+                    row = {**row, **old, "file": stamp, "_records_sha256": identity}
+                elif row["sha256"] is None:
                     lost.append((r["tc"], r["frame"], f"cannot be read in {os.path.basename(folder)}/"))
                     continue
-                if old and old.get("sha256") and not fresh and _at_backup(old):
-                    if old["sha256"] != row["sha256"]:      # put back by hand and cut off, for example: the good one is listed
-                        print(f"gc: {display_value(stamp)} is not the picture that its row lists at the backup, and the row stays as it is")
-                    row = {**row, "sha256": old["sha256"], "backup_path": old["backup_path"]}
+                elif archived:
+                    row = {**row, **old, "file": stamp, "_records_sha256": identity, "sha256": row["sha256"]}
                 elif old and old.get("sha256") == row["sha256"] and _at_backup(old):
                     row["backup_path"] = old["backup_path"]      # the same picture is at the backup too
                 logs[n].append(row)
@@ -1289,6 +1335,15 @@ def _dispose_frames(root, recs, identity):
         sel_log, res_log = logs
         json.dump(sel_log, sel_fh, indent=1)
         json.dump(res_log, res_fh, indent=1)
+    for r, fp in placed:      # both lists are written: the pictures may leave _temp
+        try:
+            os.remove(fp)
+        except OSError as exc:
+            stuck.append((r["tc"], r["frame"], str(exc)))
+    named = {row["file"] for log in logs for row in log} | {_kept_name(r) for r in selected + reserve}
+    for rows in earlier:
+        for name in sorted(set(rows) - named):
+            print(f"gc: {display_value(name)} was listed before and is not chosen now, so its row was left out")
     n_keep = len([r for r in recs if r.get("keep")])
     print(f"gc: {len(recs)} frames · {n_keep} irreducible-visual · {len(cands)} scored ≥{COMPANION_MIN} (deduped) "
           f"→ SAVED {moved} companions (Q={Q} · {dur_min:.0f}min floor {dur_floor} → target {target}, cap {cap}) · "
