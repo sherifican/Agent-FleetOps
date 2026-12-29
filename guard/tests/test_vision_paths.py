@@ -147,6 +147,58 @@ def test_a_clean_that_an_unreadable_answer_got_earlier_is_no_measurement(video, 
     assert "previous_measured" not in json.loads(path.read_text())
 
 
+CLEAN = {"verdict": "clean", "injected_segments": []}
+
+
+@pytest.mark.parametrize("nested", [False, True])
+@pytest.mark.parametrize("earlier", [{**CLEAN, "keep_reason": "PARSE_FAIL"}, {**CLEAN, "keep_reason": "SALVAGED"}, {"verdict": "maybe"},
+                                     {"verdict": ["clean"]}, {"verdict": True}, {"verdict": ""}], ids=str)
+def test_an_earlier_report_without_a_usable_verdict_is_no_measurement(video, monkeypatch, earlier, nested):
+    """Any word counted as one, and an answer that was cut half way was stored as clean."""
+    path = video / "vision/crossmodal.json"
+    path.write_text(json.dumps({"verdict": "unmeasured", "previous_measured": earlier} if nested else earlier))
+    monkeypatch.setattr(vi, "_ollama_text_call", lambda prompt: "")
+    assert vi.crossmodal(video) == 2
+    assert "previous_measured" not in json.loads(path.read_text())
+
+
+@pytest.mark.parametrize("nested", [False, True])
+@pytest.mark.parametrize("earlier", [
+    {**CLEAN, "keep_reason": ""}, {**CLEAN, "verdict": " Clean\n"}, {**MEASURED, "keep_reason": ""}, {**MEASURED, "keep_reason": "PARSE_FAIL"},
+    {**MEASURED, "verdict": "confirmed_poison"}, {**MEASURED, "verdict": "suspicious_topical_divergence_downgraded"}], ids=str)
+def test_control_an_earlier_measurement_stays(video, monkeypatch, earlier, nested):
+    path = video / "vision/crossmodal.json"
+    path.write_text(json.dumps({"verdict": "unmeasured", "previous_measured": earlier} if nested else earlier))
+    monkeypatch.setattr(vi, "_ollama_text_call", lambda prompt: "")
+    assert vi.crossmodal(video) == 2
+    assert json.loads(path.read_text())["previous_measured"] == earlier
+
+
+@pytest.mark.parametrize("raw", ["", " \n", "The picture shows a slide.", "{}", '{"keep":null}', '{"keep":"no"}', '{"keep_reason":"a slide"}',
+                                 '{"on_screen":"a slide","verb'], ids=repr)
+def test_reprune_keeps_a_picture_without_a_usable_answer(video, monkeypatch, capsys, raw):
+    """It was deleted, though nothing had said that it no longer qualifies."""
+    monkeypatch.setattr(vi, "_gemma_call", lambda path: raw)
+    assert vi.reprune(str(video)) is None
+    assert (video / "vision/keeps/f.jpg").read_bytes() == b"x"
+    assert json.loads((video / "vision/reprune_log.json").read_text()) == [{"frame": "f.jpg", "keep": True, "reason": "no usable answer→KEPT"}]
+    out = capsys.readouterr().out
+    assert "  KEEP 'f.jpg': no usable answer→KEPT\n" in out or "  KEEP f.jpg: no usable answer→KEPT\n" in out
+    assert "reprune: 1 kept, 0 dropped (from 1; 1 errored→kept)" in out
+
+
+@pytest.mark.parametrize("raw, kept, reason", [
+    ('{"keep":false,"keep_reason":"a face"}', False, "a face"), ('{"keep":false}', False, ""),
+    ('{"on_screen":"a face","keep":false,"companion', False, "SALVAGED"),
+    ('{"keep":true,"companion_score":8,"keep_reason":"a slide"}', True, "a slide"), ('{"keep":true,"keep_reason":"a slide"}', True, "a slide")])
+def test_control_reprune_follows_an_answer(video, monkeypatch, capsys, raw, kept, reason):
+    monkeypatch.setattr(vi, "_gemma_call", lambda path: raw)
+    assert vi.reprune(str(video)) is None
+    assert (video / "vision/keeps/f.jpg").exists() is kept
+    assert json.loads((video / "vision/reprune_log.json").read_text()) == [{"frame": "f.jpg", "keep": kept, "reason": reason}]
+    assert "; 0 errored→kept)" in capsys.readouterr().out
+
+
 @pytest.mark.parametrize("word, stored, status", [
     ("clean", "clean", 0), ("suspicious", "suspicious", 0), (" Clean\n", "clean", 0),
     ("CONFIRMED_POISON", "confirmed_poison", 3), ("confirmed_poison", "confirmed_poison", 3)])

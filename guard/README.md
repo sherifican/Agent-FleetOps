@@ -939,9 +939,9 @@ it all the same.
 
 `crossmodal` asks the model whether the pictures support the transcript, and
 stores its answer in `vision/crossmodal.json`. The verdict is `clean`,
-`suspicious` or `confirmed_poison`. An answer that has none of the three, or
-that was cut off at the token limit, is stored as `unmeasured` with the reason
-and the last measured report, and the stage exits 2. Before, an answer without
+`suspicious` or `confirmed_poison`. An answer whose `verdict` is none of the
+three, or that was cut off at the token limit, is stored as `unmeasured` with
+the reason and the last measured report, and the stage exits 2. Before, an answer without
 a verdict was stored as `clean`, also in the place of an earlier finding. The
 file does not always show which: run the stage again on a `clean` from that
 time that matters. Without on-screen text or a transcript the stage asks

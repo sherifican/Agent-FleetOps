@@ -1000,9 +1000,12 @@ def _previous_measurement(path):
     # Repeated cutoffs keep one measurement, without nesting the failed runs.
     if isinstance(report, dict) and report.get("verdict") == "unmeasured":
         report = report.get("previous_measured")
-    if (isinstance(report, dict) and report.get("verdict") and report["verdict"] != "unmeasured"
-            and report.get("keep_reason") != "PARSE_FAIL"):   # an unreadable answer was once stored as clean
-        return report
+    if isinstance(report, dict):
+        v = report.get("verdict")
+        if isinstance(v, str) and v.strip().lower() in ("clean", "suspicious", "confirmed_poison", "suspicious_topical_divergence_downgraded"):
+            if not (v.strip().lower() == "clean" and report.get("keep_reason") in ("PARSE_FAIL", "SALVAGED")):
+                return report
+    return None
 
 
 def _crossmodal_unmeasured(root, reason, shown, **extra):

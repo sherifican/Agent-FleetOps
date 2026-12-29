@@ -328,8 +328,8 @@ off it.
 Some explicit operations remove or replace files: `vision_ingest.py extract` clears temporary
 JPEGs, `gc` deletes recorded `_temp` frames that are neither selected nor reserve, but leaves
 those for which the first model call failed, was cut off or gave nothing readable, and
-`reprune` removes kept frames that no longer qualify. `archive` replaces same-named files at
-the backup destination and removes source frames after read-back hash checks. The TUI's acknowledge action clears alert files or updates pending flags;
+`reprune` removes kept frames that no longer qualify, but leaves those for which the model gave no usable answer. `archive`
+replaces same-named files at the backup destination and removes source frames after read-back hash checks. The TUI's acknowledge action clears alert files or updates pending flags;
 its dispatch cleanup moves finished files into an archive and can replace same-named entries.
 Artifact transactions replace live files and their `.prev` snapshots, and the scanner replaces
 reports in its report directory; after a successful report publication it also removes older

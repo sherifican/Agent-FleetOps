@@ -130,6 +130,7 @@ def _parse_ollama_reply(raw: str) -> dict:
         s = m.group(1).strip()
     try:
         parsed = json.loads(s)
+        fallback["summary_md"] = ""  # The reply is JSON, not a summary: only its own field may fill it.
         if isinstance(parsed, dict):
             for k in fallback:
                 fallback[k] = parsed.get(k, fallback[k])

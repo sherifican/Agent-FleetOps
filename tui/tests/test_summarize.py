@@ -89,10 +89,18 @@ def refused(run, tmp_path):
 
 
 @pytest.mark.parametrize("reply", ["", " \n", {**REPLY, "summary_md": ""}, {**REPLY, "summary_md": " \n"}, {**REPLY, "summary_md": None},
-                                   {**REPLY, "summary_md": ["all done"]}, {**REPLY, "summary_md": 0}], ids=repr)
+                                   {**REPLY, "summary_md": ["all done"]}, {**REPLY, "summary_md": 0},
+                                   {}, {"status": "ok"}, '```json\n{"status": "ok"}\n```', "[1]", "null", "0"], ids=repr)
 def test_a_reply_without_a_summary_is_no_summary(refused, reply):
-    """It was written as a finished one: empty, or as a file cut to nothing."""
+    """It was written as a finished one: empty, as a file cut to nothing, or as the JSON itself."""
     refused("the model gave no summary", reply)
+
+
+@pytest.mark.parametrize("reply,end", [("", {}), ("{}", {}), ("all do", {"done_reason": "length"})])
+def test_without_a_summary_no_file_appears(run, tmp_path, reply, end):
+    with pytest.raises(FileNotFoundError):   # `run` reads them
+        run(_text(2_000), reply, **end)
+    assert [path.name for path in tmp_path.iterdir()] == ["d.out"]
 
 
 @pytest.mark.parametrize("reply", [REPLY, '{"summary_md": "all do'], ids=["whole", "cut"])
@@ -105,7 +113,7 @@ def test_control_a_reply_that_came_to_its_end(run):
     assert result["ok"] is True and summary == "all done"
 
 
-@pytest.mark.parametrize("reply", ["I could not say.", {"summary_md": "all done"}, "[1]"], ids=repr)
+@pytest.mark.parametrize("reply", ["I could not say.", {"summary_md": "all done"}, "{not json}"], ids=repr)
 def test_a_need_that_the_model_did_not_name_is_not_known(run, reply):
     """`needs_owner` was false without an answer to it."""
     result, _, actions, _ = run(_text(2_000), reply)

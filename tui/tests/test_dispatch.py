@@ -1,6 +1,9 @@
 """Tests for the dispatch box source (allow-list + file creation + recent parsing; mock leg, no cloud fire)."""
 import os
 import time
+
+import pytest
+
 from fleet_tui.sources import dispatch
 
 
@@ -58,6 +61,7 @@ def test_revise_brief(monkeypatch):
 
     class _R:
         stdout = "**Task** — do the thing\n**Output** — a file"
+        returncode = 0
 
     def fake_run(cmd, **kw):
         captured["cmd"] = cmd
@@ -80,3 +84,12 @@ def test_revise_brief(monkeypatch):
 
     monkeypatch.setattr(_sp, "run", boom)
     assert dispatch.revise_brief("anything") is None
+
+
+@pytest.mark.parametrize("code, revised", [(0, "**Task** — half"), (2, None), (1, None), (-9, None)])
+def test_a_revision_that_kimi_did_not_finish_is_none(monkeypatch, code, revised):
+    """The part that had come out replaced the brief in the box."""
+    import subprocess as _sp
+
+    monkeypatch.setattr(_sp, "run", lambda cmd, **kw: _sp.CompletedProcess(cmd, code, stdout="**Task** — half\n", stderr=""))
+    assert dispatch.revise_brief("make me a chart") == revised

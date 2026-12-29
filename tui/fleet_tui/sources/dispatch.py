@@ -72,6 +72,9 @@ def revise_brief(brief: str, timeout: int = 180):
         env = {**os.environ, "KIMI_CLI_TIMEOUT": str(timeout)}
         r = subprocess.run(["kimi-cli", "-f", tf], capture_output=True, text=True,
                            timeout=timeout + 15, env=env)
+        # A run that failed can still have printed a part of the answer.
+        if r.returncode != 0:
+            return None
         out = (r.stdout or "").strip()
         return out or None
     except Exception:
