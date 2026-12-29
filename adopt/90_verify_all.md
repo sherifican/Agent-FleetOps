@@ -49,9 +49,9 @@ check bash -c 'cd tui && .venv/bin/python -m pytest -q'
 check python3 guard/teeth_prover.py
 check python3 guard/contract_agreement.py
 check python3 -m pytest guard/tests/ -q
-runner=0; guard/run_guards.sh > adopt-scratch/guard-runner.txt || runner=$?
-cat adopt-scratch/guard-runner.txt
-steps=$(grep '^steps:' adopt-scratch/guard-runner.txt) || steps=
+runner=0; printed=$(guard/run_guards.sh) || runner=$?
+printf '%s\n' "$printed" || failed=1
+steps=$(grep '^steps:' <<< "$printed") || steps=
 expected='^steps: ok=[1-9][0-9]* violations=0 unmeasured=1 skipped=[0-9]+$'
 [ "$runner" -eq 2 ] && [[ $steps =~ $expected ]] || failed=1
 printf 'guard-runner-exit=%s\nacceptance-exit=%s\n' "$runner" "$failed"

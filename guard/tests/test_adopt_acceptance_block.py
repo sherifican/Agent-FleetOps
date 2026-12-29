@@ -76,3 +76,14 @@ def test_the_block_refuses_a_run_in_which_one_part_did_not_pass(tmp_path, case, 
     assert result.returncode == 1, result.stdout + result.stderr
     assert result.stdout.endswith("acceptance-exit=1\n")
     assert case.get("printed", GOOD) in result.stdout, "the runner's own words must stay visible"
+
+
+def test_the_block_writes_nothing_into_the_adopters_folders(tmp_path):
+    """An earlier attempt's transcript is evidence: a second run must not empty or replace it."""
+    kept = tmp_path / "adopt-scratch" / "guard-runner.txt"
+    kept.parent.mkdir()
+    kept.write_text("the transcript of an earlier attempt\n", encoding="utf-8")
+    result = _run(tmp_path, printed="", status=126)
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert kept.read_text(encoding="utf-8") == "the transcript of an earlier attempt\n"
+    assert sorted(p.name for p in kept.parent.iterdir()) == ["curation", "guard-runner.txt", "inventory.md", "system-map"]
