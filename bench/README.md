@@ -14,7 +14,10 @@ serving stacks; this is not a controlled cross-vendor comparison.
 
 The generalized labels identify roles rather than hosts, vendors, or product names. `serving_stack` is blank only where
 the retained source record does not identify one of the published stack names; blank is more honest than a reconstructed
-value. The rows of December 2026 add the build or the version to the name.
+value. The rows of December 2026 add the build or the version to the name. `device` is blank in one row, `qwen3-coder:30b`
+at 35.6 tok/s: its file does not fit one card, and the placement was not recorded. A label `dgpu-a` from before
+2026-09-06 was written by hand and not read from the runtime, so I can rule out the impossible ones only: on 2026-12-29
+I corrected nine rows, each with the reason in its `condition`.
 
 ## The limits, stated first
 
@@ -180,7 +183,7 @@ These speeds are not in the operating log, except where a row of `qwen3.8:27b` s
 | `01_peak_throughput.png` | best recorded row per model, coloured by family, with GPU and run count |
 | `02_before_after.png` | the seven measured A/B pairs with deltas, including the two that went backwards; no mean mixes decode and prompt processing |
 | `03_weights_vs_vram.png` | weights on disk (decimal GB) vs VRAM actually occupied (GiB), drawn on one axis in GiB |
-| `04_cross_box.png` | identical model tags on box-a and box-b, grouped by box/device; `qwen3.8:27b` is two different files |
+| `04_cross_box.png` | identical model tags on box-a and box-b, grouped by box; `qwen3.8:27b` is two different files |
 | `05_device_split.png` | box-b dGPU versus iGPU for the paired models, with ratios |
 | `06_undervolt_vs_stock.png` | stock-only preview by box, model and workload; separate decode/prefill axes and n on every bar |
 | `07_qwen4_variants.png` | Qwen4 decode and prompt speed against file size, by device; hollow points have experts on the CPU |

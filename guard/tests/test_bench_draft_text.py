@@ -158,7 +158,7 @@ def test_the_old_claim_about_one_file_does_not_come_back():
     assert "compares a card, a file and very probably drafting at once, and I cannot say how much each of them gave" in text
     assert "is not the card" not in text
     charts = (REPO / "bench" / "make_charts.py").read_text(encoding="utf-8")
-    assert "The two boxes hold two different files as qwen3.8:27b, and only the one on box-b drafts tokens" in charts
+    assert "The two boxes hold two different files as qwen3.8:27b, and only the one on Box B is set to draft tokens" in charts
     assert "other card, other file, drafting on" in charts
     old = [line for line in README.splitlines() if "nothing about the model or its flags" in line]
     assert len(old) == 1 and "Correction, 2026-12-29" in old[0]
@@ -188,7 +188,10 @@ def test_the_speeds_that_the_text_calls_drafted_are_above_what_the_card_allows()
     said = {m for m in re.findall(r"(\d+\.\d+) tok/s \(dense 27B\)|the dense model at (\d+\.\d+)", audit)}
     assert said == {("58.8", ""), ("", "86.05")}
     assert "the dense decode rates of the two boxes, 23.0 and 53.5 tok/s" in power
-    assert all(speed > allowed for speed in (58.8, 86.05, 53.5))
+    log = [r for r in _rows("local_model_throughput.csv") if r["model"].startswith(DENSE) and r["device"] == "dgpu-b"]
+    study = [r for r in _rows("power_undervolt.csv") if r["model"].startswith(DENSE) and r["device"] == "dgpu-b"]
+    for value, rows in ((58.8, log), (86.05, log), (53.5, study)):
+        assert value > allowed and value in {float(r["tok_per_sec"]) for r in rows}, value
     assert re.search(r"^\| Dense decode / 256 \| 5 \| \d+ \| 53\.5 \|", README, re.M)
 
 
@@ -211,4 +214,4 @@ def test_the_pair_that_the_cross_box_chart_leaves_out_is_named():
 def test_the_words_over_the_cross_box_charts_name_the_two_files():
     charts = (REPO / "bench" / "make_charts.py").read_text(encoding="utf-8")
     assert "other card (also another file, with drafting)" in charts
-    assert "same model tag, different silicon" in charts and "identical model, different silicon" not in charts
+    assert "same model tag, two machines" in charts and "different silicon" not in charts.split("p4 = [")[1].split("p5 = [")[0]

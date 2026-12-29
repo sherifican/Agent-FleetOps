@@ -392,19 +392,24 @@ rather than a slope — a model either fits or it doesn't:
   files of 5.2–15 GB: LFM2.5-8B (5.2), Ornith-9B (5.6), gemma4:12b (7.6), deepseek-r1:14b (9.0),
   gemma4:26b-a4b-it-qat (15). Do not infer 16 GiB fit or KV-cache headroom from those sizes — the
   third chart is the evidence: a 9 GB file (`deepseek-r1:14b`) occupies **17.0 GiB** loaded. Use the
-  CSV's measured loaded footprint at the intended context length. `gemma4:26b-a4b-it-qat`,
-  `qwen3-coder:30b`, and `gemma4:31b-it-qat` all have `device=dgpu-a` rows in the same log; one-card
-  placement is a measured run property, not a weight-size guarantee. The review leg is re-derived as
-  hardware and roster change (best model on the fastest capable GPU, never pinned to one tag). This
-  export does not establish a general minimum configuration.
+  CSV's measured loaded footprint at the intended context length. `gemma4:26b-a4b-it-qat` is the
+  largest model that the log has on one of these cards without a share on the CPU. That label was
+  written by hand, I have no record of the placement behind it, and the power study of September found
+  the same model on both cards. The review leg is re-derived as hardware and roster change (best model
+  on the fastest capable GPU, never pinned to one tag). This export does not establish a general
+  minimum configuration.
 - **The second 16 GB card** is what this dual-5060-Ti box needed for the ~18–23 GB-weight MoEs.
   `qwen3.6:35b-a3b` is 23 GB of weights and occupies **25.1 GiB** loaded (CSV split 13675 / 12025
   MiB). That measured footprint exceeds one 16 GiB card; the third chart plots it. Same two-card
   pattern, different totals: Ornith-35B 11839 / 11323 MiB; GLM-4.7-Flash 11447 / 10789 MiB.
-  `qwen3-coder:30b` and `gemma4:31b-it-qat` ran on one card (`device=dgpu-a`) in the same CSV — they
-  are not the two-card story. A single 32 GB card is a different layout. On decode the two-card rows
-  land at ~105–115 tok/s (the higher figures that used to sit here were prompt-processing, not
-  decode).
+  `qwen3-coder:30b` (18.56 GB), `gemma4:31b-it-qat` (18.85) and `qwen3.8:27b` (17.11) belong here
+  too. A single 32 GB card is a different layout. On decode the two-card rows of the sparse models
+  land at ~96–128 tok/s (the higher figures that used to sit here were prompt-processing, not
+  decode), those of the two dense ones at 18–22.
+- **Correction, 2026-12-29: this page said that `qwen3-coder:30b` and `gemma4:31b-it-qat` ran on one
+  card.** They cannot have: a card reports 16,311 MiB, and their files are larger. Nine rows of the log had
+  the label `dgpu-a` wrongly. Eight now say `both-dgpu`. The ninth, `qwen3-coder:30b` at 35.6 tok/s,
+  has no device any more, because nobody recorded where that run was placed. No speed has changed.
 - **Runtime overhead does not scale with weight size.** The third chart's three rows add about 2.2, 8.6
   and 3 GiB on top of files of 7.6, 9.0 and 23 GB respectively (decimal GB, converted before the
   subtraction) — the largest file there carries less than half the overhead of the 9 GB one. Budget it
@@ -509,15 +514,17 @@ memory do not answer this panel's question. Its memory is in the
 
 ![Weights on disk against VRAM occupied for three models on Box A: qwen3.6:35b-a3b 23 GB against 25.1 GiB, deepseek-r1:14b 9 GB against 17 GiB, gemma4:12b 7.6 GB against 9.3 GiB](bench/03_weights_vs_vram.png)
 
-**Cross-box.** The headline comparison places identical model tags on box-a and box-b, grouped by box/device. The bars
-do not turn differing stacks into a controlled benchmark. The tag `qwen3.8:27b` stands for two different files, and only
+**Cross-box.** The headline comparison places identical model tags on Box A and Box B. The bars do not turn differing
+stacks into a controlled benchmark, and on Box A the models did not all run on the same number of cards. The 35.6 of
+`qwen3-coder:30b` is one run without a recorded placement. One day earlier the same tag gave 128.1 there on both cards,
+also with ollama, so this pair does not show that Box B is faster. The tag `qwen3.8:27b` stands for two different files, and only
 the one on Box B is set to draft (see the correction above), so its pair says little about the cards. I have not
 compared the files of the other three pairs. `Muse-Glimmer-1.5-30B` also ran on both boxes, 34.61 tok/s on Box B and
 11.53 on Box A. It is not in the chart, because a part of the model was on the CPU on Box A. Qwen4 has no pair here. The
 one quant that I ran on both boxes, UD-IQ4_XS, had the experts of 12 or more layers on the CPU on Box A and none on Box
 B; chart 07 shows both and says so.
 
-![Generation speed of four models on Box A and on the Box B card, with run counts: the Box B card is faster in every pair, from 105.2 against 83.3 for gemma4 26b to 111.7 against 35.6 for qwen3-coder](bench/04_cross_box.png)
+![Generation speed of four model tags on Box A and on Box B, with run counts: the bar of Box B is the taller one in every pair, from 105.2 against 83.3 for gemma4 26b to 111.7 against 35.6 for qwen3-coder, whose placement on Box A is not recorded; the 46.0 against 21.2 of qwen3.8 27b is two different files, one of them set to draft](bench/04_cross_box.png)
 
 **Box-b device split.** Four models, each measured on both of Box B's GPUs in one sitting by the same harness — same
 prompt, context pinned on both devices, model unloaded in between so the second reading cannot silently reuse the first
