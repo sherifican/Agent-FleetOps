@@ -914,3 +914,28 @@ def test_crossmodal_leaves_out_the_failed_picture_and_not_the_one_with_the_same_
     assert vi.crossmodal(str(video)) == 0
     sent = request.call_args[0][0].data.decode()
     assert "[00:01] ERROR: offline" in sent and "[00:02]" not in sent
+
+
+@pytest.mark.parametrize("raw", ["", " \n", "The picture shows a slide.", "{}", '{"keep":null}', '{"keep":"no"}', '{"keep_reason":"a slide"}',
+                                 '{"on_screen":"a slide","verb'], ids=repr)
+def test_reprune_keeps_a_picture_without_a_usable_answer(video, monkeypatch, capsys, raw):
+    """It was deleted, though nothing had said that it no longer qualifies."""
+    monkeypatch.setattr(vi, "_gemma_call", lambda path: raw)
+    assert vi.reprune(str(video)) is None
+    assert (video / "vision/keeps/f.jpg").read_bytes() == b"x"
+    assert json.loads((video / "vision/reprune_log.json").read_text()) == [{"frame": "f.jpg", "keep": True, "reason": "no usable answer→KEPT"}]
+    out = capsys.readouterr().out
+    assert "  KEEP 'f.jpg': no usable answer→KEPT\n" in out or "  KEEP f.jpg: no usable answer→KEPT\n" in out
+    assert "reprune: 1 kept, 0 dropped (from 1; 1 errored→kept)" in out
+
+
+@pytest.mark.parametrize("raw, kept, reason", [
+    ('{"keep":false,"keep_reason":"a face"}', False, "a face"), ('{"keep":false}', False, ""),
+    ('{"on_screen":"a face","keep":false,"companion', False, "SALVAGED"),
+    ('{"keep":true,"companion_score":8,"keep_reason":"a slide"}', True, "a slide"), ('{"keep":true,"keep_reason":"a slide"}', True, "a slide")])
+def test_control_reprune_follows_an_answer(video, monkeypatch, capsys, raw, kept, reason):
+    monkeypatch.setattr(vi, "_gemma_call", lambda path: raw)
+    assert vi.reprune(str(video)) is None
+    assert (video / "vision/keeps/f.jpg").exists() is kept
+    assert json.loads((video / "vision/reprune_log.json").read_text()) == [{"frame": "f.jpg", "keep": kept, "reason": reason}]
+    assert "; 0 errored→kept)" in capsys.readouterr().out

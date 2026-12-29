@@ -1390,6 +1390,9 @@ def reprune(root):
             rec = _parse_json(_gemma_call(fp))
             keep = bool(rec.get("keep"))
             reason = rec.get("keep_reason", "")
+            if keep is False and (rec.get("undecided") or reason == "PARSE_FAIL"):
+                # nothing said that the frame no longer qualifies.
+                keep, reason, errored = True, "no usable answer→KEPT", errored + 1
         except Exception as e:
             keep, reason, errored = True, f"gemma-error→KEPT: {e}", errored + 1  # conservative: keep on error
             truncated = isinstance(e, _TokenLimit)
