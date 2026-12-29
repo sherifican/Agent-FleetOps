@@ -70,12 +70,16 @@ def summarize_dispatch(base_name: str, min_words: int = 300) -> dict:
         )
         with urllib.request.urlopen(req, timeout=180) as resp:
             reply = json.loads(resp.read().decode("utf-8"))
+        if reply.get("done_reason") == "length":
+            return {"ok": False, "reason": "the model's answer was cut at its token limit"}
         raw_reply = (reply.get("message") or {}).get("content", "")
         if not isinstance(raw_reply, str):
             return {"ok": False, "reason": "ollama returned non-string content"}
 
         parsed = _parse_ollama_reply(raw_reply)
         summary_txt = parsed.pop("summary_md", "")
+        if not isinstance(summary_txt, str) or not summary_txt.strip():
+            return {"ok": False, "reason": "the model gave no summary"}
         read = {}
         if cut:
             read = {"chars_read": READ_LIMIT, "chars_total": len(text)}
@@ -115,8 +119,8 @@ def _parse_ollama_reply(raw: str) -> dict:
     fallback = {
         "summary_md": raw.strip(),
         "status": "partial",
-        "needs_owner": False,
-        "needs_feedback": True,
+        "needs_owner": None,  # None = the model did not say
+        "needs_feedback": None,
         "artifacts": [],
         "suggested_next": "",
     }

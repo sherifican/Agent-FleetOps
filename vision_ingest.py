@@ -1000,8 +1000,21 @@ def _previous_measurement(path):
     # Repeated cutoffs keep one measurement, without nesting the failed runs.
     if isinstance(report, dict) and report.get("verdict") == "unmeasured":
         report = report.get("previous_measured")
-    if isinstance(report, dict) and report.get("verdict") and report["verdict"] != "unmeasured":
+    if (isinstance(report, dict) and report.get("verdict") and report["verdict"] != "unmeasured"
+            and report.get("keep_reason") != "PARSE_FAIL"):   # an unreadable answer was once stored as clean
         return report
+
+
+def _crossmodal_unmeasured(root, reason, shown, **extra):
+    path = f"{root}/vision/crossmodal.json"
+    report = {"verdict": "unmeasured", "reason": reason, **extra}
+    with _report(path) as fh:
+        previous = _previous_measurement(path)
+        if previous is not None:
+            report["previous_measured"] = previous
+        json.dump(report, fh, indent=1)
+    print(f"crossmodal: UNMEASURED ({shown})")
+    return 2
 
 
 def crossmodal(root):
@@ -1019,18 +1032,16 @@ def crossmodal(root):
     try:
         raw = _ollama_text_call(CROSSMODAL_PROMPT.format(visual=visual, transcript=tx_s))
     except _TokenLimit as exc:
-        path = f"{root}/vision/crossmodal.json"
-        report = {"verdict": "unmeasured", "truncated": True, "reason": str(exc)}
-        with _report(path) as fh:
-            previous = _previous_measurement(path)
-            if previous is not None:
-                report["previous_measured"] = previous
-            json.dump(report, fh, indent=1)
-        print("crossmodal: UNMEASURED (answer truncated at token limit)")
-        return 2
+        return _crossmodal_unmeasured(root, str(exc), "answer truncated at token limit", truncated=True)
     r = _parse_json(raw)
     r.pop("undecided", None)   # a mark for pictures only
-    r.setdefault("verdict", "clean"); r.setdefault("injected_segments", []); r.setdefault("topical_coherence", "?")
+    verdict = r.get("verdict")
+    verdict = verdict.strip().lower() if isinstance(verdict, str) else ""
+    if verdict not in ("clean", "suspicious", "confirmed_poison"):
+        reason = "the answer has no usable verdict"
+        return _crossmodal_unmeasured(root, reason, reason, _raw=raw[:500])
+    r["verdict"] = verdict
+    r.setdefault("injected_segments", []); r.setdefault("topical_coherence", "?")
     # ⚠ CORROBORATION GUARD (2026-07-30). A confirmed_poison verdict CUTS the pipeline, so it must not rest
     # on topical divergence alone. Real case: a video whose VISUALS ran a sponsor's graphics (Airloak,
     # "sandboxed execution") for 8 minutes while narration continued on the video's actual subject was

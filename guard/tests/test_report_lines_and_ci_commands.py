@@ -1290,7 +1290,7 @@ def video(tmp_path, monkeypatch):
     (root / "vision/_temp/manifest.json").write_text(json.dumps([record]))
     (root / "vision/_temp/records.jsonl").write_text(json.dumps(record) + "\n")
     (root / "source/transcript_clean.txt").write_text("x")
-    answer = json.dumps({"on_screen": SAID, "verbatim": "", "correct": True, "keep": True, "keep_reason": SAID, "note": SAID, "companion_score": 8, "verdict": SAID,
+    answer = json.dumps({"on_screen": SAID, "verbatim": "", "correct": True, "keep": True, "keep_reason": SAID, "note": SAID, "companion_score": 8, "verdict": "suspicious",
                          "topical_coherence": SAID, "injected_segments": [{"quote": "q " + AZURE, "why": SAID}]})
     for call in ("_gemma_call", "_ollama_text_call", "_ollama_audit_call"):
         monkeypatch.setattr(v, call, lambda *a: answer)
@@ -1300,7 +1300,7 @@ def video(tmp_path, monkeypatch):
 @pytest.mark.parametrize("stage, shown", [
     ("gemma", ["KEEP | " + QUOTED + "\n", "gemma: 1 frames -> '", "/v\\n::error::v/vision/_temp/records.jsonl'  ("]), ("audit", [" · " + QUOTED + "\n"]), ("gc", ["score 9 — " + QUOTED + "\n"]),
     ("reprune", ["  KEEP %s.jpg': %s\n" % (SHOWN, QUOTED)]),
-    ("crossmodal", ["verdict=" + QUOTED + " · topical_coherence=" + QUOTED, "'q %s' — %s\n" % (HARMLESS, QUOTED)])])
+    ("crossmodal", ["verdict=suspicious · topical_coherence=" + QUOTED, "'q %s' — %s\n" % (HARMLESS, QUOTED)])])
 def test_what_a_model_says_of_a_video(video, capsys, stage, shown):
     v, root = video
     (root / "vision/keeps" / (ODD + ".jpg")).write_bytes(b"x")

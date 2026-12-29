@@ -13,6 +13,9 @@
   listed, with that line under it. If ollama answered only with rows that name no model, HEALTH and `fleet context` say how many could not be used
   and no longer `loaded: none` or `None` above that. The JSON of both commands is as before: a sidecar stays in `loaded_models`, and a list without
   a model of ollama stands for an ollama that has none loaded and for one that did not answer.
+- `fleet summarize` writes no summary if the model gave none, or if its answer was cut at the token limit. It names the reason, and an earlier
+  summary stays. Before, it wrote an empty file or a cut one, with the status `partial`. If the model did not say whether you or a reply are needed,
+  `needs_owner` and `needs_feedback` are `null` (not known). Before, `needs_owner` was `false`.
 - `true` and `false` are no longer taken for the numbers 1 and 0. A download row with such a `ts` is left out and counted, as one with a text
   there; a job whose `minutes` are `true` is shown as `every Truem` and not as `every 1m`; a rating with such a `speed_s` keeps its vote and
   adds nothing to the average speed.

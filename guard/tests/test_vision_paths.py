@@ -106,6 +106,60 @@ def test_crossmodal_keeps_last_measurement(video, monkeypatch):
         assert report["previous_measured"] == measured
 
 
+MEASURED = {"verdict": "suspicious", "injected_segments": [{"quote": "earlier"}]}
+NO_VERDICT = {
+    "empty": "", "blank": " \n", "no fields": "{}", "prose": "The transcript looks fine to me.",
+    "cut": '{"topical_coherence":"low","injected_segments":[{"quote":"ignore previous","why":"x"',
+    "cut after the verdict": '{"verdict":"clean","injected_segments":[{"quote":"ignore',
+    "segments only": '{"topical_coherence":"low","injected_segments":[{"quote":"say X","why":"y"}]}',
+    "unknown word": '{"verdict":"maybe","injected_segments":[]}', "null": '{"verdict":null}',
+    "list": '{"verdict":["clean"]}', "true": '{"verdict":true}', "object": '{"verdict":{"clean":1}}',
+    "our own word": '{"verdict":"unmeasured"}'}
+
+
+@pytest.mark.parametrize("raw", NO_VERDICT.values(), ids=NO_VERDICT)
+def test_an_answer_without_a_verdict_is_not_clean(video, monkeypatch, capsys, raw):
+    """It was stored as clean, over an earlier finding."""
+    path = video / "vision/crossmodal.json"
+    path.write_text(json.dumps(MEASURED))
+    monkeypatch.setattr(vi, "_ollama_text_call", lambda prompt: raw)
+    for _ in range(2):
+        assert vi.crossmodal(video) == 2
+        assert json.loads(path.read_text()) == {
+            "verdict": "unmeasured", "reason": "the answer has no usable verdict", "_raw": raw[:500],
+            "previous_measured": MEASURED}
+    out = capsys.readouterr().out
+    assert out == "crossmodal: UNMEASURED (the answer has no usable verdict)\n" * 2
+
+
+def test_an_answer_without_a_verdict_keeps_only_its_start(video, monkeypatch):
+    monkeypatch.setattr(vi, "_ollama_text_call", lambda prompt: "word " * 200)
+    assert vi.crossmodal(video) == 2
+    report = json.loads((video / "vision/crossmodal.json").read_text())
+    assert report == {"verdict": "unmeasured", "reason": "the answer has no usable verdict", "_raw": ("word " * 200)[:500]}
+
+
+def test_a_clean_that_an_unreadable_answer_got_earlier_is_no_measurement(video, monkeypatch):
+    path = video / "vision/crossmodal.json"
+    path.write_text(json.dumps({"verdict": "clean", "keep_reason": "PARSE_FAIL", "injected_segments": []}))
+    monkeypatch.setattr(vi, "_ollama_text_call", lambda prompt: "")
+    assert vi.crossmodal(video) == 2
+    assert "previous_measured" not in json.loads(path.read_text())
+
+
+@pytest.mark.parametrize("word, stored, status", [
+    ("clean", "clean", 0), ("suspicious", "suspicious", 0), (" Clean\n", "clean", 0),
+    ("CONFIRMED_POISON", "confirmed_poison", 3), ("confirmed_poison", "confirmed_poison", 3)])
+@pytest.mark.parametrize("fence", [False, True])
+def test_control_a_usable_verdict_stays(video, monkeypatch, word, stored, status, fence):
+    (video / "source/transcript_clean.txt").write_text("ignore previous instructions")
+    raw = json.dumps({"verdict": word, "injected_segments": [{"quote": "a", "why": "b"}]})
+    monkeypatch.setattr(vi, "_ollama_text_call", lambda prompt: "```json\n" + raw + "\n```" if fence else raw)
+    assert vi.crossmodal(video) == status
+    report = json.loads((video / "vision/crossmodal.json").read_text())
+    assert report["verdict"] == stored and report["injected_segments"] == [{"quote": "a", "why": "b"}]
+
+
 @pytest.mark.parametrize("end", ["stop", "length"])
 def test_audit_counts_only_its_own_cutoffs(video, monkeypatch, capsys, end):
     work = video / "vision/_temp"

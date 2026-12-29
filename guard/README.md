@@ -937,6 +937,16 @@ only by one without such frames, and if not even its first byte can be read,
 the stage stops before the first model call. Move the old one away to replace
 it all the same.
 
+`crossmodal` asks the model whether the pictures support the transcript, and
+stores its answer in `vision/crossmodal.json`. The verdict is `clean`,
+`suspicious` or `confirmed_poison`. An answer that has none of the three, or
+that was cut off at the token limit, is stored as `unmeasured` with the reason
+and the last measured report, and the stage exits 2. Before, an answer without
+a verdict was stored as `clean`, also in the place of an earlier finding. The
+file does not always show which: run the stage again on a `clean` from that
+time that matters. Without on-screen text or a transcript the stage asks
+nothing, exits 0 and leaves an earlier report as it is.
+
 `gc`, `crossmodal` and `assemble` prefer a verified current audit. With no
 audit they use the primary records. An intact audit from another run stays
 in place and the stage warns before using the primary records. For a
