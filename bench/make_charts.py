@@ -402,14 +402,14 @@ p4 = [
     {"model": "gemma4:26b-a4b-it-qat", "side": "box-b / dgpu-b", "tps": 105.2, "label": "105.2  n=2"},
     {"model": "gemma4:31b-it-qat", "side": "box-a / dgpu-a", "tps": 18.2, "label": "18.2  n=1"},
     {"model": "gemma4:31b-it-qat", "side": "box-b / dgpu-b", "tps": 28.25, "label": "28.25  n=2"},
-    {"model": "qwen3-coder:30b", "side": "box-a / dgpu-a", "tps": 35.6, "label": "35.6  n=1 · ollama"},
+    {"model": "qwen3-coder:30b", "side": "box-a / dgpu-a", "tps": 35.6, "label": "35.6  n=1"},
     {"model": "qwen3-coder:30b", "side": "box-b / dgpu-b", "tps": 111.7, "label": "111.7  n=1"},
     {"model": "qwen3.8:27b", "side": "box-a / dgpu-a", "tps": 21.2, "label": "21.2  n=1"},
     {"model": "qwen3.8:27b", "side": "box-b / dgpu-b", "tps": 46.0, "label": "46.0  n=1"},
 ]
 panel4 = {
     "title": {"text": "Cross-box throughput — same model tag, different silicon",
-              "subtitle": ["Grouped bars show the published CSV cell value, with box/device and n attached.",
+              "subtitle": ["Grouped bars show the published CSV cell value and its n. box-a has RTX 5060 Ti cards, box-b a Radeon AI PRO R9700.",
                            "Different vendors and serving stacks make this an operating comparison, not a controlled benchmark.",
                            "The two boxes hold two different files as qwen3.8:27b, and only the one on box-b drafts tokens with its MTP head.",
                            "Both sides of every pair are generation rows. Stacks still differ: the coder pair is an n=1 ollama cell against an n=1 box-b cell, and box-a also has 108.1 on llama.cpp."],
@@ -1255,7 +1255,6 @@ DRAFT_COLUMNS = ('model quant box device draft draft_max prompt tok_per_sec lowe
 DRAFT_KINDS = {'none': 'no draft', 'built-in MTP head': 'built-in MTP head',
                'MTP file of 2026-12-04': 'separate MTP file', 'MTP file of 2026-12-07': 'separate MTP file',
                'DFlash2 drafter': 'DFlash2 drafter'}
-DRAFT_REPLACED = 'MTP file of 2026-12-04'
 
 
 def _draft_setting(row):
@@ -1286,6 +1285,8 @@ def _draft_models():
             row[field] = value
         if not row['lowest'] <= row['tok_per_sec'] <= row['highest']:
             _invalid(name, f'{prefix} tok_per_sec is outside its own range')
+        if row['n_runs'] == 1 and row['lowest'] != row['highest']:
+            _invalid(name, f'{prefix} one run has no range')
         if row['statistic'] != 'median':
             _invalid(name, f'{prefix} the statistic is not median')
         if not re.match(r'[0-9]{4}-[0-9]{2}-[0-9]{2} ', row['condition']):
@@ -1567,8 +1568,7 @@ def _draft_block(block, rows):
     prompts = list(dict.fromkeys(row['prompt'] for row in rows))
     settings = {}
     for row in rows:
-        if row['draft'] != DRAFT_REPLACED:
-            settings.setdefault((row['draft'], row['draft_max']), []).append(row)
+        settings.setdefault((row['draft'], row['draft_max']), []).append(row)
 
     labels, bars = [], {prompt: [] for prompt in prompts}
     for setting, ((draft, cap), runs) in enumerate(settings.items()):
@@ -1620,10 +1620,10 @@ for _r in draft_models:
     draft_blocks.setdefault(_draft_setting(_r)[:4], []).append(_r)
 panel9 = {
     'title': {'text': 'Drafting — decode speed by draft model and draft length',
-              'subtitle': ['Temperature 0, one request at a time. Each bar is the median of n runs.',
+              'subtitle': ['llama-server, temperature 0, one request at a time. Each bar is the median of n runs.',
                            'Drafting can change the text (see the CSV for each prompt). I have not measured what that does to quality.',
                            'The blocks use different models and prompts. Compare bars within each block.',
-                           'The replaced MTP file of 2026-12-04 is recorded in the CSV.'],
+                           'The publisher has since replaced the MTP file of 2026-12-04 with the one of 2026-12-07.'],
               'anchor': 'start', 'color': FG, 'fontSize': 18, 'subtitleColor': MUTED, 'subtitleFontSize': 11.5,
               'offset': 18},
     'vconcat': [_draft_block(block, rows) for block, rows in draft_blocks.items()],

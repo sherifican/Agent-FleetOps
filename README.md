@@ -470,27 +470,28 @@ The device row is its own group: the same prompt and the same tag on another box
 
 **Correction, 2026-12-29.** Until this date I wrote here that nothing about the model or its flags had changed. That was
 wrong. The two boxes hold two different files under the tag `qwen3.8:27b`, and the model definition on Box B tells
-ollama to draft up to 4 tokens with the MTP head of the file; the definition on Box A does not. Without drafting the
-file of Box B gives 30.8 tok/s on that card ([chart 09](#drafting-on-the-r9700); other prompts, another server). So
-most of the +242% is not the card. I have no log of the August run itself, but 74.6 is far above that rate. The same
-holds for **every** comparison of this tag between the boxes on this page: chart 04, and the dense rows of the power
-study.
+ollama to draft up to 4 tokens with the MTP head of the file; the definition on Box A does not. I have no log of the
+August run, but its speed shows that it drafted. AMD gives 640 GB/s as the peak memory bandwidth of this card and the
+file has 16.8 GB. Without drafting, a dense model reads nearly all of it for each token, so about 40 tok/s is the most
+that the card allows. Measured in December without drafting, the same file gave 30.8 tok/s
+([chart 09](#drafting-on-the-r9700); other prompts, another server). So the +242% compares a card, a file and drafting
+at once, and I cannot say how much each of them gave. The same holds for **every** comparison of this tag between the
+boxes on this page: chart 04, and the dense rows of the power study.
 
 The model-swap group's mean tok/s lift (~4.5×) is larger than that spec-decode lift (~1.13×) by about
 4×. The two interventions did not share a task set; that comparison is the chart's group split.
 
-The lane has since been re-derived on newer hardware under the standing rule: the best model on the
-fastest capable GPU, thinking on for audit passes. The current pick is a different dense model from
-the 30.7B replaced above — a dense 27B. On the same review prompt, same discrete card, measured
-2026-08-29 20:31: 58.8 tok/s (dense 27B) vs 62.2 tok/s (25.2B MoE tagged `26b`), within ~6%, timed
-with the serving runtime's per-run stats (e.g. `ollama run <tag> --verbose`). The run count on those
-CSV rows is blank because it was not recorded. That ~6% is this audit prompt only. The
-peak-throughput chart, on the same card, shows the MoE at 109.0 tok/s and the dense model at 86.05 — a
-different condition, 1.27×. With reasoning enabled, seeded-bug review on this pair scored 5/5 and
-the run surfaced seven further real bugs, at 1.8–4.6× wall time. The speeds of the dense model in this
-paragraph are with drafting. The dense model is the slower of the
-two on the audit prompt and is the audit pick on that quality result, not on speed. The 31b→26b A/B
-rows above are the evidence the routing-swap first rested on; they are a different dense model.
+The lane has since been re-derived on newer hardware under the standing rule: the best model on the fastest capable GPU,
+thinking on for audit passes. The current pick is a different dense model from the 30.7B replaced above — a dense 27B.
+On the same review prompt, same discrete card, measured 2026-08-29 20:31: 58.8 tok/s (dense 27B) vs 62.2 tok/s (25.2B
+MoE tagged `26b`), within ~6%, timed with the serving runtime's per-run stats (e.g. `ollama run <tag> --verbose`). The
+run count on those CSV rows is blank because it was not recorded. That ~6% is this audit prompt only. The
+peak-throughput chart, on the same card, shows the MoE at 109.0 tok/s and the dense model at 86.05 — a different
+condition, 1.27×. With reasoning enabled, seeded-bug review on this pair scored 5/5 and the run surfaced seven further
+real bugs, at 1.8–4.6× wall time. The speeds of the dense model in this paragraph are with drafting: both are above the
+40 tok/s or so that this card allows without it (see the correction above). The dense model is the slower of the two on
+the audit prompt and is the audit pick on that quality result, not on speed. The 31b→26b A/B rows above are the evidence
+the routing-swap first rested on; they are a different dense model.
 
 A record that only keeps its wins is not a record.
 
@@ -508,14 +509,15 @@ memory do not answer this panel's question. Its memory is in the
 
 ![Weights on disk against VRAM occupied for three models on Box A: qwen3.6:35b-a3b 23 GB against 25.1 GiB, deepseek-r1:14b 9 GB against 17 GiB, gemma4:12b 7.6 GB against 9.3 GiB](bench/03_weights_vs_vram.png)
 
-**Cross-box.** The headline comparison places identical model tags on box-a and box-b, grouped by box/device.
-The bars do not turn differing stacks into a controlled benchmark. The tag `qwen3.8:27b` stands for two different files,
-and only the one on Box B ran with drafting (see the correction above), so its pair says little about the cards. I
-have not compared the files of the other three pairs. Qwen4 has no pair here. The one quant
-that I ran on both boxes, UD-IQ4_XS, had the experts of 12 or more layers on the CPU on Box A and none on
-Box B; chart 07 shows both and says so.
+**Cross-box.** The headline comparison places identical model tags on box-a and box-b, grouped by box/device. The bars
+do not turn differing stacks into a controlled benchmark. The tag `qwen3.8:27b` stands for two different files, and only
+the one on Box B ran with drafting (see the correction above), so its pair says little about the cards. I have not
+compared the files of the other three pairs. `Muse-Glimmer-1.5-30B` also ran on both boxes, 34.61 tok/s on Box B and
+11.53 on Box A. It is not in the chart, because a part of the model was on the CPU on Box A. Qwen4 has no pair here. The
+one quant that I ran on both boxes, UD-IQ4_XS, had the experts of 12 or more layers on the CPU on Box A and none on Box
+B; chart 07 shows both and says so.
 
-![Generation speed of four models on one Box A card and on the Box B card, with run counts: the Box B card is faster in every pair, from 105.2 against 83.3 for gemma4 26b to 111.7 against 35.6 for qwen3-coder](bench/04_cross_box.png)
+![Generation speed of four models on Box A and on the Box B card, with run counts: the Box B card is faster in every pair, from 105.2 against 83.3 for gemma4 26b to 111.7 against 35.6 for qwen3-coder](bench/04_cross_box.png)
 
 **Box-b device split.** Four models, each measured on both of Box B's GPUs in one sitting by the same
 harness — same prompt, context pinned on both devices, model unloaded in between so the second
@@ -546,9 +548,9 @@ re-measured the older charts on the new memory, so do not read a difference betw
 chart 01 as an effect of anything I changed on the GPUs.
 
 The dense model of this study is not one file. `qwen3.8:27b` on Box A and on Box B are two different files, and the one
-on Box B drafts with its MTP head (found on 2026-12-29). So the dense decode rates of the two boxes, 23.0 and 53.5
-tok/s, do not compare the cards, and the watts of the dense decode on Box B are watts with drafting. Each box against
-itself, which is what the study is for, is not affected.
+on Box B drafts with its MTP head (found on 2026-12-29; 53.5 tok/s is more than this card allows without drafting). So
+the dense decode rates of the two boxes, 23.0 and 53.5 tok/s, do not compare the cards, and the watts of the dense
+decode on Box B are watts with drafting. Each box against itself, which is what the study is for, is not affected.
 
 **Box A: 2 × RTX 5060 Ti 16 GB, stock, 2026-09-06.** Watts below are the **sum of both cards**, each capped at 180 W. Rates are tok/s; clock is MHz; temperature is the maximum reported GPU temperature.
 
@@ -761,14 +763,15 @@ and 1.31× on JSON. The built-in head gets slower at 3 tokens, the separate file
 memory on the card than the built-in head. With a context of 32,768 and a prompt of about 27,900 tokens it fits and the
 model recalled 3 of 3 planted facts. With a context of 131,072 neither fits beside the model: a part went to system
 memory, and a prompt of about 122,000 tokens was not read within the time that I gave it, 15 minutes with the head and
-11 with the file. Without drafting the same prompt was read at about 1,950 tok/s and the answer came at 64 to 68. So
-drafting on this card is for the shorter contexts (memory and long prompts are from my run notes, not in these files).
+11 with the file. Without drafting the same prompt was read at about 1,950 tok/s and the answer came at 64 to 68. I
+tested no context between these two (memory and long prompts are from my run notes, not in these files).
 
-**qwen3.8:27b, q4_K_M.** The model has an MTP head in its file, and ollama on Box B uses it with up to 4 tokens. That is
-1.59× to 3.20× the speed without drafting. The separate DFlash2 drafter is only 1.02× to 1.05× as fast as the head at
-the same 3 tokens. At 7 tokens it beats the head at 4 on code, table and math, by 1.19× to 1.36×, and loses on prose,
-0.91×. I first compared DFlash2 with no drafting at all, which made it look far better than it is against what the
-server did already. I keep the head.
+**qwen3.8:27b, q4_K_M.** The model has an MTP head in its file, and ollama on Box B uses it with up to 4 tokens. All
+speeds here are from llama-server and not from ollama. There the head at 4 tokens has 1.59× to 3.20× the speed without
+drafting. The separate DFlash2 drafter is only 1.02× to 1.05× as fast as the head at the same 3 tokens. At 7 tokens it
+beats the head at 4 on code, table and math, by 1.19× to 1.36×, and loses on prose, 0.91×; these two ran on different
+days. I first compared DFlash2 with no drafting at all, which made it look far better than it is against what the server
+did already. I keep the head.
 
 **Limits.** Drafting can change the text at temperature 0. With Qwen4 the edit and the JSON came out the same as without
 drafting, and the code and the prose did not, with every drafter. With qwen3.8:27b all four texts were the same at 3

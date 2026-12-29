@@ -160,10 +160,6 @@ def prompts_of(rows):
     return list(dict.fromkeys(row["prompt"] for row in rows))
 
 
-def drawn_settings(rows):
-    return [(key, group) for key, group in settings_of(rows) if key[0] != OLD_DRAFT]
-
-
 def gate_line(rows):
     """N is every data row. M is every setting, including the old MTP file, which is checked."""
     seen = []
@@ -623,6 +619,14 @@ def test_a_leading_zero_on_draft_max_is_still_that_setting(bench):
     accepted(bench)
 
 
+def test_one_run_with_a_range_is_refused(bench):
+    def change(rows):
+        rows[0]["n_runs"] = "1"
+        assert rows[0]["lowest"] != rows[0]["highest"]
+
+    check_refused(bench, change, "row 1:", "one run has no range")
+
+
 def test_a_setting_that_lacks_a_prompt_is_refused_and_dropping_it_everywhere_passes(bench):
     path = bench / NAME
     original = path.read_bytes()
@@ -1005,8 +1009,6 @@ def _block_title(title, key):
 def _kinds_drawn(rows):
     found = []
     for row in rows:
-        if row["draft"] == OLD_DRAFT:
-            continue
         kind = KIND[row["draft"]]
         if kind not in found:
             found.append(kind)
@@ -1120,7 +1122,7 @@ def _label_pair(block, expected_drafts, expected_details):
 
 def _expected_labels(rows_of_group):
     drafts, details = [], []
-    for (draft, draft_max), members in drawn_settings(rows_of_group):
+    for (draft, draft_max), members in settings_of(rows_of_group):
         drafts.append("no draft" if draft == "none" else draft)
         runs = [int(Decimal(row["n_runs"])) for row in members]
         details.append(detail_texts(draft, "" if draft_max is None else draft_max, runs))
@@ -1219,7 +1221,7 @@ def test_the_subtitle_says_what_the_figure_is(drawn):
     assert "model" in said and "prompt" in said
     assert OLD_DRAFT in said or "2026-12-04" in said
     assert "CSV" in said
-    assert re.search(r"not drawn|not shown|not plotted|left out|replaced", said)
+    assert re.search(r"replaced", said)
     assert re.search(r"\bI\b", said)
     # Public words are the figure's own text. A cell copied from the CSV is evidence, not the caption.
     cells = {value for row in drawn["rows"] for value in row.values()}
@@ -1234,8 +1236,7 @@ def test_blocks_have_their_own_prompts_and_one_scale_from_zero(drawn):
     spec = _chart(drawn)
     rows = drawn["rows"]
     for (key, group), block in _blocks(spec, rows):
-        prompts = [prompt for prompt in prompts_of(group)
-                   if any(row["draft"] != OLD_DRAFT and row["prompt"] == prompt for row in group)]
+        prompts = prompts_of(group)
         found = _prompt_rows(block, prompts)
         assert len(found) == 1, (key, [ [name for name, _ in row] for row in found ])
         domains = []
@@ -1243,14 +1244,14 @@ def test_blocks_have_their_own_prompts_and_one_scale_from_zero(drawn):
             bars, domain = _bars(chart)
             assert domain and float(domain[0]) == 0, (prompt, domain)
             domains.append(tuple(float(end) for end in domain))
-            expected = [row for row in group if row["draft"] != OLD_DRAFT and row["prompt"] == prompt]
+            expected = [row for row in group if row["prompt"] == prompt]
             assert len(bars) == len(expected)
             for bar, row in zip(bars, expected):
                 assert float(bar["tps"]) == pytest.approx(float(row["tok_per_sec"]))
                 assert bar["kind"] == KIND[row["draft"]]
                 assert bar["label"] == rounded(row["tok_per_sec"], 1)
         assert len(set(domains)) == 1, domains
-        speeds = [float(row["tok_per_sec"]) for row in group if row["draft"] != OLD_DRAFT]
+        speeds = [float(row["tok_per_sec"]) for row in group]
         # Room for the value behind the longest bar, and no axis that is mostly empty.
         assert max(speeds) * 1.1 <= domains[0][1] <= max(speeds) * 1.5, (domains[0], max(speeds))
         block_title = block.get("title")
@@ -1286,31 +1287,21 @@ def _detail_product(choices):
     return [list(item) for item in product]
 
 
-def test_the_old_mtp_file_is_checked_and_not_drawn(drawn):
-    spec = _chart(drawn)
+def test_every_row_of_the_file_is_one_bar(drawn):
+    """Also the rows of the file that the publisher has replaced."""
     rows = drawn["rows"]
-    drawn_speeds = []
-    for (key, group), block in _blocks(spec, rows):
-        prompts = [prompt for prompt in prompts_of(group)
-                   if any(row["draft"] != OLD_DRAFT and row["prompt"] == prompt for row in group)]
-        found = _prompt_rows(block, prompts)
+    bars_drawn = []
+    for (key, group), block in _blocks(_chart(drawn), rows):
+        order = [setting for setting, _ in settings_of(group)]
+        found = _prompt_rows(block, prompts_of(group))
         assert len(found) == 1
         for prompt, chart in found[0]:
             bars, _ = _bars(chart)
-            drawn_speeds.extend((key, prompt, f"{float(bar['tps']):.4f}", bar["kind"]) for bar in bars)
-    expected = []
-    excluded = []
-    for row in rows:
-        item = (group_key(row), row["prompt"], f"{float(row['tok_per_sec']):.4f}", KIND[row["draft"]])
-        if row["draft"] == OLD_DRAFT:
-            excluded.append(item)
-        else:
-            expected.append(item)
-    assert sorted(drawn_speeds) == sorted(expected)
-    for item in excluded:
-        if item in expected:
-            continue
-        assert item not in drawn_speeds
+            bars_drawn.extend((key, *order[bar["row"]["setting"]], prompt, bar["label"], bar["kind"]) for bar in bars)
+    expected = [(group_key(row), row["draft"], max_key(row["draft_max"]), row["prompt"], rounded(row["tok_per_sec"], 1),
+                 KIND[row["draft"]]) for row in rows]
+    assert sorted(map(str, bars_drawn)) == sorted(map(str, expected))
+    assert any(row["draft"] == OLD_DRAFT for row in rows)
 
 
 def test_one_legend_names_the_kinds_and_keeps_the_two_mtp_colours(drawn):
@@ -1381,7 +1372,7 @@ def _cvd_distance(left, right):
 
 def test_a_half_rounds_up_like_the_other_qwen4_labels(bench):
     def change(rows):
-        row = next(row for row in rows if row["draft"] != OLD_DRAFT)
+        row = rows[0]
         row["tok_per_sec"] = "1000.25"
         row["lowest"] = "1"
         row["highest"] = "1000.25"
@@ -1398,7 +1389,7 @@ def test_a_half_rounds_up_like_the_other_qwen4_labels(bench):
 def test_differing_sample_sizes_print_the_lowest_and_the_highest(bench):
     def change(rows):
         _, group = first_group(rows)
-        _, members = next((key, members) for key, members in drawn_settings(group) if key[0] != "none")
+        _, members = next((key, members) for key, members in settings_of(group) if key[0] != "none")
         members[0]["n_runs"] = "2"
         members[-1]["n_runs"] = "9"
         change.texts = detail_texts(members[0]["draft"], members[0]["draft_max"], [2, 9, *(
@@ -1415,7 +1406,7 @@ def test_differing_sample_sizes_print_the_lowest_and_the_highest(bench):
 def test_a_zero_padded_draft_max_is_labelled_as_the_number(bench):
     def change(rows):
         _, group = first_group(rows)
-        (draft, draft_max), members = next((key, members) for key, members in drawn_settings(group) if key[1] is not None)
+        (draft, draft_max), members = next((key, members) for key, members in settings_of(group) if key[1] is not None)
         padded = f"{draft_max:02d}"
         for row in members:
             row["draft_max"] = padded
@@ -1434,8 +1425,6 @@ def test_bar_labels_use_the_rounded_cell_and_not_a_float_format(drawn):
     spec = _chart(drawn)
     present = set(_strings(spec))
     for row in drawn["rows"]:
-        if row["draft"] == OLD_DRAFT:
-            continue
         label = rounded(row["tok_per_sec"], 1)
         assert label in present
         other = format(float(row["tok_per_sec"]), ".1f")

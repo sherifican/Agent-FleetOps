@@ -23,6 +23,7 @@ NOT_IN_THE_FILES = [
     "With a context of 131,072 neither fits beside the model",
     "a prompt of about 122,000 tokens was not read within the time that I gave it, 15 minutes with the head and 11 with the file.",
     "Without drafting the same prompt was read at about 1,950 tok/s and the answer came at 64 to 68.",
+    "I tested no context between these two",
 ]
 
 
@@ -53,6 +54,7 @@ def times(value):
 
 
 def test_the_ratios_of_qwen4_are_those_of_the_csv():
+    assert f"The publisher has a separate {NEW}. Used with up to 3 drafted tokens it is the fastest setting on all four prompts" in PROSE
     r = ratios(QWEN4, (NEW, 3), (HEAD, 2))
     assert (f"{times(r['code'])} the built-in head at 2 tokens on code, {times(r['prose'])} on prose, {times(r['edit'])} on the "
             f"edit and {times(r['json'])} on JSON") in PROSE
@@ -67,14 +69,18 @@ def test_the_ratios_of_qwen4_are_those_of_the_csv():
 
 def test_the_ratios_of_the_dense_model_are_those_of_the_csv():
     head = ratios(DENSE, (HEAD, 4), ("none", None)).values()
-    assert f"That is {times(min(head))} to {times(max(head))} the speed without drafting." in PROSE
+    assert f"There the head at 4 tokens has {times(min(head))} to {times(max(head))} the speed without drafting." in PROSE
+    assert "All speeds here are from llama-server and not from ollama." in PROSE
+    assert all("llama-server" in r["condition"] for r in ROWS)
     same = ratios(DENSE, (DFLASH, 3), (HEAD, 3)).values()
     assert f"only {times(min(same))} to {times(max(same))} as fast as the head at the same 3 tokens" in PROSE
     longer = ratios(DENSE, (DFLASH, 7), (HEAD, 4))
     prose = longer.pop("prose")
     assert min(longer.values()) > 1 > prose
     assert (f"it beats the head at 4 on code, table and math, by {times(min(longer.values()))} to {times(max(longer.values()))}, "
-            f"and loses on prose, {times(prose)}") in PROSE
+            f"and loses on prose, {times(prose)}; these two ran on different days") in PROSE
+    days = [{cell(DENSE, *s, p)["condition"][:10] for p in PROMPTS[DENSE]} for s in ((DFLASH, 7), (HEAD, 4))]
+    assert not days[0] & days[1]
 
 
 def test_what_is_said_about_the_text_is_in_the_csv():
@@ -129,3 +135,77 @@ def test_both_documents_say_that_the_tag_is_two_files(path):
     assert "two" in text and "30.8" in text and DENSE in text
     drafted = [r["tok_per_sec"] for r in log if "ollama drafts with the MTP head" in r["condition"]]
     assert drafted == ["86.05"]
+
+
+def test_the_rows_that_the_text_calls_drafted_are_above_what_the_card_allows_without():
+    """640 GB/s over 16.8 GB is 38; a part of the file (the input embeddings, the MTP head) is not read, so the text says 40."""
+    assert 36 < 640 / 16.8 < 40
+    log = [r for r in _rows("local_model_throughput.csv") if r["model"].startswith(DENSE) and r["device"] == "dgpu-b"]
+    old = [float(r["tok_per_sec"]) for r in log if r["condition"][:7] in ("2026-08", "2026-09")]
+    assert len(old) >= 5 and min(old) == 46 and max(old) == 74.6
+    for path in ("README.md", "bench/README.md"):
+        text = " ".join((REPO / path).read_text(encoding="utf-8").split())
+        assert "640 GB/s" in text and "16.8 GB" in text and "about 40" in text
+    assert "46.0 to 74.6 tok/s, and without drafting the card allows about 40 at most" in text
+
+
+def test_the_old_claim_about_one_file_does_not_come_back():
+    text = " ".join(README.split())
+    assert "two different files under the tag `qwen3.8:27b`" in text
+    assert "compares a card, a file and drafting at once, and I cannot say how much each of them gave" in text
+    assert "is not the card" not in text
+    charts = (REPO / "bench" / "make_charts.py").read_text(encoding="utf-8")
+    assert "The two boxes hold two different files as qwen3.8:27b, and only the one on box-b drafts tokens" in charts
+    assert "other card, other file, drafting on" in charts
+    old = [line for line in README.splitlines() if "nothing about the model or its flags" in line]
+    assert len(old) == 1 and "Correction, 2026-12-29" in old[0]
+
+
+def _paragraph(start):
+    found = [" ".join(p.split()) for p in README.split("\n\n") if " ".join(p.split()).startswith(start)]
+    assert len(found) == 1, (start, len(found))
+    return found[0]
+
+
+@pytest.mark.parametrize("start, parts", [
+    ("The lane has since been re-derived", ("are with drafting: both are above the 40 tok/s or so that this card allows",)),
+    ("**Cross-box.**", ("two different files", "only the one on Box B ran with drafting", "says little about the cards")),
+    ("The dense model of this study is not one file.", ("two different files", "drafts with its MTP head", "do not compare the cards",
+                                                        "53.5 tok/s is more than this card allows without drafting")),
+])
+def test_every_place_that_compares_the_two_boxes_says_it(start, parts):
+    text = _paragraph(start)
+    for part in parts:
+        assert part in text, part
+
+
+def test_the_speeds_that_the_text_calls_drafted_are_above_what_the_card_allows():
+    allowed = 40                                                               # 640 GB/s over 16.8 GB is 38; see the test above
+    audit, power = _paragraph("The lane has since been re-derived"), _paragraph("The dense model of this study")
+    said = {m for m in re.findall(r"(\d+\.\d+) tok/s \(dense 27B\)|the dense model at (\d+\.\d+)", audit)}
+    assert said == {("58.8", ""), ("", "86.05")}
+    assert "the dense decode rates of the two boxes, 23.0 and 53.5 tok/s" in power
+    assert all(speed > allowed for speed in (58.8, 86.05, 53.5))
+    assert re.search(r"^\| Dense decode / 256 \| 5 \| \d+ \| 53\.5 \|", README, re.M)
+
+
+def test_the_two_peaks_on_that_card_and_their_ratio_come_from_the_log():
+    log = _rows("local_model_throughput.csv")
+    def peak(model):
+        return max(float(r["tok_per_sec"]) for r in log if r["model"] == model and r["device"] == "dgpu-b" and r["metric"] == "decode")
+    moe, dense = peak("gemma4:26b-a4b-it-qat"), peak(DENSE)
+    audit = _paragraph("The lane has since been re-derived")
+    assert f"the MoE at {moe:.1f} tok/s and the dense model at {dense} — a different condition, {moe / dense:.2f}×" in audit
+
+
+def test_the_pair_that_the_cross_box_chart_leaves_out_is_named():
+    log = {r["box"]: r for r in _rows("local_model_throughput.csv") if r["model"] == "Muse-Glimmer-1.5-30B"}
+    text = _paragraph("**Cross-box.**")
+    assert f"{log['box-b']['tok_per_sec']} tok/s on Box B and {log['box-a']['tok_per_sec']} on Box A" in text
+    assert "a part of the model on the CPU" in log["box-a"]["condition"] and "a part of the model was on the CPU on Box A" in text
+
+
+def test_the_words_over_the_cross_box_charts_name_the_two_files():
+    charts = (REPO / "bench" / "make_charts.py").read_text(encoding="utf-8")
+    assert "other card (also another file, with drafting)" in charts
+    assert "same model tag, different silicon" in charts and "identical model, different silicon" not in charts

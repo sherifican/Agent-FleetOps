@@ -468,8 +468,9 @@ def test_chart_08_plots_every_setting_that_ran_and_names_what_did_not(specs):
 
 
 # sha256 of the specifications of charts 04 to 06 before the Qwen4 rows came in. Their data did not change, so they may not.
-# The words over chart 04 were corrected on 2026-12-29 (two files under one tag); everything below its title is as it was.
-UNCHANGED = {4: "f62142c2e99de480c03a0d91daa1b5ebd2cc6482d7e0aa9d97598496c18140c7",
+# Chart 04 was corrected on 2026-12-29: the words over it (two files under one tag), which the hash leaves out, and one bar
+# label, "35.6  n=1 · ollama", which ran into the next bar. It is "35.6  n=1" now; the words over the chart name ollama.
+UNCHANGED = {4: "cdea71c5087f1e0e0a3c516fdc4631c3ec7b452b95186098811d23c7911494af",
              5: "3e19582362604b9305b47c50d41c78f3907be61b13206e7b33d07ba8a3593adf",
              6: "e65fc35ba82f9f8a2c552f892a2826b8cf64bac7825f0b9060e66ffd4185bdf3"}
 
@@ -1000,7 +1001,7 @@ def test_the_counts_of_the_bench_readme_are_those_of_the_log():
     speeds = [float(r["prefill_tok_per_sec"]) / float(r["decode_tok_per_sec"]) for r in ROWS[VARIANTS] if r["prefill_tok_per_sec"]]
     assert {r["serving_stack"] for r in ours} == {"llama.cpp b12997", "llama-server b12997"}
     assert {r["serving_stack"] for r in trials} == {"llama-server b12997", "llama-server b13696", "ollama 0.40.12"}
-    for part in (f"The {len(ours)} rows of `Qwen4-35B-A3B` name", f"the {len(trials)} rows of the December trials name", f"The {len(old)} older rows of",
+    for part in (f"The {len(ours)} rows of `Qwen4-35B-A3B` name", f"the {len(trials)} other rows of December name", f"The {len(old)} older rows of",
                  f"{sum(s.startswith('ollama') for s in stacks)} are ollama-family",
                  f"{sum(s.startswith('llama') for s in stacks)} are `llama.cpp` or `llama-server`, and {stacks.count('')} carry no stack",
                  f"contains {len(log)} data rows and {len({r['model'] for r in log})} distinct tags: "
