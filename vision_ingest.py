@@ -613,7 +613,8 @@ def _parse_json(text):
         if not km or (keep and not sm):
             rec["undecided"] = True
         return rec
-    return {"on_screen": text[:200], "verbatim": "", "keep": False, "keep_reason": "PARSE_FAIL", "_raw": text[:500]}
+    return {"on_screen": text[:200], "verbatim": "", "keep": False, "undecided": True, "keep_reason": "PARSE_FAIL",
+            "_raw": text[:500]}
 
 
 @contextmanager
@@ -1390,7 +1391,7 @@ def reprune(root):
             rec = _parse_json(_gemma_call(fp))
             keep = bool(rec.get("keep"))
             reason = rec.get("keep_reason", "")
-            if keep is False and (rec.get("undecided") or reason == "PARSE_FAIL"):
+            if keep is False and rec.get("undecided"):
                 # nothing said that the frame no longer qualifies.
                 keep, reason, errored = True, "no usable answer→KEPT", errored + 1
         except Exception as e:

@@ -932,6 +932,7 @@ def test_reprune_keeps_a_picture_without_a_usable_answer(video, monkeypatch, cap
 @pytest.mark.parametrize("raw, kept, reason", [
     ('{"keep":false,"keep_reason":"a face"}', False, "a face"), ('{"keep":false}', False, ""),
     ('{"on_screen":"a face","keep":false,"companion', False, "SALVAGED"),
+    ('{"keep":false,"keep_reason":"PARSE_FAIL"}', False, "PARSE_FAIL"), ('{"keep":false,"undecided":true}', False, ""),
     ('{"keep":true,"companion_score":8,"keep_reason":"a slide"}', True, "a slide"), ('{"keep":true,"keep_reason":"a slide"}', True, "a slide")])
 def test_control_reprune_follows_an_answer(video, monkeypatch, capsys, raw, kept, reason):
     monkeypatch.setattr(vi, "_gemma_call", lambda path: raw)
