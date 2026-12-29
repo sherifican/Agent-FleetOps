@@ -44,7 +44,7 @@ import vl_convert as vlc
 # Check every required source before the module-level silicon lookup or rendering.
 SOURCE_DIR = os.path.dirname(os.path.abspath(__file__))
 for source_name in ('local_model_throughput.csv', 'power_undervolt.csv', 'qwen4_variants.csv',
-                    'qwen4_mtp.csv', 'qwen4_tasks.csv', 'qwen4_timings.csv'):
+                    'qwen4_mtp.csv', 'qwen4_tasks.csv', 'qwen4_timings.csv', 'draft_models.csv'):
     if not os.path.isfile(os.path.join(SOURCE_DIR, source_name)):
         sys.stderr.write(f'make_charts: {source_name} missing; images not refreshed\n')
         sys.exit(2)
@@ -103,7 +103,10 @@ peak = [
     ("Ornith-1.0-9B",          67.0, "ornith",   "5.6 GB · Q4_K_M · 9B dense"),
     ("qwen3.8:27b-devicepinned", 56.4, "qwen",   "box-b · dgpu-b · device-pinned build"),
     ("gemma4:12b",             54.0, "gemma",    "7.6 GB · Q4_K_M · 11.9B dense · max of 3 conditions"),
-    ("qwen3.8:27b",            74.6, "qwen",     "box-b · dgpu-b · same-prompt device matrix"),
+    ("qwen3.8:27b",            86.05, "qwen",    "box-b · dgpu-b · q4_K_M · ollama drafts with the MTP head"),
+    ("Agent-Venus-35BA3B",     76.26, "qwen",    "box-b · dgpu-b · Q6_K · MoE A3B · no draft"),
+    ("Muse-Glimmer-1.5-30B",   34.61, "other",   "box-b · dgpu-b · INT4-Q4_K · no draft"),
+    ("IteraCoder-27B-v3",      30.7, "qwen",     "box-b · dgpu-b · Q4_K_M · 27B dense · no draft"),
     ("qwen3.8-flash-next-stock", 22.96, "qwen",  "box-b · igpu · official 512-expert release"),
     ("qwen3:14b",             42.49, "qwen",     "Q4_K_M · 14B · ollama"),
     ("deepseek-r1:14b",       42.37, "deepseek", "9.0 GB · Q4_K_M · 14.8B"),
@@ -174,7 +177,7 @@ ab = [
     ("qwen3-coder:30b · spec-decode ngram-mod",    95.6, 108.1, "tune", "same model + same prompt"),
     ("Ornith-35B-A3B · MoE accel (-ngl 8) · PREFILL pp2048",       115.7, 114.1, "tune", "claimed win did NOT reproduce"),
     ("Ornith-35B-A3B · MoE accel (-ngl 24) · PREFILL",      199.9, 188.7, "tune", "claimed win did NOT reproduce"),
-    ("qwen3.8:27b · 2×16GB over PCIe → one 32GB card", 21.8, 74.6, "place", "same prompt, same model · different device"),
+    ("qwen3.8:27b · 2×16GB over PCIe → one 32GB card", 21.8, 74.6, "place", "same prompt + tag · other card, other file, drafting on"),
 ]
 p2 = []
 for lab, b, a, grp, note in ab:
@@ -230,7 +233,7 @@ tune = {kind: " and ".join(r["dlabel"] for r in p2 if r["group"] == "tune" and _
 sub2 = (f"mean of the {len(pos)} that improved ({_pos_kind}): {_pos_mean}   ·   "
         f"mean of the {len(neg)} that did not ({_neg_kind}): {_neg_mean}\n"
         f"model swap, mean of {len(swap)}: {_mean(swap)[1]}   ·   "
-        f"placement (same prompt, different device): {_mean(place)[1]}\n"
+        f"other card (also another file, with drafting): {_mean(place)[1]}\n"
         f"same-model tuning, row by row: decode {tune['decode']}   ·   prompt processing {tune['prompt processing']}")
 
 
@@ -405,9 +408,10 @@ p4 = [
     {"model": "qwen3.8:27b", "side": "box-b / dgpu-b", "tps": 46.0, "label": "46.0  n=1"},
 ]
 panel4 = {
-    "title": {"text": "Cross-box throughput — identical model, different silicon",
+    "title": {"text": "Cross-box throughput — same model tag, different silicon",
               "subtitle": ["Grouped bars show the published CSV cell value, with box/device and n attached.",
                            "Different vendors and serving stacks make this an operating comparison, not a controlled benchmark.",
+                           "The two boxes hold two different files as qwen3.8:27b, and only the one on box-b drafts tokens with its MTP head.",
                            "Both sides of every pair are generation rows. Stacks still differ: the coder pair is an n=1 ollama cell against an n=1 box-b cell, and box-a also has 108.1 on llama.cpp."],
               "anchor": "start", "color": FG, "fontSize": 18, "subtitleColor": MUTED, "subtitleFontSize": 11.5},
     "width": 900, "height": 280, "data": {"values": p4},
@@ -1246,6 +1250,79 @@ def _qwen4_drafts(cell):
     return ends if ends and ends[0] <= ends[1] else None
 
 
+DRAFT_COLUMNS = ('model quant box device draft draft_max prompt tok_per_sec lowest highest statistic n_runs '
+                 'drafts_accepted drafts_offered same_text_as_no_draft condition').split()
+DRAFT_KINDS = {'none': 'no draft', 'built-in MTP head': 'built-in MTP head',
+               'MTP file of 2026-12-04': 'separate MTP file', 'MTP file of 2026-12-07': 'separate MTP file',
+               'DFlash2 drafter': 'DFlash2 drafter'}
+DRAFT_REPLACED = 'MTP file of 2026-12-04'
+
+
+def _draft_setting(row):
+    return row['model'], row['quant'], row['box'], row['device'], row['draft'], row['draft_max']
+
+
+def _draft_models():
+    name = 'draft_models.csv'
+    rows = _csv_rows(name, lambda names: names != DRAFT_COLUMNS)
+    whole = r'[0-9]{1,9}'
+    numbers = [(field, PLAIN_NUMBER, Decimal) for field in ('tok_per_sec', 'lowest', 'highest')]
+    numbers.append(('n_runs', whole, int))
+    for number, row in enumerate(rows, 1):
+        prefix = f'row {number}:'
+        box, device = row['box'], row['device']
+        draft, prompt = row['draft'], row['prompt']
+        if (box, device) not in QWEN4_PLACES:
+            _invalid(name, f'{prefix} {box}/{device} is no published device')
+        if draft not in DRAFT_KINDS:
+            _invalid(name, f'{prefix} unknown draft {draft!r}')
+        if prompt not in ('code', 'prose', 'edit', 'json', 'table', 'math'):
+            _invalid(name, f'{prefix} unknown prompt {prompt!r}')
+        for field, pattern, parse in numbers:
+            cell = row[field]
+            value = parse(cell) if re.fullmatch(pattern, cell) else None
+            if not value:
+                _invalid(name, f'{prefix} {field}={cell[:40]!r} is no usable number')
+            row[field] = value
+        if not row['lowest'] <= row['tok_per_sec'] <= row['highest']:
+            _invalid(name, f'{prefix} tok_per_sec is outside its own range')
+        if row['statistic'] != 'median':
+            _invalid(name, f'{prefix} the statistic is not median')
+        if not re.match(r'[0-9]{4}-[0-9]{2}-[0-9]{2} ', row['condition']):
+            _invalid(name, f'{prefix} the condition does not start with a date')
+
+        cap, accepted_cell, offered_cell, same = (row[field] for field in
+                                                ('draft_max', 'drafts_accepted', 'drafts_offered', 'same_text_as_no_draft'))
+        drafted = draft != 'none'
+        if any(bool(cell) != drafted for cell in (cap, accepted_cell, offered_cell, same)):
+            _invalid(name, f'{prefix} draft cells belong to the runs with a draft')
+        if drafted:
+            if not re.fullmatch(whole, cap) or not int(cap):
+                _invalid(name, f'{prefix} draft_max={cap[:40]!r} is no usable number')
+            accepted, offered = map(_qwen4_drafts, (accepted_cell, offered_cell))
+            if not accepted or not offered or accepted[0] > offered[0] or accepted[1] > offered[1]:
+                _invalid(name, f'{prefix} {accepted_cell} accepted of {offered_cell} offered')
+            if same not in ('yes', 'no'):
+                _invalid(name, f'{prefix} same_text_as_no_draft={same!r} is neither yes nor no')
+        row['draft_max'] = int(cap) if drafted else None
+
+    settings, prompts_by_block = {}, {}
+    for number, row in enumerate(rows, 1):
+        setting, prompt = _draft_setting(row), row['prompt']
+        prompts = settings.setdefault(setting, set())
+        if prompt in prompts:
+            _invalid(name, f'row {number} repeats {setting + (prompt,)}')
+        prompts.add(prompt)
+        prompts_by_block.setdefault(setting[:4], set()).add(prompt)
+    for setting, prompts in settings.items():
+        if missing := prompts_by_block[setting[:4]] - prompts:
+            _invalid(name, f'{setting} lacks a prompt: {", ".join(sorted(missing))}')
+    for block in prompts_by_block:
+        if (*block, 'none', None) not in settings:
+            _invalid(name, f'{block} has no run without a draft')
+    return rows
+
+
 def _qwen4_mtp():
     name = 'qwen4_mtp.csv'
     setting = ('quant', 'box', 'device', 'moe_layers_on_cpu')
@@ -1354,6 +1431,8 @@ qwen4_variants, qwen4_mtp = _qwen4_variants(), _qwen4_mtp()
 qwen4_tasks, qwen4_timings = _qwen4_tasks(), _qwen4_timings()
 print(f'qwen4 gate: OK — {len(qwen4_variants)} variant rows match the operating log; {len(qwen4_mtp)} MTP, '
       f'{len(qwen4_tasks)} task and {len(qwen4_timings)} timing rows are consistent')
+draft_models = _draft_models()
+print(f'draft gate: OK — {len(draft_models)} rows, {len({_draft_setting(row) for row in draft_models})} settings')
 
 # The first three hues of a palette checked for colour vision deficiency on this background, one for each device.
 PLACE_SCALE = {'domain': [QWEN4_PLACES[k] for k in (('box-b', 'dgpu-b'), ('box-b', 'igpu'), ('box-a', 'dgpu-a'))],
@@ -1478,6 +1557,80 @@ panel8 = {
 }
 
 
+# Keep panel 8's lavender and orange, with teal and a lighter yellow for the other two kinds.
+DRAFT_SCALE = {'domain': list(dict.fromkeys(DRAFT_KINDS.values())),
+               'range': [*MTP_SCALE['range'], '#37c8b3', '#f0e442']}
+
+
+def _draft_block(block, rows):
+    model, quant, box, device = block
+    prompts = list(dict.fromkeys(row['prompt'] for row in rows))
+    settings = {}
+    for row in rows:
+        if row['draft'] != DRAFT_REPLACED:
+            settings.setdefault((row['draft'], row['draft_max']), []).append(row)
+
+    labels, bars = [], {prompt: [] for prompt in prompts}
+    for setting, ((draft, cap), runs) in enumerate(settings.items()):
+        counts = [row['n_runs'] for row in runs]
+        low, high = min(counts), max(counts)
+        n = f'{low}' if low == high else f'{low}–{high}'
+        detail = f'up to {cap} drafted tokens · ' if cap is not None else ''
+        labels.append({'setting': setting, 'draft': DRAFT_KINDS['none'] if cap is None else draft, 'detail': f'{detail}n={n}'})
+        for row in runs:
+            bars[row['prompt']].append({'setting': setting, 'kind': DRAFT_KINDS[draft],
+                                        'tps': float(row['tok_per_sec']), 'label': _qwen4_rounded(row['tok_per_sec'], 1)})
+
+    label_width, spacing = 215, 14
+    plotted = [bar for group in bars.values() for bar in group]
+    label_room = 6 + 7 * max(len(bar['label']) for bar in plotted)
+    width = max(label_room + 40, (846 - label_width) // len(prompts) - spacing)
+    height = len(settings) * ROWH8
+    y = {'field': 'setting', 'type': 'ordinal', 'sort': list(range(len(settings))), 'axis': None,
+         'scale': {'paddingInner': 0.3, 'paddingOuter': 0.15}}
+    # Allow room for the value after the longest bar, even in a narrow facet.
+    values = [bar['tps'] * width / (width - label_room) for bar in plotted]
+    quarter = max(values) / 4
+    step = max(1, 10 ** math.floor(math.log10(quarter)))
+    scale, ticks = tps_axis(values, step=step)
+    ticks['tickCount'] = min(ticks['tickCount'], 4)
+    x = {'field': 'tps', 'type': 'quantitative', 'title': 'tok/s', 'scale': scale, 'axis': ticks}
+
+    left = {'width': label_width, 'height': height, 'data': {'values': labels}, 'encoding': {'y': y},
+            'layer': [{'mark': {'type': 'text', 'align': 'right', 'x': label_width, 'dy': dy, 'fontSize': size,
+                                'fontWeight': weight, 'color': ink}, 'encoding': {'text': {'field': field}}}
+                      for dy, size, weight, ink, field in ((-7, 13, 'bold', FG, 'draft'), (9, 11, 'normal', MUTED, 'detail'))]}
+    legend = {'title': None, 'orient': 'bottom', 'labelFontSize': 11, 'symbolSize': 110}
+    facets = []
+    for prompt, values in bars.items():
+        facets.append({'title': {'text': prompt, 'fontSize': 14, 'anchor': 'start'},
+                       'width': width, 'height': height, 'data': {'values': values}, 'encoding': {'x': x, 'y': y},
+                       'layer': [{'mark': {'type': 'bar', 'height': 13, 'cornerRadiusEnd': 3},
+                                  'encoding': {'color': {'field': 'kind', 'type': 'nominal', 'scale': DRAFT_SCALE,
+                                                         'legend': legend}}},
+                                 {'mark': {'type': 'text', 'align': 'left', 'dx': 6, 'fontSize': 11.5, 'color': FG},
+                                  'encoding': {'text': {'field': 'label'}}}]})
+    return {'title': {'text': f'{model} · {quant} · {QWEN4_PLACES[box, device]}',
+                      'fontSize': 14, 'anchor': 'start', 'offset': 11},
+            'hconcat': [left, *facets], 'spacing': spacing}
+
+
+draft_blocks = {}
+for _r in draft_models:
+    draft_blocks.setdefault(_draft_setting(_r)[:4], []).append(_r)
+panel9 = {
+    'title': {'text': 'Drafting — decode speed by draft model and draft length',
+              'subtitle': ['Temperature 0, one request at a time. Each bar is the median of n runs.',
+                           'Drafting can change the text (see the CSV for each prompt). I have not measured what that does to quality.',
+                           'The blocks use different models and prompts. Compare bars within each block.',
+                           'The replaced MTP file of 2026-12-04 is recorded in the CSV.'],
+              'anchor': 'start', 'color': FG, 'fontSize': 18, 'subtitleColor': MUTED, 'subtitleFontSize': 11.5,
+              'offset': 18},
+    'vconcat': [_draft_block(block, rows) for block, rows in draft_blocks.items()],
+    'spacing': 26,
+}
+
+
 def _png_description(png, description):
     """Retain the human-readable subtitle as standard PNG Description metadata."""
     import struct, zlib
@@ -1504,7 +1657,8 @@ for name, panel in [("01_peak_throughput", panel1),
                     ("05_device_split", panel5),
                     ("06_undervolt_vs_stock", panel6),
                     ("07_qwen4_variants", panel7),
-                    ("08_qwen4_mtp", panel8)]:
+                    ("08_qwen4_mtp", panel8),
+                    ("09_draft_models", panel9)]:
     spec = dict(COMMON); spec.update(panel)
     png = vlc.vegalite_to_png(json.dumps(spec), scale=2)
     if name == "06_undervolt_vs_stock":

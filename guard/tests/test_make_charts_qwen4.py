@@ -110,7 +110,7 @@ def test_chart_traceback_names_the_directory(bench, name, shown):
     assert shown in result.stderr and not re.search(r"(?aim)^\s*::|##(?:vso)?\[", result.stderr), result.stderr
 
 
-def test_control_the_shipped_records_pass_and_eight_images_are_written(bench):
+def test_control_the_shipped_records_pass_and_every_image_is_written(bench):
     result = run(bench)
     assert result.returncode == 0, result.stderr
     assert "qwen4 gate: OK" in result.stdout
@@ -166,15 +166,19 @@ def test_a_sample_size_that_the_log_does_not_have_is_refused(bench):
     refused(bench, VARIANTS, "decode 89.52 5 is not in the operating log")
 
 
+def last_of_qwen4(rows):
+    return [r for r in rows if r["model"] == "Qwen4-35B-A3B"][-1]
+
+
 def test_a_log_row_that_the_variants_do_not_have_is_refused(bench):
     def add(rows):
-        rows.append(dict(rows[-1], tok_per_sec="12.3", metric="decode"))
+        rows.append(dict(last_of_qwen4(rows), tok_per_sec="12.3", metric="decode"))
     edit(bench, LOG, add)
     refused(bench, VARIANTS, "decode 12.3 1 is only in the operating log")
 
 
 def test_a_log_row_that_is_there_twice_is_refused(bench):
-    edit(bench, LOG, lambda rows: rows.append(dict(rows[-1])))
+    edit(bench, LOG, lambda rows: rows.append(dict(last_of_qwen4(rows))))
     refused(bench, VARIANTS, "49 speeds here, 50 in the operating log")
 
 
@@ -422,7 +426,7 @@ def specs(tmp_path_factory):
     (copy / "vl_convert.py").write_text(STAND_IN, encoding="utf-8")
     result = run(copy)
     assert result.returncode == 0, result.stderr
-    return {n: json.loads((copy / f"spec{n}.json").read_text(encoding="utf-8")) for n in range(1, 9)}
+    return {n: json.loads((copy / f"spec{n}.json").read_text(encoding="utf-8")) for n in range(1, 10)}
 
 
 def rounded(cell, places=0):
@@ -464,14 +468,16 @@ def test_chart_08_plots_every_setting_that_ran_and_names_what_did_not(specs):
 
 
 # sha256 of the specifications of charts 04 to 06 before the Qwen4 rows came in. Their data did not change, so they may not.
-UNCHANGED = {4: "2eac2a63fa22a4fd3f8e01e6fe028902ba08f717b013b8b931a2978d9447104d",
+# The words over chart 04 were corrected on 2026-12-29 (two files under one tag); everything below its title is as it was.
+UNCHANGED = {4: "f62142c2e99de480c03a0d91daa1b5ebd2cc6482d7e0aa9d97598496c18140c7",
              5: "3e19582362604b9305b47c50d41c78f3907be61b13206e7b33d07ba8a3593adf",
              6: "e65fc35ba82f9f8a2c552f892a2826b8cf64bac7825f0b9060e66ffd4185bdf3"}
 
 
 @pytest.mark.parametrize("number", UNCHANGED)
 def test_the_older_charts_are_drawn_as_before(specs, number):
-    canonical = json.dumps(specs[number], sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    spec = {k: v for k, v in specs[number].items() if number != 4 or k != "title"}
+    canonical = json.dumps(spec, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
     assert hashlib.sha256(canonical.encode()).hexdigest() == UNCHANGED[number]
 
 
@@ -625,7 +631,7 @@ def _sizes(node):
             yield from _sizes(value)
 
 
-@pytest.mark.parametrize("number", [1, 2, 3, 7, 8])
+@pytest.mark.parametrize("number", [1, 2, 3, 7, 8, 9])
 def test_no_text_of_these_charts_is_set_smaller_than_11(specs, number):
     # They are drawn about 900 wide, the width of a README, so that a size here is a size in pixels there.
     assert min(_sizes(specs[number])) >= 11
@@ -634,7 +640,7 @@ def test_no_text_of_these_charts_is_set_smaller_than_11(specs, number):
 # ---------------------------------------------------------------- what the README says
 
 README = (REPO / "README.md").read_text(encoding="utf-8")
-SECTION = README.split("\n### Qwen4 on the two boxes\n")[1].split("\n### The boxes\n")[0]
+SECTION = README.split("\n### Qwen4 on the two boxes\n")[1].split("\n### Drafting on the R9700\n")[0]
 NAMES = {"Qwen4-35B-A3B": "Qwen4-35B-A3B {quant}"}
 BOX = {"box-a": "Box A", "box-b": "Box B", "cloud": "cloud"}
 
@@ -986,12 +992,15 @@ def test_the_dates_of_the_text_are_those_of_the_rows():
 def test_the_counts_of_the_bench_readme_are_those_of_the_log():
     log = rows_of(BENCH / LOG)
     ours = [r for r in log if r["model"] == "Qwen4-35B-A3B"]
-    old = [r for r in log if r["model"] != "Qwen4-35B-A3B"]
+    trials = [r for r in log if r["model"] in ("Agent-Venus-35BA3B", "IteraCoder-27B-v3", "Muse-Glimmer-1.5-30B")
+              or r["model"] == "qwen3.8:27b" and r["condition"].startswith("2026-12")]
+    old = [r for r in log if r not in ours and r not in trials]
     stacks = [r["serving_stack"] for r in old]
     text = " ".join((BENCH / "README.md").read_text(encoding="utf-8").split())
     speeds = [float(r["prefill_tok_per_sec"]) / float(r["decode_tok_per_sec"]) for r in ROWS[VARIANTS] if r["prefill_tok_per_sec"]]
     assert {r["serving_stack"] for r in ours} == {"llama.cpp b12997", "llama-server b12997"}
-    for part in (f"The {len(ours)} rows of `Qwen4-35B-A3B` name", f"The {len(old)} older rows of",
+    assert {r["serving_stack"] for r in trials} == {"llama-server b12997", "llama-server b13696", "ollama 0.40.12"}
+    for part in (f"The {len(ours)} rows of `Qwen4-35B-A3B` name", f"the {len(trials)} rows of the December trials name", f"The {len(old)} older rows of",
                  f"{sum(s.startswith('ollama') for s in stacks)} are ollama-family",
                  f"{sum(s.startswith('llama') for s in stacks)} are `llama.cpp` or `llama-server`, and {stacks.count('')} carry no stack",
                  f"contains {len(log)} data rows and {len({r['model'] for r in log})} distinct tags: "
