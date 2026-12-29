@@ -402,18 +402,21 @@ rather than a slope — a model either fits or it doesn't:
   `qwen3.6:35b-a3b` is 23 GB of weights and occupies **25.1 GiB** loaded (CSV split 13675 / 12025
   MiB). That measured footprint exceeds one 16 GiB card; the third chart plots it. Same two-card
   pattern, different totals: Ornith-35B 11839 / 11323 MiB; GLM-4.7-Flash 11447 / 10789 MiB.
-  `qwen3-coder:30b` (18.56 GB), `gemma4:31b-it-qat` (18.85) and `qwen3.8:27b` (17.11) belong here
-  too. A single 32 GB card is a different layout. On decode the two-card rows of the sparse models
-  land at ~96–128 tok/s (the higher figures that used to sit here were prompt-processing, not
-  decode), those of the two dense ones at 18–22.
+  `qwen3-coder:30b` (18.56 GB), `gemma4:31b-it-qat` (18.85) and `qwen3.8:27b` (17.11) do not fit one
+  card either. A single 32 GB card is a different layout. On decode the two-card rows of the sparse
+  models land at ~96–128 tok/s (the higher figures that used to sit here were prompt-processing, not
+  decode), the one of the dense `qwen3.8:27b` at 21.8. The other Box A rows of the two dense models, at
+  18–21, have no recorded placement.
 - **Correction, 2026-12-29: this page said that `qwen3-coder:30b` and `gemma4:31b-it-qat` ran on one
   card.** They cannot have: a card reports 16,311 MiB, and their files are larger. Nine rows of the log had
-  the label `dgpu-a` wrongly. Eight now say `both-dgpu`. The ninth, `qwen3-coder:30b` at 35.6 tok/s,
-  has no device any more, because nobody recorded where that run was placed. No speed has changed.
+  the label `dgpu-a` wrongly. Three now say `both-dgpu`, because their notes record both cards. The
+  other six have no device any more: four of `gemma4:31b-it-qat`, one of `qwen3.8:27b` and
+  `qwen3-coder:30b` at 35.6 tok/s. Nobody recorded where those runs were placed: on both cards, or with
+  a part on the CPU. No speed has changed.
 - **Runtime overhead does not scale with weight size.** The third chart's three rows add about 2.2, 8.6
-  and 3 GiB on top of files of 7.6, 9.0 and 23 GB respectively (decimal GB, converted before the
-  subtraction) — the largest file there carries less than half the overhead of the 9 GB one. Budget it
-  per model from the log; it is not a percentage.
+  and 2.8 GiB on top of files of 7.6, 9.0 and 23.94 GB respectively (decimal GB, converted before the
+  subtraction; ollama cuts the last one to 23) — the largest file there carries less than half the
+  overhead of the 9 GB one. Budget it per model from the log; it is not a percentage.
 - **CPU is not the bottleneck** for GPU-resident inference; it matters for loading and for the
   orchestration around the models. System RAM matters more than core count. The throughput charts were
   measured with 32 GB, which was adequate but not generous once several services and a browser were
@@ -456,8 +459,9 @@ Its runs with prediction are faster and stand in chart 08, and its speeds on rea
 
 **Before / after.** Seven A/B pairs, grouped by what actually changed between the two runs: the model, a flag on one
 model, or the device it landed on. The deltas below are the ones the chart already shows. The first two groups hold the
-rest constant; the device row does not, and I say below what else changed. The pairs of Qwen4 with prediction off and on
-are not among them; they have chart 08 to themselves.
+rest constant as far as the log says; where the `gemma4:31b-it-qat` runs were placed is not recorded. The device row does
+not, and I say below what else changed. The pairs of Qwen4 with prediction off and on are not among them; they have
+chart 08 to themselves.
 
 Model-swap (30.7B dense → 25.2B MoE): **+376.2%** / **+373.7%** / **+295.1%** tok/s on 18-issue
 corroborate (21 → 100), the 9.3K-tok artifact (19 → 90), and the 5-seeded-bug review (20.4 → 80.6).
@@ -515,16 +519,17 @@ memory do not answer this panel's question. Its memory is in the
 ![Weights on disk against VRAM occupied for three models on Box A: qwen3.6:35b-a3b 23 GB against 25.1 GiB, deepseek-r1:14b 9 GB against 17 GiB, gemma4:12b 7.6 GB against 9.3 GiB](bench/03_weights_vs_vram.png)
 
 **Cross-box.** The headline comparison places identical model tags on Box A and Box B. The bars do not turn differing
-stacks into a controlled benchmark, and on Box A the models did not all run on the same number of cards. The 35.6 of
-`qwen3-coder:30b` is one run without a recorded placement. One day earlier the same tag gave 128.1 there on both cards,
-also with ollama, so this pair does not show that Box B is faster. The tag `qwen3.8:27b` stands for two different files, and only
+stacks into a controlled benchmark. On Box A only `gemma4:26b-a4b-it-qat` has a device in the log, one card. The files of
+the other three do not fit one card, and the placement of these runs was not recorded. The 35.6 of `qwen3-coder:30b` is
+one run. One day earlier the same tag gave 128.1 there on both cards, also with ollama, so this pair does not show that
+Box B is faster. The tag `qwen3.8:27b` stands for two different files, and only
 the one on Box B is set to draft (see the correction above), so its pair says little about the cards. I have not
 compared the files of the other three pairs. `Muse-Glimmer-1.5-30B` also ran on both boxes, 34.61 tok/s on Box B and
 11.53 on Box A. It is not in the chart, because a part of the model was on the CPU on Box A. Qwen4 has no pair here. The
 one quant that I ran on both boxes, UD-IQ4_XS, had the experts of 12 or more layers on the CPU on Box A and none on Box
 B; chart 07 shows both and says so.
 
-![Generation speed of four model tags on Box A and on Box B, with run counts: the bar of Box B is the taller one in every pair, from 105.2 against 83.3 for gemma4 26b to 111.7 against 35.6 for qwen3-coder, whose placement on Box A is not recorded; the 46.0 against 21.2 of qwen3.8 27b is two different files, one of them set to draft](bench/04_cross_box.png)
+![Generation speed of four model tags on Box A and on Box B, with run counts: the bar of Box B is the taller one in every pair, from 105.2 against 83.3 for gemma4 26b to 111.7 against 35.6 for qwen3-coder; on Box A the log names a device for gemma4 26b only; the 46.0 against 21.2 of qwen3.8 27b is two different files, one of them set to draft](bench/04_cross_box.png)
 
 **Box-b device split.** Four models, each measured on both of Box B's GPUs in one sitting by the same harness — same
 prompt, context pinned on both devices, model unloaded in between so the second reading cannot silently reuse the first
@@ -875,11 +880,13 @@ it needs no discrete card at all.
 | IteraCoder-27B-v3 | Better than qwen3.8 at a module repair? | 4, 7, 14 against 15, 15, 11 of 16 | not adopted |
 | IteraCoder-27B-v3 | Better than qwen3.8 at small functions? | 8 against 9 of 12, one run each | not adopted |
 
-![The points of every run of three model trials, one mark for each run, as a share of the points of its task. The runs
-of Muse-Glimmer lie beside those of Qwen4 on both tasks. Agent-Venus with thinking off lies lower than Qwen4 on the
-module repair; at low effort both models have two runs in a column of their own for no answer. The runs of IteraCoder
-spread from none of the points to all of them, those of qwen3.8 stay in the upper third. The small functions are one
-count for each model.](bench/10_model_trials.png)
+![The points of three model trials, one mark for each run, as a share of the points of its task. The runs of
+Muse-Glimmer lie beside those of Qwen4 on both tasks. Agent-Venus with thinking off lies lower than Qwen4 on the
+module repair; at low effort both models have two runs in a column of their own for no answer, which counted as none
+of the points. With thinking off the runs of IteraCoder spread from none of the points to all of them, and those of
+qwen3.8 stay in the upper third. The small functions are one count for each model. The counted runs of IteraCoder and
+qwen3.8 at low and default effort are not drawn; a table at the foot counts them and the other rows of the data file
+that have no mark.](bench/10_model_trials.png)
 
 All rows are from the R9700, and I wrote the rules for a decision before the runs. Qwen4 is Qwen4-35B-A3B UD-Q6_K, and
 qwen3.8 is qwen3.8:27b. Thinking was off, except for Muse-Glimmer, which ran at low effort. The first two models could

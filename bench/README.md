@@ -14,10 +14,10 @@ serving stacks; this is not a controlled cross-vendor comparison.
 
 The generalized labels identify roles rather than hosts, vendors, or product names. `serving_stack` is blank only where
 the retained source record does not identify one of the published stack names; blank is more honest than a reconstructed
-value. The rows of December 2026 add the build or the version to the name. `device` is blank in one row, `qwen3-coder:30b`
-at 35.6 tok/s: its file does not fit one card, and the placement was not recorded. A label `dgpu-a` from before
-2026-09-06 was written by hand and not read from the runtime, so I can rule out the impossible ones only: on 2026-12-29
-I corrected nine rows, each with the reason in its `condition`.
+value. The rows of December 2026 add the build or the version to the name. `device` is blank in six rows, four
+of `gemma4:31b-it-qat`, one of `qwen3.8:27b` and one of `qwen3-coder:30b`: the file does not fit one card, and the
+placement was not recorded. A label `dgpu-a` from before 2026-09-06 was written by hand and not read from the runtime, so
+I can rule out the impossible ones only: on 2026-12-29 I corrected nine rows, each with the reason in its `condition`.
 
 ## The limits, stated first
 
@@ -179,7 +179,9 @@ These speeds are not in the operating log, except where a row of `qwen3.8:27b` s
 ## Model trials
 
 **`model_trials.csv`** has the points of the models that I tried in December 2026, and of the controls beside them:
-288 rows. A row is one run: one model with one setting on one task with one seed. The decisions are in the [root
+288 rows. A row is one run: one model with one setting on one task with one seed. Two rows of 2026-12-20 are not: in one
+the server did not start, so it stands for three prompts, and in the other the server had already stopped, so the prompt
+never reached the model. Their `note` says so. The decisions are in the [root
 README](../README.md#models-tried-in-december-2026), the decode speeds of the three new models in
 `local_model_throughput.csv`.
 
@@ -211,9 +213,21 @@ models did the six tasks of 2026-12-08 in one session that could run code, the l
 The counts for `version ranges` of that day are in `qwen4_tasks.csv`; here is only the run that gave no answer.
 
 **These samples rank nothing beyond the question of their own trial.** Most cells are one run, the others three seeds.
-The six replies of the Qwen4 control without thinking are the same text in both tool loops, so they are one sample and
-not two. Chart 10 draws the three trials with a decision from this file alone, one mark for each run, and gives the runs
-without an answer a column of their own.
+The Qwen4 control without thinking ran again for the second tool loop and has the same points there, seed for seed, so
+read the two sets of six runs as one sample.
+
+**Chart 10 draws 78 of the 288 rows**, from this file alone: Muse-Glimmer at low effort, Agent-Venus with thinking off
+and at low effort, both beside Qwen4, and IteraCoder beside qwen3.8 with 8192 tokens and thinking off. Each run has
+one mark, but the 24 rows of small functions are two counts. A run without an answer stands in a column of its own and
+counts 0 points, as the rule of its trial says. The other 210 rows are in this file only, and the table at the foot of
+the chart lists them:
+
+- 4 runs of Muse-Glimmer-1.5-30B that were not counted: seed 101 at two efforts, one at effort xhigh, one on Box A.
+- 84 rows of IteraCoder-27B-v3 and qwen3.8:27b with 8192 tokens, at low and at default effort. They are
+  counted runs of that trial. In 43 there is no answer.
+- 60 rows of the same two models with 768 tokens, at the same two efforts. In 50 there is no answer.
+- 31 rows of the tool calls of 2026-12-20 and 31 of the six tasks of 2026-12-08, two trials
+  without a row in the table of decisions.
 
 ## Files
 
@@ -229,7 +243,7 @@ without an answer a column of their own.
 | `07_qwen4_variants.png` | Qwen4 decode and prompt speed against file size, by device; hollow points have experts on the CPU |
 | `08_qwen4_mtp.png` | Qwen4 with multi-token prediction off and on, code and prose prompt, with run counts |
 | `09_draft_models.png` | two models on the R9700 without drafting and with each drafter, four prompts each |
-| `10_model_trials.png` | three model trials of December 2026 beside their controls, one mark per run on one scale; runs without an answer stand apart |
+| `10_model_trials.png` | three model trials of December 2026 beside their controls, one mark per run on one scale; runs without an answer stand apart; a table counts the rows that are not drawn |
 | `draft_models.csv` | the data of chart 09, with the spread of the runs and the counts of drafts |
 | `qwen4_variants.csv`, `qwen4_mtp.csv` | the data of charts 07 and 08, with the settings that ran out of memory |
 | `model_trials.csv` | points of the models tried in December 2026 and of their controls, one row per run; the data of chart 10 |
@@ -252,7 +266,7 @@ without an answer a column of their own.
 script is a view of it. Two copies of a number that can drift silently is the defect this repo
 exists to argue against, so the check fails loudly rather than rendering a stale chart.
 
-The same invocation validates `power_undervolt.csv` for the sixth image, the four `qwen4_*.csv` files for the seventh and the eighth and for the tables in the root README, `draft_models.csv` for the ninth and `model_trials.csv` for the tenth. A missing source CSV exits 2 before any image is written. In the Qwen4 files these exit 1: a column that is not documented; a number that is not plain digits; a row that repeats another, also in another spelling; a status, context, unit or quant that is not one of the recorded ones; a prompt longer than its context; more drafts accepted than offered; a score without a valid session; half of an off/on pair; and a word that the rules do not give or that lacks one of the two Qwen4 quants. A speed in `qwen4_variants.csv` must stand in the operating log with the same quant, device, layers on the CPU, test, context, prompt and n; for the log these are read from `condition`, and a Qwen4 row that does not state them exits 1 too. In `model_trials.csv` these exit 1: points above the total, a total that is not that of the task, an unknown status or one that does not fit the points and the note, a repeated run, a run that chart 10 needs and that is missing or there twice, and points that differ between the two Qwen4 controls that the chart calls the same replies. Invalid power data, chart/source disagreement or a before/after mean that would mix decode and prompt processing exits 1, and so does a row of a retained record or of its telemetry that is not a JSON object, which is named by file and line. A value of the wrong kind in a field that the check uses, or one that is no usable number (text for a time, NaN for a wattage), exits 1 as well; a field that it does not use is not judged. Existing images are not refreshed on those failures. The previous script read the throughput CSV at module import and raised a traceback with exit 1 before reaching its documented missing-source exit 2; the existence checks now run before that read. Chart/data agreement cannot by itself establish that a workload was measured correctly.
+The same invocation validates `power_undervolt.csv` for the sixth image, the four `qwen4_*.csv` files for the seventh and the eighth and for the tables in the root README, `draft_models.csv` for the ninth and `model_trials.csv` for the tenth. A missing source CSV exits 2 before any image is written. In the Qwen4 files these exit 1: a column that is not documented; a number that is not plain digits; a row that repeats another, also in another spelling; a status, context, unit or quant that is not one of the recorded ones; a prompt longer than its context; more drafts accepted than offered; a score without a valid session; half of an off/on pair; and a word that the rules do not give or that lacks one of the two Qwen4 quants. A speed in `qwen4_variants.csv` must stand in the operating log with the same quant, device, layers on the CPU, test, context, prompt and n; for the log these are read from `condition`, and a Qwen4 row that does not state them exits 1 too. In `model_trials.csv` these exit 1: points above the total, a total that is not that of the task, an unknown status or one that does not fit the points and the note, a time that is no number, a way of answering or a date that is not that of the trial, a repeated run, a run that chart 10 needs and that is missing or there twice, and points that differ between the two Qwen4 controls that the chart calls the same. Invalid power data, chart/source disagreement or a before/after mean that would mix decode and prompt processing exits 1, and so does a row of a retained record or of its telemetry that is not a JSON object, which is named by file and line. A value of the wrong kind in a field that the check uses, or one that is no usable number (text for a time, NaN for a wattage), exits 1 as well; a field that it does not use is not judged. Existing images are not refreshed on those failures. The previous script read the throughput CSV at module import and raised a traceback with exit 1 before reaching its documented missing-source exit 2; the existence checks now run before that read. Chart/data agreement cannot by itself establish that a workload was measured correctly.
 
 ## Planned
 

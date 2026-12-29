@@ -471,7 +471,8 @@ def test_chart_08_plots_every_setting_that_ran_and_names_what_did_not(specs):
 # Chart 04 was corrected on 2026-12-29: the words over it (two files under one tag), which the hash leaves out, and one bar
 # label, "35.6  n=1 · ollama", which ran into the next bar. It is "35.6  n=1" now. The same day its two colours got the names of
 # the boxes in place of "box-a / dgpu-a" and "box-b / dgpu-b", because three of the four models did not run on one card of Box A.
-UNCHANGED = {4: "8c99ac63257b5114d0cae2e7bf609aa6be3d07e621a142643a20e97f340ca27a",
+# The name of Box A has no number of cards: the log says it for one of the four rows only.
+UNCHANGED = {4: "31d49ecefab8245d8cef8b4fdd47a1ab4e8db42a15a2a6d24f5d498e34cb3628",
              5: "3e19582362604b9305b47c50d41c78f3907be61b13206e7b33d07ba8a3593adf",
              6: "e65fc35ba82f9f8a2c552f892a2826b8cf64bac7825f0b9060e66ffd4185bdf3"}
 

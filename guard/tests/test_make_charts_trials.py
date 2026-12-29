@@ -6,6 +6,7 @@ says which runs belong to the chart; it is written here and not taken from the s
 """
 import ast
 import csv
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -203,7 +204,7 @@ def test_a_needed_run_marked_as_not_counted_is_refused(bench):
 
 
 def test_a_row_of_a_trial_under_another_name_is_refused(bench):
-    edit(bench, lambda rows: pick(rows, LONG, ITERA, "off", SPLITTER).update(trial="another trial"))
+    edit(bench, lambda rows: pick(rows, LONG, ITERA, "off", SPLITTER).update(trial="another trial, 2026-12-25"))
     refused(bench, ITERA, "in 2 trials and not in one")
 
 
@@ -319,6 +320,24 @@ def test_a_date_that_is_none_is_refused(bench):
     refused(bench, "date='2026-13-01' is no date")
 
 
+@pytest.mark.parametrize("value", ["NaN", "-3.5", "1e3", "", "fast"])
+def test_a_time_that_is_no_number_is_refused(bench, value):
+    edit(bench, lambda rows: _scored(rows).update(wall_seconds=value))
+    refused(bench, f"wall_seconds={value!r} is no usable number")
+
+
+@pytest.mark.parametrize("change", [{"attempt": "one shot"}, {"attempt": "two shots"}, {"date": "2026-12-25"}], ids=str)
+def test_a_run_that_does_not_fit_the_name_of_its_trial_is_refused(bench, change):
+    edit(bench, lambda rows: _scored(rows).update(change))
+    refused(bench, f"do not fit the trial {TOOL_26!r}")
+
+
+def test_a_silent_run_without_points_has_no_place(bench):
+    """The chart says that a run without an answer counted as 0, so the file has to say it of each one."""
+    edit(bench, lambda rows: _silent(rows).update(points="", note="temperature 1"))
+    refused(bench, VENUS, "without an answer and without points")
+
+
 def test_a_run_without_a_seed_is_refused(bench):
     edit(bench, lambda rows: _scored(rows).update(seed=""))
     refused(bench, VENUS, "a run without a seed")
@@ -342,7 +361,7 @@ def test_a_run_on_another_card_is_refused(bench):
 
 
 def test_controls_that_differ_between_the_two_trials_are_refused(bench):
-    """The subtitle calls them the same replies."""
+    """The subtitle says that their points are the same."""
     edit(bench, lambda rows: pick(rows, TOOL_26, QWEN4, "off", VERSIONS).update(points="40"))
     refused(bench, QWEN4, "the points differ between two trials")
 
@@ -380,8 +399,8 @@ def layers(node, data=None):
 
 
 def blocks(spec):
-    """The legend, and for each trial its four views: names, scale, no answer, points."""
-    legend, *trials = spec["vconcat"]
+    """The legend, and for each trial its four views: names, scale, no answer, points. The table at the foot is not one."""
+    legend, *trials, _ = spec["vconcat"]
     for trial in trials:
         assert len(trial["hconcat"]) == 4
     return legend, trials
@@ -407,7 +426,7 @@ def strings(node):
 
 
 def expected(rows, trial, status):
-    return sorted((model, thinking, task, int(row["seed"]), *((int(row["points"]), int(row["points_total"])) if status == "scored" else ()))
+    return sorted((model, thinking, task, int(row["seed"]), int(row["points"]), int(row["points_total"]))
                   for t, _, model, thinking, task in SEEDED if t == trial
                   for row in counted(rows, t, model, thinking, task) if row["status"] == status)
 
@@ -425,7 +444,7 @@ def test_every_counted_run_is_one_mark_at_its_points(drawn):
     assert total == len(SEEDED) * len(SEEDS) - 4
 
 
-def test_runs_without_an_answer_are_in_their_column_and_nowhere_else(drawn):
+def test_runs_without_an_answer_are_in_their_column_and_counted_as_0(drawn):
     _, trials = blocks(drawn["spec"])
     found = []
     for trial, block in zip(TRIALS, trials, strict=True):
@@ -433,12 +452,78 @@ def test_runs_without_an_answer_are_in_their_column_and_nowhere_else(drawn):
         assert silent["title"]["text"] == "no answer"
         assert {mark["kind"] for mark in marks(scale)} <= {"run", "count"}
         here = marks(silent)
-        assert sorted((m["model"], m["thinking"], m["task"], m["seed"]) for m in here) == expected(drawn["rows"], trial, "no answer")
+        assert sorted((m["model"], m["thinking"], m["task"], m["seed"], m["points"], m["total"]) for m in here) == expected(drawn["rows"], trial, "no answer")
         for mark in here:
-            assert "share" not in mark and "points" not in mark and mark["shape"] not in ("circle", "square")
+            assert mark["points"] == 0 and mark["shape"] not in ("circle", "square")
             assert set(mark["encoding"]["x"]) == {"value"}
         found += here
     assert len(found) == 4
+
+
+def test_every_row_is_drawn_or_counted_at_the_foot(drawn):
+    """The table is worked out here from all rows but those of LINES, so a new row, setting or trial cannot vanish."""
+    rows = drawn["rows"]
+    shown = [row for line in LINES for row in counted(rows, line[0], *line[2:])]
+    rest = [row for row in rows if row not in shown]
+    assert len(shown) + len(rest) == len(rows) and rest
+    foot = drawn["spec"]["vconcat"][-1]
+    assert foot["title"]["text"] == f"Not drawn: the other {len(rest)} of the {len(rows)} rows of bench/{NAME}"
+    lines = {}
+    for row in rest:
+        lines.setdefault(row["trial"], []).append(row)
+    assert texts(foot, "trial") == [trial + (" (not counted)" if trial == TOOL_25 else "") for trial in lines]
+    for field, status in (("rows", None), ("scored", "scored"), ("no answer", "no answer"), ("out of memory", "out of memory")):
+        assert texts(foot, field) == [sum(status in (None, row["status"]) for row in found) for found in lines.values()]
+    for what, found in zip(texts(foot, "what"), lines.values(), strict=True):
+        models, thinking, boxes = what.split(" · ")
+        assert set(models.split(", ")) == {row["model"] for row in found}
+        assert set(thinking.removeprefix("thinking ").split(", ")) == {row["thinking"] for row in found}
+        assert set(boxes.split(", ")) == {{"box-a": "Box A", "box-b": "Box B"}.get(row["box"], row["box"]) for row in found}
+    assert f"It draws {len(shown)} of the {len(rows)} rows of the file. The table at the foot says what the other {len(rest)} are." \
+        in " ".join(drawn["spec"]["title"]["subtitle"])
+
+
+def test_a_heading_says_what_its_trial_has_and_the_block_does_not_draw(drawn):
+    """Worked out from the counted rows of the file and the marks, without LINES: a selection copied twice would hide a gap twice."""
+    said = {}
+    for trial, block in zip(TRIALS, blocks(drawn["spec"])[1], strict=True):
+        found = [m for view in block["hconcat"][1:3] for m in marks(view)]
+        lines = {(m["model"], m["thinking"], m["task"]) for m in found}
+        rest = [row for row in drawn["rows"] if row["trial"] == trial and UNCOUNTED not in row["note"].split("; ")
+                and (row["model"], row["thinking"], row["task"].split(":")[0]) not in lines]
+        said[trial] = block["title"].get("subtitle")
+        if rest:
+            off, left = (" and ".join(dict.fromkeys(names)) for names in ([m["thinking"] for m in found], [row["thinking"] for row in rest]))
+            assert said[trial] == f"Drawn: thinking {off}. Not drawn: {len(rest)} counted rows of this trial, thinking {left}."
+        else:
+            assert said[trial] is None
+    assert [trial for trial in TRIALS if said[trial]] == [LONG] and "at low and default effort are not drawn" in " ".join(README.split())
+
+
+def test_the_heading_counts_a_setting_that_is_new(bench):
+    """A counted run at a setting that no line shows reaches the heading and the table, and does not vanish."""
+    edit(bench, lambda rows: rows.append(dict(_scored(rows), thinking="effort high")))
+    spec, _ = draw(bench)
+    assert blocks(spec)[1][1]["title"]["subtitle"].endswith("Not drawn: 1 counted rows of this trial, thinking effort high.")
+    assert TOOL_26 in texts(spec["vconcat"][-1], "trial")
+
+
+def test_the_page_in_bench_says_what_the_chart_leaves_out(drawn):
+    rows = drawn["rows"]
+    shown = [row for line in LINES for row in counted(rows, line[0], *line[2:])]
+    rest = [row for row in rows if row not in shown]
+    said = " ".join(PAGE.split())
+
+    def of(start):
+        found = [row for row in rest if row["trial"].startswith(start)]
+        return len(found), sum(row["status"] == "no answer" for row in found)
+
+    assert f"**Chart 10 draws {len(shown)} of the {len(rows)} rows**" in said and f"The other {len(rest)} rows are in this file only" in said
+    assert f"- {of('tool loop')[0]} runs of {GLIMMER} that were not counted" in said
+    for limit, phrase in (("8192", "at low and at default effort. They are counted runs of that trial"), ("768", "at the same two efforts")):
+        both, silent = of(f"one shot, {limit} tokens")
+        assert re.search(rf"- {both} rows of .{{0,60}} with {limit} tokens, {phrase}. In {silent} there is no answer\.", said), limit
+    assert f"- {of('tool call')[0]} rows of the tool calls of 2026-12-20 and {of('six tasks')[0]} of the six tasks of 2026-12-08" in said
 
 
 def test_the_small_functions_are_one_count_that_looks_unlike_a_run(drawn):
@@ -480,6 +565,30 @@ def test_no_mark_hides_another(drawn):
         assert 0 < lowest[0] and lowest[-1] < height
 
 
+def marks_beside_their_names(spec):
+    """The height of a mark must be that of the name of its own line: the same trial, model, setting and task."""
+    for trial, block in zip(TRIALS, blocks(spec)[1], strict=True):
+        left = block["hconcat"][0]
+        heights = sorted(row["y"] for _, data, encoding in layers(left) if encoding.get("text", {}).get("field") == "model" for row in data)
+        lines = dict(zip(heights, [line for line in LINES if line[0] == trial], strict=True))
+        for mark in (m for view in block["hconcat"][1:3] for m in marks(view)):
+            _, tried, *line = lines[min(heights, key=lambda y: abs(y - mark["y"]))]
+            assert (tried, *line) == (mark["tried"], mark["model"], mark["thinking"], mark["task"])
+
+
+@pytest.mark.parametrize("one,other", [
+    (("off", VERSIONS), ("effort low", VERSIONS)), (("off", VERSIONS), ("off", REPAIR))], ids=["two settings", "two tasks"])
+def test_marks_beside_another_line_of_the_same_model_are_found(drawn, one, other):
+    marks_beside_their_names(drawn["spec"])
+    spec = json.loads(json.dumps(drawn["spec"]))
+    for view in blocks(spec)[1][1]["hconcat"][1:3]:
+        lines = [[row for row in view["data"]["values"] if (row["model"], row["thinking"], row["task"]) == (VENUS, *line)] for line in (one, other)]
+        for a, b in zip(*lines, strict=True):
+            a["y"], b["y"] = b["y"], a["y"]
+    with pytest.raises(AssertionError):
+        marks_beside_their_names(spec)
+
+
 def test_the_names_and_the_points_stand_in_the_order_of_the_lines(drawn):
     for trial, block in zip(TRIALS, blocks(drawn["spec"])[1], strict=True):
         left, _, _, right = block["hconcat"]
@@ -493,19 +602,16 @@ def test_the_names_and_the_points_stand_in_the_order_of_the_lines(drawn):
             if task == SMALL:
                 points.append(f"{sum(int(run['points']) for run in runs)} of {len(runs)}")
             else:
-                points.append(", ".join(run["points"] if run["status"] == "scored" else "–" for run in runs) + f" of {runs[0]['points_total']}")
+                points.append(", ".join(run["points"] + ("" if run["status"] == "scored" else "*") for run in runs) + f" of {runs[0]['points_total']}")
             if tried:
                 tasks.append(("small functions", "1 point each") if task == SMALL else tuple(task.split(", ")))
         assert texts(left, "model") == models and texts(left, "setting") == settings
         assert list(zip(texts(left, "task"), texts(left, "total"))) == tasks
         assert texts(right, "text") == points
         assert right["title"]["text"] == "points, seeds 1, 2, 3"
-        # The marks of a line lie at the height of its name.
-        heights = {row["y"] for mark, data, encoding in layers(left) if encoding.get("text", {}).get("field") == "model" for row in data}
-        for mark in (m for view in block["hconcat"][1:3] for m in marks(view)):
-            near = min(heights, key=lambda y: abs(y - mark["y"]))
-            name = next(row for m, data, e in layers(left) if e.get("text", {}).get("field") == "model" for row in data if row["y"] == near)
-            assert name["model"] == mark["model"]
+        # The header speaks of seeds, so a count of functions has to say what it counts.
+        assert texts(right, "counted") == ["single functions"] * sum(line[0] == trial and line[-1] == SMALL for line in LINES)
+    marks_beside_their_names(drawn["spec"])
 
 
 def test_a_changed_cell_moves_its_mark_and_its_text(bench):
@@ -572,16 +678,16 @@ def test_the_tried_model_and_the_control_differ_by_colour_and_shape(drawn):
     in_blocks = {look(m["look"]) for block in trials for view in block["hconcat"][1:3] for m in marks(view)}
     assert {look(mark) for mark, _, _ in layers(legend) if mark["type"] == "point"} == in_blocks and len(in_blocks) == 6
     words = [row["words"] for mark, data, _ in layers(legend) if mark["type"] == "text" for row in data]
-    assert words == ["one run, tried model", "one run, its control", "run without an answer (– in the points)", "count of the small functions"]
+    assert words == ["one run, tried model", "one run, its control", "run without an answer, counted as 0*", "count of the small functions"]
 
 
 def test_the_title_and_the_subtitle(drawn):
     title = drawn["spec"]["title"]
-    assert title["text"] == "Model trials, December 2026 — the points of every run"
+    assert title["text"] == "Model trials, December 2026 — three of them beside their controls"
     said = " ".join(title["subtitle"])
     for part in ("One mark is one run: its share of the task's points.", "Three seeds for each model and task", "on the R9700.",
-                 "Thinking was off or effort low", "A run without an answer is not a 0 and has its own column.",
-                 "The two Qwen4 controls with thinking off are the same six replies: one sample, not two.",
+                 "Thinking was off or effort low", "A cross is a run without an answer; the rule of its trial counted it as 0 points.",
+                 "The two Qwen4 controls with thinking off ran on two days and have the same points, seed for seed. Read them as one sample, not two.",
                  "The twelve small functions had one run each", "The chart ranks nothing beyond each trial's own question."):
         assert part in said, part
     for text in strings(drawn["spec"]):
@@ -598,12 +704,12 @@ def test_the_size_of_the_picture_and_of_its_text(drawn):
     assert len(widths) <= 2 and all(820 <= width + 2 * spec["config"]["padding"] <= 910 for width in widths), widths
 
 
-def _description(png):
+def _description(png, keyword=b"Description\0"):
     at = 8
     while at < len(png):
         length, kind = struct.unpack(">I4s", png[at:at + 8])
-        if kind == b"tEXt" and png[at + 8:].startswith(b"Description\0"):
-            return png[at + 8 + len(b"Description\0"):at + 8 + length].decode("latin-1")
+        if kind == b"tEXt" and png[at + 8:].startswith(keyword):
+            return png[at + 8 + len(keyword):at + 8 + length].decode("latin-1")
         at += 12 + length
     return None
 
@@ -614,6 +720,19 @@ def test_the_picture_carries_its_subtitle_as_description(drawn):
     assert _description((drawn["bench"] / PICTURE).read_bytes()) == want
     # The published file too, so a picture from before a change of the words is found.
     assert _description((BENCH / PICTURE).read_bytes()) == want
+
+
+def _digest(folder):
+    return _description((folder / PICTURE).read_bytes(), b"Specification\0")
+
+
+def test_the_published_picture_was_drawn_from_the_data_of_today(drawn, bench):
+    """The program writes the digest of what it drew into the file. The words can stay the same while a point moves."""
+    spec = (drawn["bench"] / "spec10.json").read_bytes()
+    assert _digest(BENCH) == _digest(drawn["bench"]) == hashlib.sha256(spec).hexdigest(), "draw the charts again"
+    edit(bench, lambda rows: pick(rows, TOOL_25, GLIMMER, "effort low", VERSIONS).update(points="43"))
+    changed, _ = draw(bench)
+    assert changed["title"] == drawn["spec"]["title"] and _digest(bench) != _digest(BENCH)
 
 
 def test_no_number_of_the_file_is_typed_into_the_program():
@@ -638,7 +757,7 @@ def test_no_number_of_the_file_is_typed_into_the_program():
                 continue
             if isinstance(leaf.value, str) and leaf.value not in models:
                 # Patterns, the path of a mark, and the 0 of two phrases.
-                text = re.sub(r"\[0-9\](\{1,9\})?|M-0\.5.*|chart 10|not a 0|counted as 0 by the trial's rule", "", leaf.value)
+                text = re.sub(r"\[0-9\](\{1,9\})?|M-0\.5.*|chart 10|as 0 points|counted as 0\*|counted as 0 by the trial's rule", "", leaf.value)
                 assert not re.search(r"\d", text), leaf.value
     # No total of a task either. The totals up to 18 are left out, because text sizes and distances reach that far.
     code = "\n".join(re.sub(r"(?m)#.*$", "", ast.get_source_segment(source, node)) for node in parts)
@@ -649,7 +768,7 @@ def test_no_number_of_the_file_is_typed_into_the_program():
 
 def test_the_gate_line_counts_the_runs(drawn):
     drawn_runs = sum(len(counted(drawn["rows"], t, model, thinking, task)) for t, _, model, thinking, task in LINES)
-    assert f"trial gate: OK — {len(drawn['rows'])} rows, of which chart 10 draws {drawn_runs} in 3 trials" in drawn["result"].stdout.splitlines()
+    assert f"trial gate: OK — {len(drawn['rows'])} rows, of which chart 10 draws {drawn_runs} in 3 trials and lists {len(drawn['rows']) - drawn_runs}" in drawn["result"].stdout.splitlines()
 
 
 # ---------------------------------------------------------------- the two pages
@@ -680,7 +799,7 @@ def test_the_picture_stands_after_the_table_and_its_text_is_true_of_the_rows():
     assert "Agent-Venus with thinking off lies lower than Qwen4 on the module repair" in alt
     for model in (VENUS, QWEN4):
         assert 6 - len(shares(TOOL_26, model, "effort low", VERSIONS, REPAIR)) == 2
-    assert "at low effort both models have two runs in a column of their own for no answer" in alt
+    assert "at low effort both models have two runs in a column of their own for no answer, which counted as none of the points" in alt
     itera, dense = (shares(LONG, model, "off", VERSIONS, SPLITTER, REPAIR) for model in (ITERA, DENSE))
     assert (min(itera), max(itera)) == (0, 1) and min(dense) > 2 / 3
-    assert "from none of the points to all of them, those of qwen3.8 stay in the upper third" in alt
+    assert "With thinking off the runs of IteraCoder spread from none of the points to all of them, and those of qwen3.8 stay in the upper third" in alt

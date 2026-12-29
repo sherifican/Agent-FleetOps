@@ -150,6 +150,7 @@ def test_both_models_of_the_one_shot_trial_had_the_same_runs():
 
 CONTROL = {GLIMMER: (TOOL_25, "effort low", QWEN4, "Qwen4", "Better than"), VENUS: (TOOL_26, "off", QWEN4, "Qwen4", "As good as"),
            ITERA: (LONG, "off", DENSE, "qwen3.8", "Better than")}
+NUMBER_WORDS = "three one two third one two one six twice three two six two".split()
 QUESTION = {VERSIONS: "version ranges", SPLITTER: "a text splitter", REPAIR: "a module repair"}
 
 
@@ -201,6 +202,9 @@ def test_no_other_number_stands_in_the_prose():
     for name in ("Qwen4-35B-A3B", "UD-Q6_K", "qwen3.8:27b", "qwen3.8", "Qwen4", "R9700"):
         text = text.replace(name, " ")
     assert re.findall(r"\d[\d.,]*", text) == ["0", "45,"], text
+    # Nor a number as a word, beyond these. The counts among them are checked above and in test_make_charts_trials.py.
+    words = r"\b(one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|dozen|once|twice|half|third)\b"
+    assert re.findall(words, text.lower()) == NUMBER_WORDS, text
 
 
 # ---------------------------------------------------------------- the operating log and the page in bench/
@@ -241,9 +245,23 @@ def test_the_page_in_bench_describes_every_task_and_status():
     assert "| `model_trials.csv` |" in BENCH
 
 
+def test_the_page_in_bench_names_the_rows_that_are_no_run():
+    odd = [r["note"] for r in ROWS if re.search("the server (did not start|had stopped)", r["note"])]
+    assert len(odd) == 2 and "Two rows of 2026-12-20 are not:" in BENCH_SECTION
+    (alone,) = [r for r in ROWS if r["task"].endswith("screens A to C")]
+    assert alone["note"] in odd and alone["points_total"] == "3" and "so it stands for three prompts" in BENCH_SECTION
+
+
 def test_what_the_page_in_bench_says_about_the_controls():
     first, second = ([points(seeds(t, trial=x, model=QWEN4, thinking="off")) for t in (VERSIONS, REPAIR)] for x in (TOOL_25, TOOL_26))
-    assert first == second and "so they are one sample and not two" in BENCH_SECTION
+    assert first == second and "has the same points there, seed for seed" in BENCH_SECTION
+    # Runs of their own, as the dates and the times show: no page and no chart may call the second set the runs of the first day.
+    days, times = ([[r[k] for t in (VERSIONS, REPAIR) for r in seeds(t, trial=x, model=QWEN4, thinking="off")] for x in (TOOL_25, TOOL_26)]
+                   for k in ("date", "wall_seconds"))
+    assert set(days[0]) == {"2026-12-25"} and set(days[1]) == {"2026-12-26"} and not set(times[0]) & set(times[1])
+    assert "ran again for the second tool loop" in BENCH_SECTION
+    # The replies themselves are not published, so no page may say that they are the same.
+    assert not re.search(r"same (text|(six )?replies)", BENCH_SECTION + PROSE)
     that_day = runs(trial="six tasks, 2026-12-08", task=VERSIONS)
     assert [r["status"] for r in that_day] == ["no answer"] and "here is only the run that gave no answer" in BENCH_SECTION
     assert [cells for cells in _read("qwen4_tasks.csv") if VERSIONS in cells and cells[-1].startswith("2026-12-08")]

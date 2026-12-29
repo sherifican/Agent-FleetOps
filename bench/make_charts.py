@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Fleet throughput composite via Vega-Lite + vl-convert. MEASURED DATA ONLY."""
-import json, math, traceback
+import hashlib, json, math, traceback
 import csv, os, re, sys, time
 from collections import Counter
 from decimal import Decimal, ROUND_HALF_UP
@@ -398,20 +398,20 @@ panel3 = {
 # metric=generation while the box-b cells were metric=decode, so a "different silicon"
 # picture was really generation-vs-decode. Box-b now uses its generation rows.
 p4 = [
-    {"model": "gemma4:26b-a4b-it-qat", "side": "Box A · two RTX 5060 Ti", "tps": 83.3, "label": "83.3  n=1"},
+    {"model": "gemma4:26b-a4b-it-qat", "side": "Box A · RTX 5060 Ti", "tps": 83.3, "label": "83.3  n=1"},
     {"model": "gemma4:26b-a4b-it-qat", "side": "Box B · Radeon AI PRO R9700", "tps": 105.2, "label": "105.2  n=2"},
-    {"model": "gemma4:31b-it-qat", "side": "Box A · two RTX 5060 Ti", "tps": 18.2, "label": "18.2  n=1"},
+    {"model": "gemma4:31b-it-qat", "side": "Box A · RTX 5060 Ti", "tps": 18.2, "label": "18.2  n=1"},
     {"model": "gemma4:31b-it-qat", "side": "Box B · Radeon AI PRO R9700", "tps": 28.25, "label": "28.25  n=2"},
-    {"model": "qwen3-coder:30b", "side": "Box A · two RTX 5060 Ti", "tps": 35.6, "label": "35.6  n=1"},
+    {"model": "qwen3-coder:30b", "side": "Box A · RTX 5060 Ti", "tps": 35.6, "label": "35.6  n=1"},
     {"model": "qwen3-coder:30b", "side": "Box B · Radeon AI PRO R9700", "tps": 111.7, "label": "111.7  n=1"},
-    {"model": "qwen3.8:27b", "side": "Box A · two RTX 5060 Ti", "tps": 21.2, "label": "21.2  n=1"},
+    {"model": "qwen3.8:27b", "side": "Box A · RTX 5060 Ti", "tps": 21.2, "label": "21.2  n=1"},
     {"model": "qwen3.8:27b", "side": "Box B · Radeon AI PRO R9700", "tps": 46.0, "label": "46.0  n=1"},
 ]
 panel4 = {
     "title": {"text": "Generation speed by box — same model tag, two machines",
               "subtitle": ["Each bar is one row of the published CSV with its n. The two machines differ in cards and in serving stacks: no controlled benchmark.",
-                           "Box A: gemma4:26b is recorded on one card, gemma4:31b and qwen3.8:27b ran on both. For qwen3-coder:30b the placement is not recorded;",
-                           "its file does not fit one card, and one day earlier the same tag reached 128.1 there on both cards. Do not read its pair as Box B being faster.",
+                           "Box A: gemma4:26b is labelled as on one card. The files of the other three do not fit one card, and where these runs were placed was not recorded.",
+                           "qwen3-coder:30b reached 128.1 there one day earlier, on both cards. Do not read its pair as Box B being faster.",
                            "The two boxes hold two different files as qwen3.8:27b, and only the one on Box B is set to draft tokens with its MTP head."],
               "anchor": "start", "color": FG, "fontSize": 18, "subtitleColor": MUTED, "subtitleFontSize": 11.5},
     "width": 900, "height": 280, "data": {"values": p4},
@@ -419,7 +419,7 @@ panel4 = {
     "layer": [
         {"mark": {"type": "bar", "cornerRadiusEnd": 3},
          "encoding": {"y": {"field": "tps", "type": "quantitative", "title": "tokens per second", "scale": {"zero": True}},
-                      "color": {"field": "side", "type": "nominal", "scale": {"domain": ["Box A · two RTX 5060 Ti", "Box B · Radeon AI PRO R9700"], "range": ["#4cc9f0", "#b5179e"]}, "legend": {"title": None, "orient": "bottom"}}}},
+                      "color": {"field": "side", "type": "nominal", "scale": {"domain": ["Box A · RTX 5060 Ti", "Box B · Radeon AI PRO R9700"], "range": ["#4cc9f0", "#b5179e"]}, "legend": {"title": None, "orient": "bottom"}}}},
         {"mark": {"type": "text", "dy": -7, "fontSize": 10.5, "color": FG},
          "encoding": {"y": {"field": "tps", "type": "quantitative"}, "text": {"field": "label"}}},
     ],
@@ -1327,6 +1327,7 @@ def _draft_models():
 TRIAL_COLUMNS = ('trial date task model quant box device serving_stack thinking attempt seed points points_total '
                  'wall_seconds status note').split()
 TRIAL_STATUSES = ('scored', 'no answer', 'out of memory')
+TRIAL_ATTEMPTS = ('tool loop', 'one shot')
 TRIAL_BY_RULE = "counted as 0 by the trial's rule"
 TRIAL_UNCOUNTED = 'not one of the counted runs'
 TRIAL_COUNT = 'small function'      # many tasks of one point each, so the chart shows how many were right
@@ -1360,6 +1361,13 @@ def _trial_rows():
             time.strptime(row['date'], '%Y-%m-%d')
         except ValueError:
             _invalid(name, f"{prefix} date={row['date'][:40]!r} is no date")
+        # The name of a trial starts with its way of answering where all its runs had the same, and ends with its date.
+        way, day = (row['trial'].split(', ')[at] for at in (0, -1))
+        if row['attempt'] not in TRIAL_ATTEMPTS or way in TRIAL_ATTEMPTS and row['attempt'] != way or row['date'] != day:
+            _invalid(name, f"{prefix} attempt={row['attempt']!r} and date={row['date']!r} do not fit the trial {row['trial']!r}")
+        if not re.fullmatch(PLAIN_NUMBER, row['wall_seconds']) and (
+                row['wall_seconds'] or not (row['box'] == 'cloud' or row['status'] == 'out of memory')):
+            _invalid(name, f"{prefix} wall_seconds={row['wall_seconds'][:40]!r} is no usable number")
         points, total, status = row['points'], row['points_total'], row['status']
         if status not in TRIAL_STATUSES:
             _invalid(name, f'{prefix} unknown status {status!r}')
@@ -1383,10 +1391,10 @@ def _trial_rows():
 
 
 def _trial_blocks(rows):
-    """The lines of chart 10, one list for each trial. A line is one model with one setting on one task: its runs in the
-    order of the seeds, or for the small functions one run of each. It stops when a run that the chart needs is not there
-    exactly once."""
-    name = 'model_trials.csv'
+    """The lines of chart 10, one list for each trial, and the rows that it does not draw. A line is one model with one
+    setting on one task: its runs in the order of the seeds, or for the small functions one run of each. It stops when a run
+    that the chart needs is not there exactly once."""
+    name, every = 'model_trials.csv', rows
     rows = [row for row in rows if TRIAL_UNCOUNTED not in row['note'].split('; ')]
     blocks = []
     for tried, control, settings, families in TRIAL_BLOCKS:
@@ -1405,6 +1413,8 @@ def _trial_blocks(rows):
                         _invalid(name, f'{where}: no counted run')
                     if any(row['status'] not in ('scored', 'no answer') for row in runs):
                         _invalid(name, f'{where}: the chart has no place for a run that ran out of memory')
+                    if any(row['points'] is None for row in runs):
+                        _invalid(name, f'{where}: a run without an answer and without points, but the chart says that it counted as none')
                     if any(len({row[k] for row in runs}) > 1 for k in ('quant', 'box', 'device')):
                         _invalid(name, f'{where}: runs of more than one quant or device')
                     key = 'task' if family == TRIAL_COUNT else 'seed'
@@ -1426,7 +1436,11 @@ def _trial_blocks(rows):
         for line in lines:
             if line['family'] == TRIAL_COUNT and (missing := functions - {row['task'] for row in line['runs']}):
                 _invalid(name, f"{line['where']}: missing: {', '.join(sorted(missing))}")
-        blocks.append({'title': f'{tried} and {control} · {trials[0]}', 'lines': lines})
+        # The heading names the whole trial, so what is counted there and not drawn is said under it.
+        left = [row['thinking'] for row in there if row not in shown]
+        drawn = ' and '.join(dict.fromkeys(line['thinking'] for line in lines))
+        blocks.append({'title': f'{tried} and {control} · {trials[0]}', 'lines': lines, 'left': left and
+                       f"Drawn: thinking {drawn}. Not drawn: {len(left)} counted rows of this trial, thinking {' and '.join(dict.fromkeys(left))}."})
 
     seeded = [line for block in blocks for line in block['lines'] if line['family'] != TRIAL_COUNT]
     seeds = sorted({row['seed'] for line in seeded for row in line['runs']})
@@ -1436,7 +1450,7 @@ def _trial_blocks(rows):
     places = {(row['box'], row['device']) for block in blocks for line in block['lines'] for row in line['runs']}
     if len(places) != 1 or not places <= set(QWEN4_PLACES):
         _invalid(name, f'the runs of the chart are not on one published device: {sorted(places)}')
-    # A control that stands in two trials with one setting is one set of replies there, and the subtitle says so.
+    # A control that stands in two trials with one setting has the same points there, and the subtitle says so.
     controls = {}
     for line in seeded:
         if not line['tried']:
@@ -1445,8 +1459,9 @@ def _trial_blocks(rows):
     repeated = {key: runs for key, runs in controls.items() if len(runs) > 1}
     for key, runs in repeated.items():
         if any(other != runs[0] for other in runs):
-            _invalid(name, f'{key}: the points differ between two trials, but the chart calls them the same replies')
-    return blocks, seeds, places.pop(), repeated
+            _invalid(name, f'{key}: the points differ between two trials, but the chart says that they are the same')
+    drawn = {id(row) for block in blocks for line in block['lines'] for row in line['runs']}
+    return blocks, seeds, places.pop(), repeated, [row for row in every if id(row) not in drawn]
 
 
 def _qwen4_mtp():
@@ -1560,9 +1575,9 @@ print(f'qwen4 gate: OK — {len(qwen4_variants)} variant rows match the operatin
 draft_models = _draft_models()
 print(f'draft gate: OK — {len(draft_models)} rows, {len({_draft_setting(row) for row in draft_models})} settings')
 model_trials = _trial_rows()
-trial_blocks, trial_seeds, trial_place, trial_repeated = _trial_blocks(model_trials)
-print(f'trial gate: OK — {len(model_trials)} rows, of which chart 10 draws '
-      f'{sum(len(line["runs"]) for block in trial_blocks for line in block["lines"])} in {len(trial_blocks)} trials')
+trial_blocks, trial_seeds, trial_place, trial_repeated, trial_rest = _trial_blocks(model_trials)
+print(f'trial gate: OK — {len(model_trials)} rows, of which chart 10 draws {len(model_trials) - len(trial_rest)} in '
+      f'{len(trial_blocks)} trials and lists {len(trial_rest)}')
 
 # The first three hues of a palette checked for colour vision deficiency on this background, one for each device.
 PLACE_SCALE = {'domain': [QWEN4_PLACES[k] for k in (('box-b', 'dgpu-b'), ('box-b', 'igpu'), ('box-a', 'dgpu-a'))],
@@ -1769,6 +1784,7 @@ TRIAL_CROSS = 'M-0.5,-0.5L0.5,0.5M-0.5,0.5L0.5,-0.5'
 TRIAL_STEP = 9.5        # from one seed to the next, a little more than a mark is high, so that no mark hides another
 TRIAL_ROW = TRIAL_STEP * len(trial_seeds) + 7
 TRIAL_GAP = 12
+TRIAL_REST = 38         # from one line of the table at the foot to the next
 NUMBER_WORDS = 'no one two three four five six seven eight nine ten eleven twelve'.split()
 
 
@@ -1777,7 +1793,7 @@ def _in_words(count):
 
 
 def _trial_mark(kind, tried):
-    """One run on the scale is a filled mark, a run without an answer a cross, a count of several tasks a hollow mark."""
+    """One scored run is a filled mark, a run without an answer a cross, a count of several tasks a hollow mark."""
     ink = TRIAL_INK[tried]
     look = {'run': {'shape': TRIAL_SHAPE[tried], 'size': 58, 'fill': ink, 'stroke': None},
             'no answer': {'shape': TRIAL_CROSS, 'size': 190, 'fill': None, 'stroke': ink, 'strokeWidth': 2.2},
@@ -1808,15 +1824,15 @@ def _trial_block(block):
         else:
             for place, run in enumerate(runs):
                 mark = {'y': middle + (place - (len(runs) - 1) / 2) * TRIAL_STEP, 'tried': line['tried'], 'kind': 'run',
-                        'seed': run['seed'], 'model': line['model'], 'thinking': line['thinking'], 'task': run['task']}
-                if run['status'] == 'scored':
-                    mark.update(points=run['points'], total=run['points_total'], share=100 * run['points'] / run['points_total'])
-                else:
+                        'seed': run['seed'], 'model': line['model'], 'thinking': line['thinking'], 'task': run['task'],
+                        'points': run['points'], 'total': run['points_total'], 'share': 100 * run['points'] / run['points_total']}
+                if run['status'] != 'scored':
                     mark['kind'] = 'no answer'
                 marks.append(mark)
-            text = f"{', '.join(str(run['points']) if run['status'] == 'scored' else '–' for run in runs)} of {runs[0]['points_total']}"
+            text = f"{', '.join(str(run['points']) + '*' * (run['status'] != 'scored') for run in runs)} of {runs[0]['points_total']}"
         thinking = f"thinking {line['thinking']}" if line['thinking'] == 'off' else line['thinking']
-        names.append({'y': middle, 'model': line['model'], 'setting': f"{thinking} · {runs[0]['quant']}", 'text': text})
+        names.append({'y': middle, 'model': line['model'], 'setting': f"{thinking} · {runs[0]['quant']}", 'text': text,
+                      'counted': 'single functions' if counted else ''})
         height += TRIAL_ROW + (0 if line['tried'] else TRIAL_GAP)
     height -= TRIAL_GAP
     y = {'field': 'y', 'type': 'quantitative', 'axis': None, 'scale': {'domain': [0, height], 'range': [0, height], 'nice': False}}
@@ -1838,18 +1854,21 @@ def _trial_block(block):
         {'data': {'values': tasks}, 'layer': [_trial_text(0, 'task', dy=-7, size=13, weight='bold'), _trial_text(0, 'total', dy=8, size=11, ink=MUTED)]},
         {'data': {'values': models}, 'layer': [_trial_text(336, 'model', 'right', dy=-7, size=12), _trial_text(336, 'setting', 'right', dy=7, size=11, ink=MUTED)]}])
     seeds = ', '.join(map(str, trial_seeds))
-    return {'title': {'text': block['title'], 'color': FG, 'fontSize': 14, 'anchor': 'start', 'offset': 8},
+    under = {'subtitle': block['left'], 'subtitleColor': MUTED, 'subtitleFontSize': 11.5} if block['left'] else {}
+    return {'title': {'text': block['title'], 'color': FG, 'fontSize': 14, 'anchor': 'start', 'offset': 8, **under},
             'hconcat': [left,
                         view(276, 'each run', marks, points('run', x=x) + points('count', x=x)),
                         view(58, 'no answer', marks, points('no answer', x={'value': 29})),
-                        view(118, f'points, seeds {seeds}', models, [_trial_text(0, 'text')])],
+                        view(118, f'points, seeds {seeds}', models, [
+                            _trial_text(0, 'text'),
+                            {'data': {'values': [row for row in models if row['counted']]}, **_trial_text(0, 'counted', dy=14, size=11, ink=MUTED)}])],
             'spacing': 18, 'bounds': 'flush'}       # a mark on 0 or 100 % does not move the columns
 
 
 def _trial_key():
     """The marks of the chart with their names, in one line."""
     entries = [('run', (True,), 'one run, tried model', 0), ('run', (False,), 'one run, its control', 170),
-               ('no answer', (True, False), 'run without an answer (– in the points)', 330),
+               ('no answer', (True, False), 'run without an answer, counted as 0*', 330),
                ('count', (True, False), 'count of the small functions', 626)]
     layer = []
     for kind, sides, words, at in entries:
@@ -1861,6 +1880,29 @@ def _trial_key():
     return {'width': 846, 'height': 18, 'layer': layer}
 
 
+def _trial_rest():
+    """The rows that the chart does not draw, one line for each trial, with how they ended."""
+    columns = dict(zip(('rows', *TRIAL_STATUSES), (532, 622, 716, 846)))
+    lines = []
+    for trial in dict.fromkeys(row['trial'] for row in trial_rest):
+        rows = [row for row in trial_rest if row['trial'] == trial]
+        said = [', '.join(dict.fromkeys(row[field] for row in rows)) for field in ('model', 'thinking')]
+        boxes = ', '.join(sorted({row['box'].replace('box-a', 'Box A').replace('box-b', 'Box B') for row in rows}))
+        if all(TRIAL_UNCOUNTED in row['note'].split('; ') for row in rows):
+            trial += ' (not counted)'
+        lines.append({'y': TRIAL_REST * len(lines) + 18, 'trial': trial, 'what': f'{said[0]} · thinking {said[1]} · {boxes}', 'rows': len(rows),
+                      **{status: sum(row['status'] == status for row in rows) for status in TRIAL_STATUSES}})
+    height = TRIAL_REST * len(lines)
+    y = {'field': 'y', 'type': 'quantitative', 'axis': None, 'scale': {'domain': [0, height], 'range': [0, height], 'nice': False}}
+    heads = [{'data': {'values': [{'y': 0, 'head': head}]}, **_trial_text(x, 'head', 'right', dy=-8, size=11.5, ink=MUTED)}
+             for head, x in columns.items()]
+    return {'title': {'text': f'Not drawn: the other {len(trial_rest)} of the {len(model_trials)} rows of bench/model_trials.csv',
+                      'color': FG, 'fontSize': 14, 'anchor': 'start', 'offset': 16},
+            'width': 846, 'height': height, 'data': {'values': lines}, 'encoding': {'y': y},
+            'layer': [*heads, _trial_text(0, 'trial', dy=-7), _trial_text(0, 'what', dy=8, size=11, ink=MUTED),
+                      *(_trial_text(x, field, 'right', dy=-7) for field, x in columns.items())]}
+
+
 _lines = [line for block in trial_blocks for line in block['lines']]
 _months = dict.fromkeys(time.strftime('%B %Y', time.strptime(run['date'], '%Y-%m-%d')) for line in _lines for run in line['runs'])
 _repeat = ' and '.join(dict.fromkeys(f'{model.split("-")[0]} controls with thinking {thinking}' for model, thinking, _ in trial_repeated))
@@ -1868,22 +1910,23 @@ _functions = max(len(line['runs']) for line in _lines if line['family'] == TRIAL
 sub10 = [f"One mark is one run: its share of the task's points. {_in_words(len(trial_seeds)).capitalize()} seeds for each model and task, "
          f"top to bottom, all on the {QWEN4_PLACES[trial_place].split(' · ')[1]}.",
          f"Thinking was {' or '.join(sorted({line['thinking'] for line in _lines}, key='off'.__ne__))}, as each row says. "
-         'A run without an answer is not a 0 and has its own column.',
-         f'The two {_repeat} are the same {_in_words(sum(len(runs[0]) for runs in trial_repeated.values()))} replies: one sample, not two.',
+         'A cross is a run without an answer; the rule of its trial counted it as 0 points.',
+         f'The two {_repeat} ran on two days and have the same points, seed for seed. Read them as one sample, not two.',
          f"The {_in_words(_functions)} small functions had one run each, so they are one count. "
-         "The chart ranks nothing beyond each trial's own question."]
+         "The chart ranks nothing beyond each trial's own question.",
+         f'It draws {len(model_trials) - len(trial_rest)} of the {len(model_trials)} rows of the file. The table at the foot says what the other {len(trial_rest)} are.']
 panel10 = {
-    'title': {'text': f"Model trials, {' and '.join(_months)} — the points of every run", 'subtitle': sub10,
+    'title': {'text': f"Model trials, {' and '.join(_months)} — three of them beside their controls", 'subtitle': sub10,
               'anchor': 'start', 'color': FG, 'fontSize': 18, 'subtitleColor': MUTED, 'subtitleFontSize': 11.5, 'offset': 14},
-    'vconcat': [_trial_key(), *map(_trial_block, trial_blocks)],
+    'vconcat': [_trial_key(), *map(_trial_block, trial_blocks), _trial_rest()],
     'spacing': 22,
 }
 
 
-def _png_description(png, description):
-    """Retain the human-readable subtitle as standard PNG Description metadata."""
+def _png_description(png, description, keyword='Description'):
+    """Retain the human-readable subtitle as standard PNG Description metadata, or another text under its KEYWORD."""
     import struct, zlib
-    data = b'Description\x00' + description.encode('latin-1', errors='replace')
+    data = keyword.encode('ascii') + b'\x00' + description.encode('latin-1', errors='replace')
     chunk = b'tEXt' + data
     # Insert after IHDR, before image data; pixel bytes are untouched.
     end = 8 + 12 + struct.unpack('>I', png[8:12])[0]
@@ -1915,5 +1958,7 @@ for name, panel in [("01_peak_throughput", panel1),
         png = _png_description(png, sub6)
     if name == "10_model_trials":
         png = _png_description(png, ' '.join(sub10))
+        # The digest of what was drawn. A test compares it with what the data asks for today, so a stale picture is found.
+        png = _png_description(png, hashlib.sha256(json.dumps(spec).encode()).hexdigest(), 'Specification')
     open(OUT + name + ".png", "wb").write(png)
     print(f"  {name}.png  {len(png):,} bytes")
