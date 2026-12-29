@@ -1176,7 +1176,7 @@ def drawn(tmp_path_factory):
 
 def _chart(drawn):
     assert drawn["result"].returncode == 0, drawn["result"].stderr
-    assert set(drawn["specs"]) == set(range(1, 10)), sorted(drawn["specs"])
+    assert set(drawn["specs"]) == set(range(1, 11)), sorted(drawn["specs"])
     spec = drawn["specs"][9]
     assert _title_text(spec) == TITLE
     assert (drawn["bench"] / "09_draft_models.png").is_file()

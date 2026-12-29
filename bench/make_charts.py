@@ -44,7 +44,7 @@ import vl_convert as vlc
 # Check every required source before the module-level silicon lookup or rendering.
 SOURCE_DIR = os.path.dirname(os.path.abspath(__file__))
 for source_name in ('local_model_throughput.csv', 'power_undervolt.csv', 'qwen4_variants.csv',
-                    'qwen4_mtp.csv', 'qwen4_tasks.csv', 'qwen4_timings.csv', 'draft_models.csv'):
+                    'qwen4_mtp.csv', 'qwen4_tasks.csv', 'qwen4_timings.csv', 'draft_models.csv', 'model_trials.csv'):
     if not os.path.isfile(os.path.join(SOURCE_DIR, source_name)):
         sys.stderr.write(f'make_charts: {source_name} missing; images not refreshed\n')
         sys.exit(2)
@@ -1324,6 +1324,131 @@ def _draft_models():
     return rows
 
 
+TRIAL_COLUMNS = ('trial date task model quant box device serving_stack thinking attempt seed points points_total '
+                 'wall_seconds status note').split()
+TRIAL_STATUSES = ('scored', 'no answer', 'out of memory')
+TRIAL_BY_RULE = "counted as 0 by the trial's rule"
+TRIAL_UNCOUNTED = 'not one of the counted runs'
+TRIAL_COUNT = 'small function'      # many tasks of one point each, so the chart shows how many were right
+# What chart 10 shows: a tried model, its control, the setting of each, and the tasks. The runs come from the CSV.
+TRIAL_BLOCKS = (
+    ('Muse-Glimmer-1.5-30B', QWEN4, (('effort low', 'off'),), ('version ranges', 'private module repair')),
+    ('Agent-Venus-35BA3B', QWEN4, (('off', 'off'), ('effort low', 'effort low')),
+     ('version ranges', 'private module repair')),
+    ('IteraCoder-27B-v3', 'qwen3.8:27b', (('off', 'off'),),
+     ('version ranges', 'text splitter', 'private module repair', TRIAL_COUNT)))
+
+
+def _trial_family(row):
+    """`version ranges` of `version ranges, N cases`, and `small function` of `small function: Roman numerals`."""
+    return re.split('[,:]', row['task'])[0]
+
+
+def _trial_rows():
+    """Every row of the file with its numbers parsed, a blank one as None."""
+    name = 'model_trials.csv'
+    rows = _csv_rows(name, lambda names: names != TRIAL_COLUMNS)
+    seen, totals = set(), {}
+    for number, row in enumerate(rows, 1):
+        prefix = f'row {number}:'
+        for field in ('seed', 'points', 'points_total'):
+            cell = row[field]
+            if not re.fullmatch('[0-9]{1,9}', cell) and (cell or field == 'points_total'):
+                _invalid(name, f'{prefix} {field}={cell[:40]!r} is no usable number')
+            row[field] = int(cell) if cell else None
+        try:
+            time.strptime(row['date'], '%Y-%m-%d')
+        except ValueError:
+            _invalid(name, f"{prefix} date={row['date'][:40]!r} is no date")
+        points, total, status = row['points'], row['points_total'], row['status']
+        if status not in TRIAL_STATUSES:
+            _invalid(name, f'{prefix} unknown status {status!r}')
+        if points is not None and points > total:
+            _invalid(name, f'{prefix} {points} points of {total}')
+        named = re.search(', ([0-9]+) [a-z]+$', row['task'])
+        want = int(named[1]) if named else 1 if _trial_family(row) == TRIAL_COUNT else totals.setdefault(row['task'], total)
+        if not total or total != want:
+            _invalid(name, f"{prefix} points_total={total}, but {row['task']!r} has {want}")
+        by_rule = any(part.startswith(TRIAL_BY_RULE) for part in row['note'].split('; '))
+        fits = {'scored': points is not None and not by_rule,
+                'no answer': points == 0 if by_rule else points is None,
+                'out of memory': points is None and not by_rule}
+        if not fits[status]:
+            _invalid(name, f"{prefix} the status {status!r} does not fit the points {'' if points is None else points!r} and the note")
+        key = tuple(row[k] for k in TRIAL_COLUMNS if k not in ('points', 'points_total', 'wall_seconds', 'status', 'note'))
+        if key in seen:
+            _invalid(name, f'row {number} repeats {key}')
+        seen.add(key)
+    return rows
+
+
+def _trial_blocks(rows):
+    """The lines of chart 10, one list for each trial. A line is one model with one setting on one task: its runs in the
+    order of the seeds, or for the small functions one run of each. It stops when a run that the chart needs is not there
+    exactly once."""
+    name = 'model_trials.csv'
+    rows = [row for row in rows if TRIAL_UNCOUNTED not in row['note'].split('; ')]
+    blocks = []
+    for tried, control, settings, families in TRIAL_BLOCKS:
+        ours = [row for row in rows if row['model'] == tried and row['thinking'] in [pair[0] for pair in settings]]
+        trials = sorted({row['trial'] for row in ours})
+        if len(trials) != 1:
+            _invalid(name, f'{tried} has counted runs in {len(trials)} trials and not in one: {trials}')
+        there = [row for row in rows if row['trial'] == trials[0]]
+        lines = []
+        for pair in settings:
+            for family in families:
+                for model, thinking in zip((tried, control), pair):
+                    runs = [row for row in there if (row['model'], row['thinking'], _trial_family(row)) == (model, thinking, family)]
+                    where = f'{trials[0]}: {model}, thinking {thinking}, {family}'
+                    if not runs:
+                        _invalid(name, f'{where}: no counted run')
+                    if any(row['status'] not in ('scored', 'no answer') for row in runs):
+                        _invalid(name, f'{where}: the chart has no place for a run that ran out of memory')
+                    if any(len({row[k] for row in runs}) > 1 for k in ('quant', 'box', 'device')):
+                        _invalid(name, f'{where}: runs of more than one quant or device')
+                    key = 'task' if family == TRIAL_COUNT else 'seed'
+                    if family == TRIAL_COUNT:
+                        if any(row['status'] == 'no answer' for row in runs):
+                            _invalid(name, f'{where}: a count has no place for a run without an answer')
+                    elif len({row['task'] for row in runs}) > 1 or any(row['seed'] is None for row in runs):
+                        _invalid(name, f'{where}: more than one task, or a run without a seed')
+                    cells = [row[key] for row in runs]
+                    if twice := sorted({cell for cell in cells if cells.count(cell) > 1}):
+                        _invalid(name, f'{where}: twice there: {key} {twice[0]}')
+                    lines.append({'tried': model == tried, 'model': model, 'thinking': thinking, 'family': family, 'where': where,
+                                  'runs': sorted(runs, key=lambda row: row[key])})
+        shown = [run for line in lines for run in line['runs']]
+        for row in there:
+            if (row['model'], row['thinking']) in {(line['model'], line['thinking']) for line in lines} and row not in shown:
+                _invalid(name, f"{trials[0]}: {row['model']} ran {row['task']!r}, which the chart leaves out")
+        functions = {row['task'] for row in there if _trial_family(row) == TRIAL_COUNT}
+        for line in lines:
+            if line['family'] == TRIAL_COUNT and (missing := functions - {row['task'] for row in line['runs']}):
+                _invalid(name, f"{line['where']}: missing: {', '.join(sorted(missing))}")
+        blocks.append({'title': f'{tried} and {control} · {trials[0]}', 'lines': lines})
+
+    seeded = [line for block in blocks for line in block['lines'] if line['family'] != TRIAL_COUNT]
+    seeds = sorted({row['seed'] for line in seeded for row in line['runs']})
+    for line in seeded:
+        if missing := set(seeds) - {row['seed'] for row in line['runs']}:
+            _invalid(name, f"{line['where']}: missing: seed {', '.join(map(str, sorted(missing)))}")
+    places = {(row['box'], row['device']) for block in blocks for line in block['lines'] for row in line['runs']}
+    if len(places) != 1 or not places <= set(QWEN4_PLACES):
+        _invalid(name, f'the runs of the chart are not on one published device: {sorted(places)}')
+    # A control that stands in two trials with one setting is one set of replies there, and the subtitle says so.
+    controls = {}
+    for line in seeded:
+        if not line['tried']:
+            controls.setdefault((line['model'], line['thinking'], line['family']), []).append(
+                [(row['status'], row['points']) for row in line['runs']])
+    repeated = {key: runs for key, runs in controls.items() if len(runs) > 1}
+    for key, runs in repeated.items():
+        if any(other != runs[0] for other in runs):
+            _invalid(name, f'{key}: the points differ between two trials, but the chart calls them the same replies')
+    return blocks, seeds, places.pop(), repeated
+
+
 def _qwen4_mtp():
     name = 'qwen4_mtp.csv'
     setting = ('quant', 'box', 'device', 'moe_layers_on_cpu')
@@ -1434,6 +1559,10 @@ print(f'qwen4 gate: OK — {len(qwen4_variants)} variant rows match the operatin
       f'{len(qwen4_tasks)} task and {len(qwen4_timings)} timing rows are consistent')
 draft_models = _draft_models()
 print(f'draft gate: OK — {len(draft_models)} rows, {len({_draft_setting(row) for row in draft_models})} settings')
+model_trials = _trial_rows()
+trial_blocks, trial_seeds, trial_place, trial_repeated = _trial_blocks(model_trials)
+print(f'trial gate: OK — {len(model_trials)} rows, of which chart 10 draws '
+      f'{sum(len(line["runs"]) for block in trial_blocks for line in block["lines"])} in {len(trial_blocks)} trials')
 
 # The first three hues of a palette checked for colour vision deficiency on this background, one for each device.
 PLACE_SCALE = {'domain': [QWEN4_PLACES[k] for k in (('box-b', 'dgpu-b'), ('box-b', 'igpu'), ('box-a', 'dgpu-a'))],
@@ -1631,6 +1760,124 @@ panel9 = {
 }
 
 
+# The control has the colour of the baseline in panels 8 and 9, the tried model the one beside it.
+TRIAL_INK = dict(zip((False, True), MTP_SCALE['range']))
+TRIAL_SHAPE = {False: 'square', True: 'circle'}
+TRIAL_CROSS = 'M-0.5,-0.5L0.5,0.5M-0.5,0.5L0.5,-0.5'
+TRIAL_STEP = 9.5        # from one seed to the next, a little more than a mark is high, so that no mark hides another
+TRIAL_ROW = TRIAL_STEP * len(trial_seeds) + 7
+TRIAL_GAP = 12
+NUMBER_WORDS = 'no one two three four five six seven eight nine ten eleven twelve'.split()
+
+
+def _in_words(count):
+    return NUMBER_WORDS[count] if count < len(NUMBER_WORDS) else str(count)
+
+
+def _trial_mark(kind, tried):
+    """One run on the scale is a filled mark, a run without an answer a cross, a count of several tasks a hollow mark."""
+    ink = TRIAL_INK[tried]
+    look = {'run': {'shape': TRIAL_SHAPE[tried], 'size': 58, 'fill': ink, 'stroke': None},
+            'no answer': {'shape': TRIAL_CROSS, 'size': 190, 'fill': None, 'stroke': ink, 'strokeWidth': 2.2},
+            'count': {'shape': TRIAL_SHAPE[tried], 'size': 150, 'fill': BG, 'stroke': ink, 'strokeWidth': 2.5}}[kind]
+    return {'type': 'point', 'opacity': 1, **look}
+
+
+def _trial_text(x, field, align='left', dy=0, size=12, weight='normal', ink=FG):
+    return {'mark': {'type': 'text', 'x': x, 'dy': dy, 'align': align, 'baseline': 'middle', 'fontSize': size, 'fontWeight': weight,
+                     'color': ink}, 'encoding': {'text': {'field': field}}}
+
+
+def _trial_block(block):
+    names, marks, top, height = [], [], 0, 0
+    for line in block['lines']:
+        # The control stands under its tried model, and a gap follows each pair.
+        middle = height + TRIAL_ROW / 2
+        runs, counted = line['runs'], line['family'] == TRIAL_COUNT
+        if line['tried']:
+            top = height
+            total = f"{runs[0]['points_total']} point each" if counted else runs[0]['task'].partition(', ')[2]
+            names.append({'y': top + TRIAL_ROW, 'task': f"{line['family']}s" if counted else line['family'], 'total': total})
+        if counted:
+            points, total = sum(run['points'] for run in runs), sum(run['points_total'] for run in runs)
+            marks.append({'y': middle, 'tried': line['tried'], 'kind': 'count', 'share': 100 * points / total,
+                          'points': points, 'total': total, 'model': line['model'], 'thinking': line['thinking'], 'task': line['family']})
+            text = f'{points} of {total}'
+        else:
+            for place, run in enumerate(runs):
+                mark = {'y': middle + (place - (len(runs) - 1) / 2) * TRIAL_STEP, 'tried': line['tried'], 'kind': 'run',
+                        'seed': run['seed'], 'model': line['model'], 'thinking': line['thinking'], 'task': run['task']}
+                if run['status'] == 'scored':
+                    mark.update(points=run['points'], total=run['points_total'], share=100 * run['points'] / run['points_total'])
+                else:
+                    mark['kind'] = 'no answer'
+                marks.append(mark)
+            text = f"{', '.join(str(run['points']) if run['status'] == 'scored' else '–' for run in runs)} of {runs[0]['points_total']}"
+        thinking = f"thinking {line['thinking']}" if line['thinking'] == 'off' else line['thinking']
+        names.append({'y': middle, 'model': line['model'], 'setting': f"{thinking} · {runs[0]['quant']}", 'text': text})
+        height += TRIAL_ROW + (0 if line['tried'] else TRIAL_GAP)
+    height -= TRIAL_GAP
+    y = {'field': 'y', 'type': 'quantitative', 'axis': None, 'scale': {'domain': [0, height], 'range': [0, height], 'nice': False}}
+    x = {'field': 'share', 'type': 'quantitative', 'title': "% of the task's points", 'scale': {'domain': [0, 100], 'nice': False},
+         'axis': {'tickCount': 5}}
+    rules = [{'y': row['y'] - TRIAL_ROW - TRIAL_GAP / 2} for row in names if 'task' in row and row['y'] > TRIAL_ROW]
+
+    def view(width, title, values, layer):
+        return {'title': {'text': title, 'fontSize': 11.5, 'fontWeight': 'normal', 'color': MUTED, 'anchor': 'start', 'frame': 'group', 'offset': 8},
+                'width': width, 'height': height, 'data': {'values': values}, 'encoding': {'y': y},
+                'layer': [{'data': {'values': rules}, 'mark': {'type': 'rule', 'color': GRID}}, *layer]}
+
+    def points(kind, **encoding):
+        return [{'transform': [{'filter': f"datum.kind == '{kind}' && {'' if tried else '!'}datum.tried"}],
+                 'mark': _trial_mark(kind, tried), 'encoding': encoding} for tried in (True, False)]
+
+    tasks, models = [row for row in names if 'task' in row], [row for row in names if 'model' in row]
+    left = view(336, 'task and model', [], [
+        {'data': {'values': tasks}, 'layer': [_trial_text(0, 'task', dy=-7, size=13, weight='bold'), _trial_text(0, 'total', dy=8, size=11, ink=MUTED)]},
+        {'data': {'values': models}, 'layer': [_trial_text(336, 'model', 'right', dy=-7, size=12), _trial_text(336, 'setting', 'right', dy=7, size=11, ink=MUTED)]}])
+    seeds = ', '.join(map(str, trial_seeds))
+    return {'title': {'text': block['title'], 'color': FG, 'fontSize': 14, 'anchor': 'start', 'offset': 8},
+            'hconcat': [left,
+                        view(276, 'each run', marks, points('run', x=x) + points('count', x=x)),
+                        view(58, 'no answer', marks, points('no answer', x={'value': 29})),
+                        view(118, f'points, seeds {seeds}', models, [_trial_text(0, 'text')])],
+            'spacing': 18, 'bounds': 'flush'}       # a mark on 0 or 100 % does not move the columns
+
+
+def _trial_key():
+    """The marks of the chart with their names, in one line."""
+    entries = [('run', (True,), 'one run, tried model', 0), ('run', (False,), 'one run, its control', 170),
+               ('no answer', (True, False), 'run without an answer (– in the points)', 330),
+               ('count', (True, False), 'count of the small functions', 626)]
+    layer = []
+    for kind, sides, words, at in entries:
+        for place, tried in enumerate(sides):
+            layer.append({'data': {'values': [{}]}, 'mark': {**_trial_mark(kind, tried), 'x': at + 7 + 20 * place, 'y': 9}})
+        layer.append({'data': {'values': [{'words': words}]},
+                      'mark': {'type': 'text', 'x': at - 1 + 20 * len(sides), 'y': 9, 'align': 'left', 'baseline': 'middle',
+                               'fontSize': 11.5, 'color': FG}, 'encoding': {'text': {'field': 'words'}}})
+    return {'width': 846, 'height': 18, 'layer': layer}
+
+
+_lines = [line for block in trial_blocks for line in block['lines']]
+_months = dict.fromkeys(time.strftime('%B %Y', time.strptime(run['date'], '%Y-%m-%d')) for line in _lines for run in line['runs'])
+_repeat = ' and '.join(dict.fromkeys(f'{model.split("-")[0]} controls with thinking {thinking}' for model, thinking, _ in trial_repeated))
+_functions = max(len(line['runs']) for line in _lines if line['family'] == TRIAL_COUNT)
+sub10 = [f"One mark is one run: its share of the task's points. {_in_words(len(trial_seeds)).capitalize()} seeds for each model and task, "
+         f"top to bottom, all on the {QWEN4_PLACES[trial_place].split(' · ')[1]}.",
+         f"Thinking was {' or '.join(sorted({line['thinking'] for line in _lines}, key='off'.__ne__))}, as each row says. "
+         'A run without an answer is not a 0 and has its own column.',
+         f'The two {_repeat} are the same {_in_words(sum(len(runs[0]) for runs in trial_repeated.values()))} replies: one sample, not two.',
+         f"The {_in_words(_functions)} small functions had one run each, so they are one count. "
+         "The chart ranks nothing beyond each trial's own question."]
+panel10 = {
+    'title': {'text': f"Model trials, {' and '.join(_months)} — the points of every run", 'subtitle': sub10,
+              'anchor': 'start', 'color': FG, 'fontSize': 18, 'subtitleColor': MUTED, 'subtitleFontSize': 11.5, 'offset': 14},
+    'vconcat': [_trial_key(), *map(_trial_block, trial_blocks)],
+    'spacing': 22,
+}
+
+
 def _png_description(png, description):
     """Retain the human-readable subtitle as standard PNG Description metadata."""
     import struct, zlib
@@ -1658,10 +1905,13 @@ for name, panel in [("01_peak_throughput", panel1),
                     ("06_undervolt_vs_stock", panel6),
                     ("07_qwen4_variants", panel7),
                     ("08_qwen4_mtp", panel8),
-                    ("09_draft_models", panel9)]:
+                    ("09_draft_models", panel9),
+                    ("10_model_trials", panel10)]:
     spec = dict(COMMON); spec.update(panel)
     png = vlc.vegalite_to_png(json.dumps(spec), scale=2)
     if name == "06_undervolt_vs_stock":
         png = _png_description(png, sub6)
+    if name == "10_model_trials":
+        png = _png_description(png, ' '.join(sub10))
     open(OUT + name + ".png", "wb").write(png)
     print(f"  {name}.png  {len(png):,} bytes")

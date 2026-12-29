@@ -211,7 +211,8 @@ The counts for `version ranges` of that day are in `qwen4_tasks.csv`; here is on
 
 **These samples rank nothing beyond the question of their own trial.** Most cells are one run, the others three seeds.
 The six replies of the Qwen4 control without thinking are the same text in both tool loops, so they are one sample and
-not two.
+not two. Chart 10 draws the three trials with a decision from this file alone, one mark for each run, and gives the runs
+without an answer a column of their own.
 
 ## Files
 
@@ -227,9 +228,10 @@ not two.
 | `07_qwen4_variants.png` | Qwen4 decode and prompt speed against file size, by device; hollow points have experts on the CPU |
 | `08_qwen4_mtp.png` | Qwen4 with multi-token prediction off and on, code and prose prompt, with run counts |
 | `09_draft_models.png` | two models on the R9700 without drafting and with each drafter, four prompts each |
+| `10_model_trials.png` | three model trials of December 2026 beside their controls, one mark per run on one scale; runs without an answer stand apart |
 | `draft_models.csv` | the data of chart 09, with the spread of the runs and the counts of drafts |
 | `qwen4_variants.csv`, `qwen4_mtp.csv` | the data of charts 07 and 08, with the settings that ran out of memory |
-| `model_trials.csv` | points of the models tried in December 2026 and of their controls, one row per run |
+| `model_trials.csv` | points of the models tried in December 2026 and of their controls, one row per run; the data of chart 10 |
 | `qwen4_tasks.csv`, `qwen4_timings.csv` | task counts and times of Qwen4, other local models and cloud models; tables in the root README |
 | `power_undervolt.csv` | ten power-study configuration summaries, including separate sustain and parity rows |
 | `gpu_bench.py` | written-down method, stdlib only; endpoint supplied explicitly |
@@ -238,7 +240,7 @@ not two.
 | `boxa_v2.jsonl`, `boxb_v2.jsonl` | original stock requests, including warm-ups and Box B sustain |
 | `boxa_v2.jsonl.telemetry.jsonl`, `boxb_v2.jsonl.telemetry.jsonl` | corresponding 1 Hz telemetry streams |
 | `boxb_d1parity.jsonl`, `boxb_d1parity.jsonl.telemetry.jsonl` | post-reboot parity requests and telemetry |
-| `make_charts.py` | regenerates all nine images; throughput panels from `local_model_throughput.csv`, panel 06 from `power_undervolt.csv`, panels 07 and 08 from the Qwen4 files, panel 09 from `draft_models.csv` |
+| `make_charts.py` | regenerates all ten images; throughput panels from `local_model_throughput.csv`, panel 06 from `power_undervolt.csv`, panels 07 and 08 from the Qwen4 files, panel 09 from `draft_models.csv`, panel 10 from `model_trials.csv` |
 
 ## Reproducing
 
@@ -249,7 +251,7 @@ not two.
 script is a view of it. Two copies of a number that can drift silently is the defect this repo
 exists to argue against, so the check fails loudly rather than rendering a stale chart.
 
-The same invocation validates `power_undervolt.csv` for the sixth image, the four `qwen4_*.csv` files for the seventh and the eighth and for the tables in the root README, and `draft_models.csv` for the ninth. A missing source CSV exits 2 before any image is written. In the Qwen4 files these exit 1: a column that is not documented; a number that is not plain digits; a row that repeats another, also in another spelling; a status, context, unit or quant that is not one of the recorded ones; a prompt longer than its context; more drafts accepted than offered; a score without a valid session; half of an off/on pair; and a word that the rules do not give or that lacks one of the two Qwen4 quants. A speed in `qwen4_variants.csv` must stand in the operating log with the same quant, device, layers on the CPU, test, context, prompt and n; for the log these are read from `condition`, and a Qwen4 row that does not state them exits 1 too. Invalid power data, chart/source disagreement or a before/after mean that would mix decode and prompt processing exits 1, and so does a row of a retained record or of its telemetry that is not a JSON object, which is named by file and line. A value of the wrong kind in a field that the check uses, or one that is no usable number (text for a time, NaN for a wattage), exits 1 as well; a field that it does not use is not judged. Existing images are not refreshed on those failures. The previous script read the throughput CSV at module import and raised a traceback with exit 1 before reaching its documented missing-source exit 2; the existence checks now run before that read. Chart/data agreement cannot by itself establish that a workload was measured correctly.
+The same invocation validates `power_undervolt.csv` for the sixth image, the four `qwen4_*.csv` files for the seventh and the eighth and for the tables in the root README, `draft_models.csv` for the ninth and `model_trials.csv` for the tenth. A missing source CSV exits 2 before any image is written. In the Qwen4 files these exit 1: a column that is not documented; a number that is not plain digits; a row that repeats another, also in another spelling; a status, context, unit or quant that is not one of the recorded ones; a prompt longer than its context; more drafts accepted than offered; a score without a valid session; half of an off/on pair; and a word that the rules do not give or that lacks one of the two Qwen4 quants. A speed in `qwen4_variants.csv` must stand in the operating log with the same quant, device, layers on the CPU, test, context, prompt and n; for the log these are read from `condition`, and a Qwen4 row that does not state them exits 1 too. In `model_trials.csv` these exit 1: points above the total, a total that is not that of the task, an unknown status or one that does not fit the points and the note, a repeated run, a run that chart 10 needs and that is missing or there twice, and points that differ between the two Qwen4 controls that the chart calls the same replies. Invalid power data, chart/source disagreement or a before/after mean that would mix decode and prompt processing exits 1, and so does a row of a retained record or of its telemetry that is not a JSON object, which is named by file and line. A value of the wrong kind in a field that the check uses, or one that is no usable number (text for a time, NaN for a wattage), exits 1 as well; a field that it does not use is not judged. Existing images are not refreshed on those failures. The previous script read the throughput CSV at module import and raised a traceback with exit 1 before reaching its documented missing-source exit 2; the existence checks now run before that read. Chart/data agreement cannot by itself establish that a workload was measured correctly.
 
 ## Planned
 

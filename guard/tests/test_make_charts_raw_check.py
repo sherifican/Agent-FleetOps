@@ -96,7 +96,7 @@ def test_every_shipped_row_passes(bench):
     assert result.returncode == 0, result.stderr
     assert "raw cross-check: OK" in result.stdout
     assert f" {len(LABELS)} summaries re-derived" in result.stdout
-    assert len(list(bench.glob("*.png"))) == 9
+    assert len(list(bench.glob("*.png"))) == 10
 
 
 @pytest.mark.parametrize("step", [1, -1])

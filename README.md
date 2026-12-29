@@ -535,9 +535,10 @@ measured on the same two GPUs months later with another tool, so its split is in
 
 `bench/device_split_bench.py` is the written-down method for those eight cells — the originals came from an ad-hoc command on the second box, and this file is that protocol recorded so the comparison can be re-run rather than taken on trust. It drives one model onto each GPU through `options.main_gpu`, discards a warm-up so model-load time is not counted as decode rate, and **asks the runtime to unload between devices** — without that, the second request quietly reuses the copy already resident on the first device and the run reports that device twice, which is the exact failure the benchmark exists to detect. ⚠ **That unload is requested, not verified:** `unload()` runs `ollama stop` with `capture_output=True` and never inspects its return code, and `one_rep()` asks for `options.main_gpu` without observing where the model actually ended up. If a stop fails silently, both bars can measure the same device — the failure this method is meant to prevent. Check the unload, or confirm residency per device, before trusting a fresh run.
 
-`bench/make_charts.py` regenerates all nine images from the CSVs in `bench/`, and **fails closed** before rendering:
-exit 1 on chart/data disagreement or invalid power-study, Qwen4 or drafting data, exit 2 when a source CSV is absent —
-unverifiable is not the same as clean.
+`bench/make_charts.py` regenerates all ten images from the CSVs in `bench/`, and **fails closed** before rendering:
+exit 1 on chart/data disagreement or invalid power-study, Qwen4, drafting or model-trial data, exit 2 when a source CSV
+is absent — unverifiable is not the same as clean. Panel 10, the [model trials](#models-tried-in-december-2026), comes
+from `bench/model_trials.csv` alone.
 
 ### Power before tuning: stock measurements, undervolt pending
 
@@ -868,6 +869,12 @@ it needs no discrete card at all.
 | IteraCoder-27B-v3 | Better than qwen3.8 at a text splitter? | 50, 5, 31 against 50, 50, 50 of 50 | not adopted |
 | IteraCoder-27B-v3 | Better than qwen3.8 at a module repair? | 4, 7, 14 against 15, 15, 11 of 16 | not adopted |
 | IteraCoder-27B-v3 | Better than qwen3.8 at small functions? | 8 against 9 of 12, one run each | not adopted |
+
+![The points of every run of three model trials, one mark for each run, as a share of the points of its task. The runs
+of Muse-Glimmer lie beside those of Qwen4 on both tasks. Agent-Venus with thinking off lies lower than Qwen4 on the
+module repair; at low effort both models have two runs in a column of their own for no answer. The runs of IteraCoder
+spread from none of the points to all of them, those of qwen3.8 stay in the upper third. The small functions are one
+count for each model.](bench/10_model_trials.png)
 
 All rows are from the R9700, and I wrote the rules for a decision before the runs. Qwen4 is Qwen4-35B-A3B UD-Q6_K, and
 qwen3.8 is qwen3.8:27b. Thinking was off, except for Muse-Glimmer, which ran at low effort. The first two models could
