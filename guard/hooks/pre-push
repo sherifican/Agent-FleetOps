@@ -128,7 +128,8 @@ prepare_archive() {
       -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_NAMESPACE \
       git init -q --bare --template= --object-format="$format" "$scratch/archive.git" ||
     block "cannot prepare archive repository."
-  mkdir -p "$scratch/archive.git/info" ||
+  # Without -p: GNU mkdir would first ask for each folder above it as well, which are not this hook's to make.
+  [ -d "$scratch/archive.git/info" ] || mkdir "$scratch/archive.git/info" ||
     block "cannot create archive attributes directory."
   printf '* %s\n' '-export-ignore -export-subst -filter -ident -text -eol -working-tree-encoding' \
       > "$scratch/archive.git/info/attributes" ||

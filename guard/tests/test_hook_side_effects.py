@@ -110,7 +110,7 @@ DECLARED = {
             Allow(_WORK, "`push_input=$(mktemp)` and `scratch=$(mktemp -d)`, both removed by the EXIT trap"),
             Allow(_WORK + "/destination", "load_destination: what `git ls-remote` printed"),
             Allow(_WORK + "/archive.git", "prepare_archive: `git init --bare`"),
-            Allow(_WORK + "/archive.git/**", "prepare_archive: `git init --bare`, `mkdir -p` and `info/attributes`"),
+            Allow(_WORK + "/archive.git/**", "prepare_archive: `git init --bare`, `mkdir` and `info/attributes`"),
             Allow(_WORK + "/tree-entries", "`git ls-tree -r`"),
             Allow(_WORK + "/scan-output", "what the scanner printed on the tree of a commit"),
             Allow(_WORK + "/exemptions", "PY_EXEMPTIONS: the rows of scan_allow.tsv that hid a match"),
@@ -612,6 +612,15 @@ def test_a_row_added_to_the_seen_running_in_table_without_a_declaration_is_named
 def test_a_shipped_guard_does_only_what_is_declared(run_once, guard, kind):
     case = CASES[guard][kind]
     judge(guard, run_once(guard, kind), DECLARED[guard], case.status, case.says)
+
+
+def test_the_push_hook_makes_its_directory_without_asking_for_those_above_it():
+    """GNU's `mkdir -p` tries to make every folder of the path, the Rust one only the last. With the first, strace saw the
+    hook try to write outside its directory, so the inputs above failed on one system and passed on another."""
+    text = (ROOT / PRE_PUSH).read_text(encoding="utf-8")
+    commands = [line for line in text.splitlines() if re.search(r"(^|[|&;]|\s)mkdir\s", line.split("#")[0])]
+    assert commands != []
+    assert [line for line in commands if re.search(r"\smkdir\s+(-\w*p|--parents)", " " + line)] == []
 
 
 PYCACHE_LINK = "bytecode-directory-is-a-link"
