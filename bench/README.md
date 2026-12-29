@@ -175,6 +175,44 @@ answer was, character for character, the one without drafting; it says nothing a
 
 These speeds are not in the operating log, except where a row of `qwen3.8:27b` says `drafts` in its `condition`.
 
+## Model trials
+
+**`model_trials.csv`** has the points of the models that I tried in December 2026, and of the controls beside them:
+288 rows. A row is one run: one model with one setting on one task with one seed. The decisions are in the [root
+README](../README.md#models-tried-in-december-2026), the decode speeds of the three new models in
+`local_model_throughput.csv`.
+
+**Runs that failed are rows.** `status` is `scored`, `no answer` or `out of memory`. A run without an answer has empty
+`points`. Where a rule of the trial counts such a run as 0, the cell is 0 and `note` says so. `no answer` means that
+the reply held no text and no tool call. In the tool loop it also means a last reply that was cut off inside its code;
+the one-shot trial scores such a reply as it stands, so there it is `scored` with 0. An empty `seed`, `quant` or
+`wall_seconds` means that the record has none. `thinking` is `not set` where the request did not say. The two limits
+of the one-shot trial have their own `trial` name.
+
+The tasks, one point for each case, claim or check:
+
+- `version ranges, 48 cases`: write a function that says whether a version number lies in a range.
+- `text splitter, 50 cases`: write a function that splits a line into words as a shell does.
+- `private module repair, 16 checks`: repair a small Python module until it follows a page of rules. Six of the checks
+  are required. The task is not published.
+- `small function: ...`: twelve short Python functions, one point each if every case is right.
+- `one function, 8 cases`: write one function from a description.
+- `seeded bugs, 5 issues`: name the faults that were planted in a short script.
+- `claims against evidence, 13 claims`: say for each claim whether the evidence supports it.
+- `review of real code, 5 flaws`: find the known flaws of a function in use.
+- `cause of a failed run, 4 points`: find out from a description why a test run of a model failed.
+- `tool call from an image` and `tool call from a text`: click one named button on a drawn screen, with a tool call.
+  The text is a list of the buttons and their places. The point needs a valid call and a click inside the button.
+  `flat schema` is the same tool with a simpler description of its fields.
+
+`tool loop` means that the model could run code before its final answer, `one shot` that it had one reply. The cloud
+models did the six tasks of 2026-12-08 in one session that could run code, the local ones had one reply for each task.
+The counts for `version ranges` of that day are in `qwen4_tasks.csv`; here is only the run that gave no answer.
+
+**These samples rank nothing beyond the question of their own trial.** Most cells are one run, the others three seeds.
+The six replies of the Qwen4 control without thinking are the same text in both tool loops, so they are one sample and
+not two.
+
 ## Files
 
 | file | what it is |
@@ -191,6 +229,7 @@ These speeds are not in the operating log, except where a row of `qwen3.8:27b` s
 | `09_draft_models.png` | two models on the R9700 without drafting and with each drafter, four prompts each |
 | `draft_models.csv` | the data of chart 09, with the spread of the runs and the counts of drafts |
 | `qwen4_variants.csv`, `qwen4_mtp.csv` | the data of charts 07 and 08, with the settings that ran out of memory |
+| `model_trials.csv` | points of the models tried in December 2026 and of their controls, one row per run |
 | `qwen4_tasks.csv`, `qwen4_timings.csv` | task counts and times of Qwen4, other local models and cloud models; tables in the root README |
 | `power_undervolt.csv` | ten power-study configuration summaries, including separate sustain and parity rows |
 | `gpu_bench.py` | written-down method, stdlib only; endpoint supplied explicitly |

@@ -856,6 +856,30 @@ which the state of the box is not recorded.
 slice of the same LPDDR5 the CPU is using — is the row most likely to change what someone buys, because
 it needs no discrete card at all.
 
+### Models tried in December 2026
+
+| Model | Question | Points against the control's, seeds 1, 2, 3 | Decision |
+|---|---|---|---|
+| Muse-Glimmer-1.5-30B | Better than Qwen4 at version ranges? | 42, 48, 47 against 39, 48, 47 of 48 | reserve |
+| Muse-Glimmer-1.5-30B | Better than Qwen4 at a module repair? | 15, 15, 15 against 15, 15, 15 of 16 | reserve |
+| Agent-Venus-35BA3B | As good as Qwen4 at version ranges? | 44, 37, 46 against 39, 48, 47 of 48 | not adopted |
+| Agent-Venus-35BA3B | As good as Qwen4 at a module repair? | 14, 14, 11 against 15, 15, 15 of 16 | not adopted |
+| IteraCoder-27B-v3 | Better than qwen3.8 at version ranges? | 0, 23, 32 against 46, 44, 43 of 48 | not adopted |
+| IteraCoder-27B-v3 | Better than qwen3.8 at a text splitter? | 50, 5, 31 against 50, 50, 50 of 50 | not adopted |
+| IteraCoder-27B-v3 | Better than qwen3.8 at a module repair? | 4, 7, 14 against 15, 15, 11 of 16 | not adopted |
+| IteraCoder-27B-v3 | Better than qwen3.8 at small functions? | 8 against 9 of 12, one run each | not adopted |
+
+All rows are from the R9700, and I wrote the rules for a decision before the runs. Qwen4 is Qwen4-35B-A3B UD-Q6_K, and
+qwen3.8 is qwen3.8:27b. Thinking was off, except for Muse-Glimmer, which ran at low effort. The first two models could
+run their code before they answered, IteraCoder had one reply. Muse-Glimmer has no more points than Qwen4 on the
+repair, but each of its six runs was faster than every run of Qwen4, so it stays as a reserve. The 0 of IteraCoder is
+a reply that opens its code block twice; without the second opening it gets 45, and the decision is the same.
+
+Three seeds on a few small Python tasks answer these questions and no others, and they are no ranking. Runs that gave
+no answer count too: at low effort Agent-Venus and Qwen4 each had two of six, and at higher effort Muse-Glimmer had
+none that answered. Every run is in `bench/model_trials.csv`, with those of two other trials that are not in this
+table; [bench/README.md](bench/README.md#model-trials) says how to read it.
+
 ## The guard ladder
 
 ![The guard ladder: run_guards.sh runs eight guards in order, and always all eight. A bad result is recorded and the next rung runs; there is one exit code, after rung 8. Pass 1, with --with-canary: rung 1 finds a guard not shown to fail (VACUOUS, NOT_APPLIED or BAD_FIXTURE). A violation is recorded, nothing below it is certified, the other seven rungs run, and the exit code is 1. Pass 2, with --with-canary: every rung holds, exit code 0, clean. Pass 3, the default run: rung 7 is a dry run that checks wiring and probes no leg. That is recorded as unmeasured, rung 8 runs, and the exit code is 2, which wins over 1.](docs/anim/guard-ladder.gif)
