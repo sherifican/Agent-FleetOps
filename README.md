@@ -65,8 +65,8 @@ flowchart TD
     W --> C["curation loop <br/>EVOLVE - propose rule changes"]
     C --> H["review panel <br/>verifier first, then independent-model vote"]
     H --> A["deterministic apply <br/>exact-match or refuse"] --> D["second-model diff audit"] --> R["(git - tracked edits revertible)"]
-    style TP fill:#1a3a2a,stroke:#39d36f
-    style H fill:#3a2a1a,stroke:#ffb347
+    style TP fill:#1a3a2a,stroke:#39d36f,color:#ffffff
+    style H fill:#3a2a1a,stroke:#ffb347,color:#ffffff
 ```
 
 </details>
@@ -826,8 +826,8 @@ flowchart LR
     UM -->|the next rung runs| T8
     T7 -->|with --with-canary| T8["8 - repo shape"]
     T8 --> EX(["one exit code <br/>0 clean, 1 violation, 2 unmeasured <br/>2 wins over 1"])
-    style X1 fill:#3a1a1a,stroke:#e63946
-    style UM fill:#3a2a1a,stroke:#ffb347
+    style X1 fill:#3a1a1a,stroke:#e63946,color:#ffffff
+    style UM fill:#3a2a1a,stroke:#ffb347,color:#ffffff
 ```
 
 </details>
@@ -990,8 +990,8 @@ flowchart TD
     Q2 -->|yes| Q3{"eyeballed raw inputs <br/>and outputs?"}
     Q3 -->|yes| T([trust the result])
     Q3 -->|no| NC["still a claim <br/>look at the raw data first"]
-    style DEC fill:#3a1a1a,stroke:#e63946
-    style INF fill:#3a1a1a,stroke:#e63946
+    style DEC fill:#3a1a1a,stroke:#e63946,color:#ffffff
+    style INF fill:#3a1a1a,stroke:#e63946,color:#ffffff
 ```
 
 </details>

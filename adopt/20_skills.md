@@ -8,7 +8,7 @@ The `skills/` directory is a library of agent procedures. Do not assume a destin
 
 ```bash
 find skills -mindepth 2 -maxdepth 2 -name SKILL.md -print | sort
-rg -n '(^name:|^description:|scripts/|https?://|~/|/home/|C:\\)' skills/*/SKILL.md
+grep -nE '(^name:|^description:|scripts/|https?://|~/|/home/|C:\\)' skills/*/SKILL.md
 ```
 
 **VERIFY — expected output:** a list of skill manifests and every portability-sensitive reference. The second command may print no path references; that is evidence only for the current manifest text, not for files it links to.

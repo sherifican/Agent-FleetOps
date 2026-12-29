@@ -28,24 +28,26 @@ retain the printed result together with the exit status.
 **ADOPTER COMMAND:**
 
 ```bash
-test -s adopt-scratch/inventory.md
-test -f skills/model-routing-table/SKILL.md
-test ! -e .driver_lock && test ! -e .driver_halt
-test -d adopt-scratch/curation/triggers
-test -s adopt-scratch/system-map/00-host.md
-./tui/.venv/bin/python - <<'PY'
+check() { if "$@"; then echo "ok: $*"; else echo "FAILED (exit $?): $*"; fi; }
+check test -s adopt-scratch/inventory.md
+check test -f skills/model-routing-table/SKILL.md
+check test ! -e .driver_lock
+check test ! -e .driver_halt
+check test -d adopt-scratch/curation/triggers
+check test -s adopt-scratch/system-map/00-host.md
+check ./tui/.venv/bin/python - <<'PY'
 from pathlib import Path
 from fleet_tui.sources.boxes import read_boxes
 print(read_boxes(Path('adopt-scratch/absent-boxes.json')))
 PY
-cd tui && .venv/bin/python -m pytest -q
-cd .. && python3 guard/teeth_prover.py
-python3 guard/contract_agreement.py
-python3 -m pytest guard/tests/ -q
+(cd tui && check .venv/bin/python -m pytest -q)
+check python3 guard/teeth_prover.py
+check python3 guard/contract_agreement.py
+check python3 -m pytest guard/tests/ -q
 guard/run_guards.sh; printf 'guard-runner-exit=%s\n' "$?"
 ```
 
-**VERIFY — expected output:** inventory, skill-manifest, clear-lock, curation-scaffold, and system-map checks must exit `0`; the box probe must print one `local` box; TUI pytest must exit `0`; Python 3.12 execution at this revision: 4133 passed, 1 skipped (the unavailable Unicode array w case). Python 3.11, 3.13 and 3.14 execution at this revision is unmeasured; from the skip conditions, expect `4133 passed, 1 skipped` on Python 3.11 and on baseline Python 3.13 (the unwritten Unicode 15.1.0 census) and `4134 passed` on Python 3.14, all of the same 4134 cases. A different count on Python 3.12 is a blocker; on another interpreter, record it as a finding. The teeth-prover, contract agreement, and guard tests must exit `0`; the default guard runner prints `UNMEASURED` and `guard-runner-exit=2` by design. Keep every literal output block and the TUI interpreter's readline backend. These are required results, not a record of an acceptance run.
+**VERIFY — expected output:** each check ends with a line of its own, `ok:` or `FAILED`, and a failed one does not stop the rest, so read all of them. Inventory, skill-manifest, clear-lock, curation-scaffold, and system-map checks must print `ok:`; the box probe must print one `local` box; TUI pytest must print `ok:`; Python 3.12 execution at this revision: 4133 passed, 1 skipped (the unavailable Unicode array w case). Python 3.11, 3.13 and 3.14 execution at this revision is unmeasured; from the skip conditions, expect `4133 passed, 1 skipped` on Python 3.11 and on baseline Python 3.13 (the unwritten Unicode 15.1.0 census) and `4134 passed` on Python 3.14, all of the same 4134 cases. A different count on Python 3.12 is a blocker; on another interpreter, record it as a finding. The teeth-prover, contract agreement, and guard tests must print `ok:`; the default guard runner prints `UNMEASURED` and `guard-runner-exit=2` by design. Keep every literal output block and the TUI interpreter's readline backend. These are required results, not a record of an acceptance run.
 
 ## Fill before reporting
 

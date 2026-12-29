@@ -26,10 +26,11 @@ guessing. Show the human this remedy and let them decide:
 ```text
 Debian/Ubuntu:  sudo apt install python3-venv
 Fedora/RHEL:    sudo dnf install python3-devel
-Alternative (no install): python3 -m venv --system-site-packages tui/.venv
+Alternative (no install): python3 -m venv --without-pip --system-site-packages tui/.venv
 ```
 
-The alternative reuses system packages instead of installing into an isolated environment; note that
+The alternative needs a `pip` in the system's own Python (`python3 -m pip --version` must answer), because
+the environment then borrows that one. It reuses system packages instead of installing into an isolated environment; note that
 trade-off to the human rather than choosing it silently.
 
 
@@ -83,7 +84,11 @@ if [ -e "$HOME/.fleet_tui/boxes.json" ] || [ -L "$HOME/.fleet_tui/boxes.json" ];
 else
     cp tui/docs/boxes.example.json "$HOME/.fleet_tui/boxes.json"
 fi
-${EDITOR:-vi} "$HOME/.fleet_tui/boxes.json"
+```
+
+Now edit `~/.fleet_tui/boxes.json`: a person can use any editor, an agent its own file tool. Then check it:
+
+```bash
 ./tui/.venv/bin/python - <<'PY'
 from fleet_tui.sources.boxes import read_boxes
 for box in read_boxes():
