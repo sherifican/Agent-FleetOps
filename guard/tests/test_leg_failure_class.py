@@ -33,6 +33,18 @@ def test_good_artifact_wins_even_against_the_quota_signature():
     assert v.outcome == OK
 
 
+@pytest.mark.parametrize("elapsed", [1425.0, 1500.0, 1600.0])
+def test_a_good_size_at_the_time_limit_says_that_it_may_be_cut(elapsed):
+    """The size decides, but a leg that was stopped can have written most of its report and not the end."""
+    v = c(rc=124, artifact_bytes=30000, elapsed_s=elapsed)
+    assert (v.outcome, v.signature) == (OK, "ok") and "time limit" in v.reason and "may be cut" in v.reason
+
+
+def test_control_a_good_size_in_time_says_nothing_about_the_limit():
+    assert "limit" not in c(artifact_bytes=30000, elapsed_s=1424.0).reason
+    assert "may be cut" not in c(rc=124, artifact_bytes=10, elapsed_s=1500.0).reason      # not OK: rule 3 says it already
+
+
 # --- rule 2: the kimi quota cap -----------------------------------------------------------------------
 
 def test_quota_cap_signature_is_TERMINAL():

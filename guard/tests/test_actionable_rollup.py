@@ -209,6 +209,28 @@ def test_a_note_goes_when_another_source_gave_the_value(order):
     assert "Bucket" not in row and row.count("no Priority column") == 1 and "unusable Priority cell" in row
 
 
+def _verdict(action, name="Foo"):
+    return WIDE + f"| {name} | x | Memory | {action} | P1 | r | 00:00 |\n"
+
+
+@pytest.mark.parametrize("order", [1, -1], ids=["result first", "final first"])
+def test_another_verdict_on_the_same_item_is_named(order):
+    """One leg refused what the final report recommends, and the row showed the recommendation alone."""
+    row = _shown(*[("RESULT", _verdict("REJECT")), ("FINAL", _verdict("VET"))][::order])["Foo"]
+    assert "| VET |" in row and row.count("<br>also REJECT (RESULT)") == 1 and "also VET" not in row
+
+
+def test_two_reports_of_one_kind_that_differ_are_named_too():
+    row = _shown(("RESULT", _verdict("VET")), ("RESULT", _verdict("REJECT")), ("RESULT", _verdict("REJECT")))["Foo"]
+    assert "| VET |" in row and row.count("also REJECT (RESULT)") == 1
+
+
+def test_control_one_verdict_has_no_other():
+    old = ("RESULT", "| Item | What | Bucket | Priority | Action | Why |\n|---|---|---|---|---|---|\n| Foo | x | Memory | P1 | \u2014 | r |\n")
+    assert "also" not in _shown(old, ("RESULT", _verdict("VET")), ("FINAL", _verdict("VET")))["Foo"]
+    assert "also" not in _shown(("FINAL", _verdict("VET")), ("RESULT", _verdict("REJECT", name="Bar")))["Foo"]
+
+
 def run_on(folder, reports, out):
     """The rollup as a program, over `reports` (name: text) in `folder`."""
     results = folder / "research" / "results"

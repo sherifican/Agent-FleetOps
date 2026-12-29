@@ -51,7 +51,8 @@ This file describes the answers from the sizes. The last three parameters add ST
 1. **OK** — `artifact_bytes >= min_artifact_bytes`. A good artifact ends the question regardless of
    rc. *Judge the artifact, never the exit code* — see [research-team protocol, failure handling](../../specs/research-team-protocol.md#failure-handling);
    the observed instance here was grok exiting `rc=2` on healthy runs.
-   signature `"ok"`.
+   signature `"ok"`. The size cannot show whether the end is missing. If the leg also used at least 95 % of
+   its time limit, the reason says that the end may be cut; the outcome stays OK.
 
 2. **TERMINAL / `"quota-cap"`** — `rc != 0` AND `stdout_bytes == 0` AND `stderr_bytes == 0` AND
    `elapsed_s < 60`. The observed Allegretto signature: fails fast and silent. Nothing to retry into.

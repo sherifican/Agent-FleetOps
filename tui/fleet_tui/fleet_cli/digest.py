@@ -138,7 +138,7 @@ def build_digest() -> dict:
 
 
 def condense(raw: str) -> str:
-    """Ask gemma4:12b to compress ``raw`` into a scannable digest. Returns ``raw`` on any error."""
+    """Ask gemma4:12b to compress ``raw`` into a scannable digest. Returns ``raw`` on any error and if the answer was cut."""
     system = (
         "You are Fleet's ops assistant. Compress this fleet-state dump into a short, "
         "scannable digest — <=15 lines, emoji ok. LEAD with anything urgent needing owner action."
@@ -156,6 +156,8 @@ def condense(raw: str) -> str:
     try:
         with urllib.request.urlopen(req, timeout=150) as resp:
             payload = json.loads(resp.read().decode("utf-8"))
+        if payload.get("done_reason") == "length":  # Answer was cut at the token limit
+            return raw
         content = (payload.get("message") or {}).get("content")
         return content if isinstance(content, str) and content.strip() else raw
     except Exception:
@@ -171,11 +173,30 @@ def send_telegram(text: str) -> bool:
         return False
 
 
+def counted(counts: dict) -> str:
+    parts = []
+    for name, label in [
+        ("pending_alerts", "alerts pending"),
+        ("services_down", "services down"),
+        ("jobs_fail", "jobs failed"),
+        ("open_feedback_debts", "feedback due"),
+    ]:
+        n = counts.get(name, 0)
+        if n:
+            parts.append(f"{n} {label}")
+    return f"counted by the program: {', '.join(parts)}" if parts else ""
+
+
 def run_digest(send: bool = False) -> dict:
     """build → condense → (optional) send. Never raises."""
     try:
         gathered = build_digest()
         condensed = condense(gathered["raw"])
+        # a model may leave an alert out.
+        if condensed != gathered["raw"]:
+            count_line = counted(gathered["counts"])
+            if count_line:
+                condensed += "\n" + count_line
         sent = bool(send and send_telegram(condensed))
         return {"ok": True, "text": condensed, "sent": sent, "counts": gathered.get("counts", {})}
     except Exception as exc:

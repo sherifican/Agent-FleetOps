@@ -192,13 +192,14 @@ def dedup(rows):
     for r in rows:
         k = tokenkey(r["item"]) or (r["item"].strip(),)      # `[]` has no word: only the same name merges
         if k not in by:
-            by[k] = dict(r, sources=set(), videos=set(), notes={})
+            by[k] = dict(r, sources=set(), videos=set(), notes={}, said={})
         cur = by[k]
         for column, notes in r["notes"].items():
             cur["notes"][column] = list(dict.fromkeys(cur["notes"].get(column, []) + notes))
         cur["sources"].add(r["source"])
         if r["video"]:
             cur["videos"].add(r["video"])
+        cur["said"].setdefault(r["action"], set()).add(r["source"])      # parse_tables gives no row without an action
         # prefer the higher-trust source's fields; prefer an explicit bucket/priority over an inferred one
         if SRC_TRUST.get(r["source"], 0) > SRC_TRUST.get(cur["source"], 0):
             for f in ("what", "why", "action", "ts", "source"):
@@ -213,6 +214,10 @@ def dedup(rows):
     for cur in by.values():
         given = {"Bucket": not cur["bucket_inferred"], "Priority": cur["prio"] != "—"}
         cur["notes"] = [note for column, notes in cur["notes"].items() if not given[column] for note in notes]
+        for action, sources in cur["said"].items():
+            if action != cur["action"]:
+                cur["notes"].append(f"also {action} ({'/'.join(sorted(sources))})")
+        del cur["said"]
     return list(by.values())
 
 
@@ -230,8 +235,8 @@ def render(items):
     out.append("")
     out.append("**Priority:** " + " · ".join(f"{p}: {by_p[p]}" for p in PRIOS if by_p[p]))
     out.append("")
-    out.append("> `⚠bucket` = the bucket was inferred from keywords. Row notes describe absent columns or cells "
-               "that did not supply a usable value.  "
+    out.append("> `⚠bucket` = the bucket was inferred from keywords. Row notes describe absent columns, "
+               "cells that did not supply a usable value, and each further action that a source gave for the item.  "
                "`src` = LEDGER/SYNTHESIS (vision) · RESULT (one unreconciled leg) · FINAL (reconciled + audited, "
                "highest trust). A single-leg RESULT row is **unverified** — confirm before adopting.")
     out.append("")
