@@ -39,6 +39,7 @@ import hashlib
 import json
 import os
 import re
+import shlex
 import shutil
 import socket
 import subprocess
@@ -551,10 +552,14 @@ def verdict(*args):
     return "pass", ""
 
 
-def run_case(guard, kind, base, observer=None):
+def skip_without_the_tools(guard):
     missing = [tool for tool in ("bash", "git", "python3", "tar") if shutil.which(tool, path=support.PATH) is None]
     if guard not in AUDITED and missing:
         pytest.skip(f"UNMEASURED: {guard}: not run: {', '.join(missing)} not found in {support.PATH}")
+
+
+def run_case(guard, kind, base, observer=None):
+    skip_without_the_tools(guard)
     arena = support.Arena(base)
     argv, cwd, stdin = CASES[guard][kind].prepare(arena)
     return support.run_guard(arena, argv, cwd, stdin, observer, python_guard=guard in AUDITED)
@@ -614,13 +619,24 @@ def test_a_shipped_guard_does_only_what_is_declared(run_once, guard, kind):
     judge(guard, run_once(guard, kind), DECLARED[guard], case.status, case.says)
 
 
-def test_the_push_hook_makes_its_directory_without_asking_for_those_above_it():
+@pytest.mark.parametrize("works", [True, False], ids=["made", "not-made"])
+def test_the_push_hook_asks_for_one_directory_and_refuses_without_it(tmp_path, works):
     """GNU's `mkdir -p` tries to make every folder of the path, the Rust one only the last. With the first, strace saw the
-    hook try to write outside its directory, so the inputs above failed on one system and passed on another."""
-    text = (ROOT / PRE_PUSH).read_text(encoding="utf-8")
-    commands = [line for line in text.splitlines() if re.search(r"(^|[|&;]|\s)mkdir\s", line.split("#")[0])]
-    assert commands != []
-    assert [line for line in commands if re.search(r"\smkdir\s+(-\w*p|--parents)", " " + line)] == []
+    hook try to write outside its directory, so the inputs above failed on one system and passed on another. Here a
+    `mkdir` of the test comes first in PATH and writes down what it is asked for, whichever one the system has."""
+    skip_without_the_tools(PRE_PUSH)
+    arena = support.Arena(tmp_path)
+    argv, cwd, stdin = CASES[PRE_PUSH]["ordinary"].prepare(arena)
+    real, asked = shutil.which("mkdir", path=support.PATH), tmp_path / "asked"
+    arena.write("bin/mkdir", f"#!/bin/sh\nprintf '%s\\n' \"$#\" \"$@\" >> {shlex.quote(str(asked))}\n"
+                + (f'exec {shlex.quote(real)} "$@"\n' if works else "exit 1\n"), 0o755)
+    done = subprocess.run(argv, cwd=cwd, input=stdin, capture_output=True,
+                          env={**arena.env, "PATH": arena.path("bin") + ":" + support.PATH})
+    count, *names = asked.read_text(encoding="utf-8").splitlines()
+    assert (count, len(names)) == ("1", 1)                  # one call, with one argument: no option in any spelling
+    assert support.path_matches(arena.label(names[0]), _WORK + "/archive.git/info")
+    assert done.returncode == (0 if works else 1), (done.stdout, done.stderr)
+    assert (b"scanned 1 distinct" if works else b"cannot create archive attributes directory") in done.stdout + done.stderr
 
 
 PYCACHE_LINK = "bytecode-directory-is-a-link"

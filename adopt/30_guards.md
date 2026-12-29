@@ -31,8 +31,12 @@ python3 --version
 **ADOPTER COMMAND:**
 
 ```bash
-python3 guard/contract_agreement.py; printf 'agreement-exit=%s\n' "$?"
-python3 -m pytest guard/tests/ -q; printf 'guard-tests-exit=%s\n' "$?"
+(
+agreement=0; python3 guard/contract_agreement.py || agreement=$?
+tests=0; python3 -m pytest guard/tests/ -q || tests=$?
+printf 'agreement-exit=%s\nguard-tests-exit=%s\n' "$agreement" "$tests"
+[ "$agreement" -eq 0 ] && [ "$tests" -eq 0 ]
+)
 ```
 
 Run time of the second command by itself: 11 minutes on a local machine for an earlier revision, and
@@ -41,7 +45,7 @@ there is only a time for its whole guard step, 10 minutes for an older revision:
 and the shorter checks around it, but not the aggregate runner. The aggregate runner in step 3 starts the
 same tests a second time, so step 3 takes about as long again.
 
-**VERIFY — expected output:** `agreement-exit=0` and `guard-tests-exit=0`. The first command prints agreement rows; the second reports the guard test count. Keep the literal output with the adoption record.
+**VERIFY — expected output:** `agreement-exit=0` and `guard-tests-exit=0` as the last two lines. The block runs both commands in any case, and its own exit status is `1` if one of them failed. The first command prints agreement rows; the second reports the guard test count. Keep the literal output with the adoption record.
 
 ## Step 3 — understand the aggregate runner
 
