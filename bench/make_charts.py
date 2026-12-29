@@ -1625,6 +1625,7 @@ panel7 = {
     'title': {'text': 'Qwen4 35B-A3B — speed against file size, by device',
               'subtitle': [f"llama-bench, llama.cpp b12997, MTP off. Each point is the mean of n repetitions of one run: n={_box_n['Box B']} on Box B, n={_box_n['Box A']} on Box A.",
                            f'Hollow points keep the experts of some layers on the CPU: {_offloaded}.',
+                           'Box A has two cards, but only one was in service, so nothing here shows the speed on both.',
                            'Different vendors, backends and memory: an operating comparison, not a controlled benchmark.'],
               'anchor': 'start', 'color': FG, 'fontSize': 18, 'subtitleColor': MUTED, 'subtitleFontSize': 11.5},
     'vconcat': [_qwen4_facet('decode', 'Decode, 128 tokens out', 25, False),
@@ -1673,7 +1674,8 @@ panel8 = {
     'title': {'text': 'Qwen4 35B-A3B — decode speed with multi-token prediction off and on',
               'subtitle': ['One code prompt and one prose prompt, temperature 0, at most 256 tokens out, llama.cpp b12997. Box B (R9700, iGPU):',
                            'median of 3 runs. Box A (RTX 5060 Ti): mean of runs 2 and 3, a desktop session on the card; there MTP fits only with more',
-                           'layers on the CPU. MTP also changes the text of the answer, and I have not measured what that does to quality.'],
+                           'layers on the CPU. Only one of its two cards was in service, so nothing here shows the speed on both. MTP also changes',
+                           'the text of the answer, and I have not measured what that does to quality.'],
               'anchor': 'start', 'color': FG, 'fontSize': 18, 'subtitleColor': MUTED, 'subtitleFontSize': 11.5},
     'hconcat': [
         {'title': {'text': ' ', 'fontSize': 14}, 'width': 215, 'height': len(_settings) * ROWH8,

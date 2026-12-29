@@ -611,6 +611,11 @@ Three terms: a **quant** is one compressed version of the model's weights. The *
 inside the processor of Box B, which shares the system memory. **Layers on the CPU** means that the expert parts
 of that many layers stay in system memory and are computed by the processor, because the graphics card is full.
 
+**Why Box A shows one card and not two.** Box A has two RTX 5060 Ti, but one of them has been out of service since
+2026-09-23: it dropped off the bus four times while models ran, and I have not found the cause yet. So every Qwen4
+number of Box A is from one card with 16 GB, with part of the model on the CPU for all but the smallest quant. I have
+not measured Qwen4 on both cards.
+
 **Speed by quant and device.** The file grows from 32.0 GB to 51.0 GB between UD-IQ4_XS and UD-Q6_K, and
 decode falls by 9% on the R9700 and by 11% on the iGPU. The settings with experts on the CPU read their
 prompt far more slowly: Q8_0 with the experts of 8 layers on the CPU reads a prompt at 449 tok/s on the R9700,
@@ -795,7 +800,7 @@ mismatched, mainstream, lane-starved hardware** — that is the point, not an ap
 
 | | |
 |---|---|
-| **GPU** | 2 × NVIDIA RTX 5060 Ti, **16 GB GDDR7 each (32 GB total)** · Blackwell, compute capability **12.0 (sm_120)** · driver 595.84 (stock power study, 2026-09-06; earlier charts recorded 595.71.05), CUDA 13.2 toolkit (one llama.cpp binary in the log was built against 13.3) |
+| **GPU** | 2 × NVIDIA RTX 5060 Ti, **16 GB GDDR7 each (32 GB total)**, one of them out of service since 2026-09-23 · Blackwell, compute capability **12.0 (sm_120)** · driver 595.84 (stock power study, 2026-09-06; earlier charts recorded 595.71.05), CUDA 13.2 toolkit (one llama.cpp binary in the log was built against 13.3) |
 | **CPU** | AMD Ryzen 7 5800XT — 8 cores / 16 threads, rated boost 4.8 GHz (≈4.97 GHz observed under PBO) |
 | **Motherboard** | MSI MAG B550 TOMAHAWK MAX WIFI — **AM4**, a mainstream 2020-era board. One GPU runs at **PCIe 4.0 x8**, the other at **PCIe 3.0 x4** (chipset slot). Neither gets a full x16 link. |
 | **RAM** | **64 GB DDR4 (60.7 GiB usable) + 8 GB swap — 4 × 16 GB, all four DIMMs running at 3200 MT/s** (`MemTotal 63665876 kB`; `dmidecode` reports Speed and Configured Memory Speed 3200 for every slot, measured 2026-09-07). **This is the configuration for every measurement dated 2026-09-06 or later, which is the power study with chart 06, the Qwen4 runs with charts 07 and 08, and one row of `Muse-Glimmer-1.5-30B`.** Before that it was 32 GB (30 GB usable) as 4 × 8 GB settling at **2933 MT/s**, deliberately mismatched: 3 × DDR4-3200 CL16 single-rank + 1 × DDR4-3000 CL15 dual-rank, so the controller ran below both kits' ratings. **Every Box A row in `bench/local_model_throughput.csv` except those of `Qwen4-35B-A3B` and the one of `Muse-Glimmer-1.5-30B` (2026-12-25), and the Box A share of charts 01–05, was measured on that older mismatched kit**; the older Box A source rows that carry a date fall between 2026-08-21 and 2026-08-23, all before the memory change; the rest of the older log is undated in the CSV itself. The Qwen4 rows of that file on this box are dated 2026-12-06, the runs of chart 08 2026-12-09, and all ran on the 64 GB kit, which matters for them, and for Muse-Glimmer, because a part of the model runs from host RAM. Box B rows are a different machine and are unaffected by this box's memory. Both configurations are stated because the memory changed between the two sets of numbers. |

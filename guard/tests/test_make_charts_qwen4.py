@@ -886,6 +886,7 @@ def timing_n(measurement):
 # Numbers of the section that are no measurement of the CSV files, and what they are.
 OTHER = {
     "about 3B active parameters": "the model", "On one 16 GB card": "the card", "on one 16 GB card**": "the card",
+    "Box A has two RTX 5060 Ti": "the cards", "from one card with 16 GB": "the card",
     "at temperature 0 too": "a setting",
     "whose 23 items are one below the floor of 24": "the rules",
     "the experts of 14 layers on the CPU, because 12 leaves no room": "the setting of the server",

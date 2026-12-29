@@ -123,7 +123,8 @@ with the context in `context` and asked once, with a filler prompt of `prompt_to
 of 6 tokens, because that measures nothing. `moe_layers_on_cpu` is the value of `--n-cpu-moe`. A row whose
 `status` is `out of memory` is a result and keeps its place. The unit of `peak_gpu_memory` stands in the cell: the
 sources recorded GiB for one protocol and decimal GB for the other, and I convert neither. The full 128k prompt has
-only the reading taken when the model was loaded. **Every speed here is also a row of `local_model_throughput.csv`,**
+only the reading taken when the model was loaded. All Box A rows are from one card: the other one of the two has been
+out of service since 2026-09-23, so no row shows the speed on both. **Every speed here is also a row of `local_model_throughput.csv`,**
 and `make_charts.py` refuses to draw when one side has a speed that the other lacks.
 
 **`qwen4_mtp.csv`** has the runs with multi-token prediction off and on. Box B cells are medians of 3 runs. Box A cells
