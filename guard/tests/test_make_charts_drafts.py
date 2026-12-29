@@ -1297,9 +1297,10 @@ def test_every_row_of_the_file_is_one_bar(drawn):
         assert len(found) == 1
         for prompt, chart in found[0]:
             bars, _ = _bars(chart)
-            bars_drawn.extend((key, *order[bar["row"]["setting"]], prompt, bar["label"], bar["kind"]) for bar in bars)
+            bars_drawn.extend((key, *order[bar["row"]["setting"]], prompt, bar["label"], bar["kind"],
+                               f"{float(bar['tps']):.4f}") for bar in bars)
     expected = [(group_key(row), row["draft"], max_key(row["draft_max"]), row["prompt"], rounded(row["tok_per_sec"], 1),
-                 KIND[row["draft"]]) for row in rows]
+                 KIND[row["draft"]], f"{float(row['tok_per_sec']):.4f}") for row in rows]
     assert sorted(map(str, bars_drawn)) == sorted(map(str, expected))
     assert any(row["draft"] == OLD_DRAFT for row in rows)
 

@@ -21,7 +21,8 @@ NOT_IN_THE_FILES = [
     "The file costs about 1.5 GB more memory on the card than the built-in head.",
     "With a context of 32,768 and a prompt of about 27,900 tokens it fits and the model recalled 3 of 3 planted facts.",
     "With a context of 131,072 neither fits beside the model",
-    "a prompt of about 122,000 tokens was not read within the time that I gave it, 15 minutes with the head and 11 with the file.",
+    "a prompt of about 122,000 tokens was not read within the time that I gave it, 15 minutes with the head and 11 to 12 with the "
+    "file.",
     "Without drafting the same prompt was read at about 1,950 tok/s and the answer came at 64 to 68.",
     "I tested no context between these two",
 ]
@@ -146,13 +147,15 @@ def test_the_rows_that_the_text_calls_drafted_are_above_what_the_card_allows_wit
     for path in ("README.md", "bench/README.md"):
         text = " ".join((REPO / path).read_text(encoding="utf-8").split())
         assert "640 GB/s" in text and "16.8 GB" in text and "about 40" in text
-    assert "46.0 to 74.6 tok/s, and without drafting the card allows about 40 at most" in text
+        # No log shows how the runs of August and September were set, so both pages must call it an inference.
+        assert "drafted is my inference from" in text and "I estimate" in text and "speed shows that it drafted" not in text
+    assert "46.0 to 74.6 tok/s, and without drafting I estimate about 40 at most" in text
 
 
 def test_the_old_claim_about_one_file_does_not_come_back():
     text = " ".join(README.split())
     assert "two different files under the tag `qwen3.8:27b`" in text
-    assert "compares a card, a file and drafting at once, and I cannot say how much each of them gave" in text
+    assert "compares a card, a file and very probably drafting at once, and I cannot say how much each of them gave" in text
     assert "is not the card" not in text
     charts = (REPO / "bench" / "make_charts.py").read_text(encoding="utf-8")
     assert "The two boxes hold two different files as qwen3.8:27b, and only the one on box-b drafts tokens" in charts
@@ -168,10 +171,10 @@ def _paragraph(start):
 
 
 @pytest.mark.parametrize("start, parts", [
-    ("The lane has since been re-derived", ("are with drafting: both are above the 40 tok/s or so that this card allows",)),
-    ("**Cross-box.**", ("two different files", "only the one on Box B ran with drafting", "says little about the cards")),
-    ("The dense model of this study is not one file.", ("two different files", "drafts with its MTP head", "do not compare the cards",
-                                                        "53.5 tok/s is more than this card allows without drafting")),
+    ("The lane has since been re-derived", ("The 86.05 of the dense model is with drafting, and judging by its speed so is the 58.8", "I estimate at most about 40 tok/s")),
+    ("**Cross-box.**", ("two different files", "only the one on Box B is set to draft", "says little about the cards")),
+    ("The dense model of this study is not one file.", ("two different files", "is set to draft with its MTP head", "do not compare the cards",
+                                                        "53.5 tok/s is above the 40 or so that I estimate for this card without drafting")),
 ])
 def test_every_place_that_compares_the_two_boxes_says_it(start, parts):
     text = _paragraph(start)

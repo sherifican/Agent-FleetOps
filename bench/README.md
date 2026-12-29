@@ -57,11 +57,12 @@ Three further constraints worth naming:
 `qwen3.8:27b` is not the same file on the two boxes (found on 2026-12-29). Both files have an MTP head, but only the
 model definition on box-b sets `draft_num_predict 4`, so ollama drafts there and not on box-a. All starts of that model
 in the box-b service log, which goes back to 2026-12-08, have drafting switched on. For August and September I have no
-log. The rows on `dgpu-b` themselves speak for it: they have 46.0 to 74.6 tok/s, and without drafting the card allows
-about 40 at most (640 GB/s of peak memory bandwidth, from AMD's product page, over a file of 16.8 GB that a dense model
-reads nearly whole for each token). Measured in December, the same file gives 30.8 without drafting. So a pair of this
-tag across the boxes (charts 02 and 04, and the dense rows of chart 06) compares a card, a file and drafting at once.
-The rows stay as measured. The rows with `no draft` in `condition` are the ones without it.
+log. That they drafted is my inference from the speeds: the rows on `dgpu-b` have 46.0 to 74.6 tok/s, and without
+drafting I estimate about 40 at most (640 GB/s of peak memory bandwidth, from AMD's product page, over a file of 16.8 GB
+that a dense model reads nearly whole for each token). Measured in December, the same file gives 30.8 without drafting.
+So a pair of this tag across the boxes (charts 02 and 04, and the dense rows of chart 06) compares a card, a file and
+very probably drafting at once. The rows stay as measured. The rows with `no draft` in `condition` are the ones without
+it.
 
 ## What the data does support
 
