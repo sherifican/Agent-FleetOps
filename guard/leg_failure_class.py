@@ -214,7 +214,7 @@ def classify(*, rc: int, stdout_bytes: int, stderr_bytes: int,
 
     # The size decides, the note only says what it cannot see.
     if verdict.outcome == OK and elapsed_s >= timeout_s * 0.95:
-        notes.append("it reached the time limit, so the end may be cut")
+        notes.append("it used at least 95% of its time limit, so the end may be cut")
 
     if text_unread is None and text is not None:
         if not isinstance(text, str):

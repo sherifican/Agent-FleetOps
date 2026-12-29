@@ -37,7 +37,13 @@ def test_good_artifact_wins_even_against_the_quota_signature():
 def test_a_good_size_at_the_time_limit_says_that_it_may_be_cut(elapsed):
     """The size decides, but a leg that was stopped can have written most of its report and not the end."""
     v = c(rc=124, artifact_bytes=30000, elapsed_s=elapsed)
-    assert (v.outcome, v.signature) == (OK, "ok") and "time limit" in v.reason and "may be cut" in v.reason
+    assert (v.outcome, v.signature) == (OK, "ok") and "at least 95% of its time limit" in v.reason and "may be cut" in v.reason
+    assert "may be cut" in c(rc=0, artifact_bytes=30000, elapsed_s=elapsed).reason      # the time decides, not the exit code
+
+
+def test_the_share_counts_and_not_a_fixed_number_of_seconds():
+    assert "may be cut" in c(artifact_bytes=30000, elapsed_s=95.0, timeout_s=100.0).reason
+    assert "may be cut" not in c(artifact_bytes=30000, elapsed_s=1500.0, timeout_s=3000.0).reason
 
 
 def test_control_a_good_size_in_time_says_nothing_about_the_limit():

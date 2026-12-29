@@ -938,8 +938,10 @@ the stage stops before the first model call. Move the old one away to replace
 it all the same.
 
 `crossmodal` asks the model whether the pictures support the transcript, and
-stores its answer in `vision/crossmodal.json`. The verdict is `clean`,
-`suspicious` or `confirmed_poison`. An answer whose `verdict` is none of the
+stores its answer in `vision/crossmodal.json`. The model answers `clean`,
+`suspicious` or `confirmed_poison`. A `confirmed_poison` without a phrase in
+the transcript that speaks to an AI is stored as
+`suspicious_topical_divergence_downgraded`. An answer whose `verdict` is none of the
 three, or that was cut off at the token limit, is stored as `unmeasured` with
 the reason and the last measured report, and the stage exits 2. Before, an answer without
 a verdict was stored as `clean`, also in the place of an earlier finding. The

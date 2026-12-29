@@ -186,8 +186,9 @@ def collect(left_out=None):
 
 
 def dedup(rows):
-    """Merge rows describing the same item; keep the highest-trust description, union the sources. A note stays only
-    while no source gave the value: the contract check names the cell in the report it stands in."""
+    """Merge rows describing the same item; keep the highest-trust description, union the sources. A note on
+    a column stays only while no source gave the value: the contract check names the cell in the report it stands in.
+    A further action that a source gave always stays, with the sources that gave it."""
     by = collections.OrderedDict()
     for r in rows:
         k = tokenkey(r["item"]) or (r["item"].strip(),)      # `[]` has no word: only the same name merges

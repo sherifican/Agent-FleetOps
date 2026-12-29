@@ -35,3 +35,12 @@ def test_control_a_quiet_day_has_no_such_line(monkeypatch):
 
 def test_control_the_facts_themselves_need_no_such_line(monkeypatch):
     assert _run(monkeypatch, RAW, pending_alerts=2) == RAW
+
+
+def test_the_real_digest_gives_the_counts_that_the_line_reads(monkeypatch):
+    """The tests above make their own counts: another name in build_digest would silently end the line."""
+    from fleet_tui.sources import health
+    monkeypatch.setattr(digest.jobs, "list_jobs", lambda: [])   # the real list starts `crontab -l`
+    monkeypatch.setattr(health, "snapshot", lambda: health.HealthSnapshot(services={"synthetic-worker": False}))
+    counts = digest.build_digest()["counts"]
+    assert set(QUIET) <= set(counts) and "1 services down" in digest.counted(counts)

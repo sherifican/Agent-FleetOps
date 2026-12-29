@@ -225,6 +225,11 @@ def test_two_reports_of_one_kind_that_differ_are_named_too():
     assert "| VET |" in row and row.count("also REJECT (RESULT)") == 1
 
 
+def test_every_source_of_the_other_verdict_is_named():
+    row = _shown(("FINAL", _verdict("VET")), ("RESULT", _verdict("REJECT")), ("SYNTHESIS", _verdict("REJECT")))["Foo"]
+    assert "| VET |" in row and row.count("also REJECT (RESULT/SYNTHESIS)") == 1
+
+
 def test_control_one_verdict_has_no_other():
     old = ("RESULT", "| Item | What | Bucket | Priority | Action | Why |\n|---|---|---|---|---|---|\n| Foo | x | Memory | P1 | \u2014 | r |\n")
     assert "also" not in _shown(old, ("RESULT", _verdict("VET")), ("FINAL", _verdict("VET")))["Foo"]
