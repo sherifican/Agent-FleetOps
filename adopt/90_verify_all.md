@@ -49,14 +49,17 @@ check bash -c 'cd tui && .venv/bin/python -m pytest -q'
 check python3 guard/teeth_prover.py
 check python3 guard/contract_agreement.py
 check python3 -m pytest guard/tests/ -q
-runner=0; guard/run_guards.sh || runner=$?
-[ "$runner" -eq 2 ] || failed=1
+runner=0; guard/run_guards.sh > adopt-scratch/guard-runner.txt || runner=$?
+cat adopt-scratch/guard-runner.txt
+steps=$(grep '^steps:' adopt-scratch/guard-runner.txt) || steps=
+expected='^steps: ok=[1-9][0-9]* violations=0 unmeasured=1 skipped=[0-9]+$'
+[ "$runner" -eq 2 ] && [[ $steps =~ $expected ]] || failed=1
 printf 'guard-runner-exit=%s\nacceptance-exit=%s\n' "$runner" "$failed"
 exit "$failed"
 )
 ```
 
-**VERIFY — expected output:** each check ends with a line of its own, `ok:` or `FAILED`, and a failed one does not stop the rest, so read all of them. The last line must be `acceptance-exit=0`, which is also the exit status of the block; `1` means that a check failed or that the guard runner ended with something other than `2`. Inventory, skill-manifest, clear-lock, curation-scaffold, and system-map checks must print `ok:`; the box probe must print one `local` box and `ok:`; TUI pytest must print `ok:`; Python 3.12 execution at this revision: 4133 passed, 1 skipped (the unavailable Unicode array w case). Python 3.11, 3.13 and 3.14 execution at this revision is unmeasured; from the skip conditions, expect `4133 passed, 1 skipped` on Python 3.11 and on baseline Python 3.13 (the unwritten Unicode 15.1.0 census) and `4134 passed` on Python 3.14, all of the same 4134 cases. A different count on Python 3.12 is a blocker; on another interpreter, record it as a finding. The teeth-prover, contract agreement, and guard tests must print `ok:`; the default guard runner prints `UNMEASURED` and `guard-runner-exit=2` by design; its summary line must read `violations=0 unmeasured=1`, because the status `2` is also what a run with a violation and an unmeasured step ends with. Keep every literal output block and the TUI interpreter's readline backend. These are required results, not a record of an acceptance run.
+**VERIFY — expected output:** each check ends with a line of its own, `ok:` or `FAILED`, and a failed one does not stop the rest, so read all of them. The last line must be `acceptance-exit=0`, which is also the exit status of the block; `1` means that a check failed, or that the guard runner ended with something other than `2` or without exactly one `steps:` line that says `violations=0 unmeasured=1`. Inventory, skill-manifest, clear-lock, curation-scaffold, and system-map checks must print `ok:`; the box probe must print one `local` box and `ok:`; TUI pytest must print `ok:`; Python 3.12 execution at this revision: 4133 passed, 1 skipped (the unavailable Unicode array w case). Python 3.11, 3.13 and 3.14 execution at this revision is unmeasured; from the skip conditions, expect `4133 passed, 1 skipped` on Python 3.11 and on baseline Python 3.13 (the unwritten Unicode 15.1.0 census) and `4134 passed` on Python 3.14, all of the same 4134 cases. The block does not compare these counts, so compare them yourself: a different count on Python 3.12 is a blocker even after `ok:`; on another interpreter, record it as a finding. The teeth-prover, contract agreement, and guard tests must print `ok:`; the default guard runner prints `UNMEASURED` and `guard-runner-exit=2` by design. The block reads the `steps:` line as well, because the status `2` is also what a run with a violation and an unmeasured step ends with. Keep every literal output block and the TUI interpreter's readline backend. These are required results, not a record of an acceptance run.
 
 ## Fill before reporting
 
