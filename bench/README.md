@@ -239,10 +239,10 @@ the chart lists them:
 |---|---|
 | `local_model_throughput.csv` | the record with 197 data rows, including box, device, quant, stack, quality, and verdict |
 | `01_peak_throughput.png` | best recorded row per model, coloured by family, with GPU, run count, file size and the memory of the cards |
-| `02_before_after.png` | the seven measured A/B pairs with deltas, including the two that went backwards; no mean mixes decode and prompt processing |
-| `03_weights_vs_vram.png` | weights on disk (decimal GB) vs VRAM actually occupied (GiB), drawn on one axis in GiB |
-| `04_cross_box.png` | identical model tags on box-a and box-b, grouped by box, box-a in August 2026 and on both cards on 2026-12-29; `qwen3.8:27b` is two different files; below, two LFM2.5 models on one card of box-a, on both and on box-b |
-| `05_device_split.png` | box-b dGPU versus iGPU for the paired models, with ratios |
+| `02_before_after.png` | the ten measured A/B pairs with deltas, three of them Qwen4, including the two that went backwards; no mean mixes decode and prompt processing |
+| `03_weights_vs_vram.png` | weights on disk (decimal GB) vs VRAM actually occupied (GiB), drawn on one axis in GiB; Qwen4 keeps its n-gram table in host RAM |
+| `04_cross_box.png` | identical model tags on box-a and box-b, grouped by box, box-a in August 2026 and on both cards on 2026-12-29; `qwen3.8:27b` is two different files; below, two LFM2.5 models and Qwen4 on one card of box-a, on both and on box-b |
+| `05_device_split.png` | box-b dGPU versus iGPU for the paired models, with ratios; below, five quants of Qwen4 with llama-bench |
 | `06_undervolt_vs_stock.png` | stock-only preview by box, model and workload; separate decode/prefill axes and n on every bar |
 | `07_qwen4_variants.png` | Qwen4 decode and prompt speed against file size, by device; hollow points have experts on the CPU |
 | `08_qwen4_mtp.png` | Qwen4 with multi-token prediction off and on, code and prose prompt, with run counts |

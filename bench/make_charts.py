@@ -230,6 +230,7 @@ RUN_WORK = re.compile(r'\d+ tokens out|\d+-token prompt|context \d+, \d+ tokens 
 RUN_ALSO = {'n-gram table in host RAM', 'MTP off', 'a desktop session on one of the cards', 'quiet box', 'nothing else on the card',
             'no quiet box recorded for this run'}
 WHOLE, PART = 'all layers on the GPU', 'a part of the model on the CPU'
+QWEN4 = 'Qwen4-35B-A3B'
 RUN_EXPERTS = re.compile(r'experts of ([1-9]\d*) layers on the CPU')
 RUN_LAYERS = re.compile(r'([1-9]\d*) (?:of ([1-9]\d*) )?layers on the GPU')
 # These two lean on the clause before them, so they count only directly after PART.
@@ -377,6 +378,220 @@ p1 = [{"model": m, "tps": v, "family": f, "detail": _detail(m, d), "pair": _pair
 if set(FILE_SIZES) != {m for m, *_ in peak}:
     _invalid(SIZES, f"a size without a bar in chart 01: {', '.join(sorted(set(FILE_SIZES) - {m for m, *_ in peak}))}")
 
+
+# ---------------------------------------------------------------- Qwen4: the checks of its files, before any chart reads them
+QWEN4_COLUMNS = {
+    'qwen4_variants.csv': 'quant file_gb gpu_part_gib ram_table_gib box device moe_layers_on_cpu test context '
+                          'prompt_tokens status decode_tok_per_sec prefill_tok_per_sec n_runs peak_gpu_memory',
+    'qwen4_mtp.csv': 'quant box device moe_layers_on_cpu prompt mtp status tok_per_sec statistic n_runs '
+                     'drafts_accepted drafts_offered condition',
+    'qwen4_tasks.csv': 'suite task model quant ran_on attempt passed total sessions_valid sessions_total '
+                       'qwen4_against_it note',
+    'qwen4_timings.csv': 'measurement model quant box device serving_stack value unit n_runs condition'}
+QWEN4_WHOLE = 'moe_layers_on_cpu context prompt_tokens n_runs passed total sessions_valid sessions_total'.split()
+QWEN4_MEASURED = 'file_gb gpu_part_gib ram_table_gib decode_tok_per_sec prefill_tok_per_sec tok_per_sec value'.split()
+QWEN4_QUANTS = ('UD-IQ2_XXS', 'UD-IQ4_XS', 'UD-Q4_K_M', 'UD-Q5_K_M', 'UD-Q6_K', 'Q8_0')
+QWEN4_PLACES = {('box-a', 'dgpu-a'): 'Box A · one RTX 5060 Ti', ('box-b', 'dgpu-b'): 'Box B · R9700',
+                ('box-b', 'igpu'): 'Box B · 8060S iGPU', ('box-a', 'both-dgpu'): 'Box A · both RTX 5060 Ti'}
+QWEN4_CONTEXTS = (16384, 32768, 65536, 131072)
+QWEN4_BENCH_PROMPT = 4096
+QWEN4_SHORT_PROMPT = 6          # too short for a prompt speed, so its cell stays blank
+QWEN4_FAILED = {'qwen4_variants.csv': ('out of memory',),
+                'qwen4_mtp.csv': ('out of memory', 'aborted at a memory allocation')}
+# Tasks for which the plan, written before the runs, allows a word beside the counts.
+QWEN4_WORD_TASKS = ('code from a spec', 'fix a reported fault', 'check claims', 'action items to JSON')
+QWEN4_WORD_FLOOR = 24
+QWEN4_TASK_QUANTS = {'UD-Q6_K', 'UD-IQ4_XS'}        # a word is the same for both, so it needs both
+QWEN4_UNITS = {'single-pass tasks, decode': 'tok/s', 'single-pass tasks, whole request': 'tok/s',
+               'tool-call chains, one pass over 7 tasks': 's', 'load, files not cached': 's', 'load, files cached': 's',
+               'one short code job, load included, files not cached': 's',
+               'one short code job, load included, files cached': 's'}
+# What the condition of a Qwen4 row in the operating log says about its placement and its test.
+QWEN4_CONDITION = re.compile(
+    r'[0-9]{4}-[0-9]{2}-[0-9]{2} (?:llama-bench, (?P<n>[0-9]) repetitions|one request), (?:CUDA|Vulkan); '
+    r'(?:all layers on the GPU|experts of (?P<layers>[1-9][0-9]?) layers on the CPU); n-gram table in host RAM; MTP off; '
+    r'(?:context (?P<context>[0-9]{1,9}); prompt of (?P<prompt>[0-9]{1,9}) tokens; .+'
+    r'|.+; (?P<bench>128 tokens out|4096-token prompt)(?:; (?:one card|both cards), 64 GB of host RAM)?)')
+
+
+def _qwen4_rows(name, key, more=lambda row: ()):
+    """The rows of a Qwen4 file with their number cells parsed, a blank one as None. KEY names the columns that may not
+    repeat; parsed cells are compared, so 8 and 08 are the same. MORE gives what else tells two rows apart."""
+    rows = _csv_rows(name, lambda names: names != QWEN4_COLUMNS[name].split())
+    seen = set()
+    for number, r in enumerate(rows, 1):
+        for field in r:
+            if field in QWEN4_WHOLE + QWEN4_MEASURED and r[field]:
+                whole = field in QWEN4_WHOLE
+                if not re.fullmatch('[0-9]{1,9}' if whole else PLAIN_NUMBER, r[field]) or not (whole or float(r[field])):
+                    _invalid(name, f'row {number}: {field}={r[field][:40]!r} is no usable number')
+                r[field] = int(r[field]) if whole else Decimal(r[field])
+            elif field in QWEN4_WHOLE + QWEN4_MEASURED:
+                r[field] = None
+        if r.get('model', QWEN4) == QWEN4 and r['quant'] not in QWEN4_QUANTS:
+            _invalid(name, f"row {number}: unknown quant {r['quant']!r}")
+        cell = tuple(r[k] for k in key) + more(r)
+        if cell in seen:
+            _invalid(name, f'row {number} repeats {cell}')
+        seen.add(cell)
+    return rows
+
+
+def _qwen4_need(name, number, r, *fields):
+    for field in fields:
+        if r[field] is None:
+            _invalid(name, f"row {number}: {field}='' is no usable number")
+
+
+def _qwen4_rounded(cell, places):
+    """The cell to PLACES digits after the point, a half rounded up; float formatting writes 54.25 as 54.2."""
+    return f'{cell.quantize(Decimal(1).scaleb(-places), ROUND_HALF_UP):,}'
+
+
+def _qwen4_ran(name, number, r, measured):
+    """Whether the setting ran. One that failed has nothing in the columns MEASURED."""
+    if (r['box'], r['device']) not in QWEN4_PLACES:
+        _invalid(name, f"row {number}: {r['box']}/{r['device']} is no published device")
+    _qwen4_need(name, number, r, 'moe_layers_on_cpu')
+    if r['status'] != 'ok':
+        if r['status'] not in QWEN4_FAILED[name]:
+            _invalid(name, f"row {number}: unknown status {r['status']!r}")
+        if any(r[k] not in (None, '') for k in measured):
+            _invalid(name, f'row {number}: a run that failed has no speed, count or memory reading')
+    return r['status'] == 'ok'
+
+
+def _qwen4_log():
+    """The Qwen4 rows of the operating log, in the form in which _qwen4_variants lists its own speeds."""
+    found = []
+    for number, r in enumerate(_inventory, 1):
+        if r['model'] != QWEN4:
+            continue
+        said = QWEN4_CONDITION.fullmatch(r['condition'])
+        if not said:
+            _invalid(LOG, f"row {number}: the condition does not say placement and test: {r['condition']!r}")
+        bench = said['bench'] is not None
+        if (r['serving_stack'].split()[:1] != ['llama.cpp' if bench else 'llama-server']
+                or bench != (said['n'] is not None) or r['n_runs_for_model'] != (said['n'] or '1')
+                or bench and said['bench'] != {'decode': '128 tokens out', 'prefill': '4096-token prompt'}.get(r['metric'])):
+            _invalid(LOG, f'row {number}: metric, n or serving stack is not that of the condition')
+        found.append((r['quant'], r['box'], r['device'], int(said['layers'] or 0), 'llama-bench' if bench else 'one request',
+                      None if bench else int(said['context']), QWEN4_BENCH_PROMPT if bench else int(said['prompt']),
+                      r['metric'], Decimal(r['tok_per_sec']), int(r['n_runs_for_model'])))
+    return found
+
+
+def _qwen4_variants():
+    """The speeds here and the Qwen4 rows of the operating log are the same measurements, one for one."""
+    name = 'qwen4_variants.csv'
+    setting = ('quant', 'box', 'device', 'moe_layers_on_cpu', 'test', 'context', 'prompt_tokens')
+    rows = _qwen4_rows(name, setting)
+    here = []
+    for number, r in enumerate(rows, 1):
+        ran = _qwen4_ran(name, number, r, ('decode_tok_per_sec', 'prefill_tok_per_sec', 'n_runs', 'prompt_tokens',
+                                           'peak_gpu_memory'))
+        _qwen4_need(name, number, r, 'file_gb', 'gpu_part_gib', 'ram_table_gib')
+        if r['test'] not in ('llama-bench', 'one request'):
+            _invalid(name, f"row {number}: unknown test {r['test']!r}")
+        bench = r['test'] == 'llama-bench'
+        if r['context'] not in ((None,) if bench else QWEN4_CONTEXTS):
+            _invalid(name, f"row {number}: context {r['context']} is not one of this test")
+        if not ran:
+            continue
+        _qwen4_need(name, number, r, 'decode_tok_per_sec', 'n_runs', 'prompt_tokens')
+        if r['prompt_tokens'] != QWEN4_BENCH_PROMPT if bench else not 0 < r['prompt_tokens'] <= r['context']:
+            _invalid(name, f"row {number}: a prompt of {r['prompt_tokens']} tokens does not fit the test or its context")
+        if (r['prefill_tok_per_sec'] is None) != (not bench and r['prompt_tokens'] == QWEN4_SHORT_PROMPT):
+            _invalid(name, f'row {number}: a prompt speed is missing, or stands beside a prompt of {QWEN4_SHORT_PROMPT} tokens')
+        if r['peak_gpu_memory'] and not re.fullmatch(PLAIN_NUMBER + ' (GiB|GB)( when loaded)?', r['peak_gpu_memory']):
+            _invalid(name, f"row {number}: peak_gpu_memory={r['peak_gpu_memory']!r} is no size in GiB or GB")
+        here += [(*(r[k] for k in setting), metric, r[f'{metric}_tok_per_sec'], r['n_runs'])
+                 for metric in ('decode', 'prefill') if r[f'{metric}_tok_per_sec'] is not None]
+    log = _qwen4_log()
+    for only, where in ((Counter(here) - Counter(log), 'not in the operating log'),
+                        (Counter(log) - Counter(here), 'only in the operating log')):
+        for quant, box, device, layers, test, context, prompt, metric, speed, n in only:
+            _invalid(name, f"{test}, {layers} layers on the CPU, {f'context {context}, ' if context else ''}prompt of {prompt} "
+                           f"tokens: {quant} {box} {device} {metric} {speed} {n} is {where} "
+                           f"({len(here)} speeds here, {len(log)} in the operating log)")
+    if len({(r['quant'], r['file_gb'], r['gpu_part_gib'], r['ram_table_gib']) for r in rows}) != len({r['quant'] for r in rows}):
+        _invalid(name, 'one quant has two sizes')
+    if {(r['box'], r['device']) for r in rows if r['test'] == 'llama-bench' and r['status'] == 'ok'} != set(QWEN4_PLACES):
+        _invalid(name, 'a device has no llama-bench run to draw')
+    return rows
+
+
+def _qwen4_drafts(cell):
+    """A count of drafts, or the lowest and the highest of several runs, as (low, high). None if it is neither."""
+    count = re.fullmatch('([0-9]{1,9})(?:-([0-9]{1,9}))?', cell)
+    ends = count and (int(count[1]), int(count[2] or count[1]))
+    return ends if ends and ends[0] <= ends[1] else None
+
+
+def _qwen4_mtp():
+    name = 'qwen4_mtp.csv'
+    setting = ('quant', 'box', 'device', 'moe_layers_on_cpu')
+    rows = _qwen4_rows(name, setting + ('prompt', 'mtp'))
+    for number, r in enumerate(rows, 1):
+        ran = _qwen4_ran(name, number, r, ('tok_per_sec', 'statistic', 'n_runs', 'drafts_accepted', 'drafts_offered'))
+        if r['prompt'] not in ('code', 'prose') or r['mtp'] not in ('off', 'on'):
+            _invalid(name, f'row {number}: unknown prompt or MTP setting')
+        if not r['condition']:
+            _invalid(name, f'row {number}: no condition')
+        if not ran:
+            continue
+        _qwen4_need(name, number, r, 'tok_per_sec', 'n_runs')
+        if (r['statistic'], r['n_runs']) != (('mean', 2) if r['box'] == 'box-a' else ('median', 3)):
+            _invalid(name, f'row {number}: the statistic or n is not that of the recorded protocol')
+        cells = r['drafts_accepted'], r['drafts_offered']
+        if [bool(cell) for cell in cells] != [r['mtp'] == 'on'] * 2:
+            _invalid(name, f'row {number}: draft counts belong to the runs with MTP, and to all of them')
+        if r['mtp'] == 'on':
+            accepted, offered = map(_qwen4_drafts, cells)
+            # The runs of a range are not paired, so only low with low and high with high can be compared.
+            if not accepted or not offered or accepted[0] > offered[0] or accepted[1] > offered[1]:
+                _invalid(name, f'row {number}: {cells[0]} accepted of {cells[1]} offered')
+    if len(rows) != 4 * len({tuple(r[k] for k in setting) for r in rows}):
+        _invalid(name, 'a setting lacks a prompt or one side of the pair')
+    if all(r['status'] != 'ok' for r in rows):
+        _invalid(name, 'no setting ran, so there is nothing to draw')
+    return rows
+
+
+qwen4_variants, qwen4_mtp = _qwen4_variants(), _qwen4_mtp()
+
+
+def _qwen4_bench(metric, box, device, quant, layers=0):
+    """The one llama-bench row of Qwen4 in the log for a place, a quant and the number of layers with their experts on the CPU."""
+    placed = f"experts of {layers} layers on the CPU" if layers else WHOLE
+    found = [r for r in _inventory if (r["model"], r["metric"], r["box"], r["device"], r["quant"]) == (QWEN4, metric, box, device, quant)
+             and re.match(r"\S+ llama-bench, ", r["condition"]) and placed in r["condition"].split("; ")]
+    if len(found) != 1 or found[0]["serving_stack"] != QWEN4_BUILD:
+        _invalid(LOG, f"{len(found)} llama-bench rows of {QWEN4_BUILD} for {QWEN4} {quant} {metric} on {box}/{device}, {placed}; the charts need one")
+    return found[0]
+
+
+def _qwen4_file(column, context=None):
+    """One cell of the UD-IQ4_XS row for both cards of box-a: a size, or the memory that a server with CONTEXT took."""
+    found = {r[column] for r in _csv_rows("qwen4_variants.csv", lambda names: column not in names)
+             if (r["quant"], r["box"], r["device"]) == ("UD-IQ4_XS", "box-a", "both-dgpu") and r[column] and context in (None, r["context"])}
+    if len(found) != 1 or not re.fullmatch(r"[0-9]+\.[0-9]+( GiB)?", min(found)):
+        _invalid("qwen4_variants.csv", f"chart 03 needs one {column} for UD-IQ4_XS on both cards of box-a, not {sorted(found)}")
+    return found.pop().removesuffix(" GiB")
+
+
+def _qwen4_draft(prompt, mtp):
+    """The speed of UD-Q6_K on the R9700 with drafting off or on; both sides have the same condition."""
+    found = [r for r in _csv_rows("qwen4_mtp.csv", lambda names: "mtp" not in names)
+             if (r["quant"], r["device"], r["prompt"], r["status"]) == ("UD-Q6_K", "dgpu-b", prompt, "ok")]
+    if sorted(r["mtp"] for r in found) != ["off", "on"] or len({(r["condition"], r["n_runs"], r["statistic"]) for r in found}) != 1:
+        _invalid("qwen4_mtp.csv", f"chart 02 needs UD-Q6_K on the R9700 with drafting off and on for {prompt}, alike in the rest")
+    return float(next(r["tok_per_sec"] for r in found if r["mtp"] == mtp))
+
+
+QWEN4_BUILD = "llama.cpp b12997"
+QWEN4_ONE_CARD_LAYERS = 12      # the fastest setting of UD-IQ4_XS on one card
+_drafts = {(prompt, mtp): _qwen4_draft(prompt, mtp) for prompt in ("code", "prose") for mtp in ("off", "on")}
 ab = [
     ("gemma4 31b→26b-a4b · 18-issue corroborate",  21.0, 100.0, "swap", "same task · 18/18 vs 16/18"),
     ("gemma4 31b→26b-a4b · 9.3K-tok artifact",     19.0,  90.0, "swap", "same task · quality parity"),
@@ -385,6 +600,12 @@ ab = [
     ("Ornith-35B-A3B · MoE accel (-ngl 8) · PREFILL pp2048",       115.7, 114.1, "tune", "claimed win did NOT reproduce"),
     ("Ornith-35B-A3B · MoE accel (-ngl 24) · PREFILL",      199.9, 188.7, "tune", "claimed win did NOT reproduce"),
     ("qwen3.8:27b · 2×16GB over PCIe → one 32GB card", 21.8, 74.6, "place", "same prompt + tag · other card, other file, drafting on"),
+    (f"{QWEN4} UD-IQ4_XS · one 16 GB card → both",
+     float(_qwen4_bench("decode", "box-a", "dgpu-a", "UD-IQ4_XS", QWEN4_ONE_CARD_LAYERS)["tok_per_sec"]),
+     float(_qwen4_bench("decode", "box-a", "both-dgpu", "UD-IQ4_XS")["tok_per_sec"]),
+     "cards", f"same file + workload · one card: experts of {QWEN4_ONE_CARD_LAYERS} layers on the CPU"),
+    (f"{QWEN4} UD-Q6_K · R9700 · drafting with MTP, code", _drafts["code", "off"], _drafts["code", "on"], "tune", "same model + same prompt"),
+    (f"{QWEN4} UD-Q6_K · R9700 · drafting with MTP, prose", _drafts["prose", "off"], _drafts["prose", "on"], "tune", "same model + same prompt"),
 ]
 p2 = []
 for lab, b, a, grp, note in ab:
@@ -412,6 +633,13 @@ for m, w, v in vram:
     p3 += [{"model": m, "kind": "weights on disk", "gib": w * GB_IN_GIB, "lbl": f"{w:g} GB"},
            {"model": m, "kind": "VRAM occupied",   "gib": v,
             "lbl": f"{v:g} GiB  (+{_span(v - large, v - small)}, {_span(v / large, v / small)}×)"}]
+# Qwen4 runs on llama.cpp, and its n-gram table stays in host RAM: the memory is smaller than the file.
+QWEN4_VRAM_CONTEXT = "32768"
+_q4_gb, _q4_ram, _q4_vram = (_qwen4_file(*a) for a in (("file_gb",), ("ram_table_gib",), ("peak_gpu_memory", QWEN4_VRAM_CONTEXT)))
+_q4_name = f"{QWEN4} UD-IQ4_XS"
+vram_order.append(_q4_name)
+p3 += [{"model": _q4_name, "kind": "weights on disk", "gib": float(_q4_gb) * GB_IN_GIB, "lbl": f"{_q4_gb} GB"},
+       {"model": _q4_name, "kind": "VRAM occupied", "gib": float(_q4_vram), "lbl": f"{_q4_vram} GiB  ({_q4_ram} GiB of the file stay in host RAM)"}]
 
 
 def _kind(r):
@@ -433,14 +661,15 @@ pos = [r for r in p2 if r["delta"] > 0]
 neg = [r for r in p2 if r["delta"] <= 0]
 swap = [r for r in p2 if r["group"] == "swap"]
 place = [r for r in p2 if r["group"] == "place"]
+cards = [r for r in p2 if r["group"] == "cards"]
 # The tuning rows are of both kinds, so each result stands for itself, the losers too.
-tune = {kind: " and ".join(r["dlabel"] for r in p2 if r["group"] == "tune" and _kind(r) == kind)
+tune = {kind: ", ".join(r["dlabel"] for r in p2 if r["group"] == "tune" and _kind(r) == kind)
         for kind in ("decode", "prompt processing")}
 (_pos_kind, _pos_mean), (_neg_kind, _neg_mean) = _mean(pos), _mean(neg)
 sub2 = (f"mean of the {len(pos)} that improved ({_pos_kind}): {_pos_mean}   ·   "
         f"mean of the {len(neg)} that did not ({_neg_kind}): {_neg_mean}\n"
         f"model swap, mean of {len(swap)}: {_mean(swap)[1]}   ·   "
-        f"other card (also another file, with drafting): {_mean(place)[1]}\n"
+        f"other card (also another file, with drafting): {_mean(place)[1]}   ·   second card, same file: {_mean(cards)[1]}\n"
         f"same-model tuning, row by row: decode {tune['decode']}   ·   prompt processing {tune['prompt processing']}")
 
 
@@ -602,9 +831,11 @@ panel3 = {
               "subtitle": ["Runtime overhead is KV cache + engine and does NOT scale with weight size:",
                            "deepseek-r1:14b takes about twice the size of its 9 GB file.",
                            "File sizes are decimal GB as ollama lists them (23 GB is cut, not rounded), memory is GiB; the bars are all in GiB.",
-                           "Only the models of the ollama bake-off; a model that is not here is not zero."],
+                           "The first three are the models of one ollama bake-off. A model that is not here is not zero.",
+                           f"Qwen4 ran on llama.cpp with a context of {int(QWEN4_VRAM_CONTEXT):,} tokens (2026-12-29). Its n-gram table stays in host RAM on purpose,",
+                           "so its memory is smaller than its file and says nothing about the overhead of the others."],
               "anchor": "start", "color": FG, "fontSize": 16, "subtitleColor": MUTED, "subtitleFontSize": 11},
-    "width": 730, "height": 175,
+    "width": 730, "height": 235,
     "data": {"values": p3},
     "encoding": {"y": {"field": "model", "type": "nominal", "title": None, "sort": vram_order,
                        "axis": {"labelFontSize": 12, "labelColor": FG}},
@@ -612,11 +843,11 @@ panel3 = {
     "layer": [
         {"mark": {"type": "bar", "height": 20},
          "encoding": {"x": {"field": "gib", "type": "quantitative", "title": "gibibytes (GiB)",
-                            "scale": {"domain": [0, 32]}, "axis": {"tickCount": 8}},
+                            "scale": {"domain": [0, 36]}, "axis": {"tickCount": 9}},
                       "color": {"field": "kind", "type": "nominal",
                                 "scale": {"domain": ["weights on disk", "VRAM occupied"],
                                           "range": ["#4cc9f0", "#f7b801"]},
-                                "legend": {"title": None, "labelFontSize": 11, "labelColor": FG, "orient": "bottom-right",
+                                "legend": {"title": None, "labelFontSize": 11, "labelColor": FG, "orient": "bottom",
                                            "direction": "horizontal"}}}},
         {"mark": {"type": "text", "align": "left", "dx": 6, "fontSize": 11.5, "color": FG},
          "encoding": {"x": {"field": "gib", "type": "quantitative"}, "text": {"field": "lbl"}}},
@@ -697,20 +928,30 @@ _lfm_builds = {box: "/".join(sorted({r["serving_stack"].split(" (")[0] for r in 
 _lfm_n = next(iter(lfm_cells.values()))["n_runs_for_model"]
 
 
+# Qwen4 beside them: one file, one llama.cpp build on both boxes. On one card it does not fit whole, which its label marks.
+p4_qwen = []
+for _metric in LFM_WORK:
+    for (_box, _device), _side in LFM_SIDES.items():
+        _layers = QWEN4_ONE_CARD_LAYERS if _device == "dgpu-a" else 0
+        _tps = float(_qwen4_bench(_metric, _box, _device, "UD-IQ4_XS", _layers)["tok_per_sec"])
+        p4_qwen.append({"model": QWEN4, "metric": _metric, "side": _side, "tps": _tps, "label": f"{_tps:,.0f}" + ("*" if _layers else "")})
+_q4_runs = {box: _qwen4_bench("decode", box, device, "UD-IQ4_XS")["n_runs_for_model"] for box, device in (("box-a", "both-dgpu"), ("box-b", "dgpu-b"))}
+
+
 def _lfm_facet(metric, title):
-    """One of the two LFM pictures under chart 04. Its bars start at zero, and the colours are those of the picture above."""
-    rows = [r for r in p4_lfm if r["metric"] == metric]
-    base = {"x": {"field": "model", "type": "nominal", "sort": list(LFM4), "title": None,
+    """One of the two pictures under chart 04. Its bars start at zero, and the colours are those of the picture above."""
+    rows = [r for r in p4_lfm + p4_qwen if r["metric"] == metric]
+    base = {"x": {"field": "model", "type": "nominal", "sort": [*LFM4, QWEN4], "title": None,
                   "axis": {"labelAngle": 0, "labelLimit": 260, "labelFontSize": 12}},
             "xOffset": {"field": "side", "sort": SIDES4[1:], "scale": {"domain": SIDES4[1:]}},
             "y": {"field": "tps", "type": "quantitative", "title": "tokens per second",
                   "scale": {"domain": [0, max(r["tps"] for r in rows) * 1.12]}}}
     return {"title": {"text": title, "color": FG, "fontSize": 13, "anchor": "start"},
-            "width": 365, "height": 210, "data": {"values": rows},
+            "width": 405, "height": 210, "data": {"values": rows},
             "layer": [{"mark": {"type": "bar", "cornerRadiusEnd": 3},
                        "encoding": {**base, "color": {"field": "side", "type": "nominal", "legend": None,
                                                       "scale": {"domain": SIDES4, "range": COLOURS4}}}},
-                      {"mark": {"type": "text", "baseline": "bottom", "dy": -4, "fontSize": 11.5, "color": FG},
+                      {"mark": {"type": "text", "baseline": "bottom", "dy": -4, "fontSize": 10.5, "color": FG},
                        "encoding": {**base, "text": {"field": "label"}}}]}
 
 
@@ -725,9 +966,12 @@ panel4 = {
                            "The two boxes hold two different files as qwen3.8:27b, and only the one on Box B is set to draft tokens with its MTP head."],
               "anchor": "start", "color": FG, "fontSize": 18, "subtitleColor": MUTED, "subtitleFontSize": 11.5},
     "vconcat": [panel4a, {
-        "title": {"text": "The two LFM2.5 models, the same files in all three places",
-                  "subtitle": [f"llama-bench, 2026-12-29 and 2026-12-30, n={_lfm_n}. Box A: {_lfm_builds['box-a']} with CUDA. Box B: {_lfm_builds['box-b']} with Vulkan.",
-                               "All layers on the GPUs. Colours as above; the builds and the backends differ, so this is no controlled benchmark either."],
+        "title": {"text": "The two LFM2.5 models and Qwen4, the same files in all three places",
+                  "subtitle": [f"LFM2.5: llama-bench, 2026-12-29 and 2026-12-30, n={_lfm_n}. Box A: {_lfm_builds['box-a']} with CUDA. Box B: {_lfm_builds['box-b']} with Vulkan.",
+                               "All layers of the LFM2.5 models are on the GPUs.",
+                               f"Qwen4 UD-IQ4_XS: llama-bench, {QWEN4_BUILD.split()[1]} in all three places, n={_q4_runs['box-a']} on Box A and n={_q4_runs['box-b']} on Box B. One card and R9700: 2026-12-06, both cards: 2026-12-29.",
+                               f"* On one card the experts of {QWEN4_ONE_CARD_LAYERS} of its layers are on the CPU. Its n-gram table is in host RAM in all three places.",
+                               "Colours as above; the builds and the backends differ, so this is no controlled benchmark either."],
                   "anchor": "start", "color": FG, "fontSize": 15, "subtitleColor": MUTED, "subtitleFontSize": 11.5},
         "hconcat": [_lfm_facet("decode", "Decode, 128 tokens out"), _lfm_facet("prefill", "Prompt processing, 4,096 tokens in")],
         "spacing": 30, "resolve": {"scale": {"xOffset": "independent"}}}],
@@ -744,23 +988,51 @@ p5 = [
     {"model": "gemma4:31b-it-qat", "device": "dgpu-b", "tps": 28.35, "label": "28.35  n=2", "ratio": "2.36×"},
     {"model": "gemma4:31b-it-qat", "device": "igpu", "tps": 12.0, "label": "12.0  n=2", "ratio": ""},
 ]
+# Qwen4 on the same two GPUs, months later and with llama-bench: a picture of its own, read from the log.
+P5_QUANTS = (("UD-IQ4_XS", 0), ("UD-Q4_K_M", 0), ("UD-Q5_K_M", 0), ("UD-Q6_K", 0), ("Q8_0", 8))
+p5_qwen = []
+for _quant, _layers in P5_QUANTS:
+    _pair = {d: _qwen4_bench("decode", "box-b", d, _quant, _layers if d == "dgpu-b" else 0) for d in ("dgpu-b", "igpu")}
+    for _device, _row in _pair.items():
+        _tps = float(_row["tok_per_sec"])
+        p5_qwen.append({"model": _quant + ("*" if _layers else ""), "device": _device, "tps": _tps, "n": _row["n_runs_for_model"], "label": f"{_tps:g}",
+                        "ratio": f"{_tps / float(_pair['igpu']['tok_per_sec']):.2f}×" if _device == "dgpu-b" else ""})
+if len({r["n"] for r in p5_qwen}) != 1:
+    _invalid(LOG, "chart 05 states one number of repetitions for Qwen4")
+
+
+def _split_bars(rows, order, width, height):
+    """Bars of the discrete and the integrated GPU of Box B, with the speed on each and the ratio over the pair."""
+    base = {"x": {"field": "model", "type": "nominal", "title": None, "sort": order, "axis": {"labelAngle": 0, "labelLimit": 300, "labelFontSize": 11}},
+            "xOffset": {"field": "device", "sort": ["dgpu-b", "igpu"]}}
+    speed = {"field": "tps", "type": "quantitative"}
+    return {
+        "width": width, "height": height, "data": {"values": rows}, "encoding": base,
+        "layer": [
+            {"mark": {"type": "bar", "cornerRadiusEnd": 3},
+             "encoding": {"y": {**speed, "title": "tokens per second", "scale": {"domain": [0, max(r["tps"] for r in rows) * 1.16]}},
+                          "color": {"field": "device", "type": "nominal", "scale": {"domain": ["dgpu-b", "igpu"], "range": ["#f7b801", "#43e97b"]}, "legend": {"title": None, "orient": "bottom"}}}},
+            {"mark": {"type": "text", "dy": -7, "fontSize": 10.5, "color": FG}, "encoding": {"y": speed, "text": {"field": "label"}}},
+            {"transform": [{"filter": "datum.device === 'dgpu-b'"}], "mark": {"type": "text", "dy": -29, "fontSize": 11.5, "fontWeight": "bold", "color": MUTED},
+             "encoding": {"y": speed, "text": {"field": "ratio"}}},
+        ],
+    }
+
+
 panel5 = {
     "title": {"text": "Box-b device split — dGPU vs iGPU",
               "subtitle": ["Bold multiplier is dGPU / iGPU. Two reps per device, one harness, one sitting (2026-08-22):",
                            "same prompt, num_ctx pinned on BOTH devices, model unloaded between them.",
                            "Quality is a separate measurement: T1 8/8 except qwen3-coder:30b at 6/8."],
               "anchor": "start", "color": FG, "fontSize": 18, "subtitleColor": MUTED, "subtitleFontSize": 11.5},
-    "width": 900, "height": 290, "data": {"values": p5},
-    "encoding": {"x": {"field": "model", "type": "nominal", "title": None, "sort": {"field": "tps", "op": "max", "order": "descending"}, "axis": {"labelAngle": 0, "labelLimit": 300, "labelFontSize": 11}}, "xOffset": {"field": "device", "sort": ["dgpu-b", "igpu"]}},
-    "layer": [
-        {"mark": {"type": "bar", "cornerRadiusEnd": 3},
-         "encoding": {"y": {"field": "tps", "type": "quantitative", "title": "tokens per second", "scale": {"zero": True}},
-                      "color": {"field": "device", "type": "nominal", "scale": {"domain": ["dgpu-b", "igpu"], "range": ["#f7b801", "#43e97b"]}, "legend": {"title": None, "orient": "bottom"}}}},
-        {"mark": {"type": "text", "dy": -7, "fontSize": 10.5, "color": FG},
-         "encoding": {"y": {"field": "tps", "type": "quantitative"}, "text": {"field": "label"}}},
-        {"transform": [{"filter": "datum.device === 'dgpu-b'"}], "mark": {"type": "text", "dy": -29, "fontSize": 11.5, "fontWeight": "bold", "color": MUTED},
-         "encoding": {"y": {"field": "tps", "type": "quantitative"}, "text": {"field": "ratio"}}},
-    ],
+    "vconcat": [_split_bars(p5, {"field": "tps", "op": "max", "order": "descending"}, 900, 290), {
+        "title": {"text": "Qwen4-35B-A3B on the same two GPUs, by quant",
+                  "subtitle": [f"llama-bench, decode of 128 tokens, 2026-12-06, {QWEN4_BUILD} with Vulkan, n={p5_qwen[0]['n']}, MTP off. Another tool and another day: do not compare with the bars above.",
+                               "The n-gram table of the model is in host RAM on both. * Q8_0 does not fit the discrete GPU whole: the experts of 8 layers are on the CPU there."],
+                  "anchor": "start", "color": FG, "fontSize": 15, "subtitleColor": MUTED, "subtitleFontSize": 11.5},
+        **_split_bars(p5_qwen, [q + ("*" if n else "") for q, n in P5_QUANTS], 900, 230)}],
+    "resolve": {"scale": {"x": "independent", "xOffset": "independent", "y": "independent", "color": "shared"}},
+    "spacing": 34,
 }
 
 
@@ -790,6 +1062,8 @@ def _verify_against_csv():
     allvals = {}
     for r in _inventory:
         allvals.setdefault(float(r["tok_per_sec"]), set()).add(r["metric"])
+    for v in _drafts.values():      # these four are read from qwen4_mtp.csv
+        allvals.setdefault(v, set()).add("decode")
     for lab, b, a, _grp, _note in ab:
         for v in (b, a):
             metrics = allvals.get(v)
@@ -1411,155 +1685,6 @@ _verify_power_against_raw()
 
 
 # ---------------------------------------------------------------- Qwen4: CSVs, checks and panels
-QWEN4 = 'Qwen4-35B-A3B'
-QWEN4_COLUMNS = {
-    'qwen4_variants.csv': 'quant file_gb gpu_part_gib ram_table_gib box device moe_layers_on_cpu test context '
-                          'prompt_tokens status decode_tok_per_sec prefill_tok_per_sec n_runs peak_gpu_memory',
-    'qwen4_mtp.csv': 'quant box device moe_layers_on_cpu prompt mtp status tok_per_sec statistic n_runs '
-                     'drafts_accepted drafts_offered condition',
-    'qwen4_tasks.csv': 'suite task model quant ran_on attempt passed total sessions_valid sessions_total '
-                       'qwen4_against_it note',
-    'qwen4_timings.csv': 'measurement model quant box device serving_stack value unit n_runs condition'}
-QWEN4_WHOLE = 'moe_layers_on_cpu context prompt_tokens n_runs passed total sessions_valid sessions_total'.split()
-QWEN4_MEASURED = 'file_gb gpu_part_gib ram_table_gib decode_tok_per_sec prefill_tok_per_sec tok_per_sec value'.split()
-QWEN4_QUANTS = ('UD-IQ2_XXS', 'UD-IQ4_XS', 'UD-Q4_K_M', 'UD-Q5_K_M', 'UD-Q6_K', 'Q8_0')
-QWEN4_PLACES = {('box-a', 'dgpu-a'): 'Box A · one RTX 5060 Ti', ('box-b', 'dgpu-b'): 'Box B · R9700',
-                ('box-b', 'igpu'): 'Box B · 8060S iGPU', ('box-a', 'both-dgpu'): 'Box A · both RTX 5060 Ti'}
-QWEN4_CONTEXTS = (16384, 32768, 65536, 131072)
-QWEN4_BENCH_PROMPT = 4096
-QWEN4_SHORT_PROMPT = 6          # too short for a prompt speed, so its cell stays blank
-QWEN4_FAILED = {'qwen4_variants.csv': ('out of memory',),
-                'qwen4_mtp.csv': ('out of memory', 'aborted at a memory allocation')}
-# Tasks for which the plan, written before the runs, allows a word beside the counts.
-QWEN4_WORD_TASKS = ('code from a spec', 'fix a reported fault', 'check claims', 'action items to JSON')
-QWEN4_WORD_FLOOR = 24
-QWEN4_TASK_QUANTS = {'UD-Q6_K', 'UD-IQ4_XS'}        # a word is the same for both, so it needs both
-QWEN4_UNITS = {'single-pass tasks, decode': 'tok/s', 'single-pass tasks, whole request': 'tok/s',
-               'tool-call chains, one pass over 7 tasks': 's', 'load, files not cached': 's', 'load, files cached': 's',
-               'one short code job, load included, files not cached': 's',
-               'one short code job, load included, files cached': 's'}
-# What the condition of a Qwen4 row in the operating log says about its placement and its test.
-QWEN4_CONDITION = re.compile(
-    r'[0-9]{4}-[0-9]{2}-[0-9]{2} (?:llama-bench, (?P<n>[0-9]) repetitions|one request), (?:CUDA|Vulkan); '
-    r'(?:all layers on the GPU|experts of (?P<layers>[1-9][0-9]?) layers on the CPU); n-gram table in host RAM; MTP off; '
-    r'(?:context (?P<context>[0-9]{1,9}); prompt of (?P<prompt>[0-9]{1,9}) tokens; .+'
-    r'|.+; (?P<bench>128 tokens out|4096-token prompt)(?:; (?:one card|both cards), 64 GB of host RAM)?)')
-
-
-def _qwen4_rows(name, key, more=lambda row: ()):
-    """The rows of a Qwen4 file with their number cells parsed, a blank one as None. KEY names the columns that may not
-    repeat; parsed cells are compared, so 8 and 08 are the same. MORE gives what else tells two rows apart."""
-    rows = _csv_rows(name, lambda names: names != QWEN4_COLUMNS[name].split())
-    seen = set()
-    for number, r in enumerate(rows, 1):
-        for field in r:
-            if field in QWEN4_WHOLE + QWEN4_MEASURED and r[field]:
-                whole = field in QWEN4_WHOLE
-                if not re.fullmatch('[0-9]{1,9}' if whole else PLAIN_NUMBER, r[field]) or not (whole or float(r[field])):
-                    _invalid(name, f'row {number}: {field}={r[field][:40]!r} is no usable number')
-                r[field] = int(r[field]) if whole else Decimal(r[field])
-            elif field in QWEN4_WHOLE + QWEN4_MEASURED:
-                r[field] = None
-        if r.get('model', QWEN4) == QWEN4 and r['quant'] not in QWEN4_QUANTS:
-            _invalid(name, f"row {number}: unknown quant {r['quant']!r}")
-        cell = tuple(r[k] for k in key) + more(r)
-        if cell in seen:
-            _invalid(name, f'row {number} repeats {cell}')
-        seen.add(cell)
-    return rows
-
-
-def _qwen4_need(name, number, r, *fields):
-    for field in fields:
-        if r[field] is None:
-            _invalid(name, f"row {number}: {field}='' is no usable number")
-
-
-def _qwen4_rounded(cell, places):
-    """The cell to PLACES digits after the point, a half rounded up; float formatting writes 54.25 as 54.2."""
-    return f'{cell.quantize(Decimal(1).scaleb(-places), ROUND_HALF_UP):,}'
-
-
-def _qwen4_ran(name, number, r, measured):
-    """Whether the setting ran. One that failed has nothing in the columns MEASURED."""
-    if (r['box'], r['device']) not in QWEN4_PLACES:
-        _invalid(name, f"row {number}: {r['box']}/{r['device']} is no published device")
-    _qwen4_need(name, number, r, 'moe_layers_on_cpu')
-    if r['status'] != 'ok':
-        if r['status'] not in QWEN4_FAILED[name]:
-            _invalid(name, f"row {number}: unknown status {r['status']!r}")
-        if any(r[k] not in (None, '') for k in measured):
-            _invalid(name, f'row {number}: a run that failed has no speed, count or memory reading')
-    return r['status'] == 'ok'
-
-
-def _qwen4_log():
-    """The Qwen4 rows of the operating log, in the form in which _qwen4_variants lists its own speeds."""
-    found = []
-    for number, r in enumerate(_inventory, 1):
-        if r['model'] != QWEN4:
-            continue
-        said = QWEN4_CONDITION.fullmatch(r['condition'])
-        if not said:
-            _invalid(LOG, f"row {number}: the condition does not say placement and test: {r['condition']!r}")
-        bench = said['bench'] is not None
-        if (r['serving_stack'].split()[:1] != ['llama.cpp' if bench else 'llama-server']
-                or bench != (said['n'] is not None) or r['n_runs_for_model'] != (said['n'] or '1')
-                or bench and said['bench'] != {'decode': '128 tokens out', 'prefill': '4096-token prompt'}.get(r['metric'])):
-            _invalid(LOG, f'row {number}: metric, n or serving stack is not that of the condition')
-        found.append((r['quant'], r['box'], r['device'], int(said['layers'] or 0), 'llama-bench' if bench else 'one request',
-                      None if bench else int(said['context']), QWEN4_BENCH_PROMPT if bench else int(said['prompt']),
-                      r['metric'], Decimal(r['tok_per_sec']), int(r['n_runs_for_model'])))
-    return found
-
-
-def _qwen4_variants():
-    """The speeds here and the Qwen4 rows of the operating log are the same measurements, one for one."""
-    name = 'qwen4_variants.csv'
-    setting = ('quant', 'box', 'device', 'moe_layers_on_cpu', 'test', 'context', 'prompt_tokens')
-    rows = _qwen4_rows(name, setting)
-    here = []
-    for number, r in enumerate(rows, 1):
-        ran = _qwen4_ran(name, number, r, ('decode_tok_per_sec', 'prefill_tok_per_sec', 'n_runs', 'prompt_tokens',
-                                           'peak_gpu_memory'))
-        _qwen4_need(name, number, r, 'file_gb', 'gpu_part_gib', 'ram_table_gib')
-        if r['test'] not in ('llama-bench', 'one request'):
-            _invalid(name, f"row {number}: unknown test {r['test']!r}")
-        bench = r['test'] == 'llama-bench'
-        if r['context'] not in ((None,) if bench else QWEN4_CONTEXTS):
-            _invalid(name, f"row {number}: context {r['context']} is not one of this test")
-        if not ran:
-            continue
-        _qwen4_need(name, number, r, 'decode_tok_per_sec', 'n_runs', 'prompt_tokens')
-        if r['prompt_tokens'] != QWEN4_BENCH_PROMPT if bench else not 0 < r['prompt_tokens'] <= r['context']:
-            _invalid(name, f"row {number}: a prompt of {r['prompt_tokens']} tokens does not fit the test or its context")
-        if (r['prefill_tok_per_sec'] is None) != (not bench and r['prompt_tokens'] == QWEN4_SHORT_PROMPT):
-            _invalid(name, f'row {number}: a prompt speed is missing, or stands beside a prompt of {QWEN4_SHORT_PROMPT} tokens')
-        if r['peak_gpu_memory'] and not re.fullmatch(PLAIN_NUMBER + ' (GiB|GB)( when loaded)?', r['peak_gpu_memory']):
-            _invalid(name, f"row {number}: peak_gpu_memory={r['peak_gpu_memory']!r} is no size in GiB or GB")
-        here += [(*(r[k] for k in setting), metric, r[f'{metric}_tok_per_sec'], r['n_runs'])
-                 for metric in ('decode', 'prefill') if r[f'{metric}_tok_per_sec'] is not None]
-    log = _qwen4_log()
-    for only, where in ((Counter(here) - Counter(log), 'not in the operating log'),
-                        (Counter(log) - Counter(here), 'only in the operating log')):
-        for quant, box, device, layers, test, context, prompt, metric, speed, n in only:
-            _invalid(name, f"{test}, {layers} layers on the CPU, {f'context {context}, ' if context else ''}prompt of {prompt} "
-                           f"tokens: {quant} {box} {device} {metric} {speed} {n} is {where} "
-                           f"({len(here)} speeds here, {len(log)} in the operating log)")
-    if len({(r['quant'], r['file_gb'], r['gpu_part_gib'], r['ram_table_gib']) for r in rows}) != len({r['quant'] for r in rows}):
-        _invalid(name, 'one quant has two sizes')
-    if {(r['box'], r['device']) for r in rows if r['test'] == 'llama-bench' and r['status'] == 'ok'} != set(QWEN4_PLACES):
-        _invalid(name, 'a device has no llama-bench run to draw')
-    return rows
-
-
-def _qwen4_drafts(cell):
-    """A count of drafts, or the lowest and the highest of several runs, as (low, high). None if it is neither."""
-    count = re.fullmatch('([0-9]{1,9})(?:-([0-9]{1,9}))?', cell)
-    ends = count and (int(count[1]), int(count[2] or count[1]))
-    return ends if ends and ends[0] <= ends[1] else None
-
-
 DRAFT_COLUMNS = ('model quant box device draft draft_max prompt tok_per_sec lowest highest statistic n_runs '
                  'drafts_accepted drafts_offered same_text_as_no_draft condition').split()
 DRAFT_KINDS = {'none': 'no draft', 'built-in MTP head': 'built-in MTP head',
@@ -1774,36 +1899,6 @@ def _trial_blocks(rows):
     return blocks, seeds, places.pop(), repeated, [row for row in every if id(row) not in drawn]
 
 
-def _qwen4_mtp():
-    name = 'qwen4_mtp.csv'
-    setting = ('quant', 'box', 'device', 'moe_layers_on_cpu')
-    rows = _qwen4_rows(name, setting + ('prompt', 'mtp'))
-    for number, r in enumerate(rows, 1):
-        ran = _qwen4_ran(name, number, r, ('tok_per_sec', 'statistic', 'n_runs', 'drafts_accepted', 'drafts_offered'))
-        if r['prompt'] not in ('code', 'prose') or r['mtp'] not in ('off', 'on'):
-            _invalid(name, f'row {number}: unknown prompt or MTP setting')
-        if not r['condition']:
-            _invalid(name, f'row {number}: no condition')
-        if not ran:
-            continue
-        _qwen4_need(name, number, r, 'tok_per_sec', 'n_runs')
-        if (r['statistic'], r['n_runs']) != (('mean', 2) if r['box'] == 'box-a' else ('median', 3)):
-            _invalid(name, f'row {number}: the statistic or n is not that of the recorded protocol')
-        cells = r['drafts_accepted'], r['drafts_offered']
-        if [bool(cell) for cell in cells] != [r['mtp'] == 'on'] * 2:
-            _invalid(name, f'row {number}: draft counts belong to the runs with MTP, and to all of them')
-        if r['mtp'] == 'on':
-            accepted, offered = map(_qwen4_drafts, cells)
-            # The runs of a range are not paired, so only low with low and high with high can be compared.
-            if not accepted or not offered or accepted[0] > offered[0] or accepted[1] > offered[1]:
-                _invalid(name, f'row {number}: {cells[0]} accepted of {cells[1]} offered')
-    if len(rows) != 4 * len({tuple(r[k] for k in setting) for r in rows}):
-        _invalid(name, 'a setting lacks a prompt or one side of the pair')
-    if all(r['status'] != 'ok' for r in rows):
-        _invalid(name, 'no setting ran, so there is nothing to draw')
-    return rows
-
-
 def _qwen4_word(ours, theirs, total, whole):
     """The word that the rules, fixed before the runs, give a pair of counts. The first rule that fits decides."""
     if not whole or total < QWEN4_WORD_FLOOR:
@@ -1898,7 +1993,6 @@ def _qwen4_timings():
     return rows
 
 
-qwen4_variants, qwen4_mtp = _qwen4_variants(), _qwen4_mtp()
 qwen4_tasks, qwen4_timings = _qwen4_tasks(), _qwen4_timings()
 print(f'qwen4 gate: OK — {len(qwen4_variants)} variant rows match the operating log; {len(qwen4_mtp)} MTP, '
       f'{len(qwen4_tasks)} task and {len(qwen4_timings)} timing rows are consistent')

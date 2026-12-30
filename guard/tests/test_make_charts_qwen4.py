@@ -414,6 +414,58 @@ def test_the_rules_give_these_words_at_their_edges(ours, theirs, total, whole, w
     assert names["_qwen4_word"](ours, theirs, total, whole) == word
 
 
+# The charts look up single rows of these files. Both files agree in each case here, so only the look-up can refuse it.
+
+def without_the_bench_row(bench, box, device, quant, layers, decode):
+    def variants(rows):
+        rows.remove(only(rows, quant=quant, box=box, device=device, moe_layers_on_cpu=layers, test="llama-bench", status="ok"))
+
+    def log(rows):
+        found = [r for r in rows if r["model"] == "Qwen4-35B-A3B" and (r["quant"], r["box"], r["device"]) == (quant, box, device)
+                 and "llama-bench, " in r["condition"]
+                 and (f"experts of {layers} layers" in r["condition"] if layers != "0" else "all layers on the GPU" in r["condition"])]
+        assert sorted(r["metric"] for r in found) == ["decode", "prefill"] and decode in {r["tok_per_sec"] for r in found}
+        for row in found:
+            rows.remove(row)
+    edit(bench, VARIANTS, variants)
+    edit(bench, LOG, log)
+
+
+def test_a_chart_without_its_one_llama_bench_row_is_refused(bench):
+    without_the_bench_row(bench, "box-a", "dgpu-a", "UD-IQ4_XS", "12", "57.8")
+    refused(bench, LOG, "0 llama-bench rows", "UD-IQ4_XS decode on box-a/dgpu-a, experts of 12 layers on the CPU; the charts need one")
+
+
+def test_chart_03_needs_the_memory_of_its_context(bench):
+    edit(bench, VARIANTS, lambda rows: only(rows, quant="UD-IQ4_XS", device="both-dgpu", prompt_tokens="30011").update(peak_gpu_memory=""))
+    refused(bench, VARIANTS, "chart 03 needs one peak_gpu_memory for UD-IQ4_XS on both cards of box-a, not []")
+
+
+def test_chart_05_states_one_number_of_repetitions(bench):
+    place = {"quant": "UD-Q5_K_M", "device": "igpu"}
+    edit(bench, VARIANTS, lambda rows: only(rows, **place, test="llama-bench", n_runs="3").update(n_runs="2"))
+
+    def log(rows):
+        found = [r for r in rows if r["model"] == "Qwen4-35B-A3B" and all(r[k] == v for k, v in place.items())]
+        assert len(found) == 2
+        for row in found:
+            row["condition"] = row["condition"].replace("llama-bench, 3 repetitions", "llama-bench, 2 repetitions")
+            row["n_runs_for_model"] = "2"
+    edit(bench, LOG, log)
+    refused(bench, LOG, "chart 05 states one number of repetitions for Qwen4")
+
+
+@pytest.mark.parametrize("change", [
+    lambda rows, row: rows.remove(row),
+    lambda rows, row: rows.append(dict(row)),
+    lambda rows, row: row.update(condition=row["condition"].replace("context 16384", "context 32768")),
+], ids=["no row", "two rows", "other context"])
+@pytest.mark.parametrize("mtp", ["off", "on"])
+def test_chart_02_needs_drafting_off_and_on_alike(bench, change, mtp):
+    edit(bench, "qwen4_mtp.csv", lambda rows: change(rows, only(rows, quant="UD-Q6_K", device="dgpu-b", prompt="prose", mtp=mtp)))
+    refused(bench, "qwen4_mtp.csv")
+
+
 # ---------------------------------------------------------------- what the charts plot
 
 @pytest.fixture(scope="module")
@@ -479,8 +531,10 @@ def test_chart_08_plots_every_setting_that_ran_and_names_what_did_not(specs):
 # The name of Box A has no number of cards: the log says it for one of the four rows only.
 # Later on 2026-12-29 chart 04 got two more bars per model, the runs on both cards of Box A and on one, and a new hash with them.
 # On 2026-12-30 it got the two LFM2.5 models on both boxes below the four pairs, and a new hash again.
-UNCHANGED = {4: "9f506c5bd4023e191070d01cad186e7c5e91270f358246ae51c6d0c189a0f418",
-             5: "3e19582362604b9305b47c50d41c78f3907be61b13206e7b33d07ba8a3593adf",
+# Later that day charts 04 and 05 got their Qwen4 rows, each with a new hash; the rows themselves are checked against the
+# logs further down. Only chart 06 still has the data that it had before the Qwen4 rows.
+UNCHANGED = {4: "fd6f4c588fbd8f7e617477a76825653335c482e0e2ca426c81f556f7f7b141fc",
+             5: "a9cd708241067ba091ec8015a2c958d341fbf319c7a7b4313e335af800caa539",
              6: "e65fc35ba82f9f8a2c552f892a2826b8cf64bac7825f0b9060e66ffd4185bdf3"}
 
 
@@ -564,17 +618,44 @@ def test_chart_02_gives_no_mean_over_decode_and_prompt_processing(specs):
     rows = specs[2]["hconcat"][1]["data"]["values"]
     kind = {r["change"]: "prompt processing" if "PREFILL" in r["change"] else "decode" for r in rows}
     said = " ".join(specs[2]["title"]["subtitle"])
-    for text, group in ((r"mean of the 5 that improved \((.+?)\): (\S+)%", [r for r in rows if r["delta"] > 0]),
+    for text, group in ((r"mean of the 8 that improved \((.+?)\): (\S+)%", [r for r in rows if r["delta"] > 0]),
                         (r"mean of the 2 that did not \((.+?)\): (\S+)%", [r for r in rows if r["delta"] <= 0])):
         found = re.search(text, said)
         assert found, said
         assert {found[1]} == {kind[r["change"]] for r in group}
         assert found[2] == f"{sum(r['delta'] for r in group) / len(group):+.1f}"
-    assert "same-model tuning, row by row: decode +13.1%   ·   prompt processing -1.4% and -5.6%" in said
+    assert "same-model tuning, row by row: decode +13.1%, +42.1%, +23.0%   ·   prompt processing -1.4%, -5.6%" in said
     assert {r["dlabel"]: kind[r["change"]] for r in rows if r["group"] == "tune"} == \
-        {"+13.1%": "decode", "-1.4%": "prompt processing", "-5.6%": "prompt processing"}
+        {"+13.1%": "decode", "-1.4%": "prompt processing", "-5.6%": "prompt processing", "+42.1%": "decode", "+23.0%": "decode"}
     assert "+2.0%" not in said and "axes" not in said
     assert "+2.0%" not in README and "so the group has no mean" in " ".join(README.split())
+
+
+def test_chart_02_takes_its_qwen4_pairs_from_the_logs(specs):
+    pairs = {r["change"].split(" · ", 1)[1]: r["delta"] for r in specs[2]["hconcat"][1]["data"]["values"] if r["change"].startswith("Qwen4")}
+    bench = [r for r in rows_of(BENCH / "qwen4_variants.csv") if r["quant"] == "UD-IQ4_XS" and r["test"] == "llama-bench" and r["status"] == "ok"]
+    one = only(bench, device="dgpu-a", moe_layers_on_cpu="12")
+    assert float(one["decode_tok_per_sec"]) == max(float(r["decode_tok_per_sec"]) for r in bench if r["device"] == "dgpu-a")
+    both = only(bench, device="both-dgpu")
+    want = {"one 16 GB card → both": (one["decode_tok_per_sec"], both["decode_tok_per_sec"])}
+    for prompt in ("code", "prose"):
+        off, on = (only(rows_of(BENCH / "qwen4_mtp.csv"), quant="UD-Q6_K", device="dgpu-b", prompt=prompt, mtp=mtp) for mtp in ("off", "on"))
+        want[f"R9700 · drafting with MTP, {prompt}"] = (off["tok_per_sec"], on["tok_per_sec"])
+    assert pairs == {name: pytest.approx((float(after) / float(before) - 1) * 100) for name, (before, after) in want.items()}
+
+
+def test_chart_05_takes_its_qwen4_pairs_from_the_log(specs):
+    rows = specs[5]["vconcat"][1]["data"]["values"]
+    bench = [r for r in rows_of(BENCH / "qwen4_variants.csv") if r["test"] == "llama-bench" and r["status"] == "ok" and r["box"] == "box-b"]
+    assert [r["model"] for r in rows[::2]] == ["UD-IQ4_XS", "UD-Q4_K_M", "UD-Q5_K_M", "UD-Q6_K", "Q8_0*"]
+    for discrete, integrated in zip(rows[::2], rows[1::2]):
+        quant = discrete["model"].removesuffix("*")
+        # The star marks the one file that the discrete GPU cannot hold whole: 8 layers have their experts on the CPU there.
+        fast = only(bench, quant=quant, device="dgpu-b", moe_layers_on_cpu="8" if quant == "Q8_0" else "0")
+        slow = only(bench, quant=quant, device="igpu", moe_layers_on_cpu="0")
+        assert (discrete["device"], integrated["device"], integrated["model"]) == ("dgpu-b", "igpu", discrete["model"])
+        assert (discrete["tps"], integrated["tps"]) == (float(fast["decode_tok_per_sec"]), float(slow["decode_tok_per_sec"]))
+        assert discrete["ratio"] == f"{discrete['tps'] / integrated['tps']:.2f}×" and not integrated["ratio"]
 
 
 @pytest.mark.parametrize("old,new", [
@@ -597,7 +678,14 @@ def test_chart_03_draws_both_units_on_one_axis(specs):
     bars = specs[3]["data"]["values"]
     # What ollama lists, and the smallest and the largest file in GB that it lists like that.
     listed = {"qwen3.6:35b-a3b": ("23", 23, 24), "deepseek-r1:14b": ("9", 8.95, 9.05), "gemma4:12b": ("7.6", 7.55, 7.65)}
-    assert {b["model"] for b in bars} == set(listed)
+    qwen4 = "Qwen4-35B-A3B UD-IQ4_XS"
+    assert {b["model"] for b in bars} == {*listed, qwen4}
+    # The Qwen4 bar pair is not from the ollama bake-off: the size of the file and the memory are in the variant log.
+    ran = only(rows_of(BENCH / "qwen4_variants.csv"), quant="UD-IQ4_XS", device="both-dgpu", context="32768", prompt_tokens="30011")
+    used, disk = (only(bars, model=qwen4, kind=kind) for kind in ("VRAM occupied", "weights on disk"))
+    assert (disk["gib"], disk["lbl"]) == (pytest.approx(float(ran["file_gb"]) * 1e9 / 2 ** 30), f"{ran['file_gb']} GB")
+    assert f"{used['gib']} GiB" == ran["peak_gpu_memory"]
+    assert used["lbl"] == f"{ran['peak_gpu_memory']}  ({ran['ram_table_gib']} GiB of the file stay in host RAM)"
     for r in rows_of(BENCH / LOG):
         cards = re.match(r"ollama bake-off; 100% GPU; (\d+)/(\d+) MiB", r["condition"])
         model = r["model"].replace("-q4_K_M", "")

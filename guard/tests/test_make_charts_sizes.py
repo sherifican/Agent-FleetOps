@@ -161,14 +161,25 @@ def test_the_part_of_qwen4_in_host_ram_has_the_size_of_the_variant_log():
     assert parts == {QWEN4: f"{10.73 * 2 ** 30 / 1e9:.2f}", VENUS: f"{21760487424 / 1e9:.2f}"}
 
 
-def test_chart_04_draws_the_lfm_rows_of_the_log(drawn):
-    want = sorted((m, metric, float(r["tok_per_sec"])) for (m, metric, _), r in lfm_rows().items())
+def test_chart_04_draws_the_lfm_rows_of_the_log_and_the_qwen4_rows_of_its_own(drawn):
+    want = [(m, metric, float(r["tok_per_sec"])) for (m, metric, _), r in lfm_rows().items()]
     assert len(want) == 12
+    # One file, UD-IQ4_XS, on both boxes; one card of Box A holds it with 12 expert layers on the CPU, its fastest setting that ran.
+    ran = {("Box B · R9700", "dgpu-b", "0"), ("Box A · both RTX 5060 Ti", "both-dgpu", "0"), ("Box A · one RTX 5060 Ti", "dgpu-a", "12")}
+    qwen4 = {}
+    for r in rows_of(BENCH / "qwen4_variants.csv"):
+        for side, device, layers in ran:
+            if (r["quant"], r["test"], r["status"], r["device"], r["moe_layers_on_cpu"]) == ("UD-IQ4_XS", "llama-bench", "ok", device, layers):
+                qwen4[side, "decode"], qwen4[side, "prefill"] = float(r["decode_tok_per_sec"]), float(r["prefill_tok_per_sec"])
+    assert len(qwen4) == 6
     facets = drawn[4]["vconcat"][1]["hconcat"]
     got = [(v["model"], v["metric"], v["tps"]) for facet in facets for v in facet["data"]["values"]]
-    assert sorted(got) == want
+    assert sorted(got) == sorted(want + [("Qwen4-35B-A3B", metric, speed) for (_, metric), speed in qwen4.items()])
     for facet in facets:
-        side = {(v["model"], v["side"]): v["tps"] for v in facet["data"]["values"]}
+        rows = facet["data"]["values"]
+        assert {v["side"]: v["tps"] for v in rows if v["model"] == "Qwen4-35B-A3B"} == \
+            {side: speed for (side, metric), speed in qwen4.items() if metric == rows[0]["metric"]}
+        side = {(v["model"], v["side"]): v["tps"] for v in rows if v["model"] != "Qwen4-35B-A3B"}
         metric = facet["data"]["values"][0]["metric"]
         for (model, name), speed in side.items():
             place = "R9700" if "R9700" in name else "both cards" if "both" in name else "one card"

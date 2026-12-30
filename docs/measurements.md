@@ -145,19 +145,24 @@ evidence the routing-swap first rested on; they are a different dense model.
 
 A record that only keeps its wins is not a record.
 
-![Seven before and after pairs in tokens per second: three model swaps gained 295 to 376 percent, a move to one 32 GB card, with another file and drafting switched on, 242 percent, speculative decoding 13 percent, and two offload builds lost 1.4 and 5.6 percent](../bench/02_before_after.png)
+Three of the pairs are Qwen4-35B-A3B. A second 16 GB card takes the UD-IQ4_XS file from 57.8 to 93.07 tok/s (+61.0%),
+because one card alone needs the experts of 12 layers on the CPU. Drafting with MTP on the R9700 takes UD-Q6_K from 85.1 to
+120.9 tok/s on the code prompt (+42.1%) and from 84.9 to 104.4 on the prose prompt (+23.0%).
+
+![Ten before and after pairs in tokens per second: three model swaps gained 295 to 376 percent, a move to one 32 GB card, with another file and drafting switched on, 242 percent, a second 16 GB card for Qwen4 61 percent, speculative decoding 13 percent for qwen3-coder and 42 and 23 percent for Qwen4 on code and on prose, and two offload builds lost 1.4 and 5.6 percent](../bench/02_before_after.png)
 
 **Weights vs VRAM actually occupied.** Runtime footprint does not scale with weight size —
 `deepseek-r1:14b` occupies **2.0×** its 9 GB of weights once loaded, while `qwen3.6:35b-a3b`
 occupies **1.1× to 1.2×** its 23 GB. Sizing VRAM from model size alone goes badly wrong on the small model.
 The file sizes are decimal GB as ollama lists them, the memory is GiB, and the ratios compare the two in
 one unit. The larger file has a range because ollama cuts a size from 10 GB on to whole GB.
-This panel is box-a-only and holds the three models of one ollama bake-off. Qwen4 is not in it: it
-runs on llama.cpp and leaves a part of its file in host RAM on purpose, so its file size and its GPU
-memory do not answer this panel's question. Its memory is in the
-[context table](#qwen4-on-the-two-boxes) instead.
+This panel is box-a-only. The first three models are from one ollama bake-off. The fourth, Qwen4 UD-IQ4_XS, goes the
+other way: its file has 32.04 GB (29.84 GiB), and it took 20.79 GiB on the two cards. It runs on llama.cpp and leaves its
+n-gram table, 10.73 GiB, in host RAM on purpose. So size the cards for this model without the table, and the RAM with it.
+The 20.79 GiB is the peak of both whole cards at a context of 32,768 tokens, with a desktop session on one of them; the
+[context table](#qwen4-on-the-two-boxes) has the other contexts.
 
-![Weights on disk against VRAM occupied for three models on Box A: qwen3.6:35b-a3b 23 GB against 25.1 GiB, deepseek-r1:14b 9 GB against 17 GiB, gemma4:12b 7.6 GB against 9.3 GiB](../bench/03_weights_vs_vram.png)
+![Weights on disk against VRAM occupied for four models on Box A: qwen3.6:35b-a3b 23 GB against 25.1 GiB, deepseek-r1:14b 9 GB against 17 GiB, gemma4:12b 7.6 GB against 9.3 GiB, Qwen4-35B-A3B UD-IQ4_XS 32.04 GB against 20.79 GiB, because its n-gram table stays in host RAM](../bench/03_weights_vs_vram.png)
 
 **Cross-box.** The headline comparison places identical model tags on Box A and Box B. The bars do not turn differing
 stacks into a controlled benchmark. Box A has three bars for each model. The yellow bar is a run on both cards of
@@ -170,25 +175,31 @@ Box B is faster. Against both cards of Box A, Box B is behind on the two sparse 
 an older ollama and other prompts. The tag `qwen3.8:27b` stands for two different files, and only
 the one on Box B is set to draft (see the correction above), so its pair says little about the cards. I have not
 compared the files of the other three pairs. `Muse-Glimmer-1.5-30B` also ran on both boxes, 34.61 tok/s on Box B and
-11.53 on Box A. It is not in the chart, because a part of the model was on the CPU on Box A. Qwen4 has no pair here. The
-one quant that I ran on both boxes, UD-IQ4_XS, had the experts of 12 or more layers on the CPU on one card of Box A and none on both
-cards or on Box B; chart 07 shows all three and says so. The pair of `gemma4:26b-a4b-it-qat` in this chart is about ollama, not about the card:
+11.53 on Box A. It is not in the chart, because a part of the model was on the CPU on Box A. Qwen4 has no
+ollama pair, so it is in the lower part of the picture. The pair of `gemma4:26b-a4b-it-qat` in this chart is about ollama, not about the card:
 ollama put a part of the model on the CPU on one card. With llama-bench it fits one card, and the second card adds 6% ([chart 11](#one-card-or-two)).
 
-The lower part of the picture has the two LFM2.5 models, the same two files on one RTX 5060 Ti, on both and on the R9700
-(llama-bench, 2026-12-29 and 2026-12-30, two repetitions). The R9700 writes fastest: 307.2 tok/s with the 8B model and 207.8 with
+The lower part of the picture has the two LFM2.5 models and Qwen4, each time the same file on one RTX 5060 Ti, on both and on
+the R9700. The LFM2.5 models first (llama-bench, 2026-12-29 and 2026-12-30, two repetitions). The R9700 writes fastest: 307.2 tok/s with the 8B model and 207.8 with
 the 24B one, against 286.6 and 185.8 on both cards of Box A and 250.5 and 174.9 on one. Both cards of Box A read a prompt
 fastest: 13,654 and 6,038 tok/s, against 8,895 and 4,534 on the R9700 and 8,261 and 3,606 on one card. Box A ran llama.cpp
 b10456 over CUDA and Box B b10656 over Vulkan, so these are speeds of the two setups and not of the cards alone.
 
-![Generation speed of four model tags on Box A and on Box B, with run counts: both cards of Box A lead on the two sparse models, 109.48 against 105.2 for gemma4 26b and 135.4 against 111.7 for qwen3-coder, and Box B leads on the two dense ones; one card of Box A with a part of the model on the CPU gives 76.09, 5.19, 66.92 and 9.88; of the August runs on Box A the log names a device for gemma4 26b only; the 46.0 against 21.2 of qwen3.8 27b is two different files, one of them set to draft. Below, the two LFM2.5 models, Box A on llama.cpp b10456 with CUDA, Box B on b10656 with Vulkan: the R9700 writes fastest, 307 and 208 tokens per second against 287 and 186 on both cards of Box A, and both cards read a prompt fastest, 13,654 and 6,038 against 8,895 and 4,534](../bench/04_cross_box.png)
+Qwen4 UD-IQ4_XS ran on llama.cpp b12997 in all three places. Both cards of Box A and the R9700 are close when it writes, 93.07 and
+89.52 tok/s, and the R9700 reads a prompt faster, 3,690 against 3,026. One card of Box A gives 57.8 and 382: the model does not fit
+it, and the experts of 12 layers are on the CPU. That is what the second card buys for this model.
+
+![Generation speed of four model tags on Box A and on Box B, with run counts: both cards of Box A lead on the two sparse models, 109.48 against 105.2 for gemma4 26b and 135.4 against 111.7 for qwen3-coder, and Box B leads on the two dense ones; one card of Box A with a part of the model on the CPU gives 76.09, 5.19, 66.92 and 9.88; of the August runs on Box A the log names a device for gemma4 26b only; the 46.0 against 21.2 of qwen3.8 27b is two different files, one of them set to draft. Below, the two LFM2.5 models, Box A on llama.cpp b10456 with CUDA, Box B on b10656 with Vulkan: the R9700 writes fastest, 307 and 208 tokens per second against 287 and 186 on both cards of Box A, and both cards read a prompt fastest, 13,654 and 6,038 against 8,895 and 4,534; Qwen4 UD-IQ4_XS writes 93 on both cards, 90 on the R9700 and 58 on one card with the experts of 12 layers on the CPU, and reads a prompt at 3,026, 3,690 and 382](../bench/04_cross_box.png)
 
 **Box-b device split.** Four models, each measured on both of Box B's GPUs in one sitting by the same harness — same
 prompt, context pinned on both devices, model unloaded in between so the second reading cannot silently reuse the first
-device. Each bar states its sample size. Both bars of `qwen3.8:27b` are the same file with the same settings. Qwen4 was
-measured on the same two GPUs months later with another tool, so its split is in chart 07.
+device. Each bar states its sample size. Both bars of `qwen3.8:27b` are the same file with the same settings.
 
-![Decode speed of four models on the discrete and on the integrated GPU of Box B, two repetitions each: the two sparse models are 1.63 times as fast on the discrete GPU, the two dense ones 2.30 and 2.36 times](../bench/05_device_split.png)
+Qwen4 was measured on the same two GPUs months later with another tool, so it has a picture of its own below them. Four quants are
+1.65 to 1.79 times as fast on the discrete GPU, much like the two sparse models above. Q8_0 is only 1.08 times as fast there: it
+does not fit the card whole, and the experts of 8 layers are on the CPU.
+
+![Decode speed of four models on the discrete and on the integrated GPU of Box B, two repetitions each: the two sparse models are 1.63 times as fast on the discrete GPU, the two dense ones 2.30 and 2.36 times; below, Qwen4-35B-A3B with llama-bench, three repetitions: four quants are 1.65 to 1.79 times as fast on the discrete GPU, and Q8_0, which does not fit it whole, 1.08 times](../bench/05_device_split.png)
 
 `bench/device_split_bench.py` is the written-down method for those eight cells — the originals came from an ad-hoc command on the second box, and this file is that protocol recorded so the comparison can be re-run rather than taken on trust. It drives one model onto each GPU through `options.main_gpu`, discards a warm-up so model-load time is not counted as decode rate, and **asks the runtime to unload between devices** — without that, the second request quietly reuses the copy already resident on the first device and the run reports that device twice, which is the exact failure the benchmark exists to detect. ⚠ **That unload is requested, not verified:** `unload()` runs `ollama stop` with `capture_output=True` and never inspects its return code, and `one_rep()` asks for `options.main_gpu` without observing where the model actually ended up. If a stop fails silently, both bars can measure the same device — the failure this method is meant to prevent. Check the unload, or confirm residency per device, before trusting a fresh run.
 
