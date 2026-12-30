@@ -196,6 +196,29 @@ def test_a_field_to_be_filled_in_that_came_back_empty_is_found():
         assert (rc, lines) == (0, [SUMMARY % (1, 1, 0, 0)]), (value, lines)
 
 
+def test_a_handover_that_changes_a_status_or_loses_a_source_is_found():
+    """The use at a handover, as the spec shows it: the text may be worded anew, the status and the source may not change."""
+    ask = {"id": "q3", "text": "Does the copy run at night?", "status": "open question", "source": "log of May 4"}
+    fact = {"id": "f1", "text": "The disk is full.", "status": "measured", "source": "df, May 4"}
+    how = ("--key", "id", "--new", "text")
+    rc, lines, _ = check(jl(ask, fact), jl(dict(ask, text="Open: night copy?"), fact), args=how)             # CONTROL
+    assert (rc, lines) == (0, [SUMMARY % (2, 2, 0, 0)]), lines
+    decided = dict(ask, text="The copy runs at night.", status="decision")
+    rc, lines, _ = check(jl(ask, fact), jl(decided, fact), args=how)
+    assert (rc, lines) == (1, ['CHANGED  "q3": "status"', SUMMARY % (2, 2, 1, 0)]), lines
+    rc, lines, _ = check(jl(ask, fact), jl(decided, fact), jl({"key": "q3", "field": "status", "reason": "the owner, May 5"}), how)
+    assert (rc, lines) == (0, ['DECLARED  CHANGED  "q3": "status" — the owner, May 5', SUMMARY % (2, 2, 0, 1)]), lines
+    unsourced = {name: ask[name] for name in ask if name != "source"}
+    rc, lines, _ = check(jl(ask, fact), jl(unsourced), args=how)
+    assert (rc, lines) == (1, ['FIELD GONE  "q3": "source"', 'MISSING  "f1"', SUMMARY % (2, 1, 2, 0)]), lines
+    # The named limits: a text that says more than its status, and one source behind two items.
+    rc, lines, _ = check(jl(ask, fact), jl(dict(ask, text="The copy runs at night."), fact), args=how)
+    assert (rc, lines) == (0, [SUMMARY % (2, 2, 0, 0)]), lines
+    twin = dict(fact, source=ask["source"])
+    rc, lines, _ = check(jl(ask, twin), jl(ask, twin), args=how)
+    assert (rc, lines) == (0, [SUMMARY % (2, 2, 0, 0)]), lines
+
+
 def test_an_added_item_needs_the_field_to_be_filled_in_too():
     for last, line in ((C, 'NOT FILLED  "c": "label"'), (dict(C, label=" "), 'NOT FILLED  "c": "label"'), (dict(C, label="z"), None)):
         rc, lines, _ = check(jl(A), jl(dict(A, label="x"), last), jl({"key": "c", "reason": "added by hand"}), args=("--key", "id", "--new", "label"))

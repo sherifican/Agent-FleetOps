@@ -54,11 +54,26 @@ is there. It never covers `TWICE`.
 A name that stands twice in one JSON object is an error here. Most readers keep the last value and say nothing, so a
 field could hold two answers.
 
+## Use at a handover: the status of an item stays as it was
+
+When one agent hands its findings to the next, an open question can arrive as a fact, and nobody took that decision. So
+the record holds the status and the source of each item as fields, and not only in the wording:
+
+    {"id": "q3", "text": "Does the copy run at night?", "status": "open question", "source": "log of May 4"}
+
+`python3 guard/omission_check.py record.jsonl handover.jsonl --key id --new text` lets the next agent word the text in its own way
+and reports the rest: `CHANGED  "q3": "status"` if the question became a decision, `FIELD GONE  "q3": "source"` if the source
+was lost, `MISSING  "q3"` if the item was dropped. A status that really changed is declared, and its reason names who decided it.
+
+The new text itself is not compared. "The copy runs at night" beside the status "open question" passes, so a person or a
+second reader still compares the texts of the open items with the record.
+
 ## What it does not prove
 
 - **It compares, it does not judge.** A wrong label in a `--new` field passes, and so does a declaration with a bad reason. A
   person reads the declared lines.
 - It says nothing about the input. An item that was lost before `approved.jsonl` was written is not found.
+- Two items can name the same source, and it does not say so. Two entries from one source are not two proofs.
 - An item whose key was changed is reported as `MISSING` and as `EXTRA`, not as a change.
 - It reads JSON objects with a key. For running text, a table without keys, or records nested in other records, it has no answer.
 - Keys, names of fields and reasons are printed. Values of fields are not, so the report says where to look, not what stands there.
