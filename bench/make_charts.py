@@ -156,16 +156,65 @@ def _silicon():
 _SIL = _silicon()
 
 
-def _one_card():
-    """model -> its best decode figure on one box-a card, to name beside a peak that came from both cards."""
-    best = {}
-    for r in _inventory:
-        if r["metric"] in ("generation", "decode") and (r["box"], r["device"]) == ("box-a", "dgpu-a"):
-            best[r["model"]] = max(best.get(r["model"], 0.0), float(r["tok_per_sec"]))
-    return best
+CARDS_SOURCE = '2026-12-29 two-card log'
+# The logs with runs on both cards of box-a, each with the log of its partner on one card.
+PAIR_SOURCES = {CARDS_SOURCE: CARDS_SOURCE, '2026-12-29 two-card ollama log': '2026-12-29 two-card ollama log',
+                '2026-12-29 Qwen4 variant log': '2026-12-06 Qwen4 variant log'}
+# What is wrong with the pairs. It is reported after the checks of the single logs, which name such a fault more exactly.
+PAIR_FAULTS = []
+PART_ON_CPU = re.compile(r'; (?:experts of \d+ layers|a part of the model) on the CPU')
 
 
-_ONE_CARD = _one_card()
+def _on_cpu(number, r):
+    """True if the condition puts a part of the model on the CPU, False if it puts all layers on the GPU, else a fault."""
+    part, whole = bool(PART_ON_CPU.search(r['condition'])), '; all layers on the GPU;' in r['condition']
+    if part == whole:
+        PAIR_FAULTS.append(f"row {number}: {r['model']} does not say where the model was")
+    return part
+
+
+def _box_a_pairs():
+    """model -> [(both, one, a part of the one-card run on the CPU)]: decode, with the same quant and program.
+
+    The single requests of llama-server stay out: their prompts have different lengths, so two of them are no pair."""
+    runs = {}
+    for number, r in enumerate(_inventory, 1):
+        if (r['box'] == 'box-a' and r['metric'] in ('generation', 'decode') and not r['serving_stack'].startswith('llama-server')
+                and r['source'] in {*PAIR_SOURCES, *PAIR_SOURCES.values()}):
+            runs.setdefault((r['model'], r['source'], r['quant'], r['serving_stack'], r['device']), []).append((r, _on_cpu(number, r)))
+    pairs = {}
+    for (model, source, quant, program, device), both in runs.items():
+        if device != 'both-dgpu':
+            continue
+        one = runs.get((model, PAIR_SOURCES.get(source), quant, program, 'dgpu-a'), [])
+        if one:
+            (b, b_part), (o, o_part) = (max(side, key=lambda run: float(run[0]['tok_per_sec'])) for side in (both, one))
+            if b_part:
+                PAIR_FAULTS.append(f'{model}: a part on the CPU although both cards were used')
+            if b['n_runs_for_model'] != o['n_runs_for_model']:
+                PAIR_FAULTS.append(f'{model}: the runs on one card and on both have different counts')
+            pairs.setdefault(model, []).append((b, o, o_part))
+    return pairs
+
+
+BOX_A_PAIRS = _box_a_pairs()
+# The subtitle of chart 01 gives one day and one number of runs for all yellow lines, so they have to be the same for all.
+_said = {(both['source'][:10], both['n_runs_for_model']) for found in BOX_A_PAIRS.values() for both, _, _ in found}
+if len(_said) != 1:
+    PAIR_FAULTS.append('the runs on both cards of box-a do not all have one day and one number of runs')
+PAIR_DAY, PAIR_RUNS = min(_said, default=('', ''))
+
+
+def _pair_line(model, peak_value):
+    """The run on both cards of box-a and its partner on one: the pair of the bar itself if it has one, else the faster pair."""
+    found = BOX_A_PAIRS.get(ALIAS.get(model, model))
+    if not found:
+        return ''
+    both, one, part = max(found, key=lambda pair: (float(pair[0]['tok_per_sec']) == peak_value, float(pair[0]['tok_per_sec'])))
+    day_one = one['source'][:10]
+    return (f"both cards {float(both['tok_per_sec']):g}, one card {float(one['tok_per_sec']):g}"
+            + (f' ({day_one})' if day_one != PAIR_DAY else '') + (' with a part on the CPU' if part else '')
+            + f" · {both['serving_stack'].split()[0]}")
 
 
 def _detail(model, d):
@@ -177,12 +226,10 @@ def _detail(model, d):
     if not gpu:
         # Never silently print a model with no device: say it is unrecorded.
         gpu = "device unrecorded"
-    one = _ONE_CARD.get(ALIAS.get(model, model)) if gpu == GPU[("box-a", "both-dgpu")] else None
-    return " · ".join([gpu] + parts + [f"n={runs}" if runs else "n not recorded"]
-                      + ([f"one card {one:g}"] if one else []))
+    return " · ".join([gpu] + parts + [f"n={runs}" if runs else "n not recorded"])
 
 
-p1 = [{"model": m, "tps": v, "family": f, "detail": _detail(m, d)} for m, v, f, d in peak]
+p1 = [{"model": m, "tps": v, "family": f, "detail": _detail(m, d), "pair": _pair_line(m, v)} for m, v, f, d in peak]
 
 ab = [
     ("gemma4 31b→26b-a4b · 18-issue corroborate",  21.0, 100.0, "swap", "same task · 18/18 vs 16/18"),
@@ -275,10 +322,11 @@ AX = {"labelColor": FG, "titleColor": FG, "gridColor": GRID, "domainColor": GRID
       "tickColor": GRID, "labelFontSize": 11, "titleFontSize": 12}
 order = [m for m, *_ in peak]
 
-ROWH1 = 34
+ROWH1 = 46
 PEAK_SCALE, PEAK_TICKS = tps_axis([r["tps"] for r in p1])
 AB_SCALE, AB_TICKS = tps_axis([r["hi"] for r in p2] + [r["lo"] for r in p2])
 
+PAIR_INK = "#e6c229"      # the colour of "both cards" in charts 04, 07 and 11
 P1_TEXT = 500      # the picture is about 900 wide, so that a font size here is a size in pixels at that width
 p1_text = {
     "width": P1_TEXT, "height": len(peak) * ROWH1,
@@ -286,12 +334,15 @@ p1_text = {
     "encoding": {"y": {"field": "model", "type": "nominal", "sort": order, "title": None,
                        "axis": None, "scale": {"paddingInner": 0.22}}},
     "layer": [
-        {"mark": {"type": "text", "align": "right", "x": P1_TEXT, "dy": -7,
+        {"mark": {"type": "text", "align": "right", "x": P1_TEXT, "dy": -14,
                   "fontSize": 13, "fontWeight": "bold", "color": FG, "limit": P1_TEXT},
          "encoding": {"text": {"field": "model"}}},
-        {"mark": {"type": "text", "align": "right", "x": P1_TEXT, "dy": 8,
+        {"mark": {"type": "text", "align": "right", "x": P1_TEXT, "dy": 1,
                   "fontSize": 11, "color": MUTED, "limit": P1_TEXT},
          "encoding": {"text": {"field": "detail"}}},
+        {"mark": {"type": "text", "align": "right", "x": P1_TEXT, "dy": 15,
+                  "fontSize": 11, "color": PAIR_INK, "limit": P1_TEXT},
+         "encoding": {"text": {"field": "pair"}}},
     ],
 }
 p1_bars = {
@@ -328,7 +379,8 @@ panel1 = {
               "subtitle": [_peak_census, *_peak_left_out,
                            "Directional operating data, not a controlled cross-vendor benchmark.",
                            "Each row names the GPU that measurement ran on. Placement is a property of the run, not the model:",
-                           "ollama packs by free VRAM at load time, so a model that fits one card may still span two."],
+                           "ollama packs by free VRAM at load time, so a model that fits one card may still span two.",
+                           f"Yellow line: the model on both RTX 5060 Ti of Box A and on one, same quant and program ({PAIR_DAY}, n={PAIR_RUNS} each)."],
               "anchor": "start", "color": FG, "fontSize": 19, "subtitleColor": MUTED,
               "subtitleFontSize": 11.5},
     "hconcat": [p1_text, p1_bars], "spacing": 14,
@@ -411,34 +463,41 @@ panel3 = {
 # ★ Every pair here must compare the SAME metric. It did not: the box-a cells are
 # metric=generation while the box-b cells were metric=decode, so a "different silicon"
 # picture was really generation-vs-decode. Box-b now uses its generation rows.
+SIDES4 = ["Box A · August 2026", "Box A · one RTX 5060 Ti", "Box A · both RTX 5060 Ti", "Box B · R9700"]
 p4 = [
-    {"model": "gemma4:26b-a4b-it-qat", "side": "Box A · RTX 5060 Ti", "tps": 83.3, "label": "83.3  n=1"},
-    {"model": "gemma4:26b-a4b-it-qat", "side": "Box A · both RTX 5060 Ti", "tps": 109.48, "label": "109.48  n=2"},
-    {"model": "gemma4:26b-a4b-it-qat", "side": "Box B · Radeon AI PRO R9700", "tps": 105.2, "label": "105.2  n=2"},
-    {"model": "gemma4:31b-it-qat", "side": "Box A · RTX 5060 Ti", "tps": 18.2, "label": "18.2  n=1"},
-    {"model": "gemma4:31b-it-qat", "side": "Box A · both RTX 5060 Ti", "tps": 21.4, "label": "21.4  n=2"},
-    {"model": "gemma4:31b-it-qat", "side": "Box B · Radeon AI PRO R9700", "tps": 28.25, "label": "28.25  n=2"},
-    {"model": "qwen3-coder:30b", "side": "Box A · RTX 5060 Ti", "tps": 35.6, "label": "35.6  n=1"},
-    {"model": "qwen3-coder:30b", "side": "Box A · both RTX 5060 Ti", "tps": 135.4, "label": "135.4  n=2"},
-    {"model": "qwen3-coder:30b", "side": "Box B · Radeon AI PRO R9700", "tps": 111.7, "label": "111.7  n=1"},
-    {"model": "qwen3.8:27b", "side": "Box A · RTX 5060 Ti", "tps": 21.2, "label": "21.2  n=1"},
-    {"model": "qwen3.8:27b", "side": "Box A · both RTX 5060 Ti", "tps": 22.48, "label": "22.48  n=2"},
-    {"model": "qwen3.8:27b", "side": "Box B · Radeon AI PRO R9700", "tps": 46.0, "label": "46.0  n=1"},
+    {"model": "gemma4:26b-a4b-it-qat", "side": "Box A · August 2026", "tps": 83.3, "label": ["83.3", "n=1"]},
+    {"model": "gemma4:26b-a4b-it-qat", "side": "Box A · one RTX 5060 Ti", "tps": 76.09, "label": ["76.09", "n=2"]},
+    {"model": "gemma4:26b-a4b-it-qat", "side": "Box A · both RTX 5060 Ti", "tps": 109.48, "label": ["109.48", "n=2"]},
+    {"model": "gemma4:26b-a4b-it-qat", "side": "Box B · R9700", "tps": 105.2, "label": ["105.2", "n=2"]},
+    {"model": "gemma4:31b-it-qat", "side": "Box A · August 2026", "tps": 18.2, "label": ["18.2", "n=1"]},
+    {"model": "gemma4:31b-it-qat", "side": "Box A · one RTX 5060 Ti", "tps": 5.19, "label": ["5.19", "n=2"]},
+    {"model": "gemma4:31b-it-qat", "side": "Box A · both RTX 5060 Ti", "tps": 21.4, "label": ["21.4", "n=2"]},
+    {"model": "gemma4:31b-it-qat", "side": "Box B · R9700", "tps": 28.25, "label": ["28.25", "n=2"]},
+    {"model": "qwen3-coder:30b", "side": "Box A · August 2026", "tps": 35.6, "label": ["35.6", "n=1"]},
+    {"model": "qwen3-coder:30b", "side": "Box A · one RTX 5060 Ti", "tps": 66.92, "label": ["66.92", "n=2"]},
+    {"model": "qwen3-coder:30b", "side": "Box A · both RTX 5060 Ti", "tps": 135.4, "label": ["135.4", "n=2"]},
+    {"model": "qwen3-coder:30b", "side": "Box B · R9700", "tps": 111.7, "label": ["111.7", "n=1"]},
+    {"model": "qwen3.8:27b", "side": "Box A · August 2026", "tps": 21.2, "label": ["21.2", "n=1"]},
+    {"model": "qwen3.8:27b", "side": "Box A · one RTX 5060 Ti", "tps": 9.88, "label": ["9.88", "n=2"]},
+    {"model": "qwen3.8:27b", "side": "Box A · both RTX 5060 Ti", "tps": 22.48, "label": ["22.48", "n=2"]},
+    {"model": "qwen3.8:27b", "side": "Box B · R9700", "tps": 46.0, "label": ["46.0", "n=1"]},
 ]
 panel4 = {
     "title": {"text": "Generation speed by box — same model tag, two machines",
               "subtitle": ["Each bar is one row of the published CSV with its n. The two machines differ in cards and in serving stacks: no controlled benchmark.",
-                           "Yellow: both cards of Box A, measured on 2026-12-29 with ollama 0.40.12, all layers on the two GPUs.",
-                           "Blue: runs of August 2026. gemma4:26b is labelled as on one card. The files of the other three do not fit one card, and where these runs were placed was not recorded.",
+                           "Green and yellow: Box A on 2026-12-29, ollama 0.40.12, the same requests on one card and on both. On both cards all layers were on the GPUs.",
+                           "On one card a part of each of the four models was on the CPU.",
+                           "Grey: runs of August 2026. gemma4:26b is labelled as on one card. The files of the other three do not fit one card,",
+                           "and where these runs were placed was not recorded. Magenta: also August 2026.",
                            "The two boxes hold two different files as qwen3.8:27b, and only the one on Box B is set to draft tokens with its MTP head."],
               "anchor": "start", "color": FG, "fontSize": 18, "subtitleColor": MUTED, "subtitleFontSize": 11.5},
-    "width": 1040, "height": 280, "data": {"values": p4},
-    "encoding": {"x": {"field": "model", "type": "nominal", "title": None, "axis": {"labelAngle": 0, "labelLimit": 260, "labelFontSize": 11}}, "xOffset": {"field": "side", "sort": ["Box A · RTX 5060 Ti", "Box A · both RTX 5060 Ti", "Box B · Radeon AI PRO R9700"]}},
+    "width": 800, "height": 300, "data": {"values": p4},
+    "encoding": {"x": {"field": "model", "type": "nominal", "title": None, "axis": {"labelAngle": 0, "labelLimit": 260, "labelFontSize": 12}}, "xOffset": {"field": "side", "sort": SIDES4}},
     "layer": [
         {"mark": {"type": "bar", "cornerRadiusEnd": 3},
-         "encoding": {"y": {"field": "tps", "type": "quantitative", "title": "tokens per second", "scale": {"zero": True}},
-                      "color": {"field": "side", "type": "nominal", "scale": {"domain": ["Box A · RTX 5060 Ti", "Box A · both RTX 5060 Ti", "Box B · Radeon AI PRO R9700"], "range": ["#4cc9f0", "#e6c229", "#b5179e"]}, "legend": {"title": None, "orient": "bottom"}}}},
-        {"mark": {"type": "text", "dy": -7, "fontSize": 10.5, "color": FG},
+         "encoding": {"y": {"field": "tps", "type": "quantitative", "title": "tokens per second", "scale": {"domain": [0, 160]}},
+                      "color": {"field": "side", "type": "nominal", "scale": {"domain": SIDES4, "range": ["#7f8794", "#199e70", "#e6c229", "#b5179e"]}, "legend": {"title": None, "orient": "bottom", "labelFontSize": 12}}}},
+        {"mark": {"type": "text", "baseline": "bottom", "dy": -16, "fontSize": 11.5, "lineHeight": 13, "color": FG},
          "encoding": {"y": {"field": "tps", "type": "quantitative"}, "text": {"field": "label"}}},
     ],
 }
@@ -1946,7 +2005,9 @@ panel10 = {
 
 
 # ---------------------------------------------------------------- one card of Box A against both
-CARDS_SOURCE = '2026-12-29 two-card log'
+CARDS_MODELS = {'gemma4:12b', 'gemma4:26b-a4b-it-qat', 'gemma4:31b-it-qat', 'LFM2.5-8B-A1B', 'Ornith-1.0-9B', 'Ornith-1.0-35B',
+                'qwen3-coder:30b', 'GLM-4.7-Flash-GGUF', 'qwen3.8:27b'}      # what was run, so that a lost model is not a smaller chart
+CARDS_WORK = {'decode': re.compile(r'(\d+) tokens out'), 'prefill': re.compile(r'(\d+)-token prompt')}
 CARDS = {'dgpu-a': 'one RTX 5060 Ti', 'both-dgpu': 'both RTX 5060 Ti'}
 CARDS_ON_CPU = re.compile(r'experts of (\d+) layers on the CPU|(\d+) layers on the GPU; a part of the model on the CPU')
 
@@ -1968,11 +2029,25 @@ def _card_pairs():
             _invalid(LOG, f'{model}: the two-card log has {len(cells)} of its 4 rows')
         if len({(r['serving_stack'], r['quant'], r['n_runs_for_model']) for r in cells.values()}) != 1:
             _invalid(LOG, f'{model}: its rows of the two-card log differ in program, quant or n')
-        if CARDS_ON_CPU.search(cells['decode', 'both-dgpu']['condition']):
+        placed = {cell: [part for part in r['condition'].split('; ') if part == 'all layers on the GPU' or CARDS_ON_CPU.match(part + '; a part of the model on the CPU')]
+                  for cell, r in cells.items()}
+        if any(len(said) != 1 for said in placed.values()) or any(_on_cpu(LOG, r) != (placed[cell] != ['all layers on the GPU']) for cell, r in cells.items()):
+            _invalid(LOG, f'{model}: a row of the two-card log does not say once where the model was')
+        if any(placed[metric, 'both-dgpu'] != ['all layers on the GPU'] for metric in CARDS_WORK):
             _invalid(LOG, f'{model}: a part on the CPU although both cards were used')
-    if not pairs:
-        _invalid(LOG, 'the two-card log has no rows')
+        if placed['decode', 'dgpu-a'] != placed['prefill', 'dgpu-a']:
+            _invalid(LOG, f'{model}: decode and prefill on one card had different parts on the CPU')
+    if set(pairs) != CARDS_MODELS:
+        _invalid(LOG, 'the two-card log has other models than the ones that were run: ' + ', '.join(sorted(set(pairs) ^ CARDS_MODELS)))
     return pairs
+
+
+def _card_work(metric):
+    """The one number of tokens of all rows of a metric; the title of its panel gives it."""
+    said = {tuple(CARDS_WORK[metric].findall(r['condition'])) for cells in card_pairs.values() for (m, _), r in cells.items() if m == metric}
+    if len(said) != 1 or len(min(said)) != 1:
+        _invalid(LOG, f'the {metric} rows of the two-card log do not all give one and the same number of tokens')
+    return int(min(said)[0])
 
 
 card_pairs = _card_pairs()
@@ -1999,16 +2074,16 @@ def _cards_facet(metric, title, step, first):
     rows = [r for r in p11 if r['metric'] == metric]
     scale, ticks = tps_axis([r['tps'] * 1.16 for r in rows], step=step)
     y = {'field': 'model', 'type': 'nominal', 'sort': _order11, 'title': None, 'scale': {'paddingInner': 0.3, 'paddingOuter': 0.15},
-         'axis': {'labelExpr': _names11, 'labelLimit': 330, 'labelFontSize': 11.5, 'labelLineHeight': 15, 'ticks': False} if first else None}
+         'axis': {'labelExpr': _names11, 'labelLimit': 330, 'labelFontSize': 12, 'labelLineHeight': 15, 'labelPadding': 8, 'ticks': False} if first else None}
     base = {'y': y, 'yOffset': {'field': 'side', 'sort': list(CARDS.values())},
             'x': {'field': 'tps', 'type': 'quantitative', 'title': 'tokens per second', 'scale': scale, 'axis': ticks}}
     return {'title': {'text': title, 'color': FG, 'fontSize': 14, 'anchor': 'start'},
-            'width': 400, 'height': {'step': 23}, 'data': {'values': rows},
+            'width': 290, 'height': {'step': 23}, 'data': {'values': rows},
             'layer': [{'mark': {'type': 'bar', 'cornerRadiusEnd': 3},
                        'encoding': {**base, 'color': {'field': 'side', 'type': 'nominal',
                                                       'scale': {'domain': list(CARDS.values()), 'range': PLACE_SCALE['range'][2:]},
                                                       'legend': {'title': None, 'orient': 'bottom', 'labelFontSize': 12}}}},
-                      {'mark': {'type': 'text', 'align': 'left', 'dx': 5, 'fontSize': 11, 'color': FG},
+                      {'mark': {'type': 'text', 'align': 'left', 'dx': 5, 'fontSize': 12, 'color': FG},
                        'encoding': {**base, 'text': {'field': 'label'}}}]}
 
 
@@ -2016,18 +2091,22 @@ _stack11 = {(r['serving_stack'], r['n_runs_for_model']) for cells in card_pairs.
 if len(_stack11) != 1:
     _invalid(LOG, 'the two-card log has more than one program or n, and chart 11 names one')
 (_program11, _n11), = _stack11
-sub11 = [f'llama-bench, {_program11}, 2026-12-29, n={_n11} repetitions per bar. Same file and same settings in each pair.',
-         'A model that does not fit one card ran there with the smallest tried share on the CPU that loaded, so its pair compares',
-         'two cards with one card and the CPU. A desktop session was open on one of the cards, the one of the one-card runs.',
+sub11 = [f'llama-bench, {_program11}, 2026-12-29, n={_n11} repetitions per bar. Each pair is the same file and the same workload.',
+         'A model that does not fit one card ran there with the smallest tried share on the CPU that loaded,',
+         'so its pair compares two cards with one card and the CPU.',
+         'A desktop session was open on one of the cards, the one of the one-card runs.',
          'Qwen4 has its own pair in charts 07 and 08.']
 panel11 = {
-    'title': {'text': 'Box A — one RTX 5060 Ti against both', 'subtitle': sub11,
+    'title': {'text': 'Decode and prompt speed — one RTX 5060 Ti against both (Box A)', 'subtitle': sub11,
               'anchor': 'start', 'color': FG, 'fontSize': 18, 'subtitleColor': MUTED, 'subtitleFontSize': 11.5},
-    'hconcat': [_cards_facet('decode', 'Decode, 128 tokens out', 100, True),
-                _cards_facet('prefill', 'Prompt processing, 4,096 tokens in', 5000, False)],
+    'hconcat': [_cards_facet('decode', f"Decode, {_card_work('decode'):,} tokens out", 100, True),
+                _cards_facet('prefill', f"Prompt processing, {_card_work('prefill'):,} tokens in", 5000, False)],
     'spacing': 26,
 }
+if PAIR_FAULTS:
+    _invalid(LOG, '; '.join(PAIR_FAULTS))
 print(f'card gate: OK — {len(card_pairs)} models, each on one card and on both')
+print(f'pair gate: OK — {len(BOX_A_PAIRS)} models with a run on both cards of box-a and one on a single card')
 
 
 

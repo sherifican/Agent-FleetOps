@@ -433,6 +433,9 @@ def rounded(cell, places=0):
     return f"{Decimal(cell).quantize(Decimal(1).scaleb(-places), ROUND_HALF_UP):,}"
 
 
+PLACE = {"dgpu-b": "Box B · R9700", "igpu": "Box B · 8060S iGPU", "dgpu-a": "Box A · one RTX 5060 Ti", "both-dgpu": "Box A · both RTX 5060 Ti"}
+
+
 def test_chart_07_plots_each_quant_once_on_each_device_that_ran_it(specs):
     points = [p for facet in specs[7]["vconcat"] for p in facet["data"]["values"]]
     want = set()
@@ -442,8 +445,8 @@ def test_chart_07_plots_each_quant_once_on_each_device_that_ran_it(specs):
         if int(r["moe_layers_on_cpu"]) == fewest:
             for metric, places in (("decode", 1), ("prefill", 0)):
                 cell = r[f"{metric}_tok_per_sec"]
-                want.add((r["quant"], float(r["file_gb"]), metric, float(cell), int(r["n_runs"]), fewest, rounded(cell, places)))
-    assert {(p["quant"], p["gb"], p["metric"], p["tps"], p["n"], p["offload"], p["label"]) for p in points} == want
+                want.add((r["quant"], float(r["file_gb"]), metric, float(cell), int(r["n_runs"]), fewest, rounded(cell, places), PLACE[r["device"]]))
+    assert {(p["quant"], p["gb"], p["metric"], p["tps"], p["n"], p["offload"], p["label"], p["place"]) for p in points} == want
     assert len(points) == len(want) == 28
     assert {p["place"] for p in points} == {"Box B · R9700", "Box B · 8060S iGPU", "Box A · one RTX 5060 Ti",
                                            "Box A · both RTX 5060 Ti"}
@@ -474,8 +477,8 @@ def test_chart_08_plots_every_setting_that_ran_and_names_what_did_not(specs):
 # label, "35.6  n=1 · ollama", which ran into the next bar. It is "35.6  n=1" now. The same day its two colours got the names of
 # the boxes in place of "box-a / dgpu-a" and "box-b / dgpu-b", because three of the four models did not run on one card of Box A.
 # The name of Box A has no number of cards: the log says it for one of the four rows only.
-# Later on 2026-12-29 chart 04 got a third bar per model, the run on both cards of Box A, and a new hash with it.
-UNCHANGED = {4: "825dc789a116a3133c8da4802f03c901cb35df3d18d054da7a9e3e257adc3f75",
+# Later on 2026-12-29 chart 04 got two more bars per model, the runs on both cards of Box A and on one, and a new hash with them.
+UNCHANGED = {4: "4cd839b0aaacfea8a8b3c8e0df9df3237f3444d8e04d45fbe284d7ec12069b06",
              5: "3e19582362604b9305b47c50d41c78f3907be61b13206e7b33d07ba8a3593adf",
              6: "e65fc35ba82f9f8a2c552f892a2826b8cf64bac7825f0b9060e66ffd4185bdf3"}
 
@@ -538,19 +541,9 @@ def test_the_protocol_that_chart_08_names_is_in_its_file(specs):
 def test_chart_01_shows_qwen4_and_a_sample_size_on_every_bar(specs):
     bars = specs[1]["hconcat"][1]["data"]["values"]
     assert only(bars, model="Qwen4-35B-A3B")["detail"] == \
-        "2× RTX 5060 Ti · 32GB · 23 GB · UD-IQ2_XXS · MoE A3B · MTP off · n=2 · one card 86.59"
-    log = rows_of(BENCH / LOG)
-    in_log = {"qwen3.6:35b-a3b": "qwen3.6:35b-a3b-q4_K_M"}          # the chart shows the first name, the log has the second
-    assert not [r for r in log if r["model"] in in_log], "the log has the short name too: the test would read one of the two only"
-    for bar in bars:
-        one = re.search(r" · n=\d+(?: · one card ([\d.]+))?\Z", bar["detail"])
-        assert one, bar["detail"]
-        best = [float(r["tok_per_sec"]) for r in log if (r["model"], r["device"]) == (in_log.get(bar["model"], bar["model"]), "dgpu-a")
-                and r["metric"] in ("generation", "decode")]
-        if bar["detail"].startswith("2× RTX 5060 Ti"):           # a bar of two cards names the best run on one, if there is one
-            assert (float(one[1]) if one[1] else None) == (max(best) if best else None), bar["detail"]
-        else:
-            assert one[1] is None, bar["detail"]
+        "2× RTX 5060 Ti · 32GB · 23 GB · UD-IQ2_XXS · MoE A3B · MTP off · n=2"
+    for bar in bars:                    # the run on one card stands on a line of its own; test_make_charts_cards.py checks it
+        assert re.search(r" · n=\d+\Z", bar["detail"]) and "one card" not in bar["detail"], bar["detail"]
 
 
 def test_chart_01_names_the_eligible_tag_without_a_bar_and_the_reason(specs, bench):
@@ -870,8 +863,9 @@ def claims():
         f"{pair['prose', 'off']['tok_per_sec']} on prose, {pair_gain('code')} and {pair_gain('prose')}, with {pair_kept('code')} and "
         f"{pair_kept('prose')} of the drafts kept",
         f"Both cards of Box A together hold UD-IQ4_XS whole. It decodes at {both['UD-IQ4_XS']['decode_tok_per_sec']} tok/s and reads a "
-        f"prompt at {speed('UD-IQ4_XS', 'both-dgpu', 'prefill'):,.0f}, against {speed('UD-IQ4_XS', 'dgpu-a', layers='12')} and "
-        f"{speed('UD-IQ4_XS', 'dgpu-a', 'prefill', '12'):.0f} on one card with the experts of 12 layers on the CPU",
+        f"prompt of 4,096 tokens at {speed('UD-IQ4_XS', 'both-dgpu', 'prefill'):,.0f} (2026-12-29), against {speed('UD-IQ4_XS', 'dgpu-a', layers='12')} and "
+        f"{speed('UD-IQ4_XS', 'dgpu-a', 'prefill', '12'):.0f} on one card with the experts of 12 layers on the CPU "
+        "(2026-12-06).",
         f"{both['UD-IQ2_XXS']['decode_tok_per_sec']} against {speed('UD-IQ2_XXS', 'dgpu-a')} tok/s decode, "
         f"{speed('UD-IQ2_XXS', 'both-dgpu', 'prefill'):,.0f} against {speed('UD-IQ2_XXS', 'dgpu-a', 'prefill'):,.0f} prompt",
         "a desktop session held about 1.1 GB of it",

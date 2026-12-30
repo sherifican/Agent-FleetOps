@@ -53,6 +53,14 @@ def cell(rows, model, metric, device):
     return next(r for r in rows if (r["source"], r["model"], r["metric"], r["device"]) == (SOURCE, model, metric, device))
 
 
+def moved(rows, metric, device, place):
+    """Give one row of the coder another place, with the rest of its condition as it is."""
+    row = cell(rows, CODER, metric, device)
+    said = row["condition"].split("; ")
+    at, = (i for i, part in enumerate(said) if part == "all layers on the GPU" or part.endswith("layers on the CPU"))
+    row["condition"] = "; ".join([*said[:at], place, *said[at + 1:]])
+
+
 @pytest.fixture
 def bench(tmp_path):
     return make_copy(tmp_path)
@@ -81,11 +89,27 @@ def test_the_log_has_whole_pairs():
     (lambda rows: cell(rows, CODER, "decode", "dgpu-a").update(box="box-b"), "is no part of the two-card log"),
     (lambda rows: cell(rows, CODER, "decode", "dgpu-a").update(device=""), "is no part of the two-card log"),
     (lambda rows: cell(rows, CODER, "decode", "both-dgpu").update(condition="experts of 4 layers on the CPU; both cards"),
-     "a part on the CPU although both cards were used"),
-    (lambda rows: [r.update(source="another log") for r in rows if r["source"] == SOURCE], "the two-card log has no rows"),
+     "does not say once where the model was"),
+    (lambda rows: moved(rows, "decode", "both-dgpu", "experts of 4 layers on the CPU"), "a part on the CPU although both cards were used"),
+    (lambda rows: moved(rows, "prefill", "both-dgpu", "experts of 4 layers on the CPU"), "a part on the CPU although both cards were used"),
+    (lambda rows: moved(rows, "prefill", "both-dgpu", "a part of the model on the CPU"), "does not say once where the model was"),
+    (lambda rows: moved(rows, "prefill", "both-dgpu", "nothing said"), "does not say once where the model was"),
+    (lambda rows: moved(rows, "prefill", "dgpu-a", "experts of 9 layers on the CPU"), "had different parts on the CPU"),
+    (lambda rows: moved(rows, "prefill", "dgpu-a", "all layers on the GPU"), "had different parts on the CPU"),
+    (lambda rows: cell(rows, CODER, "decode", "dgpu-a").update(
+        condition=cell(rows, CODER, "decode", "dgpu-a")["condition"].replace("128 tokens out", "64 tokens out")),
+     "the decode rows of the two-card log do not all give one and the same number of tokens"),
+    (lambda rows: cell(rows, CODER, "prefill", "both-dgpu").update(
+        condition=cell(rows, CODER, "prefill", "both-dgpu")["condition"].replace("4096-token prompt", "512-token prompt")),
+     "the prefill rows of the two-card log do not all give one and the same number of tokens"),
+    (lambda rows: [rows.remove(r) for r in list(rows) if (r["source"], r["model"]) == (SOURCE, "qwen3.8:27b")],
+     "other models than the ones that were run: qwen3.8:27b"),
+    (lambda rows: [r.update(source="another log") for r in rows if r["source"] == SOURCE], "other models than the ones that were run"),
     (lambda rows: [r.update(serving_stack="llama.cpp b1") for r in rows if r["source"] == SOURCE and r["model"] == CODER],
      "the two-card log has more than one program or n"),
-], ids=["row missing", "row twice", "program", "quant", "runs", "box", "no device", "CPU with both cards", "no rows", "two programs"])
+], ids=["row missing", "row twice", "program", "quant", "runs", "box", "no device", "no place", "CPU with both cards",
+        "CPU with both cards, prompt", "CPU in other words, prompt", "no place, prompt", "other CPU part, prompt", "no CPU part, prompt",
+        "other output length", "other prompt length", "model lost", "no rows", "two programs"])
 def test_a_broken_pair_is_refused(bench, fault, text):
     edit(bench, fault)
     result = run(bench)
@@ -120,7 +144,13 @@ def test_the_words_over_the_chart(drawn):
     rows = [r for cells in pairs().values() for r in cells.values()]
     (stack, runs), = {(r["serving_stack"], r["n_runs_for_model"]) for r in rows}
     assert said.startswith(f"llama-bench, {stack}, 2026-12-29, n={runs} repetitions per bar.")
-    assert "its pair compares two cards with one card and the CPU." in said
+    assert "its pair compares two cards with one card and the CPU." in said and "same settings" not in said
+    assert "Each pair is the same file and the same workload." in said
+    out, = {c for r in rows if r["metric"] == "decode" for c in re.findall(r"(\d+) tokens out", r["condition"])}
+    prompt, = {c for r in rows if r["metric"] == "prefill" for c in re.findall(r"(\d+)-token prompt", r["condition"])}
+    titles = [f["title"] if isinstance(f["title"], str) else f["title"]["text"] for f in drawn["spec"]["hconcat"]]
+    assert titles == [f"Decode, {int(out):,} tokens out", f"Prompt processing, {int(prompt):,} tokens in"]
+    assert f"({out} tokens out, a prompt of {int(prompt):,} tokens; llama-bench," in README
     assert "A desktop session was open on one of the cards" in said
     assert all("a desktop session on one of the cards" in r["condition"].split("; ") for r in rows)
 
@@ -177,3 +207,79 @@ def test_the_ollama_rows_are_pairs_too_and_no_part_of_the_chart(drawn):
         first, second = map(float, re.search(r"2 counted runs ([\d.]+)/([\d.]+) tok/s", r["condition"]).groups())
         assert abs((first + second) / 2 - float(r["tok_per_sec"])) < 0.0051
         assert ("all layers on the GPU" in r["condition"].split("; ")) == (r["device"] == "both-dgpu")
+
+
+def box_a_pairs():
+    """{model: [(source of both cards, both, one, one's condition, one's day)]}, read from the log by the names of its sources."""
+    log, found = rows_of(BENCH / LOG), {}
+    for r in log:
+        if r["device"] == "both-dgpu" and r["metric"] in ("decode", "generation") and r["source"].startswith("2026-12-29") \
+                and not r["serving_stack"].startswith("llama-server"):
+            other = "2026-12-06 Qwen4 variant log" if "Qwen4" in r["source"] else r["source"]
+            ones = [o for o in log if (o["source"], o["model"], o["quant"], o["serving_stack"], o["device"], o["metric"])
+                    == (other, r["model"], r["quant"], r["serving_stack"], "dgpu-a", r["metric"])]
+            if ones:
+                one = max(ones, key=lambda o: float(o["tok_per_sec"]))
+                assert r["n_runs_for_model"] == one["n_runs_for_model"] == "2"
+                found.setdefault(r["model"], []).append((r, one))
+    return found
+
+
+def test_chart_01_shows_the_pair_of_every_model_that_has_one(drawn):
+    spec = json.loads((drawn["bench"] / "spec1.json").read_text(encoding="utf-8"))
+    name = {"qwen3.6:35b-a3b": "qwen3.6:35b-a3b-q4_K_M"}
+    bars = {name.get(b["model"], b["model"]): b for b in spec["hconcat"][1]["data"]["values"]}
+    found = box_a_pairs()
+    assert len(found) == 11 and set(found) <= set(bars)
+    for model, bar in bars.items():
+        if model not in found:
+            assert bar["pair"] == "", model
+            continue
+        own = [p for p in found[model] if float(p[0]["tok_per_sec"]) == bar["tps"]]
+        both, one = max(own or found[model], key=lambda p: float(p[0]["tok_per_sec"]))
+        want = f"both cards {float(both['tok_per_sec']):g}, one card {float(one['tok_per_sec']):g}"
+        want += "" if one["source"][:10] == "2026-12-29" else f" ({one['source'][:10]})"
+        want += "" if "all layers on the GPU" in one["condition"].split("; ") else " with a part on the CPU"
+        assert bar["pair"] == f"{want} \u00b7 {both['serving_stack'].split()[0]}", model
+    layers = [layer["encoding"]["text"]["field"] for layer in spec["hconcat"][0]["layer"] if layer["mark"]["type"] == "text"]
+    assert layers == ["model", "detail", "pair"]
+    assert "same quant and program (2026-12-29, n=2 each)." in " ".join(spec["title"]["subtitle"])
+
+
+@pytest.mark.parametrize("fault,text", [
+    ({"condition": "nothing said"}, "does not say where the model was"),
+    ({"n_runs_for_model": "3"}, "have different counts"),
+    ({"n_runs_for_model": "3", "device": "both-dgpu"}, "do not all have one day and one number of runs"),
+], ids=["no place", "runs", "runs of both cards"])
+def test_a_broken_pair_of_chart_01_is_refused(bench, fault, text):
+    edit(bench, lambda rows: next(r for r in rows if (r["source"], r["model"], r["device"]) == (
+        "2026-12-29 two-card ollama log", "qwen3.6:35b-a3b-q4_K_M", fault.get("device", "dgpu-a"))).update(fault))
+    result = run(bench)
+    assert result.returncode == 1 and text in result.stderr, result.stderr
+    assert not list(bench.glob("*.png"))
+
+
+def test_the_page_counts_the_models_of_the_day():
+    models = {r["model"] for r in rows_of(BENCH / LOG) if r["source"].startswith("2026-12-29")}
+    assert len(models) == 11 and "and the runs of eleven models on 2026-12-29 (in charts 01, 04, 07, 08 and 11)." in README
+
+
+def test_the_cross_box_text_gives_the_speeds_of_the_log():
+    """The prose and the alternative text of chart 04. A number changed in the page only has to fail here."""
+    log = rows_of(BENCH / LOG)
+    day = {(r["model"], r["device"]): f"{float(r['tok_per_sec']):g}" for r in log if r["source"] == "2026-12-29 two-card ollama log"}
+    script = (BENCH / "make_charts.py").read_text(encoding="utf-8")
+    boxb = dict(re.findall(r'"model": "([^"]+)", "side": "Box B \u00b7 R9700", "tps": ([\d.]+)', script))
+    assert len(boxb) == 4
+    for model, speed in boxb.items():
+        assert [r for r in log if (r["model"], r["box"]) == (model, "box-b") and float(r["tok_per_sec"]) == float(speed)], model
+    sparse, coder, dense, qwen = "gemma4:26b-a4b-it-qat", CODER, "gemma4:31b-it-qat", "qwen3.8:27b"
+    both = {m: day[m, "both-dgpu"] for m in boxb}
+    assert (f"behind on the two sparse models, {boxb[sparse]} to {both[sparse]} and {boxb[coder]} to {both[coder]}, and ahead on the "
+            f"two dense ones, {boxb[dense]} to {both[dense]} and {boxb[qwen]} to {both[qwen]}.") in README
+    alt = " ".join(re.search(r"!\[([^\]]*)\]\(bench/04_cross_box\.png\)", (REPO / "README.md").read_text(encoding="utf-8"))[1].split())
+    assert f"{both[sparse]} against {boxb[sparse]} for gemma4 26b and {both[coder]} against {boxb[coder]} for qwen3-coder" in alt
+    one = [day[m, "dgpu-a"] for m in (sparse, dense, coder, qwen)]
+    assert "one card of Box A with a part of the model on the CPU gives {}, {}, {} and {};".format(*one) in alt
+    assert not [m for m in boxb if "all layers on the GPU" in next(
+        r["condition"] for r in log if (r["source"], r["model"], r["device"]) == ("2026-12-29 two-card ollama log", m, "dgpu-a")).split("; ")]

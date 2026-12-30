@@ -135,7 +135,8 @@ def test_the_pair_of_the_coder_is_not_read_as_a_faster_box():
     # Since 2026-12-29 chart 04 shows the run on both cards beside the other two, so the picture itself says it.
     now = [r["tok_per_sec"] for r in log if (r["model"], r["device"], r["source"]) == ("qwen3-coder:30b", "both-dgpu", "2026-12-29 two-card ollama log")]
     assert len(now) == 1 and f'{{"model": "qwen3-coder:30b", "side": "Box A · both RTX 5060 Ti", "tps": {float(now[0])},' in charts
-    assert "The files of the other three do not fit one card, and where these runs were placed was not recorded." in charts
+    drawn = " ".join(re.findall(r'^ +"([^"]*)",?$', charts.split("panel4 = ")[1].split("\npanel5 = ")[0], re.M))
+    assert "The files of the other three do not fit one card, and where these runs were placed was not recorded." in drawn
     assert "Box B is faster in every pair" not in README and "the Box B card is faster in every pair" not in README
 
 
@@ -144,14 +145,17 @@ def test_the_legend_of_chart_04_says_both_cards_only_for_the_rows_that_record_th
     charts = (REPO / "bench" / "make_charts.py").read_text(encoding="utf-8")
     panel = charts.split("\np4 = [\n")[1].split("\npanel5 = ")[0]
     sides = set(re.findall(r'"side": "(Box A[^"]*)"', panel))
-    assert sides == {"Box A · RTX 5060 Ti", "Box A · both RTX 5060 Ti"} and '"domain": ["Box A · RTX 5060 Ti", ' in panel
+    assert sides == {"Box A · August 2026", "Box A · one RTX 5060 Ti", "Box A · both RTX 5060 Ti"}
+    assert '"domain": SIDES4' in panel and 'SIDES4 = ["Box A · August 2026", "Box A · one RTX 5060 Ti", ' in charts
     shown = {(r["model"], r["device"]) for r in rows() if r["box"] == "box-a" and r["condition"].startswith("2026-08-22 cross-box")
              and f'"model": "{r["model"]}"' in panel}
     assert shown == {("gemma4:26b-a4b-it-qat", "dgpu-a"), ("gemma4:31b-it-qat", ""), ("qwen3-coder:30b", ""), ("qwen3.8:27b", "")}
     assert "gemma4:26b is labelled as on one card." in panel
-    drawn = {(m, float(v)) for m, v in re.findall(r'"model": "([^"]*)", "side": "Box A · both RTX 5060 Ti", "tps": ([\d.]+)', panel)}
-    logged = {(r["model"], float(r["tok_per_sec"])) for r in rows() if r["source"] == "2026-12-29 two-card ollama log" and r["device"] == "both-dgpu"}
-    assert len(drawn) == 4 and drawn == {(m, v) for m, v in logged if m in {m for m, _ in shown}}
+    for cards, device in (("both", "both-dgpu"), ("one", "dgpu-a")):
+        drawn = {(m, float(v)) for m, v in re.findall(rf'"model": "([^"]*)", "side": "Box A · {cards} RTX 5060 Ti", "tps": ([\d.]+)', panel)}
+        logged = {(r["model"], float(r["tok_per_sec"])) for r in rows() if r["source"] == "2026-12-29 two-card ollama log" and r["device"] == device}
+        assert len(drawn) == 4 and drawn == {(m, v) for m, v in logged if m in {m for m, _ in shown}}
+    assert "On one card a part of each of the four models was on the CPU." in panel
 
 
 def test_the_old_claim_about_one_card_does_not_come_back():
