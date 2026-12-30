@@ -247,10 +247,15 @@ def test_the_readme_and_the_caption_name_the_builds_of_the_log():
         assert setup_said(page, other) == (False, False), box
 
 
+def log_counts(page):
+    return re.findall(r"([\d.,]*\d) measurements over ([\d.,]*\d) model tags", page)
+
+
 def test_the_readme_counts_the_rows_and_tags_of_the_log():
     page, log = " ".join((REPO / "README.md").read_text(encoding="utf-8").split()), rows_of(BENCH / LOG)
-    assert page.count(f"{len(log)} measurements over {len({r['model'] for r in log})} model tags") == 1
-    assert len(re.findall(r"\d+ measurements over \d+ model tags", page)) == 1
+    want = (str(len(log)), str(len({r["model"] for r in log})))
+    assert log_counts(page) == [want]
+    assert log_counts(f"9{want[0]} measurements over {want[1]} model tags") != [want]
 
 
 def caption_figures(alt, bars):
@@ -261,7 +266,7 @@ def caption_figures(alt, bars):
     words = {7: "seven", 12: "twelve"}
     return {"count": f"decode speed of {len(bars)} local models" in alt,
             "first": order[0] == LFM[0] and f"LFM2.5-8B leads at {tps[LFM[0]]:.1f} tokens per second on the R9700" in alt,
-            "second": order[1] == LFM[1] and f"LFM2.5-24B follows at {tps[LFM[1]]:.1f}" in alt,
+            "second": order[1] == LFM[1] and re.findall(r"LFM2\.5-24B follows at (\d+(?:\.\d+)?)", alt) == [f"{tps[LFM[1]]:.1f}"],
             "qwen4": f"{QWEN4} stands at {tps[QWEN4]:.1f}," in alt,
             "qwen3.8": f"qwen3.8:27b with drafting at {tps['qwen3.8:27b']:g}," in alt,
             "last": order[-1] == "gemma4:31b-it-bf16" and f"the bf16 gemma4 31b ends at {tps[order[-1]]:g};" in alt,
@@ -278,6 +283,8 @@ def test_the_caption_of_chart_01_gives_the_figures_of_its_bars(drawn):
         moved = [{**b, "tps": float(b["tps"]) + 0.4} if b["model"] == model else b for b in bars]
         assert [k for k, ok in caption_figures(alt, moved).items() if not ok] == [claim], model
     assert [k for k, ok in caption_figures(alt, bars[:-1]).items() if not ok][0] == "count"
+    longer = re.sub(r"(LFM2\.5-24B follows at \d+\.\d)", r"\g<1>9", alt)
+    assert longer != alt and [k for k, ok in caption_figures(longer, bars).items() if not ok] == ["second"]
 
 
 def test_a_task_speed_may_stand_once_for_one_card_and_once_for_both(bench):
