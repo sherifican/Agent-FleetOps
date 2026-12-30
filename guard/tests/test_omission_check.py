@@ -211,6 +211,10 @@ def test_a_handover_that_changes_a_status_or_loses_a_source_is_found():
     unsourced = {name: ask[name] for name in ask if name != "source"}
     rc, lines, _ = check(jl(ask, fact), jl(unsourced), args=how)
     assert (rc, lines) == (1, ['FIELD GONE  "q3": "source"', 'MISSING  "f1"', SUMMARY % (2, 1, 2, 0)]), lines
+    rc, lines, _ = check(jl(ask, fact), jl(unsourced, fact), args=how)                                       # only the source is gone
+    assert (rc, lines) == (1, ['FIELD GONE  "q3": "source"', SUMMARY % (2, 2, 1, 0)]), lines
+    rc, lines, _ = check(jl(ask, fact), jl(dict(ask, source="df, May 4"), fact), args=how)                   # another source in its place
+    assert (rc, lines) == (1, ['CHANGED  "q3": "source"', SUMMARY % (2, 2, 1, 0)]), lines
     # The named limits: a text that says more than its status, and one source behind two items.
     rc, lines, _ = check(jl(ask, fact), jl(dict(ask, text="The copy runs at night."), fact), args=how)
     assert (rc, lines) == (0, [SUMMARY % (2, 2, 0, 0)]), lines

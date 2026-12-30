@@ -63,17 +63,26 @@ the record holds the status and the source of each item as fields, and not only 
 
 `python3 guard/omission_check.py record.jsonl handover.jsonl --key id --new text` lets the next agent word the text in its own way
 and reports the rest: `CHANGED  "q3": "status"` if the question became a decision, `FIELD GONE  "q3": "source"` if the source
-was lost, `MISSING  "q3"` if the item was dropped. A status that really changed is declared, and its reason names who decided it.
+was lost, `MISSING  "q3"` if the item was dropped.
 
-The new text itself is not compared. "The copy runs at night" beside the status "open question" passes, so a person or a
-second reader still compares the texts of the open items with the record.
+A status that really changed is declared, in a file of its own, and the reason names who decided it:
+
+    {"key": "q3", "field": "status", "reason": "the owner, May 5"}
+
+`python3 guard/omission_check.py record.jsonl handover.jsonl --key id --new text --declared decisions.jsonl` then prints the line
+as `DECLARED` with that reason and counts it apart.
+
+The new text itself is not compared. "The copy runs at night" beside the status "open question" passes. So keep the record that
+was handed over, and compare both texts of every item that was open in it, the old one and the new one. The new text alone does
+not show what it was before.
 
 ## What it does not prove
 
 - **It compares, it does not judge.** A wrong label in a `--new` field passes, and so does a declaration with a bad reason. A
   person reads the declared lines.
 - It says nothing about the input. An item that was lost before `approved.jsonl` was written is not found.
-- Two items can name the same source, and it does not say so. Two entries from one source are not two proofs.
+- Two items can name the same source, and it does not say so. Two entries from one source are not two proofs. A `source` that
+  stayed the same shows that nobody changed it, not that it supports the item.
 - An item whose key was changed is reported as `MISSING` and as `EXTRA`, not as a change.
 - It reads JSON objects with a key. For running text, a table without keys, or records nested in other records, it has no answer.
 - Keys, names of fields and reasons are printed. Values of fields are not, so the report says where to look, not what stands there.
