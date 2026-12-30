@@ -456,10 +456,12 @@ fastest run without multi-token prediction: 93.7 tok/s with the UD-IQ2_XXS quant
 On the R9700 the best is 89.5 with UD-IQ4_XS (n=3). A yellow line under a
 name gives a run of that model on both RTX 5060 Ti and one on a single card, with the same quant and program, where I have
 such a pair. The pairs are of 2026-12-29; only the one-card run of Qwen4 is older, of 2026-12-06.
+Seven bars are runs of that day too. A white line under each of the seven gives the best result from before it, so nothing
+older is lost: 230 for LFM2.5-8B, 135.5 for `qwen3-coder:30b` and 115 for Ornith-35B, for example.
 Its runs with prediction are faster and stand in chart 08, and its speeds on real tasks stand in
 [their own table](#qwen4-on-the-two-boxes), because each has a condition of its own.
 
-![Bar chart of the best recorded decode speed of 24 local models, each with its GPU, quant and run count: LFM2.5-8B leads at 286.6 tokens per second, Qwen4-35B-A3B stands at 93.7, qwen3.8:27b with drafting at 86.05, the bf16 gemma4 31b ends at 3.6; a line under eleven of the names gives a run on both RTX 5060 Ti of Box A and one on a single card](bench/01_peak_throughput.png)
+![Bar chart of the best recorded decode speed of 24 local models, each with its GPU, quant and run count: LFM2.5-8B leads at 286.6 tokens per second, Qwen4-35B-A3B stands at 93.7, qwen3.8:27b with drafting at 86.05, the bf16 gemma4 31b ends at 3.6; a line under eleven of the names gives a run on both RTX 5060 Ti of Box A and one on a single card, and a line under seven gives the best result from before 2026-12-29](bench/01_peak_throughput.png)
 
 ### One card or two
 
@@ -470,6 +472,8 @@ five do not fit. On one card a part of them ran on the CPU, the smallest part th
 cards write 1.7 to 3.3 times as fast and read 3.7 to 12.1 times as fast. A desktop was open on the card of the one-card runs.
 Charts 07 and 08 compare Qwen4 on one card and on both too, but their runs on one card are older (2026-12-06 and
 2026-12-09), and chart 08 has another workload: a code and a prose prompt, 256 tokens out. The log also has five models on one card and on both with ollama 0.40.12.
+One of them, `qwen3.6:35b-a3b`, is not in this chart: this build of llama.cpp did not load ollama's file of it.
+This chart (llama.cpp b10456) and charts 07 and 08 (b12997) come from two builds, so do not compare a speed of one with a speed of the other.
 The two cards have unequal links, PCIe 4.0 x8 and 3.0 x4, and the runs on one card used the one with 3.0 x4. I have not measured what that costs a model that is split over both.
 
 ![Nine models on one RTX 5060 Ti and on both, writing and prompt speed: gemma4 12b, gemma4 26b, LFM2.5-8B and Ornith-9B fit one card and write at nearly the same speed on two; qwen3-coder 30b goes from 75.7 to 156.6 tokens per second, qwen3.8 27b from 9.8 to 22.6 and gemma4 31b from 6.4 to 21.1](bench/11_one_card_or_two.png)

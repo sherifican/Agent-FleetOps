@@ -27,7 +27,7 @@ I can rule out the impossible ones only: on 2026-12-29 I corrected nine rows, ea
 | Total measurements | **189** |
 | Cells with a **single** run | **many; every chart labels n=1** |
 | Largest sample of one row | **21**; without the trials of December 2026 it is 4 |
-| Variance / confidence intervals | **none — not computable at these sample sizes** |
+| Variance / confidence intervals | **none published; most rows have one or two runs** |
 
 The counts and sample-size limits above describe `local_model_throughput.csv`; the separate power study, the Qwen4 task
 records and the drafting record below have their own sample sizes and do not change them.
@@ -50,8 +50,9 @@ Three further constraints worth naming:
   the server's reported version; old rows are not back-filled with a guess.
 - **Mixed serving stacks and boxes.** `ollama`, `llama.cpp`, and `llama-server` are not interchangeable
   experimental conditions. Cross-box charts state box/device and sample size so the difference stays visible.
-- **Published cell values.** For a model measured once, that value is labelled `n=1`; two-rep paired
-  device rows report the stated cell mean and preserve both reps in `condition`.
+- **Published cell values.** For a model measured once, that value is labelled `n=1`. A row with more runs gives their
+  mean. The two single results stand in `condition` for the ollama pairs of 2026-12-29 and for some older pairs. The
+  llama-bench rows of December 2026 give only the mean that the program printed.
 - **Prefill and decode are separate rows.** The `metric` column distinguishes them. Sorting them
   together produces nonsense: LFM's prefill figures are 33 to 52 times its decode figures. For Qwen4 the ratio runs from 6 to 49, for the
   nine models of chart 11 from 4 to 72.

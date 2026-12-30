@@ -140,6 +140,7 @@ def test_the_pair_of_the_coder_is_not_read_as_a_faster_box():
     assert len(now) == 1 and f'{{"model": "qwen3-coder:30b", "side": "Box A · both RTX 5060 Ti", "tps": {float(now[0])},' in charts
     drawn = " ".join(re.findall(r'^ +"([^"]*)",?$', charts.split("panel4 = ")[1].split("\npanel5 = ")[0], re.M))
     assert "The files of the other three do not fit one card, and where these runs were placed was not recorded." in drawn
+    assert ("qwen3-coder:30b reached 128.1 one day before its grey bar, on both cards: do not read its August pair as Box B being faster." in drawn)
     assert "Box B is faster in every pair" not in README and "the Box B card is faster in every pair" not in README
 
 
