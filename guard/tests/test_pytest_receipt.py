@@ -2,6 +2,7 @@
 
 The runner's own use of the script is in test_run_guards_accounting.py.
 """
+import importlib.util
 import os
 import re
 import subprocess
@@ -15,6 +16,13 @@ from test_skill_frontmatter import _require_yaml
 REPO = Path(__file__).resolve().parents[2]
 SCRIPT = REPO / "guard" / "pytest_receipt.py"
 WORKFLOW = REPO / ".github" / "workflows" / "tui-tests.yml"
+
+
+def _load():
+    spec = importlib.util.spec_from_file_location("pytest_receipt_under_test", SCRIPT)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 def _receipt(*args, **env):
@@ -222,8 +230,55 @@ def test_the_limit_is_written_down_where_the_script_is_described():
     assert "but neither the runner nor the workflow gives a number." in guide
     # And that is so: a caller that gives one makes the sentence wrong.
     for caller in (REPO / "guard" / "run_guards.sh", WORKFLOW):
-        calls = [ln for ln in caller.read_text(encoding="utf-8").splitlines() if "pytest_receipt" in ln]
+        calls = _calls(caller.read_text(encoding="utf-8"))
         assert calls and not any("--tests" in ln for ln in calls), (caller.name, calls)
+
+
+@pytest.mark.parametrize("wanted", ["01", "0" * 16 + "1", "0" * 17 + "1"])
+def test_control_a_padded_number_of_up_to_18_digits_is_a_count(tmp_path, wanted):
+    """The 19th digit makes it a usage error, whatever the value: see "9" * 19 above and the case below."""
+    path = tmp_path / "r.xml"
+    path.write_text(_suite("1"))
+    line = "passed=1 tests=1 failures=0 errors=0 skipped=0\n"
+    assert _receipt(path, "--tests", wanted) == (0, "pytest receipt: " + line, "")
+    code, out, err = _receipt(path, "--tests", "0" * 18 + "1")
+    assert code == 2 and out == "" and err.startswith("usage: "), (code, out, err)
+
+
+@pytest.mark.parametrize("args", [(), ("r.xml", "--tests", "0"), ("r.xml", "--tests", "0" * 18 + "1"),
+                                  ("r.xml", "--tests"), ("--tests",), ("--selftest", "--tests", "1")])
+def test_a_usage_error_reads_no_report(monkeypatch, capsys, args):
+    module = _load()
+    read = []
+    monkeypatch.setattr(module, "check", lambda *a: read.append(a) or (0, "x"))
+    assert module.main(list(args)) == 2 and not read, read
+    assert module.main(["r.xml"]) == 0 and read == [("r.xml", 0)]      # control: the stand-in is the one called
+    capsys.readouterr()
+
+
+@pytest.mark.parametrize("inside", ["<properties>%s</properties>", "<testsuite>%s</testsuite>"])
+@pytest.mark.parametrize("wanted", ["1", "2"])
+def test_only_a_record_directly_in_a_suite_shows_that_an_expected_test_passed(tmp_path, inside, wanted):
+    path = tmp_path / "r.xml"
+    path.write_text(_suite("2", skipped="1", cases=SKIPPED + inside % PASSED))
+    code, out, _ = _receipt(path, "--tests", wanted)
+    assert code == 2 and "no test passed" in out, out
+    # Without a number the report is read as before.
+    assert _receipt(path)[0] == 0
+    # A failure counts wherever it stands.
+    path.write_text(_suite("2", cases=PASSED + inside % FAILED))
+    code, out, _ = _receipt(path, "--tests", wanted)
+    assert code == 2 and "holds failed tests" in out, out
+
+
+def _calls(text):
+    """The commands that name the receipt script, each with its continued lines."""
+    return [ln for ln in re.sub(r"\\\n\s*", " ", text).splitlines() if "pytest_receipt" in ln]
+
+
+def test_control_a_number_on_a_continued_line_is_seen():
+    assert _calls("a\npython3 guard/pytest_receipt.py r.xml \\\n    --tests 3\nb\n") == [
+        "python3 guard/pytest_receipt.py r.xml  --tests 3"]
 
 
 # --- the workflow --------------------------------------------------------------------------------

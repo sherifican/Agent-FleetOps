@@ -38,8 +38,8 @@ COUNTS = ("tests", "failures", "errors", "skipped")
 
 
 def read_report(path):
-    """The summed counts of every testsuite, for each testcase the tags in it, and the number of
-    testcases that stand directly in a testsuite, where pytest writes them.
+    """The summed counts of every testsuite, the tags in each testcase, and the tags in each testcase
+    that stands directly in a testsuite, where pytest writes them.
 
     Raises ValueError when the file is not such a report.
     """
@@ -57,7 +57,8 @@ def read_report(path):
         if int(suite.get("skipped")) > int(suite.get("tests")):
             raise ValueError("a testsuite with more skipped tests than tests")
     cases = [{child.tag for child in case} for suite in suites for case in suite.iter("testcase")]
-    return totals, cases, sum(len(suite.findall("testcase")) for suite in suites)
+    records = [{child.tag for child in case} for suite in suites for case in suite.findall("testcase")]
+    return totals, cases, records
 
 
 def check(path, wanted=0):
@@ -70,10 +71,10 @@ def check(path, wanted=0):
     line = "passed=%d " % passed + " ".join("%s=%d" % item for item in totals.items())
     if totals["failures"] or totals["errors"] or any(tags & {"failure", "error"} for tags in cases):
         return 2, "UNMEASURED, pytest exited 0 but its report holds failed tests: " + line
-    if passed <= 0 or all("skipped" in tags for tags in cases):
+    if passed <= 0 or all("skipped" in tags for tags in (records if wanted else cases)):
         return 2, "UNMEASURED, no test passed: " + line
-    if records < wanted:
-        return 2, "UNMEASURED, the report holds %d of at least %d expected tests: " % (records, wanted) + line
+    if len(records) < wanted:
+        return 2, "UNMEASURED, the report holds %d of at least %d expected tests: " % (len(records), wanted) + line
     return 0, line
 
 
