@@ -73,7 +73,9 @@ A status that really changed is declared, in a file of its own, and the reason n
     {"key": "q3", "field": "status", "reason": "the owner, May 5"}
 
 `python3 guard/omission_check.py record.jsonl handover.jsonl --key id --new text --declared decisions.jsonl` then prints the line
-as `DECLARED` with that reason and counts it apart.
+as `DECLARED` with that reason and counts it apart. A declaration covers the field, whatever its new value is: if the owner put the
+question off and the handover says "decision", the line is the same. So read the new status of each declared item in the handover
+and compare it with what was decided.
 
 The new text itself is not compared. "The copy runs at night" beside the status "open question" passes. So keep the record that
 was handed over, and compare both texts of every item that was open in it, the old one and the new one. The new text alone does
