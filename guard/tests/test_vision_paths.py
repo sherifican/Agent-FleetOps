@@ -179,7 +179,9 @@ def test_control_an_earlier_measurement_stays(video, monkeypatch, earlier, neste
                                  '{"on_screen":"a slide","keep":true,"keep":false,"verb', '{"on_screen":"a slide","keep":false,"keep":"no","verb',
                                  '{"on_screen":"a slide","keep":"no","other":{"keep":false},"verb',
                                  '{"on_screen":"a slide","other":{"keep":false},"keep":"no","verb',
-                                 '{"on_screen":"a slide","other":{"keep":false},"verb'], ids=repr)
+                                 '{"on_screen":"a slide","other":{"keep":false},"verb',
+                                 '{"on_screen":"a slide","keep":false,"other":{"keep":false},"verb', '[{"on_screen":"a slide","keep":false,"verb',
+                                 '{"on_screen":"a slide","keep":false,"k\\u0065ep":true,"verb', '{"on_screen":"a slide","keep":falsely,"verb'], ids=repr)
 def test_reprune_keeps_a_picture_without_a_usable_answer(video, monkeypatch, capsys, raw):
     """It was deleted, though nothing had said that it no longer qualifies."""
     monkeypatch.setattr(vi, "_gemma_call", lambda path: raw)
@@ -987,7 +989,8 @@ def _first_answer(monkeypatch, video, text):
     ('{"on_screen": "a face", "keep": true, "companion_score": 2}', None),
     ('{"on_screen": "ERROR codes of the pump", "keep": true, "companion_score": 9}', "keeps"),
     ('{"on_screen": "a table", "keep": true, "companion_score": "9/10", "verbatim": "a b a b', "_temp"),
-    ('{"on_screen": "a table", "keep": true, "companion_score": 9.5, "verbatim": "a b a b', "_temp"),
+    ('{"on_screen": "a table", "keep": true, "companion_score": 9.5, "verbatim": "a b a b', "keeps"),
+    ('{"on_screen": "a table", "keep": true, "verbatim": "a b", "companion_score": 9.', "_temp"),
     ('{"on_screen": "a table", "keep": true, "verbatim": "a b", "companion_score": 1', "_temp"),
     ('{"on_screen": "a table", "keep": true, "companion_score": "9", "verbatim": "a b a b', "keeps"),
     ('{"on_screen": "a table", "keep": true, "companion_score": ' + "9" * 5000 + ', "verbatim": "a b a b', "_temp"),
@@ -1001,7 +1004,7 @@ def _first_answer(monkeypatch, video, text):
     ('{"on_screen": "a table", "keep": true, "companion_score": 1e999}', "_temp"),
 ], ids=["broken-no-decision", "no-decision", "null-decision", "no-score", "score-is-text", "broken-no-score",
         "broken-with-score", "broken-low-score", "broken-turned-down", "turned-down", "score-zero", "low-score",
-        "error-text", "broken-score-of-ten", "broken-decimal-score", "broken-inside-score", "broken-quoted-score",
+        "error-text", "broken-score-of-ten", "broken-decimal-score", "broken-inside-decimal", "broken-inside-score", "broken-quoted-score",
         "broken-huge-score", "broken-other-word", "keep-is-text-false", "keep-is-text-true", "own-mark-turned-down",
         "own-mark-kept",
         "score-is-true", "score-is-false", "score-is-endless"])

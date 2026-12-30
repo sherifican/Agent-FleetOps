@@ -30,6 +30,7 @@ import argparse, base64, glob, hashlib, json, math, os, re, shutil, subprocess, 
 import stat
 import uuid
 from contextlib import ExitStack, contextmanager, suppress
+from decimal import Decimal
 
 
 def display_value(value):
@@ -570,13 +571,66 @@ def _gemma_call(path, _tries=GEMMA_TRIES):
     raise last
 
 
+class _Written(float):
+    """A number from JSON that also keeps the way it was written: -1e-999 is no zero."""
+    def __new__(cls, text):
+        number = super().__new__(cls, text)
+        number.text = text
+        return number
+
+    def __str__(self):
+        return self.text
+
+
+def _score(value):
+    """The number from 0 to 10 that the value gives, compared without rounding, or None."""
+    try:
+        number = Decimal(str(value))
+        return number if 0 <= number <= 10 else None
+    except ArithmeticError:
+        return None
+
+
+_ESCAPES = {"n": "\n", "r": "\r", "t": "\t", "b": "\b", "f": "\f", '"': '"', "\\": "\\", "/": "/"}
+
+
+def _unescape(raw):
+    """The text of a JSON string that may be cut or hold wrong escapes. Half a surrogate pair becomes U+FFFD."""
+    text = re.sub(r"\\(?:u([0-9a-fA-F]{4})|(.))",
+                  lambda m: chr(int(m[1], 16)) if m[1] else _ESCAPES.get(m[2], m[0]), raw, flags=re.DOTALL)
+    return text.encode("utf-16", "surrogatepass").decode("utf-16", "replace")
+
+
+def _settled(text, name, read):
+    """The one value that every mention of the field gives at the top level of a broken answer, or None."""
+    seen, inside = set(), []
+    for token in re.finditer(r'[\[\]{}]|"((?:[^"\\]|\\.)*)(?:("\s*:\s*)|"?)', text, re.DOTALL):
+        if token[0] in ("{", "["):
+            inside.append(token[0])
+        elif token[0] in ("}", "]"):
+            del inside[-1:]
+        elif token[2] and _unescape(token[1]) == name:
+            seen.add(read(text, token.end()) if inside == ["{"] else None)
+    return seen.pop() if len(seen) == 1 else None
+
+
+def _read_keep(text, at):
+    found = re.compile(r"(true|false)\b").match(text, at)
+    return found and found[1] == "true"
+
+
+def _read_score(text, at):
+    found = re.compile(r'"([^"\\]*)"|([^\s",\[\]{}]+)(?=\s*[,}])').match(text, at)   # a cut number is none
+    return found and _score(found[1] or found[2])
+
+
 def _parse_json(text):
     text = re.sub(r"```(?:json)?", "", text)                 # strip markdown fences
     text = re.sub(r"\n{3,}", "\n\n", text)                   # collapse runaway newline loops
     m = re.search(r"\{.*\}", text, re.DOTALL)
     if m:
         try:
-            d = json.loads(m.group(0))
+            d = json.loads(m.group(0), parse_float=_Written)
             d.pop("undecided", None)   # our own mark, never the model's
             if d.get("keep") is None:
                 d["keep"], d["undecided"] = False, True
@@ -584,42 +638,24 @@ def _parse_json(text):
                 d["keep"], d["undecided"] = False, True
             d.setdefault("keep", False); d.setdefault("verbatim", "")
             d.setdefault("on_screen", ""); d.setdefault("keep_reason", "")
-            score = d.get("companion_score")
-            try:
-                if isinstance(score, bool) or not 0 <= float(score) <= 10:
-                    raise ValueError("no score from 0 to 10")
-                d["companion_score"] = int(float(score))
-            except (ValueError, TypeError, OverflowError):
-                d["companion_score"] = 0
-                if d["keep"] is True:
-                    d["undecided"] = True
+            score = _score(d.get("companion_score"))
+            d["companion_score"] = int(score or 0)
+            if d["keep"] and score is None:
+                d["undecided"] = True
             return d
         except Exception:
             pass
     # SALVAGE: JSON was truncated (repetition loop hit the token cap). Field-extract what's there.
     def field(name):
         fm = re.search(rf'"{name}"\s*:\s*"((?:[^"\\]|\\.)*)', text)  # may be unterminated
-        return re.sub(r"\n{2,}", "\n", fm.group(1).encode().decode("unicode_escape", "ignore")).strip() if fm else ""
-    def settled(name, value):
-        """The one value that every mention of the field gives at the top level, or None."""
-        seen = set()
-        for mention in re.finditer(rf'"{name}"\s*:\s*', text):
-            before = re.sub(r'"(?:[^"\\]|\\.)*"', "", text[:mention.start()], flags=re.DOTALL)
-            vm = re.match(value, text[mention.end():])
-            nested = before.count("{") - before.count("}") > 1
-            seen.add(None if nested or not vm else next(g for g in vm.groups() if g))
-        return seen.pop() if len(seen) == 1 else None
-    kept = settled("keep", r"(true|false)\b")
-    score = settled("companion_score", r'(?:"(\d{1,4})"|(\d{1,4})(?=\s*[,}]))')
-    if score is not None and int(score) > 10:
-        score = None
+        return re.sub(r"\n{2,}", "\n", _unescape(fm.group(1))).strip() if fm else ""
+    keep, score = _settled(text, "keep", _read_keep), _settled(text, "companion_score", _read_score)
     on_s, vb = field("on_screen"), field("verbatim")
     if on_s or vb:
-        keep = kept == "true"
-        rec = {"on_screen": on_s, "verbatim": vb, "keep": keep,
+        rec = {"on_screen": on_s, "verbatim": vb, "keep": keep is True,
                "companion_score": int(score or 0),
                "keep_reason": "SALVAGED", "_raw": text[:300]}
-        if kept is None or (keep and score is None):
+        if keep is None or (keep and score is None):
             rec["undecided"] = True
         return rec
     return {"on_screen": text[:200], "verbatim": "", "keep": False, "undecided": True, "keep_reason": "PARSE_FAIL",

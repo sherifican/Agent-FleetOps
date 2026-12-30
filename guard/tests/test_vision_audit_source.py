@@ -135,7 +135,8 @@ def answered(run, monkeypatch, raw):
     return record, (work / "f.jpg").exists(), bool(list((root / "vision/keeps").glob("*.jpg")))
 
 
-@pytest.mark.parametrize("score", ["-1", "11", "-0.5", "10.5", '"11"', "Infinity", "1e999", "NaN", pytest.param("1" + "0" * 400, id="too large for a float")])
+@pytest.mark.parametrize("score", ["-1", "11", "-0.5", "10.5", '"11"', "Infinity", "1e999", "NaN", "-1e-999", "10.0000000000000001", '"-1e-999"', '"10.0000000000000001"', '"nan"', "[0, [7], 0]", "true",
+                                   pytest.param("1" + "0" * 400, id="too large for a float")])
 def test_a_score_outside_0_to_10_is_no_score(run, monkeypatch, score):
     """-1 with "keep": true was deleted as a low score, and 11 was saved as a top one."""
     record, waits, saved = answered(run, monkeypatch, '{"on_screen":"a chart","keep":true,"keep_reason":"a slide","companion_score":%s}' % score)
@@ -143,7 +144,9 @@ def test_a_score_outside_0_to_10_is_no_score(run, monkeypatch, score):
     assert waits and not saved
 
 
-@pytest.mark.parametrize("score", ["11", '"high","companion_score":9', '9,"companion_score":3', '"high","other":{"companion_score":9}'])
+@pytest.mark.parametrize("score", ["11", '"high","companion_score":9', '9,"companion_score":3', '"high","other":{"companion_score":9}',
+                                   '9,"other":{"companion_score":9}', '9,"other":[{"companion_score":9}]', '7.2,"companion_score":7.9',
+                                   '9,"companion\\u005fscore":3', "true", "9e", '"9'])
 def test_a_cut_answer_without_one_usable_score_is_undecided(run, monkeypatch, score):
     record, waits, saved = answered(run, monkeypatch, '{"on_screen":"a chart","keep":true,"companion_score":%s,"verb' % score)
     assert (record["keep"], record["companion_score"], record["undecided"]) == (True, 0, True)
@@ -153,10 +156,19 @@ def test_a_cut_answer_without_one_usable_score_is_undecided(run, monkeypatch, sc
 @pytest.mark.parametrize("end", ["}", ',"verb'], ids=["whole", "cut"])
 @pytest.mark.parametrize("keep, score, waits, saved", [
     ("true", "10", False, True), ("true", '"7"', False, True), ("true", "0", False, False), ("true", "6", False, False),
+    ("true", "7.5", False, True), ("true", '"7.5"', False, True), ("true", "9e0", False, True), ("true", '7,"companion_score":"07"', False, True),
     ("false", "0", False, False), ("false", "11", False, False), ("false", "-1", False, False)])
 def test_control_an_answer_with_a_decision_is_followed(run, monkeypatch, end, keep, score, waits, saved):
     record, *rest = answered(run, monkeypatch, '{"on_screen":"a chart","keep":%s,"companion_score":%s%s' % (keep, score, end))
     assert "undecided" not in record and rest == [waits, saved]
+
+
+@pytest.mark.parametrize("text, shown", [("caf\u00e9 \u65e5\u672c", "caf\u00e9 \u65e5\u672c"), ("a \\ud83d\\ude00 b", "a \U0001f600 b"),
+                                         ("a \ud800 b", "a \ufffd b"), ("a \\ud800 b", "a \ufffd b"), ("1\\n2", "1\n2")], ids=ascii)
+def test_the_text_of_a_cut_answer_is_read_as_it_was_written(run, monkeypatch, text, shown):
+    """Letters outside ASCII came out garbled, and half of a surrogate pair stopped the run."""
+    record, waits, saved = answered(run, monkeypatch, '{"on_screen":"%s","keep":true,"companion_score":9,"verb' % text)
+    assert (record["on_screen"], waits, saved) == (shown, False, True)
 
 
 @pytest.mark.parametrize("keep", ["true", 1, None])
