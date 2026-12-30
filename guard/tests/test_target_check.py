@@ -1,0 +1,193 @@
+"""Gate for guard/target_check.py — a result that only repeats the target does not pass.
+
+Each case writes a target, a result and an artifact to a temporary directory and runs the real command on them. The planted
+faults are a result that repeats the threshold, one for another metric or unit, and one whose number stands in no file. The
+clean controls are a target that was met and one that was not. Without a usable target nothing is evaluated (2).
+
+Runnable two ways: `pytest guard/tests/test_target_check.py`, and standalone
+`python3 guard/tests/test_target_check.py` — printing the all-pass marker the mutation harness keys on.
+"""
+import json
+import os
+import subprocess
+import sys
+import tempfile
+
+REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+SCRIPT = os.path.join(REPO, "guard", "target_check.py")
+ALL_PASS = "TARGET CHECK HAS TEETH - ALL CHECKS PASSED"
+
+TARGET = {"name": "decode speed", "unit": "tok/s", "compare": ">=", "threshold": 100}
+RESULT = {"name": "decode speed", "unit": "tok/s", "value": 101.5, "artifact": "run.json", "field": "/runs/0/decode"}
+RUN = {"runs": [{"decode": 101.5, "prompt": 100}]}
+
+
+def text(value):
+    return value if isinstance(value, (str, bytes)) else json.dumps(value)
+
+
+def check(target=TARGET, result=RESULT, run=RUN, before=None):
+    """Write the three files and run the command; (status, its one line). `None` leaves a file out."""
+    with tempfile.TemporaryDirectory() as d:
+        for name, value in (("target.json", target), ("result.json", result), ("run.json", run)):
+            if value is not None:
+                value = text(value)
+                with open(os.path.join(d, name), "wb") as fh:
+                    fh.write(value if isinstance(value, bytes) else value.encode())
+        if before:
+            before(d)
+        p = subprocess.run([sys.executable, SCRIPT, os.path.join(d, "target.json"), os.path.join(d, "result.json")],
+                           capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL)
+        assert not p.stderr, p.stderr[-600:]
+        assert len(p.stdout.splitlines()) == 1, p.stdout
+        return p.returncode, p.stdout.rstrip("\n")
+
+
+def but(base, **changes):
+    """BASE with some fields changed; `...` takes a field away."""
+    found = dict(base, **changes)
+    return {name: value for name, value in found.items() if value is not ...}
+
+
+def test_a_target_that_was_met_and_shown_passes():
+    rc, line = check()
+    assert rc == 0 and line.startswith("MET  "), line
+    for part in ("decode speed", "101.5 >= 100", "tok/s", "run.json", "/runs/0/decode"):
+        assert part in line, (part, line)
+
+
+def test_a_target_that_was_missed_is_a_finding():
+    rc, line = check(result=but(RESULT, value=99.9), run={"runs": [{"decode": 99.9}]})
+    assert rc == 1 and line.startswith("NOT MET  ") and "99.9 >= 100" in line, line
+
+
+def test_every_comparison_at_its_edge():
+    holds = {">=": (0, 1, 0), ">": (1, 1, 0), "<=": (0, 0, 1), "<": (1, 0, 1), "==": (0, 1, 1)}     # the exit at 100, at 99, at 101
+    for compare, expected in holds.items():
+        for value, status in zip((100, 99, 101), expected):
+            rc, line = check(but(TARGET, compare=compare), but(RESULT, value=value), {"runs": [{"decode": value}]})
+            assert (rc, line.startswith("MET  "), line.startswith("NOT MET  ")) == (status, not status, bool(status)), (compare, value, line)
+
+
+def test_a_result_that_only_repeats_the_target_is_not_shown():
+    for repeated in (but(RESULT, value=...), but(RESULT, value=None), but(RESULT, value=..., threshold=100, met=True),
+                     but(RESULT, value=">= 100"), but(RESULT, value="100"), but(RESULT, value=True),
+                     but(TARGET, met=True), but(RESULT, value=100)):            # the last: the artifact holds 101.5
+        rc, line = check(result=repeated)
+        assert rc == 1 and line.startswith("NOT SHOWN  "), (repeated, line)
+
+
+def test_another_metric_or_unit_is_not_shown():
+    for other in (but(RESULT, name="prompt speed"), but(RESULT, unit="tok/min"), but(RESULT, name=...), but(RESULT, unit=...),
+                  but(RESULT, name="Decode speed"), but(RESULT, unit=None), but(RESULT, name=["decode speed"])):
+        rc, line = check(result=other)
+        assert rc == 1 and line.startswith("NOT SHOWN  "), (other, line)
+
+
+def test_a_value_that_the_artifact_does_not_hold_is_not_shown():
+    for result, run in ((but(RESULT, value=101), RUN), (but(RESULT, field="/runs/0/prompt"), RUN), (but(RESULT, field="/runs/1/decode"), RUN),
+                        (but(RESULT, field="/runs/-1/decode"), RUN), (but(RESULT, field="/runs/00/decode"), RUN), (but(RESULT, field="/runs/-/decode"), RUN),
+                        (but(RESULT, field="/runs/\u0660/decode"), RUN), (but(RESULT, field="runs/0/decode"), RUN), (but(RESULT, field="/runs"), RUN),
+                        (but(RESULT, field=""), RUN), (but(RESULT, field=...), RUN), (but(RESULT, field=3), RUN), (but(RESULT, field="/runs/0/decode/x"), RUN),
+                        (RESULT, {"runs": [{"decode": "101.5"}]}), (RESULT, {"runs": [{"decode": None}]}),
+                        (but(RESULT, value=1), {"runs": [{"decode": True}]}), (but(RESULT, field="/runs/0/~2"), {"runs": [{"~2": 101.5}]})):
+        rc, line = check(result=result, run=run)
+        assert rc == 1 and line.startswith("NOT SHOWN  "), (result, run, line)
+
+
+def test_an_artifact_that_cannot_be_read_is_not_shown():
+    deep = '{"runs": ' + "[" * 100000 + "]" * 100000 + "}"
+    for run in (None, "", "no json", "101.5 101.5", b"\xff", deep, '{"runs": [{"decode": NaN}]}', '{"runs": [{"decode": 1, "decode": 101.5}]}',
+                '{"runs": [{"decode": ' + "9" * 5000 + "}]}"):
+        rc, line = check(run=run)
+        assert rc == 1 and line.startswith("NOT SHOWN  ") and "0xff" not in line, (str(run)[:40], line)
+    for artifact in (..., None, "", 3, "no\0name", "."):
+        rc, line = check(result=but(RESULT, artifact=artifact))
+        assert rc == 1 and line.startswith("NOT SHOWN  "), (artifact, line)
+    if hasattr(os, "mkfifo"):                                   # it has no end: opening it would wait for ever
+        rc, line = check(run=None, before=lambda d: os.mkfifo(os.path.join(d, "run.json")))
+        assert rc == 1 and line.startswith("NOT SHOWN  "), line
+
+
+def test_the_target_or_the_result_is_no_artifact():
+    """Each holds the number, so only the rule about the file itself can catch it."""
+    rc, line = check(but(TARGET, threshold=101.5), but(RESULT, artifact="target.json", field="/threshold"))
+    assert rc == 1 and line.startswith("NOT SHOWN  "), line
+    rc, line = check(result=but(RESULT, artifact="result.json", field="/value"))
+    assert rc == 1 and line.startswith("NOT SHOWN  "), line
+    for link in (os.symlink, os.link):
+        rc, line = check(result=but(RESULT, field="/value"), run=None,
+                         before=lambda d: link(os.path.join(d, "result.json"), os.path.join(d, "run.json")))
+        assert rc == 1 and line.startswith("NOT SHOWN  "), (link, line)
+
+
+def test_without_a_usable_target_nothing_is_evaluated():
+    for target in (None, "", "no json", b"\xff", [], 100, {}, but(TARGET, threshold=...), but(TARGET, compare=...), but(TARGET, name=...), but(TARGET, unit=...),
+                   but(TARGET, name=""), but(TARGET, name=" "), but(TARGET, unit=1), but(TARGET, compare="=>"), but(TARGET, compare=[">="]),
+                   but(TARGET, threshold="100"), but(TARGET, threshold=True), but(TARGET, threshold=None), but(TARGET, treshold=100),
+                   '{"name": "decode speed", "unit": "tok/s", "compare": ">=", "threshold": NaN}',
+                   '{"name": "decode speed", "unit": "tok/s", "compare": ">=", "threshold": -Infinity}',
+                   '{"name": "decode speed", "unit": "tok/s", "compare": ">=", "threshold": 200, "threshold": 100}'):
+        rc, line = check(target)
+        assert rc == 2 and line.startswith("NOT EVALUATED  ") and "0xff" not in line, (target, line)
+
+
+def test_a_result_that_cannot_be_read_is_not_evaluated():
+    for result in (None, "", "no json", b"\xff", [], '{"value": 1, "value": 2}', '{"value": Infinity}'):
+        rc, line = check(result=result)
+        assert rc == 2 and line.startswith("NOT EVALUATED  "), (result, line)
+
+
+def test_numbers_are_compared_as_they_are_written():
+    # As machine numbers the first pair is equal, and 0.1 + 0.2 is the known case beside it.
+    long, longer = "100.00000000000000000001", "100.00000000000000000002"
+    target = '{"name": "decode speed", "unit": "tok/s", "compare": ">=", "threshold": %s}'
+    result = '{"name": "decode speed", "unit": "tok/s", "value": %s, "artifact": "run.json", "field": "/runs/0/decode"}'
+    run = '{"runs": [{"decode": %s}]}'
+    assert check(target % longer, result % long, run % long)[0] == 1
+    assert check(target % long, result % longer, run % longer)[0] == 0
+    rc, line = check(target % "1", result % long, run % longer)
+    assert rc == 1 and line.startswith("NOT SHOWN  "), line
+    assert check(target % "100", result % "101.50", run % "1.015e2")[0] == 0        # one number, written in two ways
+
+
+def test_a_pointer_with_escapes_and_an_absolute_path():
+    rc, line = check(result=but(RESULT, field="/a~1b/~0c/"), run={"a/b": {"~c": {"": 101.5}}})
+    assert rc == 0, line
+    with tempfile.TemporaryDirectory() as d:
+        away = os.path.join(d, "away.json")
+        with open(away, "w", encoding="utf-8") as fh:
+            json.dump(RUN, fh)
+        rc, line = check(result=but(RESULT, artifact=away), run=None)
+        assert rc == 0, line
+
+
+def test_a_name_cannot_write_a_line_or_a_command_for_a_ci_log():
+    for name in ("speed\n::error::x", "speed\n##vso[task.x]y", "##[error]speed"):
+        rc, line = check(but(TARGET, name=name), but(RESULT, name=name))
+        assert rc == 0 and "##[" not in line and "##vso[" not in line, line
+        rc, line = check(result=but(RESULT, name=name))
+        assert rc == 1 and "##[" not in line and "##vso[" not in line, line
+
+
+def test_a_wrong_call_is_an_error_and_no_verdict():
+    for args in ((), ("one",), ("one", "two", "three")):
+        p = subprocess.run([sys.executable, SCRIPT, *args], capture_output=True, text=True, timeout=60)
+        assert p.returncode == 2 and not p.stdout and "usage" in p.stderr, p
+
+
+ALL = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
+
+if __name__ == "__main__":
+    failures = 0
+    for fn in ALL:
+        try:
+            fn()
+            print("  ok    %s" % fn.__name__)
+        except Exception as exc:                          # an error in one check is that check's failure
+            failures += 1
+            print("  FAIL  %s: %s" % (fn.__name__, str(exc) or type(exc).__name__))
+    if failures:
+        print("RESULT: %d check(s) RED" % failures)
+        sys.exit(1)
+    print(ALL_PASS)

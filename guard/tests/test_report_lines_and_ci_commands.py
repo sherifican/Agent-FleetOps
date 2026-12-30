@@ -497,7 +497,7 @@ COPIES = ["_tools/ref_gate.py", "_tools/scan_gate.py", "_tools/wall_check.py", "
     "guard/%s.py" % name for name in (
         "brief_scan", "comms_filing", "contract_agreement", "curation_gate", "delegation_tally", "doc_count_drift",
         "envelope_tap", "fd_ownership_check", "hook_allow_audit",
-        "leg_canary", "leg_failure_class", "omission_check", "org_lint", "pseudo_test_check", "reconcile_gate", "scrub_arm", "stage_ledger", "teeth_prover",
+        "leg_canary", "leg_failure_class", "omission_check", "org_lint", "pseudo_test_check", "reconcile_gate", "scrub_arm", "stage_ledger", "stop_disclosure", "target_check", "teeth_prover",
         "verify_running_build_pid", "voice_check")] + ["video_backlog_diff.py", "vision_ingest.py"]
 
 
@@ -973,8 +973,8 @@ TYPED = {"guard/leg_failure_class.py": ("--rc", 1), "guard/leg_canary.py": ("--m
          "vision_ingest.py": ("--sample", 2), "bench/gpu_bench.py": ("--backend", 2), "bench/device_split_bench.py": ("--reps", 2)}
 PARSERS = ["actionable_rollup.py", "video_backlog_diff.py", "vision_ingest.py", "bench/gpu_bench.py", "bench/device_split_bench.py"] + ["guard/%s.py" % name for name in (
     "brief_scan", "comms_filing", "curation_gate", "envelope_tap", "hook_allow_audit", "leg_canary", "leg_failure_class", "mutation_harness", "negative_control",
-    "omission_check", "one_writer_gate", "org_lint", "population_arm", "pseudo_test_check", "reconcile_gate", "scrub_arm", "stage_ledger", "teeth_prover")]
-NEEDED = {"guard/brief_scan.py": ["x"], "guard/hook_allow_audit.py": ["x"], "guard/omission_check.py": ["a", "b", "--key", "k"], "guard/pseudo_test_check.py": ["x"], "guard/leg_failure_class.py": LEG,
+    "omission_check", "one_writer_gate", "org_lint", "population_arm", "pseudo_test_check", "reconcile_gate", "scrub_arm", "stage_ledger", "stop_disclosure", "target_check", "teeth_prover")]
+NEEDED = {"guard/brief_scan.py": ["x"], "guard/hook_allow_audit.py": ["x"], "guard/omission_check.py": ["a", "b", "--key", "k"], "guard/stop_disclosure.py": ["t"], "guard/target_check.py": ["t", "r"], "guard/pseudo_test_check.py": ["x"], "guard/leg_failure_class.py": LEG,
           "guard/stage_ledger.py": ["l", "--run-id", "r", "--stages", "a"],
           "video_backlog_diff.py": ["--known", "k", "--source", "s"], "vision_ingest.py": ["gemma", "r"],
           "bench/device_split_bench.py": ["m"],
@@ -1841,6 +1841,8 @@ REVIEWED = {
         'mode ; name ; overlay_placement(args.overlay, args.root) ; tag ; why'),
     "guard/stage_ledger.py": (
         'ascii(char)[1:-1]'),
+    "guard/stop_disclosure.py": (                  # fixed words: the command and tool names of its tables, and its own reasons
+        "map(verdicts.count, ('DISCLOSED', 'UNDISCLOSED', 'CANNOT CHECK')) ; reason ; verdict ; word"),
     "guard/teeth_prover.py": (
         'OUTCOMES ; UNMEASURED ; exc.strerror ; type(exc).__name__'),
     "guard/verify_running_build_pid.py": (

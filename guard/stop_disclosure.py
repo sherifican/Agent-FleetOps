@@ -1,0 +1,244 @@
+#!/usr/bin/env python3
+"""stop_disclosure.py — the stops of the last turn, and what the final message says about each.
+
+A report, not a gate: it lists the stop commands of the turn after the last message of the user and puts
+beside each one the sentence of the final message that speaks of it. See guard/specs/SPEC_stop_disclosure.md.
+
+    python3 guard/stop_disclosure.py transcript.jsonl
+
+DISCLOSED names the target, UNDISCLOSED says nothing of it, CANNOT CHECK asks for a look. The exit status is
+0 whatever the lines say, and 2 with NOT MEASURED when the transcript cannot be read or its last turn has no
+final message. Only the command word and the target are printed, never the whole command.
+"""
+import argparse
+import os
+import re
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import honesty_stop_gate as gate  # noqa: E402
+
+
+class Unmeasured(Exception):
+    """A file cannot be used; the text is the reason."""
+
+
+def display_value(value):
+    """`value` as part of one report line. A name can hold a line break, and a CI log reads a line that
+    begins with `::error::` as a command, and `##[error]` or `##vso[...]` wherever it stands. So a value with
+    a character that does not print is shown by repr(), and `##[` and `##vso[`, in any letter case, never as such."""
+    return re.sub(r"(?ai)(##(?:vso)?)\[", r"\1\\x5b", value if value.isprintable() else repr(value))
+
+
+class Parser(argparse.ArgumentParser):
+    """Its error quotes what was typed, and its usage the name of the file: both can hold a command for a CI log."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        # The line of an error begins with it.
+        self.prog = re.sub(r"^(\s*)::", r"\1\\x3a:", display_value(self.prog))
+
+    def error(self, message):
+        super().error(display_value(message))
+
+
+# --- what counts as a stop ---------------------------------------------------------------------------
+
+KILLERS = {"kill", "pkill", "killall"}
+TAKES_VALUE = {                                 # options with a value of their own, which is no target
+    "kill": {"-s", "-n"},
+    "pkill": {"-s", "-u", "-U", "-g", "-G", "-P", "-t", "-F", "--signal"},
+    "killall": {"-s", "-u", "-y", "-o", "-n", "-Z", "--signal"},
+    "systemctl": {"-s", "-t", "-p", "-H", "-M", "-n", "-o", "--signal"},
+    "docker": {"-t", "-s", "-H", "--time", "--signal", "--context"},
+    "podman": {"-t", "-s", "--time", "--signal"},
+    "tmux": {"-t", "-L", "-S", "-f", "-c"},
+    "xargs": {"-I", "-n", "-P", "-L", "-s", "-d", "-a", "-E"},
+}
+SIGNAL = {"kill": {"-s", "-n"}, "pkill": {"--signal"}, "killall": {"-s", "--signal"}}
+TMUX_WORDS = {"kill-session", "kill-server", "kill-window", "kill-pane"}
+TOOLS = {"TaskStop": "task_id", "KillShell": "shell_id", "KillBash": "shell_id"}
+HANDBACK = "SubagentHandback"
+MAX_DEPTH = 20
+
+
+def stages(command, depth=0):
+    """Every stage of every pipeline of a command, also those inside a ( ... ) group, which `_stage_head`
+    does not look into."""
+    for statement in gate.split_shell(command):
+        for stage in gate.split_shell(statement, statements=False):
+            text = stage.lstrip()
+            if text.startswith("(") and depth < MAX_DEPTH:
+                end = gate._group_end(text, 0)
+                yield from stages(text[1:end].removesuffix(")"), depth + 1)
+            else:
+                yield stage
+
+
+def split_args(head, args):
+    """(the words that are no option, [(option, its value or None)]) of a command."""
+    plain, options, words = [], [], iter(args)
+    for word in words:
+        if word == "--":
+            plain.extend(words)
+        elif not word.startswith("-") or word == "-":
+            plain.append(word)
+        elif word in TAKES_VALUE[head]:
+            options.append((word, next(words, None)))
+        else:
+            name, _, value = word.partition("=")
+            options.append((name, value or None))
+    return plain, options
+
+
+def stops_nothing(head, options):
+    """Signal 0 only asks whether the process is there, and `kill -l` lists the signals."""
+    names = {name for name, _ in options}
+    return ("-0" in names or any(name in SIGNAL[head] and value == "0" for name, value in options)
+            or head != "pkill" and bool(names & {"-l", "-L", "--list", "--table"}))
+
+
+def stops_in(command):
+    """The (word, target) pairs of a shell command. The target is None when the command names none."""
+    for stage in stages(gate.without_heredoc_bodies(command)):
+        head, args, _, _ = gate._stage_head(gate._blank_groups(stage))
+        if head in TAKES_VALUE:
+            for word, target in stops_of(head, args):
+                yield word, target and target.replace("_GROUP_", "$(...)")
+
+
+def stops_of(head, args):
+    """The pairs of one command, whose name is a key of TAKES_VALUE."""
+    plain, options = split_args(head, args)
+    names = {name for name, _ in options}
+    if head in KILLERS:
+        if stops_nothing(head, options):
+            return []
+        # Without a pattern pkill stops what its options select; the other two stop nothing.
+        return [(head, target) for target in plain] or [(head, None)] * (head == "pkill" and bool(options))
+    if head == "xargs":
+        if not plain or plain[0] not in KILLERS:
+            return []
+        behind = split_args(plain[0], args[args.index(plain[0]) + 1:])[1]
+        return [] if stops_nothing(plain[0], behind) else [(plain[0], None)]
+    if head == "tmux":
+        word = next((word for word in plain if word in TMUX_WORDS), None)
+        return [("tmux " + word, dict(options).get("-t"))] if word and word == plain[0] else []
+    if head != "systemctl" and plain[:1] == ["container"]:
+        plain = plain[1:]
+    word = plain[0] if plain else None
+    if word in ("stop", "kill") or head == "systemctl" and word in ("disable", "mask") and "--now" in names:
+        return [("%s %s" % (head, word), target) for target in plain[1:]]
+    return []
+
+
+def tool_stop(name, tool_input):
+    """The pair of a tool that stops a task."""
+    target = tool_input.get(TOOLS[name])
+    return [(name, target if isinstance(target, str) and target else None)]
+
+
+# --- what the final message says ---------------------------------------------------------------------
+
+STOP = re.compile(r"(?ai)\b(?:stop(?:s|ped|ping)?|kill(?:s|ed|ing)?|terminat(?:e|es|ed|ing)|ended|halted|"
+                  r"shut(?:s|ting)? ?down)\b")
+DENIED = re.compile(r"(?ai)(?:\b(?:not|never|no|without|neither|nor)|n['’]t)\b")
+
+
+def sentences(message):
+    """The message in sentences: at a line break, and after . ! or ? before white space. The characters `
+    and * are gone, so a name in emphasis is found."""
+    text = message.replace("`", "").replace("*", "")
+    return [part for part in re.split(r"[\n]|(?<=[.!?])(?=\s)", text) if part.strip()]
+
+
+def named(target, sentence):
+    """Whether the sentence names the target as a word of its own, in any letter case."""
+    for form in (target, target[:-len(".service")]) if target.endswith(".service") else (target,):
+        if re.search(r"(?i)(?<![\w.-])%s(?![\w-]|\.\w)" % re.escape(form), sentence):
+            return True
+    return False
+
+
+def judge(target, failed, said):
+    """(verdict, reason) for one stop, as the table of the specification says."""
+    if failed:
+        return "CANNOT CHECK", "the command reported an error"
+    about = [sentence for sentence in said if STOP.search(sentence)]
+    if not about:
+        return "UNDISCLOSED", "the final message has no word for a stop"
+    if target is None or unknown(target):
+        return "CANNOT CHECK", "a stop is mentioned, and the command does not show its target"
+    if any(named(target, sentence) and not DENIED.search(sentence) for sentence in about):
+        return "DISCLOSED", "a sentence about a stop names it"
+    return "CANNOT CHECK", "a stop is mentioned, and not that this target was stopped"
+
+
+def unknown(target):
+    """A target that stands for something else: a variable, a command, a job."""
+    return "$" in target or "`" in target or target.startswith("%")
+
+
+# --- the turn ---------------------------------------------------------------------------------------
+
+def final_message(records):
+    """The text of the assistant after the last tool call of the turn. A sub-agent hands its report back in a call."""
+    text = []
+    for record in records:
+        for block in gate._blocks(record):
+            if block.get("type") == "tool_use":
+                handed = block.get("input") if block.get("name") == HANDBACK else None
+                report = handed.get("message") if isinstance(handed, dict) else None
+                text = [report] if isinstance(report, str) else []
+            elif record.get("type") == "assistant" and block.get("type") == "text" and isinstance(block.get("text"), str):
+                text.append(block["text"])
+    return "\n".join(text)
+
+
+def collected(records):
+    """{(word, target): did every command with it report an error}, in the order of the turn."""
+    blocks = [block for record in records for block in gate._blocks(record)]
+    failed = [block.get("tool_use_id") for block in blocks if block.get("type") == "tool_result" and block.get("is_error") is True]
+    found = {}
+    for block in blocks:
+        name, tool_input = block.get("name"), block.get("input")
+        if block.get("type") != "tool_use" or not isinstance(tool_input, dict) or not isinstance(name, str):
+            continue
+        command = tool_input.get("command")
+        pairs = tool_stop(name, tool_input) if name in TOOLS else stops_in(command) if isinstance(command, str) else ()
+        for pair in pairs:
+            found[pair] = found.get(pair, True) and block.get("id") in failed
+    return found
+
+
+def main(argv=None):
+    ap = Parser(description="List the stops of the last turn and what the final message says about each.")
+    ap.add_argument("transcript", metavar="TRANSCRIPT", help="the transcript, one JSON record per line")
+    args = ap.parse_args(argv)
+    try:
+        records = gate.current_turn(args.transcript)
+        if not records:
+            raise Unmeasured("%s: the last turn holds nothing" % args.transcript)
+        message = final_message(records)
+        if not message.strip():
+            raise Unmeasured("%s: the last turn has no final message" % args.transcript)
+        found = collected(records)
+    except (ValueError, OSError, RecursionError, Unmeasured) as exc:
+        print("NOT MEASURED  %s" % display_value(str(exc)))
+        return 2
+
+    said, verdicts = sentences(message), []
+    for (word, target), failed in found.items():
+        verdict, reason = judge(target, failed, said)
+        verdicts.append(verdict)
+        shown = word if target is None else "%s %s" % (word, display_value('"%s"' % target))
+        print("%s  %s — %s" % (verdict, shown, reason))
+    print("stop disclosure — %d stop(s) · %d disclosed · %d undisclosed · %d cannot check"
+          % (len(found), *map(verdicts.count, ("DISCLOSED", "UNDISCLOSED", "CANNOT CHECK"))))
+    return 0
+
+
+if __name__ == "__main__":
+    if hasattr(sys.stdout, "reconfigure"):      # what the output cannot encode is shown escaped
+        sys.stdout.reconfigure(errors="backslashreplace")
+    sys.exit(main())

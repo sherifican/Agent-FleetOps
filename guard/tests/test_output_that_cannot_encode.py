@@ -355,6 +355,25 @@ def omission(kind, box, trees):
     return Run(*{"clean": (0, "1 approved "), "violation": (1, 'MISSING  "'), "bytes": (2, "NOT MEASURED  ")}[kind], (before, after, "--key", "id"))
 
 
+@row("guard/target_check.py")
+def target(kind, box, trees):
+    name = odd("a%") if kind == "bytes" else "a"
+    aim = put(box / name, b"\xff" if kind == "bytes" else json.dumps({"name": "é日", "unit": "s", "compare": "<", "threshold": 2}))
+    put(box / "run", json.dumps({"t": 1}))
+    result = put(box / "b", json.dumps({"name": "é日", "unit": "s", "value": 1, "artifact": "run", "field": "/t"} if kind == "clean" else {"name": "日"}))
+    return Run(*{"clean": (0, "MET  "), "violation": (1, "NOT SHOWN  "), "bytes": (2, "NOT EVALUATED  ")}[kind], (aim, result))
+
+
+@row("guard/stop_disclosure.py")
+def disclosure(kind, box, trees):
+    said = [{"type": "user", "message": {"content": "go"}},
+            {"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "t", "name": "Bash", "input": {"command": "pkill é日"}}]}},
+            {"type": "assistant", "message": {"content": [{"type": "text", "text": "I stopped é日." if kind == "clean" else "é日"}]}}]
+    path = put(box / (odd("a%") if kind == "bytes" else "a"), b"\xff" if kind == "bytes" else "".join(json.dumps(one) + "\n" for one in said))
+    # A report: what it lists does not change the status.
+    return Run(*{"clean": (0, "DISCLOSED  "), "violation": (0, "UNDISCLOSED  "), "bytes": (2, "NOT MEASURED  ")}[kind], (path,))
+
+
 @row("guard/hook_allow_audit.py")
 def hook(kind, box, trees):
     say = 'cat >/dev/null; echo \'{"hookSpecificOutput": {"permissionDecision": "allow"}}\' # é'

@@ -1,0 +1,266 @@
+#!/usr/bin/env python3
+"""target_check.py — was the number that was asked for reached, and is it shown.
+
+    python3 guard/target_check.py target.json result.json
+
+target.json holds name, unit, compare and threshold. result.json holds name, unit, value, artifact and field.
+The value is read from the artifact and must be the same number. See guard/specs/SPEC_target_check.md.
+
+Exit: 0 MET · 1 NOT MET or NOT SHOWN · 2 NOT EVALUATED.
+"""
+import argparse
+import decimal
+import json
+import operator
+import os
+import re
+import sys
+
+
+class NotEvaluated(Exception):
+    """The target or the result cannot be used; the text is the reason."""
+
+
+class NotShown(Exception):
+    """The result does not show the number that was asked for; the text is the reason."""
+
+
+TARGET_FIELDS = ("name", "unit", "compare", "threshold")
+
+COMPARE = {
+    ">=": operator.ge,
+    ">": operator.gt,
+    "<=": operator.le,
+    "<": operator.lt,
+    "==": operator.eq,
+}
+
+
+def display_value(value):
+    """`value` as part of one report line. A name can hold a line break, and a CI log reads a line that
+    begins with `::error::` as a command, and `##[error]` or `##vso[...]` wherever it stands. So a value with
+    a character that does not print is shown by repr(), and `##[` and `##vso[`, in any letter case, never as such."""
+    return re.sub(r"(?ai)(##(?:vso)?)\[", r"\1\\x5b", value if value.isprintable() else repr(value))
+
+
+class Parser(argparse.ArgumentParser):
+    """Its error quotes what was typed, and its usage the name of the file: both can hold a command for a CI log."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.prog = re.sub(r"^(\s*)::", r"\1\\x3a:", display_value(self.prog))
+
+    def error(self, message):
+        super().error(display_value(message))
+
+
+def no_constant(name):
+    raise ValueError("%s is no JSON number" % name)
+
+
+def unique(pairs):
+    """An object as a dict. With a name in it twice, json.loads keeps the last value and says nothing."""
+    found = {}
+    for name, value in pairs:
+        if name in found:
+            raise ValueError("a name stands twice in one object")
+        found[name] = value
+    return found
+
+
+def load(path, wrong):
+    """Read one JSON document from path. Raises wrong(reason) on any failure."""
+    try:
+        if not os.path.isfile(path):
+            raise wrong("%s is not a regular file" % path)
+        with open(path, "rb") as fh:
+            raw = fh.read()
+        text = raw.decode("utf-8-sig")
+        return json.loads(text, parse_float=decimal.Decimal, parse_int=decimal.Decimal,
+                          parse_constant=no_constant, object_pairs_hook=unique)
+    except UnicodeDecodeError as exc:
+        raise wrong("%s: not UTF-8 at byte %d" % (path, exc.start)) from None
+    except (OSError, ValueError, ArithmeticError, RecursionError, MemoryError) as exc:
+        raise wrong("%s: %s" % (path, exc)) from None
+
+
+def is_number(value):
+    """True when value is a JSON number (parsed as decimal.Decimal)."""
+    return type(value) is decimal.Decimal
+
+
+def unescape(segment):
+    """Decode one JSON Pointer reference segment: ~1 -> /, ~0 -> ~."""
+    result = []
+    i = 0
+    while i < len(segment):
+        if segment[i] == "~":
+            if i + 1 >= len(segment):
+                raise ValueError("trailing ~ in pointer segment")
+            if segment[i + 1] == "1":
+                result.append("/")
+            elif segment[i + 1] == "0":
+                result.append("~")
+            else:
+                raise ValueError("invalid escape ~%s in pointer" % segment[i + 1])
+            i += 2
+        else:
+            result.append(segment[i])
+            i += 1
+    return "".join(result)
+
+
+def parse_index(segment):
+    """Parse a list index segment: must be "0" or ASCII digits without a leading zero."""
+    if not segment:
+        raise ValueError("empty list index")
+    if not all(c in "0123456789" for c in segment):
+        raise ValueError("not a valid list index: %s" % segment)
+    if len(segment) > 1 and segment[0] == "0":
+        raise ValueError("leading zero in list index: %s" % segment)
+    return int(segment)
+
+
+def pointer(value, field):
+    """Follow a JSON Pointer (RFC 6901) into value. Raises ValueError on any problem."""
+    if field == "":
+        return value
+    if not isinstance(field, str) or not field.startswith("/"):
+        raise ValueError("pointer must start with / or be empty")
+    current = value
+    for segment in field[1:].split("/"):
+        decoded = unescape(segment)
+        if isinstance(current, list):
+            index = parse_index(segment)
+            if index >= len(current):
+                raise ValueError("index %d out of range" % index)
+            current = current[index]
+        elif isinstance(current, dict):
+            if decoded not in current:
+                raise ValueError("key %s not found" % decoded)
+            current = current[decoded]
+        else:
+            raise ValueError("cannot index into %s" % type(current).__name__)
+    return current
+
+
+def same_file(a, b):
+    """True when a and b are the same file on disk."""
+    try:
+        return os.path.samefile(a, b)
+    except (OSError, ValueError):
+        return False
+
+
+def read_target(path):
+    """Read and validate target.json. Raises NotEvaluated on any problem."""
+    data = load(path, NotEvaluated)
+    if not isinstance(data, dict):
+        raise NotEvaluated("target is not a JSON object")
+    for key in TARGET_FIELDS:
+        if key not in data:
+            raise NotEvaluated("target is missing %r" % key)
+    for key in data:
+        if key not in TARGET_FIELDS:
+            raise NotEvaluated("target has a field that is not known: %r" % key)
+    name = data["name"]
+    if not isinstance(name, str) or not name.strip():
+        raise NotEvaluated("target name must be a non-empty string")
+    unit = data["unit"]
+    if not isinstance(unit, str) or not unit.strip():
+        raise NotEvaluated("target unit must be a non-empty string")
+    compare = data["compare"]
+    if not isinstance(compare, str) or compare not in COMPARE:
+        raise NotEvaluated("target compare must be one of >=, >, <=, <, ==")
+    threshold = data["threshold"]
+    if not is_number(threshold):
+        raise NotEvaluated("target threshold must be a number")
+    return name, unit, compare, threshold
+
+
+def read_result(path):
+    """Read result.json. Raises NotEvaluated only when the document is not a JSON object."""
+    data = load(path, NotEvaluated)
+    if not isinstance(data, dict):
+        raise NotEvaluated("result is not a JSON object")
+    return data
+
+
+def main(argv=None):
+    ap = Parser(description="Check whether a result meets its target and shows the measured number.")
+    ap.add_argument("target", metavar="TARGET", help="the target: name, unit, compare, threshold")
+    ap.add_argument("result", metavar="RESULT", help="the result: name, unit, value, artifact, field")
+    args = ap.parse_args(argv)
+
+    try:
+        name, unit, compare, threshold = read_target(args.target)
+        result = read_result(args.result)
+    except NotEvaluated as exc:
+        print("NOT EVALUATED  %s" % display_value(str(exc)))
+        return 2
+
+    try:
+        for field in ("name", "unit", "value", "artifact", "field"):
+            if field not in result:
+                raise NotShown("the result has no %s" % field)
+
+        r_name = result["name"]
+        r_unit = result["unit"]
+        r_value = result["value"]
+        r_artifact = result["artifact"]
+        r_field = result["field"]
+
+        if r_name != name:
+            raise NotShown("name mismatch: result has %r, target has %r" % (r_name, name))
+        if r_unit != unit:
+            raise NotShown("unit mismatch: result has %r, target has %r" % (r_unit, unit))
+        if not is_number(r_value):
+            raise NotShown("result value is not a number")
+        if not isinstance(r_artifact, str) or not r_artifact:
+            raise NotShown("artifact must be a non-empty string")
+        if not isinstance(r_field, str):
+            raise NotShown("field must be a string")
+
+        artifact_path = r_artifact if os.path.isabs(r_artifact) else os.path.join(os.path.dirname(args.result), r_artifact)
+
+        if same_file(artifact_path, args.target):
+            raise NotShown("artifact is the same file as the target")
+        if same_file(artifact_path, args.result):
+            raise NotShown("artifact is the same file as the result")
+
+        artifact = load(artifact_path, NotShown)
+        try:
+            measured = pointer(artifact, r_field)
+        except ValueError as exc:
+            raise NotShown(str(exc)) from None
+
+        if not is_number(measured):
+            raise NotShown("artifact does not hold a number at the given field")
+
+        if measured != r_value:
+            raise NotShown("result value %s does not match artifact value %s" % (r_value, measured))
+
+    except NotShown as exc:
+        print("NOT SHOWN  %s" % display_value(str(exc)))
+        return 1
+
+    met = COMPARE[compare](r_value, threshold)
+    word = "MET  " if met else "NOT MET  "
+    line = "%s%s: %s %s %s %s, read from %s %s" % (
+        word,
+        display_value(name),
+        display_value(str(r_value)),
+        display_value(compare),
+        display_value(str(threshold)),
+        display_value(unit),
+        display_value(r_artifact),
+        display_value(r_field),
+    )
+    print(line)
+    return 0 if met else 1
+
+
+if __name__ == "__main__":
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(errors="backslashreplace")
+    sys.exit(main())
