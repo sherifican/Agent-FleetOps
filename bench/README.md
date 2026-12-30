@@ -164,8 +164,8 @@ older row are not a controlled pair either.
 
 ## Drafting
 
-**`draft_models.csv`** has one row for each model, drafter, draft length and prompt, 48 rows in all, all on `dgpu-b`
-with `llama-server b12997`, one request at a time, temperature 0, thinking off. The [root
+**`draft_models.csv`** has one row for each model, drafter, draft length and prompt, 56 rows in all: 48 on `dgpu-b`
+with `llama-server b12997`, and 8 on `dgpu-a` with `ollama 0.40.12`. One request at a time, temperature 0, thinking off. The [root
 README](../docs/measurements.md#drafting-on-the-r9700) has the results. `draft` is `none`, the head in the model file, a separate
 MTP file, or the DFlash2 drafter; `draft_max` is the most tokens it may guess in one step. `tok_per_sec` is the median
 of `n_runs` runs, and `lowest` and `highest` are the slowest and the fastest of them. `drafts_accepted` and
@@ -175,8 +175,11 @@ answer was, character for character, the one without drafting; it says nothing a
 - The Qwen4 rows are of 2026-12-28, at most 256 tokens out. Two passes ran the settings in opposite order. The built-in
   head at 3 tokens has the second pass only, because another job was on the card during the first.
 - The qwen3.8:27b rows are of 2026-12-25 and 2026-12-29. The drafter at 3 tokens and at 7 ran in different rounds.
+- The 8 rows on Box A are of 2026-12-30: `qwen3.8:27b` on one RTX 5060 Ti, with a part of the model on the CPU because
+  the file does not fit the card. The counts of drafts are from the log of ollama and were the same in both runs. The tag
+  is another file there than on Box B, so compare these rows with each other and not with those of the R9700.
 - The speed is the one that the server reports for the time in which tokens come out. The prompt is not in it.
-- The two models had different prompts, so read each half of chart 09 for itself.
+- The two models had different prompts, so read each block of chart 09 for itself.
 
 These speeds are not in the operating log, except where a row of `qwen3.8:27b` says `drafts` in its `condition`.
 
@@ -246,7 +249,7 @@ the chart lists them:
 | `06_undervolt_vs_stock.png` | stock-only preview by box, model and workload; separate decode/prefill axes and n on every bar |
 | `07_qwen4_variants.png` | Qwen4 decode and prompt speed against file size, by device; hollow points have experts on the CPU |
 | `08_qwen4_mtp.png` | Qwen4 with multi-token prediction off and on, code and prose prompt, with run counts |
-| `09_draft_models.png` | two models on the R9700 without drafting and with each drafter, four prompts each |
+| `09_draft_models.png` | two models on the R9700 without drafting and with each drafter, and one of them on one RTX 5060 Ti with and without its own head, four prompts each |
 | `10_model_trials.png` | three model trials of December 2026 beside their controls, one mark per run on one scale; runs without an answer stand apart; a table counts the rows that are not drawn |
 | `11_one_card_or_two.png` | ten models on one RTX 5060 Ti and on both, writing speed and prompt speed; says where a part ran on the CPU |
 | `model_file_sizes.csv` | the size of each model file in chart 01 in decimal GB, its quant, the box whose file it is (`both`: the same size on both), and what of it stays in host RAM; an empty size means that none was recorded |

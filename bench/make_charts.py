@@ -1756,6 +1756,16 @@ def _draft_setting(row):
     return row['model'], row['quant'], row['box'], row['device'], row['draft'], row['draft_max']
 
 
+DRAFT_ON_CPU = 'part of the model on the CPU'
+DRAFT_PROGRAMS = ('llama-server', 'ollama')
+
+
+def _draft_where(condition):
+    """The program that a row ran on, and whether a part of the model was on the CPU; both stand over its block."""
+    program = (condition[11:].split() or [''])[0]
+    return ' · '.join([program, DRAFT_ON_CPU] if DRAFT_ON_CPU in condition else [program])
+
+
 def _draft_models():
     name = 'draft_models.csv'
     rows = _csv_rows(name, lambda names: names != DRAFT_COLUMNS)
@@ -1786,6 +1796,9 @@ def _draft_models():
             _invalid(name, f'{prefix} the statistic is not median')
         if not re.match(r'[0-9]{4}-[0-9]{2}-[0-9]{2} ', row['condition']):
             _invalid(name, f'{prefix} the condition does not start with a date')
+        row['where'] = _draft_where(row['condition'])
+        if row['where'].split(' · ')[0] not in DRAFT_PROGRAMS:
+            _invalid(name, f'{prefix} the condition does not name a known program after the date')
 
         cap, accepted_cell, offered_cell, same = (row[field] for field in
                                                 ('draft_max', 'drafts_accepted', 'drafts_offered', 'same_text_as_no_draft'))
@@ -1816,6 +1829,8 @@ def _draft_models():
     for block in prompts_by_block:
         if (*block, 'none', None) not in settings:
             _invalid(name, f'{block} has no run without a draft')
+        if len(places := {row['where'] for row in rows if _draft_setting(row)[:4] == block}) > 1:
+            _invalid(name, f'{block} mixes {" and ".join(sorted(places))}')
     return rows
 
 
@@ -2244,7 +2259,7 @@ def _draft_block(block, rows):
                                                          'legend': legend}}},
                                  {'mark': {'type': 'text', 'align': 'left', 'dx': 6, 'fontSize': 11.5, 'color': FG},
                                   'encoding': {'text': {'field': 'label'}}}]})
-    return {'title': {'text': f'{model} · {quant} · {QWEN4_PLACES[box, device]}',
+    return {'title': {'text': f"{model} · {quant} · {QWEN4_PLACES[box, device]} · {rows[0]['where']}",
                       'fontSize': 14, 'anchor': 'start', 'offset': 11},
             'hconcat': [left, *facets], 'spacing': spacing}
 
@@ -2254,9 +2269,9 @@ for _r in draft_models:
     draft_blocks.setdefault(_draft_setting(_r)[:4], []).append(_r)
 panel9 = {
     'title': {'text': 'Drafting — decode speed by draft model and draft length',
-              'subtitle': ['llama-server, temperature 0, one request at a time. Each bar is the median of n runs.',
+              'subtitle': ['Temperature 0, one request at a time. Each bar is the median of n runs.',
                            'Drafting can change the text (see the CSV for each prompt). I have not measured what that does to quality.',
-                           'The blocks use different models and prompts. Compare bars within each block.',
+                           'The blocks differ in model file, prompts, card or program. Compare bars within each block.',
                            'The publisher has since replaced the MTP file of 2026-12-04 with the one of 2026-12-07.'],
               'anchor': 'start', 'color': FG, 'fontSize': 18, 'subtitleColor': MUTED, 'subtitleFontSize': 11.5,
               'offset': 18},

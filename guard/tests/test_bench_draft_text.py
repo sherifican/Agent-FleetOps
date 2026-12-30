@@ -33,7 +33,10 @@ def _rows(name):
         return list(csv.DictReader(fh))
 
 
-ROWS = _rows("draft_models.csv")
+ALL_ROWS = _rows("draft_models.csv")
+ROWS = [r for r in ALL_ROWS if r["box"] == "box-b"]         # chart 09's two upper blocks; Box A has its own paragraph and tests
+BOX_A = [r for r in ALL_ROWS if r["box"] != "box-b"]
+ON_BOX_A = re.search(r"\*\*qwen3\.8:27b on one RTX 5060 Ti\.\*\* .*?(?= \*\*Limits\.\*\*)", PROSE)[0]
 
 
 def cell(model, draft, length, prompt):
@@ -71,7 +74,7 @@ def test_the_ratios_of_qwen4_are_those_of_the_csv():
 def test_the_ratios_of_the_dense_model_are_those_of_the_csv():
     head = ratios(DENSE, (HEAD, 4), ("none", None)).values()
     assert f"There the head at 4 tokens has {times(min(head))} to {times(max(head))} the speed without drafting." in PROSE
-    assert "All speeds here are from llama-server and not from ollama." in PROSE
+    assert "The speeds of this paragraph are from llama-server and not from ollama." in PROSE
     assert all("llama-server" in r["condition"] for r in ROWS)
     same = ratios(DENSE, (DFLASH, 3), (HEAD, 3)).values()
     assert f"only {times(min(same))} to {times(max(same))} as fast as the head at the same 3 tokens" in PROSE
@@ -93,18 +96,44 @@ def test_what_is_said_about_the_text_is_in_the_csv():
     assert "the edit and the JSON came out the same as without drafting, and the code and the prose did not, with every drafter" in PROSE
     assert same(DENSE, HEAD, 3) == same(DENSE, DFLASH, 3) == set(PROMPTS[DENSE])
     assert all(same(DENSE, *s) < set(PROMPTS[DENSE]) for s in ((HEAD, 4), (DFLASH, 7)))
-    assert "all four texts were the same at 3 tokens; at 4 and at 7 some were not" in PROSE
+    assert "all four texts were the same at 3 tokens; at 4 and at 7 some were not, and on Box A only the prose differed" in PROSE
+    assert {r["prompt"] for r in BOX_A if r["same_text_as_no_draft"] == "no"} == {"prose"}
 
 
 def test_the_sample_sizes_and_settings():
     assert {r["n_runs"] for r in ROWS} == {"3", "6"}
-    assert "the median of six runs or of three" in PROSE
-    assert all("temperature 0" in r["condition"] and "thinking off" in r["condition"] for r in ROWS)
-    assert {(r["box"], r["device"]) for r in ROWS} == {("box-b", "dgpu-b")}
+    assert {r["n_runs"] for r in BOX_A} == {"2"}
+    assert "the median of six runs, of three or, on Box A, of two" in PROSE
+    assert all("temperature 0" in r["condition"] and "thinking off" in r["condition"] for r in ALL_ROWS)
+    assert {r["device"] for r in ROWS} == {"dgpu-b"} and {(r["box"], r["device"]) for r in BOX_A} == {("box-a", "dgpu-a")}
+    text = " ".join((REPO / "bench/README.md").read_text(encoding="utf-8").split())
+    assert (f"{len(ALL_ROWS)} rows in all: {len(ROWS)} on `dgpu-b` with `llama-server b12997`, and {len(BOX_A)} on `dgpu-a` with "
+            "`ollama 0.40.12`.") in text
+    assert all(" llama-server b12997;" in r["condition"] for r in ROWS)
+    assert all(" ollama 0.40.12;" in r["condition"] and "part of the model on the CPU" in r["condition"] for r in BOX_A)
+
+
+def test_the_paragraph_on_box_a_is_what_the_rows_say():
+    rows = {(r["draft"], r["prompt"]): r for r in BOX_A}
+    assert len(rows) == len(BOX_A) == 8 and {r["draft_max"] for r in BOX_A if r["draft"] == HEAD} == {"4"}
+    gain = {p: float(rows[HEAD, p]["tok_per_sec"]) / float(rows["none", p]["tok_per_sec"]) for p in PROMPTS[DENSE]}
+    kept = {p: 100 * int(rows[HEAD, p]["drafts_accepted"]) / int(rows[HEAD, p]["drafts_offered"]) for p in PROMPTS[DENSE]}
+    prose = kept.pop("prose")
+    size = {d: re.search(r"on the CPU, ([\d.]+) of [\d.]+ GB on the card", rows[d, "code"]["condition"])[1] for d in (HEAD, "none")}
+    text = ON_BOX_A
+    for part in (f"gave about {gain['code']:.1f} times the speed without drafting on code, {gain['prose']:.1f} times on prose, "
+                 f"{gain['table']:.1f} times on the table and {gain['math']:.1f} times on math",
+                 f"It kept {prose:.0f}% of the drafts on prose and {min(kept.values()):.0f}% to {max(kept.values()):.0f}% on the other three.",
+                 f"less of the model fitted on the card, {size[HEAD]} GB against {size['none']}", "so ollama 0.40.12 left a part of it on the CPU",
+                 "at 70% to 76% of the speed without drafting (from my run notes, not in these files)", "head at 4 tokens",
+                 "qwen3.8:27b on one RTX 5060 Ti"):
+        assert part in text, part
+        text = text.replace(part, " ")
+    assert not re.search(r"\d", text), text
 
 
 def test_no_other_number_stands_in_the_prose():
-    text = PROSE
+    text = PROSE.replace(ON_BOX_A, " ")
     for part in NOT_IN_THE_FILES:
         assert part in text, part
         text = text.replace(part, " ")
@@ -125,6 +154,11 @@ def test_the_picture_description_names_plotted_numbers():
                  f"{min(plain[DENSE])} to {max(plain[DENSE])} without", f"{speed(DENSE, HEAD, 4, 'code')} on code with its own head at 4",
                  f"{speed(DENSE, DFLASH, 7, 'code')} with DFlash2 at 7"):
         assert part in alt, part
+    here = {(r["draft"], r["prompt"]): float(r["tok_per_sec"]) for r in BOX_A}
+    without = [v for (d, _), v in here.items() if d == "none"]
+    on = [f"{here[HEAD, p]:.1f} on {name}" for p, name in (("code", "code"), ("prose", "prose"), ("table", "the table"), ("math", "math"))]
+    assert (f"on one RTX 5060 Ti with a part of the model on the CPU: {min(without):.1f} to {max(without):.1f} without, "
+            f"{on[0]}, {on[1]}, {on[2]} and {on[3]} with its own head at 4") in alt
 
 
 @pytest.mark.parametrize("path", ["docs/measurements.md", "bench/README.md"])

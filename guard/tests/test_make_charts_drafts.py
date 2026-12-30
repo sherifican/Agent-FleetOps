@@ -494,12 +494,30 @@ def test_a_condition_that_does_not_start_with_a_date_and_a_space_is_refused(benc
     check_refused(bench, change, "row 1", "the condition does not start with a date")
 
 
-def test_a_condition_that_is_only_a_date_and_a_space_passes(bench):
+@pytest.mark.parametrize("value", ["2026-12-28 ", "2026-12-28 vllm 0.32", "2026-12-28 llama-serverx b1", "2026-12-28 on llama-server b12997"])
+def test_a_condition_that_names_no_known_program_after_the_date_is_refused(bench, value):
     def change(rows):
-        rows[0]["condition"] = "2026-12-28 "
+        rows[0]["condition"] = value
+
+    check_refused(bench, change, "row 1", "the condition does not name a known program after the date")
+
+
+@pytest.mark.parametrize("old, new", [("ollama 0.40.12", "llama-server b12997"), ("part of the model on the CPU, ", "")])
+def test_a_block_whose_rows_differ_in_program_or_in_the_part_on_the_cpu_is_refused(bench, old, new):
+    def change(rows):
+        row = next(row for row in rows if row["box"] == "box-a")
+        assert old in row["condition"]
+        row["condition"] = row["condition"].replace(old, new)
 
     edit(bench, change)
-    accepted(bench)
+    result = run(bench)
+    assert result.returncode == 1 and "'box-a', 'dgpu-a') mixes " in result.stderr, result.stderr
+
+
+def test_the_title_of_each_block_names_card_program_and_a_part_on_the_cpu(drawn):
+    titles = [block["title"]["text"] for block in _chart(drawn)["vconcat"]]
+    assert titles == ["Qwen4-35B-A3B · UD-Q6_K · Box B · R9700 · llama-server", "qwen3.8:27b · Q4_K_M · Box B · R9700 · llama-server",
+                      "qwen3.8:27b · Q4_K_M · Box A · one RTX 5060 Ti · ollama · part of the model on the CPU"]
 
 
 @pytest.mark.parametrize("which", DRAFT_CELLS)

@@ -481,12 +481,12 @@ and conditions are in `bench/qwen4_variants.csv`, `bench/qwen4_mtp.csv`, `bench/
 ### Drafting on the R9700
 
 Drafting means that something fast guesses the next tokens and the model checks the guesses in one step. The guess comes
-from the model's own multi-token head (MTP) or from a separate draft model. Chart 09 has two models on one card, the
-R9700, each without drafting and with several drafters, on four prompts. One request ran at a time, at temperature 0 and
-with thinking off. A cell is the median of six runs or of three; `bench/draft_models.csv` has the lowest and the highest
+from the model's own multi-token head (MTP) or from a separate draft model. Chart 09 has two models on the
+R9700, each without drafting and with several drafters, on four prompts, and one of them on Box A as well. One request
+ran at a time, at temperature 0 and with thinking off. A cell is the median of six runs, of three or, on Box A, of two; `bench/draft_models.csv` has the lowest and the highest
 run as well.
 
-![Decode speed of two models on the R9700 without drafting and with each drafter, on four prompts. Qwen4-35B-A3B: 84.1 to 84.9 tokens per second without, up to 145.4 on code, 112.4 on prose, 164.0 on an edit and 168.4 on JSON with the newer MTP file. qwen3.8:27b: 30.7 to 30.8 without, 87.1 on code with its own head at 4 tokens and 109.0 with DFlash2 at 7](../bench/09_draft_models.png)
+![Decode speed of two models on the R9700 without drafting and with each drafter, on four prompts. Qwen4-35B-A3B: 84.1 to 84.9 tokens per second without, up to 145.4 on code, 112.4 on prose, 164.0 on an edit and 168.4 on JSON with the newer MTP file. qwen3.8:27b: 30.7 to 30.8 without, 87.1 on code with its own head at 4 tokens and 109.0 with DFlash2 at 7. The same tag on one RTX 5060 Ti with a part of the model on the CPU: 5.2 to 5.4 without, 13.7 on code, 8.0 on prose, 15.7 on the table and 13.7 on math with its own head at 4](../bench/09_draft_models.png)
 
 **Qwen4-35B-A3B, UD-Q6_K.** The publisher has a separate MTP file of 2026-12-07. Used with up to 3 drafted tokens it is
 the fastest setting on all four prompts: 1.22× the built-in head at 2 tokens on code, 1.08× on prose, 1.20× on the edit
@@ -497,16 +497,24 @@ memory, and a prompt of about 122,000 tokens was not read within the time that I
 11 to 12 with the file. Without drafting the same prompt was read at about 1,950 tok/s and the answer came at 64 to 68.
 I tested no context between these two (memory and long prompts are from my run notes, not in these files).
 
-**qwen3.8:27b, q4_K_M.** The model has an MTP head in its file, and ollama on Box B uses it with up to 4 tokens. All
-speeds here are from llama-server and not from ollama. There the head at 4 tokens has 1.59× to 3.20× the speed without
+**qwen3.8:27b, q4_K_M.** The model has an MTP head in its file, and ollama on Box B uses it with up to 4 tokens. The
+speeds of this paragraph are from llama-server and not from ollama. There the head at 4 tokens has 1.59× to 3.20× the speed without
 drafting. The separate DFlash2 drafter is only 1.02× to 1.05× as fast as the head at the same 3 tokens. At 7 tokens it
 beats the head at 4 on code, table and math, by 1.19× to 1.36×, and loses on prose, 0.91×; these two ran on different
 days. I first compared DFlash2 with no drafting at all, which made it look far better than it is against what the server
 did already. I keep the head.
 
+**qwen3.8:27b on one RTX 5060 Ti.** The file does not fit this card, so ollama 0.40.12 left a part of it on the CPU. The
+head at 4 tokens, set in the request, gave about 2.5 times the speed without drafting on code, 1.5 times on prose, 3.0
+times on the table and 2.7 times on math, with the same prompts as above. It kept 38% of the drafts on prose and 83% to 100% on the other
+three. Two things got worse: less of the model fitted on the card, 12.2 GB against 14.1, and the prompt was read at 70%
+to 76% of the speed without drafting (from my run notes, not in these files). The prompts were short, and with a long
+one the slower reading can cost more than the drafts give; I have not measured that.
+
 **Limits.** Drafting can change the text at temperature 0. With Qwen4 the edit and the JSON came out the same as without
 drafting, and the code and the prose did not, with every drafter. With qwen3.8:27b all four texts were the same at 3
-tokens; at 4 and at 7 some were not. I did not score the answers. Four prompts and one card are the whole sample, the
+tokens; at 4 and at 7 some were not, and on Box A only the prose differed. I did not score the answers. Four prompts for
+each model are the whole sample, the
 two models had different prompts and contexts, and a server with several requests at once is not measured.
 
 ### The boxes
