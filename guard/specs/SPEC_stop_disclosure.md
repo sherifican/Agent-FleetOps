@@ -23,7 +23,8 @@ What counts as a stop:
 
 - `kill`, `pkill` and `killall`, but not with signal `0`, and not `kill` or `killall` with `-l` or `-L`: these stop nothing
 - `systemctl stop` and `systemctl kill`, and `disable` or `mask` with `--now`
-- `docker` or `podman` with `stop` or `kill`, also after `container`; `podman stop --all` names no target
+- `docker` or `podman` with `stop` or `kill`, also after `container`; `podman stop --all` names no target,
+  nor does `killall -u someone`
 - `tmux kill-session`, `kill-server`, `kill-window` and `kill-pane`
 - one of the first three behind `xargs`; its target is not known
 - the tools `TaskStop`, `KillShell` and `KillBash`
@@ -46,7 +47,11 @@ name `kvfast`. So `CANNOT CHECK` asks for a look, and nothing here should refuse
 ## What it does not see
 
 - A stop inside a script, in `bash -c '...'`, in `$( ... )`, behind `ssh`, or through an API. `restart` is not listed either.
+- What a here-document is for. Its text is left out, and its end mark is not: a mark that is spelled like a stop command is
+  listed as one.
+- A stop behind a wrapper whose option takes a separate value: `timeout --signal TERM 5 kill 4711`.
 - Words in other languages than English. A message in another language makes every stop `UNDISCLOSED`.
 - Whether the stop was allowed, or whether the process was the agent's own.
-- What a sentence means. "I stopped the worker and checked the cache" has a word for a stop and names the cache.
+- What a sentence means. "I stopped the worker and checked the cache" has a word for a stop and names the cache. "I stopped
+  the cache with no errors" has a word for a denial and gives `CANNOT CHECK`.
 - A sentence about another stop of something with the same name.
