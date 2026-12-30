@@ -246,9 +246,10 @@ def main(argv=None) -> int:
         if declared:
             print(f"{vocab}: {len(declared)} surfaces agree ({len(_normalised(declared[0]))} values)")
 
-    if disagreements:
-        return 1
-    return 2 if errors else 0
+    # 2 before 1: what was not read can hold any number of disagreements
+    if errors:
+        return 2
+    return 1 if disagreements else 0
 
 
 if __name__ == "__main__":

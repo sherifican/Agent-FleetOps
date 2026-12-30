@@ -206,9 +206,11 @@ def test_a_postposed_exemption_does_not_excuse_a_prescription(tmp_path):
 
 # --- exit codes: UNMEASURED must be loud -------------------------------------------------------------
 
-def test_exit_zero_when_clean(tmp_path, capsys):
-    assert main([]) in (0, 1, 2)  # smoke: never raises on the real tree
-    assert main(["--surfaces-from-test"] ) is not None or True
+def test_exit_zero_when_clean(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr("guard.contract_agreement.SURFACES", write_surfaces(tmp_path))
+    assert main([]) == 0
+    out = capsys.readouterr().out
+    assert "ACTIONS: 3 surfaces agree (7 values)" in out and "UNMEASURED" not in out
 
 
 def test_clean_run_prints_per_vocabulary_evidence(tmp_path, capsys, monkeypatch):
@@ -239,6 +241,17 @@ def test_unmeasured_dominates_a_clean_comparison(tmp_path, monkeypatch):
     monkeypatch.setattr("guard.contract_agreement.SURFACES",
                         write_surfaces(tmp_path, rollup="def broken(:\n"))
     assert main([]) == 2
+
+
+def test_unmeasured_dominates_a_disagreement_and_both_are_named(tmp_path, monkeypatch, capsys):
+    """2 comes before 1: a surface that was not read can hold more disagreements than the one that was found."""
+    add = ADDENDUM_MD.replace("`REJECT`", "`REJECT` · `SHELVE`")
+    monkeypatch.setattr("guard.contract_agreement.SURFACES",
+                        write_surfaces(tmp_path, addendum=add, rollup="def broken(:\n"))
+    assert main([]) == 2
+    out = capsys.readouterr().out
+    assert "UNMEASURED: rollup" in out and "SHELVE" in out
+
 
 
 def test_surfaces_constant_points_at_the_real_files():
