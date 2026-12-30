@@ -146,7 +146,8 @@ def test_a_score_outside_0_to_10_is_no_score(run, monkeypatch, score):
 
 @pytest.mark.parametrize("score", ["11", '"high","companion_score":9', '9,"companion_score":3', '"high","other":{"companion_score":9}',
                                    '9,"other":{"companion_score":9}', '9,"other":[{"companion_score":9}]', '7.2,"companion_score":7.9',
-                                   '9,"companion\\u005fscore":3', "true", "9e", '"9'])
+                                   '9,"companion\\u005fscore":3', "true", "9e", '"9',
+                                   "0.", "00", ".5", "+0", "0x0", '"0.5"x', '"0" 9', '0,"companion_score":"0"x'])
 def test_a_cut_answer_without_one_usable_score_is_undecided(run, monkeypatch, score):
     record, waits, saved = answered(run, monkeypatch, '{"on_screen":"a chart","keep":true,"companion_score":%s,"verb' % score)
     assert (record["keep"], record["companion_score"], record["undecided"]) == (True, 0, True)
@@ -157,6 +158,7 @@ def test_a_cut_answer_without_one_usable_score_is_undecided(run, monkeypatch, sc
 @pytest.mark.parametrize("keep, score, waits, saved", [
     ("true", "10", False, True), ("true", '"7"', False, True), ("true", "0", False, False), ("true", "6", False, False),
     ("true", "7.5", False, True), ("true", '"7.5"', False, True), ("true", "9e0", False, True), ("true", '7,"companion_score":"07"', False, True),
+    ("true", '9,"companion_score":"\\u0039"', False, True), ("true", '"2" ', False, False), ("true", "-0", False, False),
     ("false", "0", False, False), ("false", "11", False, False), ("false", "-1", False, False)])
 def test_control_an_answer_with_a_decision_is_followed(run, monkeypatch, end, keep, score, waits, saved):
     record, *rest = answered(run, monkeypatch, '{"on_screen":"a chart","keep":%s,"companion_score":%s%s' % (keep, score, end))

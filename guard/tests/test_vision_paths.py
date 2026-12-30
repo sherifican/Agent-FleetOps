@@ -181,7 +181,9 @@ def test_control_an_earlier_measurement_stays(video, monkeypatch, earlier, neste
                                  '{"on_screen":"a slide","other":{"keep":false},"keep":"no","verb',
                                  '{"on_screen":"a slide","other":{"keep":false},"verb',
                                  '{"on_screen":"a slide","keep":false,"other":{"keep":false},"verb', '[{"on_screen":"a slide","keep":false,"verb',
-                                 '{"on_screen":"a slide","keep":false,"k\\u0065ep":true,"verb', '{"on_screen":"a slide","keep":falsely,"verb'], ids=repr)
+                                 '{"on_screen":"a slide","keep":false,"k\\u0065ep":true,"verb', '{"on_screen":"a slide","keep":falsely,"verb',
+                                 '{"on_screen":"a slide","keep":false.x,"verb', '{"on_screen":"a slide","keep":false-1,"verb',
+                                 '{"on_screen":"a slide","keep":false"x","verb'], ids=repr)
 def test_reprune_keeps_a_picture_without_a_usable_answer(video, monkeypatch, capsys, raw):
     """It was deleted, though nothing had said that it no longer qualifies."""
     monkeypatch.setattr(vi, "_gemma_call", lambda path: raw)
@@ -1004,13 +1006,14 @@ def _first_answer(monkeypatch, video, text):
     ('{"on_screen": "a table", "keep": true, "companion_score": 1e999}', "_temp"),
     ('oops } {"on_screen": "a menu", "box": {"keep": false', "_temp"),
     ('oops } {"on_screen": "a menu", "keep": false, "verbatim": "a b a b', None),
+    ('{"on_screen": "a menu", "keep": false', None),
 ], ids=["broken-no-decision", "no-decision", "null-decision", "no-score", "score-is-text", "broken-no-score",
         "broken-with-score", "broken-low-score", "broken-turned-down", "turned-down", "score-zero", "low-score",
         "error-text", "broken-score-of-ten", "broken-decimal-score", "broken-inside-decimal", "broken-inside-score", "broken-quoted-score",
         "broken-huge-score", "broken-other-word", "keep-is-text-false", "keep-is-text-true", "own-mark-turned-down",
         "own-mark-kept",
         "score-is-true", "score-is-false", "score-is-endless",
-        "stray-brace-nested", "stray-brace-turned-down"])
+        "stray-brace-nested", "stray-brace-turned-down", "cut-behind-the-decision"])
 def test_gc_deletes_only_a_picture_that_was_turned_down(video, monkeypatch, capsys, text, place):
     (video / "vision/keeps/f.jpg").unlink()
     _first_answer(monkeypatch, video, text)

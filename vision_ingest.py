@@ -615,13 +615,14 @@ def _settled(text, name, read):
 
 
 def _read_keep(text, at):
-    found = re.compile(r"(true|false)\b").match(text, at)
+    found = re.compile(r"(true|false)(?=\s*(?:[,}]|$))").match(text, at)
     return found and found[1] == "true"
 
 
 def _read_score(text, at):
-    found = re.compile(r'"([^"\\]*)"|([^\s",\[\]{}]+)(?=\s*[,}])').match(text, at)   # a cut number is none
-    return found and _score(found[1] or found[2])
+    # A cut number is none, and neither is one that JSON would not take.
+    found = re.compile(r'(?:"((?:[^"\\]|\\.)*)"|(-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][-+]?[0-9]+)?))(?=\s*[,}])').match(text, at)
+    return found and _score(found[2] or _unescape(found[1]))
 
 
 def _parse_json(text):
