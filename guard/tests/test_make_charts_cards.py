@@ -15,16 +15,18 @@ from test_make_charts_trials import BENCH, REPO, _description, make_copy, rows_o
 LOG = "local_model_throughput.csv"
 PICTURE = "11_one_card_or_two.png"
 SOURCE = "2026-12-29 two-card log"
+SOURCES = (SOURCE, "2026-12-30 two-card log")  # LFM2.5-24B-A2B was run a day later
+NEW_DAYS = ("2026-12-29", "2026-12-30")
 SIDE = {"dgpu-a": "one RTX 5060 Ti", "both-dgpu": "both RTX 5060 Ti"}
 README = " ".join((REPO / "README.md").read_text(encoding="utf-8").split())
 CODER = "qwen3-coder:30b"
 
 
 def pairs(folder=BENCH):
-    """{model: {(metric, device): row}} of the llama-bench runs of 2026-12-29."""
+    """{model: {(metric, device): row}} of the llama-bench runs of 2026-12-29 and 2026-12-30."""
     found = {}
     for row in rows_of(folder / LOG):
-        if row["source"] == SOURCE:
+        if row["source"] in SOURCES:
             found.setdefault(row["model"], {})[row["metric"], row["device"]] = row
     return found
 
@@ -96,16 +98,16 @@ def drawn(tmp_path_factory):
 
 def test_the_log_has_whole_pairs():
     found = pairs()
-    assert len(found) == 9 and all(len(cells) == 4 for cells in found.values())
+    assert len(found) == 10 and all(len(cells) == 4 for cells in found.values())
     assert {fits(cells) for cells in found.values()} == {True, False}
 
 
 @pytest.mark.parametrize("fault,text", [
     (lambda rows: rows.remove(cell(rows, CODER, "prefill", "dgpu-a")), "has 3 of its 4 rows"),
     (lambda rows: rows.append(dict(cell(rows, CODER, "decode", "dgpu-a"))), "is there twice"),
-    (lambda rows: cell(rows, CODER, "decode", "dgpu-a").update(serving_stack="llama.cpp b1"), "differ in program, quant or n"),
-    (lambda rows: cell(rows, CODER, "decode", "dgpu-a").update(quant="q8_0"), "differ in program, quant or n"),
-    (lambda rows: cell(rows, CODER, "decode", "dgpu-a").update(n_runs_for_model="3"), "differ in program, quant or n"),
+    (lambda rows: cell(rows, CODER, "decode", "dgpu-a").update(serving_stack="llama.cpp b1"), "differ in day, program, quant or n"),
+    (lambda rows: cell(rows, CODER, "decode", "dgpu-a").update(quant="q8_0"), "differ in day, program, quant or n"),
+    (lambda rows: cell(rows, CODER, "decode", "dgpu-a").update(n_runs_for_model="3"), "differ in day, program, quant or n"),
     (lambda rows: cell(rows, CODER, "decode", "dgpu-a").update(box="box-b"), "is no part of the two-card log"),
     (lambda rows: cell(rows, CODER, "decode", "dgpu-a").update(device=""), "is no part of the two-card log"),
     (lambda rows: cell(rows, CODER, "decode", "both-dgpu").update(condition="both cards"),
@@ -134,7 +136,7 @@ def test_the_log_has_whole_pairs():
     (lambda rows: reword(rows, "decode", "dgpu-a", "a desktop", "prompt of 512 tokens; a desktop"), "does not fit the row (its words)"),
     (lambda rows: reword(rows, "decode", "dgpu-a", "a desktop", "a desktop session on one of the cards; a desktop"), "does not fit the row (its words)"),
     (lambda rows: [moved(rows, metric, "dgpu-a", "experts of 0 layers on the CPU") for metric in ("decode", "prefill")], "does not say where the model was"),
-    (lambda rows: [r.update(source="another log") for r in rows if r["source"] == SOURCE], "other models than the ones that were run"),
+    (lambda rows: [r.update(source="another log") for r in rows if r["source"] in SOURCES], "chart 04 needs decode and prefill of both LFM models"),
     (lambda rows: [r.update(serving_stack="llama.cpp b1") for r in rows if r["source"] == SOURCE and r["model"] == CODER],
      "the two-card log has more than one program or n"),
 ], ids=["row missing", "row twice", "program", "quant", "runs", "box", "no device", "no place", "CPU with both cards",
@@ -161,9 +163,9 @@ def test_the_clauses_of_a_condition_may_stand_in_another_order(bench):
 def test_the_chart_draws_every_row_once_with_its_side(drawn):
     points = [p for facet in drawn["spec"]["hconcat"] for p in facet["data"]["values"]]
     want = {(m, metric, SIDE[device], float(r["tok_per_sec"])) for m, cells in pairs().items() for (metric, device), r in cells.items()}
-    assert len(points) == len(want) == 36
+    assert len(points) == len(want) == 40
     assert {(p["model"], p["metric"], p["side"], p["tps"]) for p in points} == want
-    assert "card gate: OK — 9 models, each on one card and on both" in drawn["out"].splitlines()
+    assert "card gate: OK — 10 models, each on one card and on both" in drawn["out"].splitlines()
 
 
 def test_the_name_of_a_model_says_what_one_card_could_not_hold(drawn):
@@ -183,7 +185,8 @@ def test_the_words_over_the_chart(drawn):
     assert said.isascii()
     rows = [r for cells in pairs().values() for r in cells.values()]
     (stack, runs), = {(r["serving_stack"], r["n_runs_for_model"]) for r in rows}
-    assert said.startswith(f"llama-bench, {stack}, 2026-12-29, n={runs} repetitions per bar.")
+    assert said.startswith(f"llama-bench, {stack}, 2026-12-29 (LFM2.5-24B-A2B: 2026-12-30), n={runs} repetitions per bar.")
+    assert {(m, r["source"][:10]) for m, cells in pairs().items() for r in cells.values() if r["source"] != SOURCE} == {("LFM2.5-24B-A2B", "2026-12-30")}
     assert "its pair compares two cards with one card and the CPU." in said and "same settings" not in said
     assert "Each pair is the same file and the same workload." in said
     out, = {c for r in rows if r["metric"] == "decode" for c in re.findall(r"(\d+) tokens out", r["condition"])}
@@ -210,8 +213,8 @@ def test_the_readme_gives_the_ratios_of_the_log():
     found = pairs()
     whole = [cells for cells in found.values() if fits(cells)]
     part = [cells for cells in found.values() if not fits(cells)]
-    assert (len(found), len(whole), len(part)) == (9, 4, 5)
-    assert "I ran nine models on one RTX 5060 Ti and on both" in README and "Four of them fit one card." in README
+    assert (len(found), len(whole), len(part)) == (10, 5, 5)
+    assert "I ran ten models on one RTX 5060 Ti and on both, nine on 2026-12-29 and LFM2.5-24B on 2026-12-30," in README and "Five of them fit one card." in README
     assert "The other five do not fit." in README
 
     def ends(group, metric, places):
@@ -231,8 +234,8 @@ def test_the_alternative_text_gives_the_speeds_of_the_log():
                          ("gemma4:31b-it-qat", "gemma4 31b from {} to {}")):
         one, both = (f"{float(found[model]['decode', device]['tok_per_sec']):.1f}" for device in SIDE)
         assert words.format(one, both) in alt
-    assert {m for m, cells in found.items() if fits(cells)} == {"gemma4:12b", "gemma4:26b-a4b-it-qat", "LFM2.5-8B-A1B", "Ornith-1.0-9B"}
-    assert "gemma4 12b, gemma4 26b, LFM2.5-8B and Ornith-9B fit one card" in alt
+    assert {m for m, cells in found.items() if fits(cells)} == {"gemma4:12b", "gemma4:26b-a4b-it-qat", "LFM2.5-8B-A1B", "LFM2.5-24B-A2B", "Ornith-1.0-9B"}
+    assert "gemma4 12b, gemma4 26b, LFM2.5-8B, LFM2.5-24B and Ornith-9B fit one card" in alt
 
 
 def test_the_ollama_rows_are_pairs_too_and_no_part_of_the_chart(drawn):
@@ -253,7 +256,7 @@ def box_a_pairs():
     """{model: [(source of both cards, both, one, one's condition, one's day)]}, read from the log by the names of its sources."""
     log, found = rows_of(BENCH / LOG), {}
     for r in log:
-        if r["device"] == "both-dgpu" and r["metric"] in ("decode", "generation") and r["source"].startswith("2026-12-29") \
+        if r["device"] == "both-dgpu" and r["metric"] in ("decode", "generation") and r["source"][:10] in NEW_DAYS \
                 and not r["serving_stack"].startswith("llama-server"):
             other = "2026-12-06 Qwen4 variant log" if "Qwen4" in r["source"] else r["source"]
             ones = [o for o in log if (o["source"], o["model"], o["quant"], o["serving_stack"], o["device"], o["metric"])
@@ -270,7 +273,7 @@ def test_chart_01_shows_the_pair_of_every_model_that_has_one(drawn):
     name = {"qwen3.6:35b-a3b": "qwen3.6:35b-a3b-q4_K_M"}
     bars = {name.get(b["model"], b["model"]): b for b in spec["hconcat"][1]["data"]["values"]}
     found = box_a_pairs()
-    assert len(found) == 11 and set(found) <= set(bars)
+    assert len(found) == 12 and set(found) <= set(bars)
     for model, bar in bars.items():
         if model not in found:
             assert bar["pair"] == "", model
@@ -279,13 +282,14 @@ def test_chart_01_shows_the_pair_of_every_model_that_has_one(drawn):
                or [p for p in found[model] if p[0]["metric"] == "decode"])
         both, one = max(own or found[model], key=lambda p: float(p[0]["tok_per_sec"]))
         want = f"both cards {float(both['tok_per_sec']):g}, one card {float(one['tok_per_sec']):g}"
-        want += "" if one["source"][:10] == "2026-12-29" else f" ({one['source'][:10]})"
+        want += "" if one["source"][:10] == both["source"][:10] else f" ({one['source'][:10]})"
         want += "" if "all layers on the GPU" in one["condition"].split("; ") else " with a part on the CPU"
-        assert bar["pair"] == f"{want} \u00b7 {both['serving_stack'].split()[0]}", model
+        day = "" if both["source"][:10] == "2026-12-29" else f" \u00b7 {both['source'][:10]}"
+        assert bar["pair"] == f"{want} \u00b7 {both['serving_stack'].split()[0]}{day}", model
     layers = [layer["encoding"]["text"]["field"] for layer in spec["hconcat"][0]["layer"] if layer["mark"]["type"] == "text"]
     assert layers == ["model", "detail", "pair", "earlier"]
     said = " ".join(spec["title"]["subtitle"])
-    assert "same quant and program (2026-12-29, n=2 each)." in said
+    assert "same quant and program (n=2 each; 2026-12-29 unless it says so)." in said
     assert "llama.cpp stands for the decode speed of llama-bench, ollama for the generation speed of its requests." in said
     # gemma4:31b has both kinds of pair and a bar from Box B; the decode pair belongs beside it.
     assert bars["gemma4:31b-it-qat"]["pair"] == "both cards 21.08, one card 6.37 with a part on the CPU \u00b7 llama.cpp"
@@ -297,11 +301,14 @@ def test_chart_01_keeps_the_best_result_from_before_that_day(drawn):
     spec = json.loads((drawn["bench"] / "spec1.json").read_text(encoding="utf-8"))
     name = {"qwen3.6:35b-a3b": "qwen3.6:35b-a3b-q4_K_M"}
     device = {("box-a", "dgpu-a"): "1\u00d7 RTX 5060 Ti 16GB", ("box-a", "both-dgpu"): "2\u00d7 RTX 5060 Ti \u00b7 32GB",
-              ("box-b", "dgpu-b"): "Radeon AI PRO R9700 31GB"}
+              ("box-b", "dgpu-b"): "Radeon AI PRO R9700 32GB"}
     log, shown = rows_of(BENCH / LOG), {}
     for bar in spec["hconcat"][1]["data"]["values"]:
         speeds = [r for r in log if r["model"] == name.get(bar["model"], bar["model"]) and r["metric"] in ("decode", "generation")]
-        old = [r for r in speeds if not r["source"].startswith("2026-12-29")]
+        old = [r for r in speeds if r["source"][:10] not in NEW_DAYS]
+        if not old:
+            assert (bar["model"], bar["earlier"]) == ("LFM2.5-24B-A2B", "")
+            continue
         if max(float(r["tok_per_sec"]) for r in old) >= bar["tps"]:
             assert bar["earlier"] == "", bar["model"]
             continue
@@ -312,13 +319,13 @@ def test_chart_01_keeps_the_best_result_from_before_that_day(drawn):
         shown[bar["model"]] = float(best["tok_per_sec"])
     assert shown == {"LFM2.5-8B-A1B": 230, "qwen3-coder:30b": 135.5, "Ornith-1.0-35B": 115, "gemma4:26b-a4b-it-qat": 109.05,
                      "GLM-4.7-Flash-GGUF": 105, "Qwen4-35B-A3B": 89.52, "Ornith-1.0-9B": 67}
-    assert "the best result of the same tag before that day, where a run of that day took its place." in " ".join(spec["title"]["subtitle"])
+    assert "the best result of the same tag before that day, where a newer run took its place." in " ".join(spec["title"]["subtitle"])
 
 
 @pytest.mark.parametrize("fault,text", [
     ({"condition": "nothing said"}, "does not say where the model was"),
     ({"n_runs_for_model": "3"}, "have different counts"),
-    ({"n_runs_for_model": "3", "device": "both-dgpu"}, "do not all have one day and one number of runs"),
+    ({"n_runs_for_model": "3", "device": "both-dgpu"}, "do not all have one number of runs"),
 ], ids=["no place", "runs", "runs of both cards"])
 def test_a_broken_pair_of_chart_01_is_refused(bench, fault, text):
     edit(bench, lambda rows: next(r for r in rows if (r["source"], r["model"], r["device"]) == (
@@ -360,10 +367,13 @@ def picture_text(name):
 
 def test_the_page_describes_chart_01_as_it_is_drawn(drawn):
     bars = json.loads((drawn["bench"] / "spec1.json").read_text(encoding="utf-8"))["hconcat"][1]["data"]["values"]
-    number = {7: "seven", 11: "eleven"}
+    number = {7: "seven", 12: "twelve"}
     paired, older = (number[sum(bool(b[key]) for b in bars)] for key in ("pair", "earlier"))
     alt = picture_text("01_peak_throughput.png")
-    assert f"best recorded decode speed of {len(bars)} local models" in alt
+    assert f"best recorded decode speed of {len(bars)} local models" in alt and f"The bars are {len(bars)} of the" in README
+    first, second = sorted(bars, key=lambda b: -b["tps"])[:2]
+    assert (first["model"], second["model"]) == ("LFM2.5-8B-A1B", "LFM2.5-24B-A2B") and "R9700" in first["detail"] and "R9700" in second["detail"]
+    assert f"LFM2.5-8B leads at {first['tps']:.1f} tokens per second on the R9700, LFM2.5-24B follows at {second['tps']:.1f}," in alt
     assert f"a line under {paired} of the names gives a run on both RTX 5060 Ti of Box A and one on a single card" in alt
     assert alt.endswith(f"and a line under {older} gives the best result from before 2026-12-29")
     before = {b["model"]: b["earlier"].split(": ")[1].split(" ")[0] for b in bars if b["earlier"]}
@@ -381,14 +391,16 @@ def test_the_page_gives_both_one_card_speeds_of_gemma4_26b():
 
 def test_the_page_gives_the_lfm_and_the_repetitions_of_the_log():
     log = rows_of(BENCH / LOG)
-    lfm = [r for r in log if r["model"] == "LFM2.5-8B-A1B"]
-    speed = {metric: [float(r["tok_per_sec"]) for r in lfm if r["metric"] == metric] for metric in ("decode", "prefill")}
-    assert len(speed["decode"]) == len(speed["prefill"]) == 4
-    # The rows stand in the same order: the ends of the old range, then both cards and one card.
-    ratios = [read / write for read, write in zip(speed["prefill"], speed["decode"])]
+    ratios, count = [], {}
+    for model in ("LFM2.5-8B-A1B", "LFM2.5-24B-A2B"):
+        speed = {metric: [r for r in log if (r["model"], r["metric"]) == (model, metric)] for metric in ("decode", "prefill")}
+        # The rows stand in the same order: for the 8B model the ends of the old range, then both cards, one card and Box B.
+        assert [(r["source"], r["device"]) for r in speed["decode"]] == [(r["source"], r["device"]) for r in speed["prefill"]]
+        ratios += [float(read["tok_per_sec"]) / float(write["tok_per_sec"]) for read, write in zip(speed["prefill"], speed["decode"])]
+        count[model] = len(speed["decode"])
+    assert count == {"LFM2.5-8B-A1B": 5, "LFM2.5-24B-A2B": 3}
     text = " ".join((BENCH / "README.md").read_text(encoding="utf-8").split())
-    assert f"LFM's prefill figures are {min(ratios):.0f} to {max(ratios):.0f} times its decode figures." in text
-    assert f"LFM2.5-8B leads at {max(speed['decode']):.1f} tokens per second" in README
+    assert f"the prefill figures of the two LFM2.5 models are {min(ratios):.0f} to {max(ratios):.0f} times their decode figures." in text
     assert {r["n_runs_for_model"] for cells in pairs().values() for r in cells.values()} == {"2"}
     assert "llama.cpp b10456, two repetitions)" in README
     gemma = pairs()["gemma4:26b-a4b-it-qat"]
@@ -397,7 +409,7 @@ def test_the_page_gives_the_lfm_and_the_repetitions_of_the_log():
 
 def test_the_page_counts_the_models_of_the_day():
     models = {r["model"] for r in rows_of(BENCH / LOG) if r["source"].startswith("2026-12-29")}
-    assert len(models) == 11 and "and the runs of eleven models on 2026-12-29 (in charts 01, 04, 07, 08 and 11)." in README
+    assert len(models) == 11 and "the runs of eleven models on 2026-12-29 (in charts 01, 04, 07, 08 and 11)," in README
 
 
 def test_the_cross_box_text_gives_the_speeds_of_the_log():
@@ -419,6 +431,6 @@ def test_the_cross_box_text_gives_the_speeds_of_the_log():
     assert "one card of Box A with a part of the model on the CPU gives {}, {}, {} and {};".format(*one) in alt
     august = re.findall(r'"model": "qwen3.8:27b", "side": "Box A[^"]*", "tps": (21[\d.]*)', script)
     assert len(august) == 1 and [r for r in log if (r["model"], r["box"]) == (qwen, "box-a") and float(r["tok_per_sec"]) == float(august[0])]
-    assert alt.endswith(f"the {boxb[qwen]} against {august[0]} of qwen3.8 27b is two different files, one of them set to draft")
+    assert (f"the {boxb[qwen]} against {august[0]} of qwen3.8 27b is two different files, one of them set to draft. Below, the two LFM2.5 models") in alt
     assert not [m for m in boxb if "all layers on the GPU" in next(
         r["condition"] for r in log if (r["source"], r["model"], r["device"]) == ("2026-12-29 two-card ollama log", m, "dgpu-a")).split("; ")]

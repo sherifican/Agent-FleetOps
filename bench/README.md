@@ -9,7 +9,7 @@ serving stacks; this is not a controlled cross-vendor comparison.
 | | box-a | box-b |
 |---|---|---|
 | Compute | two 16 GB consumer dGPUs (dual RTX 5060 Ti 16GB) | 32 GB workstation dGPU (Radeon AI PRO R9700) plus unified-memory iGPU (Strix Halo / Radeon 8060S integrated) |
-| Memory / link context | the runs of August in charts 01 to 05: 30 GiB DDR4-2933 (4 × 8 GB, mismatched); everything from 2026-09-06 onward (power study, Qwen4 runs, charts 06 to 08, one row of Muse-Glimmer, the runs of 2026-12-29 with chart 11): 60.7 GiB DDR4-3200 (4 × 16 GB, matched). One dGPU on PCIe Gen4 x8 and one on Gen3 x4 throughout | power study: dGPU on PCIe x4 Gen4 (oculink, four-lane cable), board cap 300 W, Vulkan (RADV GFX1201), not ROCm; historical iGPU runs use unified memory |
+| Memory / link context | the runs of August in charts 01 to 05: 30 GiB DDR4-2933 (4 × 8 GB, mismatched); everything from 2026-09-06 onward (power study, Qwen4 runs, charts 06 to 08, one row of Muse-Glimmer, the runs of 2026-12-29 and 2026-12-30 with chart 11): 60.7 GiB DDR4-3200 (4 × 16 GB, matched). One dGPU on PCIe Gen4 x8 and one on Gen3 x4 throughout | power study: dGPU on PCIe x4 Gen4 (oculink, four-lane cable), board cap 300 W, Vulkan (RADV GFX1201), not ROCm; historical iGPU runs use unified memory |
 | Published device labels | `dgpu-a`, `both-dgpu` | `dgpu-b`, `igpu` |
 
 The generalized labels identify roles rather than hosts, vendors, or product names. `serving_stack` is blank only where
@@ -23,8 +23,8 @@ I can rule out the impossible ones only: on 2026-12-29 I corrected nine rows, ea
 
 | | |
 |---|---|
-| Models covered | **26 model tags** |
-| Total measurements | **189** |
+| Models covered | **27 model tags** |
+| Total measurements | **197** |
 | Cells with a **single** run | **many; every chart labels n=1** |
 | Largest sample of one row | **21**; without the trials of December 2026 it is 4 |
 | Variance / confidence intervals | **none published; most rows have one or two runs** |
@@ -39,8 +39,8 @@ bar. This is an honestly bounded operating log, not a benchmark.
 Three further constraints worth naming:
 
 - **Runtime versions are pinned only on the newest rows.** The 61 rows of `Qwen4-35B-A3B` name `llama.cpp b12997` or
-  `llama-server b12997` in `serving_stack`, and the 61 other rows of December name `llama-server b12997`,
-  `llama-server b13696`, `llama.cpp b10456` or `ollama 0.40.12`. The 67 older rows of `local_model_throughput.csv` carry no runtime version:
+  `llama-server b12997` in `serving_stack`, and the 69 other rows of December name `llama-server b12997`,
+  `llama-server b13696`, `llama.cpp b10456`, `llama.cpp b10656` or `ollama 0.40.12`. The 67 older rows of `local_model_throughput.csv` carry no runtime version:
   26 are ollama-family (`ollama`, `ollama-cuda`, `ollama-vulkan`), 23 are `llama.cpp` or `llama-server`, and 18 carry
   no stack at all. The `ollama 0.33.2` statement
   belongs to the 2026-09-06 power study (`power_undervolt.csv` names it on every row) and to nothing else here.
@@ -54,8 +54,8 @@ Three further constraints worth naming:
   mean. The two single results stand in `condition` for the ollama pairs of 2026-12-29 and for some older pairs. The
   llama-bench rows of December 2026 give only the mean that the program printed.
 - **Prefill and decode are separate rows.** The `metric` column distinguishes them. Sorting them
-  together produces nonsense: LFM's prefill figures are 33 to 52 times its decode figures. For Qwen4 the ratio runs from 6 to 49, for the
-  nine models of chart 11 from 4 to 72.
+  together produces nonsense: the prefill figures of the two LFM2.5 models are 21 to 52 times their decode figures. For Qwen4 the ratio runs from 6 to 49, for the
+  ten models of chart 11 from 4 to 72.
 
 ## One tag, two files
 
@@ -105,14 +105,14 @@ Chart 06 renders a stock-only preview labeled “undervolt: not yet measured,”
 
 **Method publication.** I retain the original script and prompt filenames and the append-only result/telemetry schema. The harness carries two changes made after the runs: `--host` is required rather than defaulting to a local address, and aggregate power is now summed over the whole device set at each retained timestamp instead of per card (the sixth defect above). Everything else is the file that produced the records, and the published figures are re-derived from those records rather than from the harness's own summary line. The two recorded run scripts take `OLLAMA_ENDPOINT` instead of embedding an address. They retain their original staging layouts: `run_boxa.sh` expects sibling `h/`, `prompts/`, and `runs/` directories after changing to its parent; `run_boxb.sh` expects the harness and prompt basenames under `/tmp`. I do not run these scripts as part of chart reproduction. `prompts/long2k.txt` is retained method material but is not used by these stock configurations.
 
-**Historical chart coverage.** The throughput CSV contains 189 data rows and 26 distinct tags: 25 have generation/decode rows and one is prefill-only (`Ornith-1.0-35B-A3B-MoE-Q4`). Chart 01's plotting list contains 24 tags; `qwen3.8-flash-next-pruned` is eligible but absent from that list. I left it out on purpose: it is a third-party expert prune, the chart shows the official build `qwen3.8-flash-next-stock`, and the prune's decode speed (23.50 against 22.96 tok/s) is inside the noise. Its rows stay in the CSV. The subtitle names every eligible tag without a bar, with the reason or with "no reason recorded".
+**Historical chart coverage.** The throughput CSV contains 197 data rows and 27 distinct tags: 26 have generation/decode rows and one is prefill-only (`Ornith-1.0-35B-A3B-MoE-Q4`). Chart 01's plotting list contains 25 tags; `qwen3.8-flash-next-pruned` is eligible but absent from that list. I left it out on purpose: it is a third-party expert prune, the chart shows the official build `qwen3.8-flash-next-stock`, and the prune's decode speed (23.50 against 22.96 tok/s) is inside the noise. Its rows stay in the CSV. The subtitle names every eligible tag without a bar, with the reason or with "no reason recorded".
 
 
 **Clocks.** Dates in `power_undervolt.csv` and in the prose are the local operating day (America/Los_Angeles). The raw JSONL keeps UTC timestamps, so a run listed here as 2026-09-06 carries a `t_start_iso` of 2026-09-07 in the file. Both stock sittings and the post-overdrive parity run happened on the evening of 2026-09-06 local.
 
 ## Qwen4
 
-I ran `Qwen4-35B-A3B` between 2026-12-06 and 2026-12-09 on both boxes, and on 2026-12-29 on both cards of Box A; the tool loop of qwen3.6:35b-a3b that stands
+I ran `Qwen4-35B-A3B` between 2026-12-06 and 2026-12-09 on both boxes, and on 2026-12-29 and 2026-12-30 on both cards of Box A; the tool loop of qwen3.6:35b-a3b that stands
 beside it is from 2026-12-10. The [root README](../README.md#qwen4-on-the-two-boxes) has the results and what I use the
 model for; this section says what the files hold. A `condition` or `note` cell starts with the local date and the
 serving program of its run and gives the settings that the run records hold; "not recorded" means that I looked and
@@ -153,7 +153,8 @@ reading of the plan, which did not write the number down; without it "check clai
 sessions only, while `total` is what was planned.
 
 **`qwen4_timings.csv`** has the speeds on those tasks, the time for seven tool-call chains, and the load times. `n_runs` counts
-sessions for the pooled speeds, repeats for the chains, and is 1 for the loads. `device` is blank where the
+sessions for the pooled speeds, repeats for the chains, and is 1 for the loads. The six rows with `both-dgpu` are the eight tasks
+on both cards of Box A, run on 2026-12-30 with the prompts of the runs of 2026-12-09. `device` is blank where the
 record names the server and not the card.
 
 **Limits.** One pass for each of the eight tasks and for each repository edit, three seeds for the tool loop, two prompts for MTP. The
@@ -236,18 +237,19 @@ the chart lists them:
 
 | file | what it is |
 |---|---|
-| `local_model_throughput.csv` | the record with 189 data rows, including box, device, quant, stack, quality, and verdict |
-| `01_peak_throughput.png` | best recorded row per model, coloured by family, with GPU and run count |
+| `local_model_throughput.csv` | the record with 197 data rows, including box, device, quant, stack, quality, and verdict |
+| `01_peak_throughput.png` | best recorded row per model, coloured by family, with GPU, run count, file size and the memory of the cards |
 | `02_before_after.png` | the seven measured A/B pairs with deltas, including the two that went backwards; no mean mixes decode and prompt processing |
 | `03_weights_vs_vram.png` | weights on disk (decimal GB) vs VRAM actually occupied (GiB), drawn on one axis in GiB |
-| `04_cross_box.png` | identical model tags on box-a and box-b, grouped by box, box-a in August 2026 and on both cards on 2026-12-29; `qwen3.8:27b` is two different files |
+| `04_cross_box.png` | identical model tags on box-a and box-b, grouped by box, box-a in August 2026 and on both cards on 2026-12-29; `qwen3.8:27b` is two different files; below, two LFM2.5 models on one card of box-a, on both and on box-b |
 | `05_device_split.png` | box-b dGPU versus iGPU for the paired models, with ratios |
 | `06_undervolt_vs_stock.png` | stock-only preview by box, model and workload; separate decode/prefill axes and n on every bar |
 | `07_qwen4_variants.png` | Qwen4 decode and prompt speed against file size, by device; hollow points have experts on the CPU |
 | `08_qwen4_mtp.png` | Qwen4 with multi-token prediction off and on, code and prose prompt, with run counts |
 | `09_draft_models.png` | two models on the R9700 without drafting and with each drafter, four prompts each |
 | `10_model_trials.png` | three model trials of December 2026 beside their controls, one mark per run on one scale; runs without an answer stand apart; a table counts the rows that are not drawn |
-| `11_one_card_or_two.png` | nine models on one RTX 5060 Ti and on both, writing speed and prompt speed; says where a part ran on the CPU |
+| `11_one_card_or_two.png` | ten models on one RTX 5060 Ti and on both, writing speed and prompt speed; says where a part ran on the CPU |
+| `model_file_sizes.csv` | the size of each model file in chart 01 in decimal GB, its quant, and what of it stays in host RAM; an empty size means that none was recorded |
 | `draft_models.csv` | the data of chart 09, with the spread of the runs and the counts of drafts |
 | `qwen4_variants.csv`, `qwen4_mtp.csv` | the data of charts 07 and 08, with the settings that ran out of memory |
 | `model_trials.csv` | points of the models tried in December 2026 and of their controls, one row per run; the data of chart 10 |
@@ -259,7 +261,7 @@ the chart lists them:
 | `boxa_v2.jsonl`, `boxb_v2.jsonl` | original stock requests, including warm-ups and Box B sustain |
 | `boxa_v2.jsonl.telemetry.jsonl`, `boxb_v2.jsonl.telemetry.jsonl` | corresponding 1 Hz telemetry streams |
 | `boxb_d1parity.jsonl`, `boxb_d1parity.jsonl.telemetry.jsonl` | post-reboot parity requests and telemetry |
-| `make_charts.py` | regenerates all eleven images; throughput panels and panel 11 from `local_model_throughput.csv`, panel 06 from `power_undervolt.csv`, panels 07 and 08 from the Qwen4 files, panel 09 from `draft_models.csv`, panel 10 from `model_trials.csv` |
+| `make_charts.py` | regenerates all eleven images; throughput panels and panel 11 from `local_model_throughput.csv`, the sizes in panel 01 from `model_file_sizes.csv`, panel 06 from `power_undervolt.csv`, panels 07 and 08 from the Qwen4 files, panel 09 from `draft_models.csv`, panel 10 from `model_trials.csv` |
 
 ## Reproducing
 
@@ -270,7 +272,7 @@ the chart lists them:
 script is a view of it. Two copies of a number that can drift silently is the defect this repo
 exists to argue against, so the check fails loudly rather than rendering a stale chart.
 
-The same invocation validates `power_undervolt.csv` for the sixth image, the four `qwen4_*.csv` files for the seventh and the eighth and for the tables in the root README, `draft_models.csv` for the ninth and `model_trials.csv` for the tenth. The eleventh reads the rows of the operating log with the source `2026-12-29 two-card log`. It exits 1 unless each model has exactly four of them, writing and prompt speed on one card and on both, with one program, quant and n, one length of output and one of prompt, a stated place for the model in every row, the same place for both rows of one card, and with no part on the CPU in the rows of both cards. The list of models is fixed in the script, so a lost model exits 1 too. The line in the first image with a run on both cards and one on a single card is checked as well: both runs state their place and have the same metric, n and workload, all runs on both cards are of one day, and what the condition says of day, program, runs and cards fits the columns. The pairs that were run are fixed in the script too. A missing source CSV exits 2 before any image is written. In the Qwen4 files these exit 1: a column that is not documented; a number that is not plain digits; a row that repeats another, also in another spelling; a status, context, unit or quant that is not one of the recorded ones; a prompt longer than its context; more drafts accepted than offered; a score without a valid session; half of an off/on pair; and a word that the rules do not give or that lacks one of the two Qwen4 quants. A speed in `qwen4_variants.csv` must stand in the operating log with the same quant, device, layers on the CPU, test, context, prompt and n; for the log these are read from `condition`, and a Qwen4 row that does not state them exits 1 too. In `model_trials.csv` these exit 1: points above the total, a total that is not that of the task, an unknown status or one that does not fit the points and the note, a time that is no number, a way of answering or a date that is not that of the trial, a repeated run, a run that chart 10 needs and that is missing or there twice, and points that differ between the two Qwen4 controls that the chart calls the same. Invalid power data, chart/source disagreement or a before/after mean that would mix decode and prompt processing exits 1, and so does a row of a retained record or of its telemetry that is not a JSON object, which is named by file and line. A value of the wrong kind in a field that the check uses, or one that is no usable number (text for a time, NaN for a wattage), exits 1 as well; a field that it does not use is not judged. Existing images are not refreshed on those failures. The previous script read the throughput CSV at module import and raised a traceback with exit 1 before reaching its documented missing-source exit 2; the existence checks now run before that read. Chart/data agreement cannot by itself establish that a workload was measured correctly.
+The same invocation validates `power_undervolt.csv` for the sixth image, the four `qwen4_*.csv` files for the seventh and the eighth and for the tables in the root README, `draft_models.csv` for the ninth and `model_trials.csv` for the tenth. The eleventh reads the rows of the operating log with the source `2026-12-29 two-card log` or `2026-12-30 two-card log`. It exits 1 unless each model has exactly four of them, writing and prompt speed on one card and on both, with one day, program, quant and n, one length of output and one of prompt, a stated place for the model in every row, the same place for both rows of one card, and with no part on the CPU in the rows of both cards. The list of models is fixed in the script, so a lost model exits 1 too. The line in the first image with a run on both cards and one on a single card is checked as well: both runs state their place and have the same metric, n and workload, all runs on both cards have one number of runs, and what the condition says of day, program, runs and cards fits the columns. The pairs that were run are fixed in the script too. For the sizes in the first image these exit 1: a bar without a row in `model_file_sizes.csv`, a tag that is there twice, a size that is no plain number above zero, an empty size that is not marked as not recorded, a quant that is not that of the bar, and a file that is larger than the memory of its cards and has no word on what stays in host RAM. The lower part of the fourth image needs both LFM2.5 models in three places, writing and prompt speed, with one quant and one n and all layers on the GPU. A missing source CSV exits 2 before any image is written. In the Qwen4 files these exit 1: a column that is not documented; a number that is not plain digits; a row that repeats another, also in another spelling; a status, context, unit or quant that is not one of the recorded ones; a prompt longer than its context; more drafts accepted than offered; a score without a valid session; half of an off/on pair; and a word that the rules do not give or that lacks one of the two Qwen4 quants. A speed in `qwen4_variants.csv` must stand in the operating log with the same quant, device, layers on the CPU, test, context, prompt and n; for the log these are read from `condition`, and a Qwen4 row that does not state them exits 1 too. In `model_trials.csv` these exit 1: points above the total, a total that is not that of the task, an unknown status or one that does not fit the points and the note, a time that is no number, a way of answering or a date that is not that of the trial, a repeated run, a run that chart 10 needs and that is missing or there twice, and points that differ between the two Qwen4 controls that the chart calls the same. Invalid power data, chart/source disagreement or a before/after mean that would mix decode and prompt processing exits 1, and so does a row of a retained record or of its telemetry that is not a JSON object, which is named by file and line. A value of the wrong kind in a field that the check uses, or one that is no usable number (text for a time, NaN for a wattage), exits 1 as well; a field that it does not use is not judged. Existing images are not refreshed on those failures. The previous script read the throughput CSV at module import and raised a traceback with exit 1 before reaching its documented missing-source exit 2; the existence checks now run before that read. Chart/data agreement cannot by itself establish that a workload was measured correctly.
 
 ## Planned
 

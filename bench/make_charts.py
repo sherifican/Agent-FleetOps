@@ -89,27 +89,28 @@ FAM = {"qwen": "#4cc9f0", "gemma": "#b5179e", "ornith": "#f7b801", "lfm": "#43e9
        "deepseek": "#f56565", "glm": "#9d8df1", "other": "#7f8794"}
 
 peak = [
-    ("LFM2.5-8B-A1B",         286.64, "lfm",     "box-a · both-dgpu · 5.2 GB · Q4_K_M · MoE A1B"),
+    ("LFM2.5-8B-A1B",         307.22, "lfm",     "box-b · dgpu-b · Q4_K_M · MoE A1B"),
+    ("LFM2.5-24B-A2B",        207.80, "lfm",     "box-b · dgpu-b · Q4_K_M · MoE A2B"),
     # Ornith-1.0-35B-A3B 199.9 REMOVED 2026-08-23: that figure is llama.cpp `pp2048` = PROMPT
     # PROCESSING, not decode. It sat on this generation axis at ~2x the same model's real
     # decode row (115.0, below). The CSV rows are now metric=prefill; this chart is decode-only.
-    ("Ornith-1.0-35B",        132.97, "ornith",  "box-a · both-dgpu · 21 GB · Q4_K_M · MoE A3B"),
+    ("Ornith-1.0-35B",        132.97, "ornith",  "box-a · both-dgpu · Q4_K_M · MoE A3B"),
     ("qwen3.6:35b-a3b",       114.43, "qwen",    "box-a · both-dgpu · Q4_K_M"),
-    ("qwen3-coder:30b",       156.57, "qwen",    "box-a · both-dgpu · 19 GB · Q4_K_M"),
-    ("gemma4:26b-a4b-it-qat", 124.54, "gemma",   "box-a · both-dgpu · 14 GB · q4_0-qat"),
-    ("Qwen4-35B-A3B",          93.67, "qwen",    "box-a · both-dgpu · 23 GB · UD-IQ2_XXS · MoE A3B · MTP off"),
-    ("GLM-4.7-Flash",         105.0, "glm",      "18 GB · quant unrecorded · vLLM/endpoint probe"),
-    ("GLM-4.7-Flash-GGUF",    110.67, "glm",     "box-a · both-dgpu · 18 GB · Q4_K_M"),
-    ("Ornith-1.0-9B",          70.12, "ornith",  "box-a · both-dgpu · 5.6 GB · Q4_K_M · 9B dense"),
+    ("qwen3-coder:30b",       156.57, "qwen",    "box-a · both-dgpu · Q4_K_M"),
+    ("gemma4:26b-a4b-it-qat", 124.54, "gemma",   "box-a · both-dgpu · q4_0-qat"),
+    ("Qwen4-35B-A3B",          93.67, "qwen",    "box-a · both-dgpu · UD-IQ2_XXS · MoE A3B · MTP off"),
+    ("GLM-4.7-Flash",         105.0, "glm",      "quant unrecorded · vLLM/endpoint probe"),
+    ("GLM-4.7-Flash-GGUF",    110.67, "glm",     "box-a · both-dgpu · Q4_K_M"),
+    ("Ornith-1.0-9B",          70.12, "ornith",  "box-a · both-dgpu · Q4_K_M · 9B dense"),
     ("qwen3.8:27b-devicepinned", 56.4, "qwen",   "box-b · dgpu-b · device-pinned build"),
-    ("gemma4:12b",             54.0, "gemma",    "7.6 GB · Q4_K_M · 11.9B dense · max of 3 conditions"),
+    ("gemma4:12b",             54.0, "gemma",    "Q4_K_M · 11.9B dense · max of 3 conditions"),
     ("qwen3.8:27b",            86.05, "qwen",    "box-b · dgpu-b · q4_K_M · ollama drafts with the MTP head"),
     ("Agent-Venus-35BA3B",     76.26, "qwen",    "box-b · dgpu-b · Q6_K · MoE A3B · no draft"),
     ("Muse-Glimmer-1.5-30B",   34.61, "other",   "box-b · dgpu-b · INT4-Q4_K · no draft"),
     ("IteraCoder-27B-v3",      30.7, "qwen",     "box-b · dgpu-b · Q4_K_M · 27B dense · no draft"),
     ("qwen3.8-flash-next-stock", 22.96, "qwen",  "box-b · igpu · official 512-expert release"),
     ("qwen3:14b",             42.49, "qwen",     "Q4_K_M · 14B · ollama"),
-    ("deepseek-r1:14b",       42.37, "deepseek", "9.0 GB · Q4_K_M · 14.8B"),
+    ("deepseek-r1:14b",       42.37, "deepseek", "Q4_K_M · 14.8B"),
     ("muse-glimmer",           33.8, "other",    "box-b · igpu · llama-server spec-decode"),
     ("gemma4:31b-it-qat",     28.35, "gemma",    "box-b · dgpu-b · q4_0-qat"),
     ("Qwythos-9B",             28.0, "other",    "9B · max of 2 context depths (short)"),
@@ -136,13 +137,49 @@ ALIAS = {"Ornith-1.0-35B-A3B": "Ornith-1.0-35B-A3B-MoE-Q4", "qwen3.6:35b-a3b": "
 GPU = {
     ("box-a", "dgpu-a"):    "1× RTX 5060 Ti 16GB",
     ("box-a", "both-dgpu"): "2× RTX 5060 Ti · 32GB",
-    ("box-b", "dgpu-b"):    "Radeon AI PRO R9700 31GB",
+    ("box-b", "dgpu-b"):    "Radeon AI PRO R9700 32GB",
     ("box-b", "igpu"):      "Radeon 8060S iGPU",
 }
+# What the cards of a run hold together, as they are sold; the iGPU has no memory of its own and shares the RAM of Box B.
+POOL = {
+    ("box-a", "dgpu-a"):    (16, "16 GB"),
+    ("box-a", "both-dgpu"): (32, "32 GB"),
+    ("box-b", "dgpu-b"):    (32, "32 GB"),
+    ("box-b", "igpu"):      (122 * 2 ** 30 / 1e9, "122 GiB shared with the CPU"),
+}
+SIZES = 'model_file_sizes.csv'
+IN_HOST_RAM = 'stays in host RAM'
+
+
+def _file_sizes():
+    """model -> (quant, size of its file in GB or None, note). A size nobody recorded is said to be missing, never guessed."""
+    sizes = {}
+    for number, r in enumerate(_csv_rows(SIZES, lambda names: names != ['model', 'quant', 'file_gb', 'note']), 1):
+        known = re.fullmatch(PLAIN_NUMBER, r['file_gb'], re.ASCII) and float(r['file_gb']) > 0
+        if not r['model'] or r['model'] in sizes or not r['quant'] or not (known or (not r['file_gb'] and r['note'] == 'not recorded')):
+            _invalid(SIZES, f"row {number}: {r['model'][:40]!r} is there twice, or its quant or its size is not usable")
+        sizes[r['model']] = (r['quant'], float(r['file_gb']) if known else None, r['note'])
+    return sizes
+
+
+FILE_SIZES = _file_sizes()
+
+
+def _size_line(model):
+    """The size of the model file and the memory of the card or cards of the run that supplies the bar."""
+    quant, size, note = FILE_SIZES.get(model) or _invalid(SIZES, f'{model} has a bar in chart 01 and no row here')
+    r = _BEST[ALIAS.get(model, model)]
+    if r['quant'] and r['quant'].lower() != quant.lower():
+        _invalid(SIZES, f"{model}: the size is that of {quant}, the bar was measured with {r['quant']}")
+    pool, said = POOL.get((r['box'], r['device']), (None, 'card not recorded'))
+    split = IN_HOST_RAM in note
+    if size is not None and pool is not None and size > pool and not split:
+        _invalid(SIZES, f'{model}: a file of {size:g} GB does not fit {said}, and its note does not say what was in host RAM')
+    return (f'{size:.1f} GB' if size is not None else 'size not recorded') + f' / {said}' + (', a part in host RAM' if split else '')
 
 
 def _silicon():
-    """model -> (GPU string, sample size), taken from the CSV row that supplies its peak figure."""
+    """(model -> (GPU string, sample size), model -> the CSV row that supplies its peak figure)"""
     best = {}
     for r in _inventory:
         if r["metric"] not in ("generation", "decode"):
@@ -150,15 +187,17 @@ def _silicon():
         v = float(r["tok_per_sec"])
         if r["model"] not in best or v > best[r["model"]][0]:
             best[r["model"]] = (v, r)
-    return {m: (GPU.get((r["box"], r["device"]), ""), r["n_runs_for_model"]) for m, (v, r) in best.items()}
+    return ({m: (GPU.get((r["box"], r["device"]), ""), r["n_runs_for_model"]) for m, (v, r) in best.items()},
+            {m: r for m, (v, r) in best.items()})
 
 
-_SIL = _silicon()
+_SIL, _BEST = _silicon()
 
 
-CARDS_SOURCE = '2026-12-29 two-card log'
+CARDS_SOURCES = ('2026-12-29 two-card log', '2026-12-30 two-card log')      # llama-bench on one card of box-a and on both
+R9700_SOURCE = '2026-12-30 R9700 llama-bench log'      # the same two LFM files on box-b
 # The logs with runs on both cards of box-a, each with the log of its partner on one card.
-PAIR_SOURCES = {CARDS_SOURCE: CARDS_SOURCE, '2026-12-29 two-card ollama log': '2026-12-29 two-card ollama log',
+PAIR_SOURCES = {**{source: source for source in CARDS_SOURCES}, '2026-12-29 two-card ollama log': '2026-12-29 two-card ollama log',
                 '2026-12-29 Qwen4 variant log': '2026-12-06 Qwen4 variant log'}
 # What is wrong with the pairs. It is reported after the checks of the single logs, which name such a fault more exactly.
 PAIR_FAULTS = []
@@ -269,11 +308,13 @@ def _box_a_pairs():
 
 
 BOX_A_PAIRS = _box_a_pairs()
-# The subtitle of chart 01 gives one day and one number of runs for all yellow lines, so they have to be the same for all.
-_said = {(both['source'][:10], both['n_runs_for_model']) for found in BOX_A_PAIRS.values() for both, _, _ in found}
+# The subtitle of chart 01 gives one number of runs for all yellow lines, so it has to be the same for all. It gives the first day
+# of these runs as well; a line of another day names its own.
+_said = {both['n_runs_for_model'] for found in BOX_A_PAIRS.values() for both, _, _ in found}
 if len(_said) != 1:
-    PAIR_FAULTS.append('the runs on both cards of box-a do not all have one day and one number of runs')
-PAIR_DAY, PAIR_RUNS = min(_said, default=('', ''))
+    PAIR_FAULTS.append('the runs on both cards of box-a do not all have one number of runs')
+PAIR_RUNS = min(_said, default='')
+PAIR_DAY = min((both['source'][:10] for found in BOX_A_PAIRS.values() for both, _, _ in found), default='')
 
 
 def _pair_line(model, peak_value):
@@ -284,19 +325,19 @@ def _pair_line(model, peak_value):
         return ''
     both, one, part = max(found, key=lambda pair: (float(pair[0]['tok_per_sec']) == peak_value, pair[0]['metric'] == 'decode',
                                                        float(pair[0]['tok_per_sec'])))
-    day_one = one['source'][:10]
+    day, day_one = both['source'][:10], one['source'][:10]
     return (f"both cards {float(both['tok_per_sec']):g}, one card {float(one['tok_per_sec']):g}"
-            + (f' ({day_one})' if day_one != PAIR_DAY else '') + (' with a part on the CPU' if part else '')
-            + f" · {both['serving_stack'].split()[0]}")
+            + (f' ({day_one})' if day_one != day else '') + (' with a part on the CPU' if part else '')
+            + f" · {both['serving_stack'].split()[0]}" + (f' · {day}' if day != PAIR_DAY else ''))
 
 
 def _earlier_line(model, peak_value):
-    """The best row of the same tag from before the runs on both cards, if one of these runs supplies the bar now.
+    """The best row of the same tag from before the runs on both cards, if one of these or a later run supplies the bar now.
 
     A chart of best results drops an older best without a word when a new one comes in. It is shown here with its own GPU and n."""
     rows = [r for r in _inventory if r['model'] == ALIAS.get(model, model) and r['metric'] in ('generation', 'decode')]
-    new = [r for r in rows if r['source'] in PAIR_SOURCES]
-    old = [r for r in rows if r['source'] not in PAIR_SOURCES]
+    new = [r for r in rows if r['source'] in {*PAIR_SOURCES, R9700_SOURCE}]
+    old = [r for r in rows if r not in new]
     if not old or not any(float(r['tok_per_sec']) == peak_value for r in new):
         return ''
     r = max(old, key=lambda row: float(row['tok_per_sec']))
@@ -317,7 +358,7 @@ def _detail(model, d):
 
 
 p1 = [{"model": m, "tps": v, "family": f, "detail": _detail(m, d), "pair": _pair_line(m, v),
-       "earlier": _earlier_line(m, v)} for m, v, f, d in peak]
+       "earlier": _earlier_line(m, v), "size": _size_line(m)} for m, v, f, d in peak]
 
 ab = [
     ("gemma4 31b→26b-a4b · 18-issue corroborate",  21.0, 100.0, "swap", "same task · 18/18 vs 16/18"),
@@ -414,6 +455,9 @@ ROWH1 = 62
 PEAK_SCALE, PEAK_TICKS = tps_axis([r["tps"] for r in p1])
 AB_SCALE, AB_TICKS = tps_axis([r["hi"] for r in p2] + [r["lo"] for r in p2])
 
+P1_BARS = 340
+for _row in p1:        # inside the bar where the text has room, else after the speed
+    _row["inside"] = _row["tps"] / PEAK_SCALE["domain"][1] * P1_BARS >= 116
 PAIR_INK = "#e6c229"      # the colour of "both cards" in charts 04, 07 and 11
 P1_TEXT = 500      # the picture is about 900 wide, so that a font size here is a size in pixels at that width
 p1_text = {
@@ -437,12 +481,12 @@ p1_text = {
     ],
 }
 p1_bars = {
-    "width": 340, "height": len(peak) * ROWH1,
+    "width": P1_BARS, "height": len(peak) * ROWH1,
     "data": {"values": p1},
     "encoding": {"y": {"field": "model", "type": "nominal", "sort": order, "title": None,
                        "axis": None, "scale": {"paddingInner": 0.22}}},
     "layer": [
-        {"mark": {"type": "bar", "height": 17, "cornerRadiusEnd": 3},
+        {"mark": {"type": "bar", "height": 20, "cornerRadiusEnd": 3},
          "encoding": {"x": {"field": "tps", "type": "quantitative",
                             "title": "peak generation / decode (tokens per second)",
                             "scale": PEAK_SCALE, "axis": PEAK_TICKS},
@@ -455,6 +499,14 @@ p1_bars = {
                   "fontWeight": "bold", "color": FG},
          "encoding": {"x": {"field": "tps", "type": "quantitative"},
                       "text": {"field": "tps", "type": "quantitative", "format": ".1f"}}},
+        {"transform": [{"filter": "datum.inside"}],
+         "mark": {"type": "text", "align": "left", "x": 7, "fontSize": 11.5, "fontWeight": "bold"},
+         "encoding": {"text": {"field": "size"},
+                      "color": {"condition": {"test": "datum.family === 'gemma'", "value": "#ffffff"}, "value": BG}}},
+        *({"transform": [{"filter": f"!datum.inside && {_wide}"}],
+           "mark": {"type": "text", "align": "left", "dx": _dx, "fontSize": 11.5, "color": FG},
+           "encoding": {"x": {"field": "tps", "type": "quantitative"}, "text": {"field": "size"}}}
+          for _wide, _dx in (("datum.tps < 99.95", 48), ("datum.tps >= 99.95", 57))),
     ],
 }
 _inventory_count = len({r['model'] for r in _inventory})
@@ -469,12 +521,13 @@ panel1 = {
     "title": {"text": "Local model throughput — two-box operating log",
               "subtitle": [_peak_census, *_peak_left_out,
                            "Directional operating data, not a controlled cross-vendor benchmark.",
+                           "In or beside each bar: the size of the model file / the memory of the card or cards it ran on.",
                            "Each row names the GPU that measurement ran on. Placement is a property of the run, not the model:",
                            "ollama packs by free VRAM at load time, so a model that fits one card may still span two.",
-                           f"Yellow line: a pair of its own, on both RTX 5060 Ti of Box A and on one, same quant and program ({PAIR_DAY}, n={PAIR_RUNS} each).",
+                           f"Yellow line: a pair of its own, on both RTX 5060 Ti of Box A and on one, same quant and program (n={PAIR_RUNS} each; {PAIR_DAY} unless it says so).",
                            "In it llama.cpp stands for the decode speed of llama-bench, ollama for the generation speed of its requests.",
                            "The bar above it can be a run on another box, or with another quant or program.",
-                           "White line under it: the best result of the same tag before that day, where a run of that day took its place."],
+                           "White line under it: the best result of the same tag before that day, where a newer run took its place."],
               "anchor": "start", "color": FG, "fontSize": 19, "subtitleColor": MUTED,
               "subtitleFontSize": 11.5},
     "hconcat": [p1_text, p1_bars], "spacing": 14,
@@ -557,6 +610,7 @@ panel3 = {
 # ★ Every pair here must compare the SAME metric. It did not: the box-a cells are
 # metric=generation while the box-b cells were metric=decode, so a "different silicon"
 # picture was really generation-vs-decode. Box-b now uses its generation rows.
+COLOURS4 = ["#7f8794", "#199e70", "#e6c229", "#b5179e"]
 SIDES4 = ["Box A · August 2026", "Box A · one RTX 5060 Ti", "Box A · both RTX 5060 Ti", "Box B · R9700"]
 p4 = [
     {"model": "gemma4:26b-a4b-it-qat", "side": "Box A · August 2026", "tps": 83.3, "label": ["83.3", "n=1"]},
@@ -576,6 +630,62 @@ p4 = [
     {"model": "qwen3.8:27b", "side": "Box A · both RTX 5060 Ti", "tps": 22.48, "label": ["22.48", "n=2"]},
     {"model": "qwen3.8:27b", "side": "Box B · R9700", "tps": 46.0, "label": ["46.0", "n=1"]},
 ]
+panel4a = {
+    "width": 800, "height": 300, "data": {"values": p4},
+    "encoding": {"x": {"field": "model", "type": "nominal", "title": None, "axis": {"labelAngle": 0, "labelLimit": 260, "labelFontSize": 12}}, "xOffset": {"field": "side", "sort": SIDES4}},
+    "layer": [
+        {"mark": {"type": "bar", "cornerRadiusEnd": 3},
+         "encoding": {"y": {"field": "tps", "type": "quantitative", "title": "tokens per second", "scale": {"domain": [0, 160]}},
+                      "color": {"field": "side", "type": "nominal", "scale": {"domain": SIDES4, "range": COLOURS4}, "legend": {"title": None, "orient": "bottom", "labelFontSize": 12}}}},
+        {"mark": {"type": "text", "baseline": "bottom", "dy": -16, "fontSize": 11.5, "lineHeight": 13, "color": FG},
+         "encoding": {"y": {"field": "tps", "type": "quantitative"}, "text": {"field": "label"}}},
+    ],
+}
+# The two LFM models on the cards of both boxes: the same two files, read from the log.
+LFM4 = ("LFM2.5-8B-A1B", "LFM2.5-24B-A2B")
+LFM_SIDES = {("box-a", "dgpu-a"): SIDES4[1], ("box-a", "both-dgpu"): SIDES4[2], ("box-b", "dgpu-b"): SIDES4[3]}
+
+
+def _lfm_cells():
+    """The decode and prefill rows of the LFM models, one for each place, all with one quant, one n and all layers on the GPU."""
+    cells = {}
+    for number, r in enumerate(_inventory, 1):
+        side = LFM_SIDES.get((r["box"], r["device"]))
+        if r["model"] not in LFM4 or r["source"] not in {*CARDS_SOURCES, R9700_SOURCE}:
+            continue
+        key = (r["model"], r["metric"], side)
+        if side is None or r["metric"] not in ("decode", "prefill") or key in cells or WHOLE not in r["condition"].split("; "):
+            _invalid(LOG, f"row {number}: {key} is there twice, or it is not a run of chart 04 with all layers on the GPU")
+        cells[key] = r
+    if len(cells) != len(LFM4) * 2 * len(LFM_SIDES) or len({(r["quant"], r["n_runs_for_model"]) for r in cells.values()}) != 1:
+        _invalid(LOG, "chart 04 needs decode and prefill of both LFM models in three places, with one quant and one n")
+    return cells
+
+
+lfm_cells = _lfm_cells()
+p4_lfm = [{"model": m, "metric": metric, "side": side, "tps": float(r["tok_per_sec"]), "label": f"{float(r['tok_per_sec']):,.0f}"}
+          for (m, metric, side), r in lfm_cells.items()]
+_lfm_builds = {box: "/".join(sorted({r["serving_stack"].split(" (")[0] for r in lfm_cells.values() if r["box"] == box})) for box in ("box-a", "box-b")}
+_lfm_n = next(iter(lfm_cells.values()))["n_runs_for_model"]
+
+
+def _lfm_facet(metric, title):
+    """One of the two LFM pictures under chart 04. Its bars start at zero, and the colours are those of the picture above."""
+    rows = [r for r in p4_lfm if r["metric"] == metric]
+    base = {"x": {"field": "model", "type": "nominal", "sort": list(LFM4), "title": None,
+                  "axis": {"labelAngle": 0, "labelLimit": 260, "labelFontSize": 12}},
+            "xOffset": {"field": "side", "sort": SIDES4[1:], "scale": {"domain": SIDES4[1:]}},
+            "y": {"field": "tps", "type": "quantitative", "title": "tokens per second",
+                  "scale": {"domain": [0, max(r["tps"] for r in rows) * 1.12]}}}
+    return {"title": {"text": title, "color": FG, "fontSize": 13, "anchor": "start"},
+            "width": 365, "height": 210, "data": {"values": rows},
+            "layer": [{"mark": {"type": "bar", "cornerRadiusEnd": 3},
+                       "encoding": {**base, "color": {"field": "side", "type": "nominal", "legend": None,
+                                                      "scale": {"domain": SIDES4, "range": COLOURS4}}}},
+                      {"mark": {"type": "text", "baseline": "bottom", "dy": -4, "fontSize": 11.5, "color": FG},
+                       "encoding": {**base, "text": {"field": "label"}}}]}
+
+
 panel4 = {
     "title": {"text": "Generation speed by box — same model tag, two machines",
               "subtitle": ["Each bar is one row of the published CSV with its n. The two machines differ in cards and in serving stacks: no controlled benchmark.",
@@ -586,15 +696,15 @@ panel4 = {
                            "do not read its August pair as Box B being faster. Magenta: also August 2026.",
                            "The two boxes hold two different files as qwen3.8:27b, and only the one on Box B is set to draft tokens with its MTP head."],
               "anchor": "start", "color": FG, "fontSize": 18, "subtitleColor": MUTED, "subtitleFontSize": 11.5},
-    "width": 800, "height": 300, "data": {"values": p4},
-    "encoding": {"x": {"field": "model", "type": "nominal", "title": None, "axis": {"labelAngle": 0, "labelLimit": 260, "labelFontSize": 12}}, "xOffset": {"field": "side", "sort": SIDES4}},
-    "layer": [
-        {"mark": {"type": "bar", "cornerRadiusEnd": 3},
-         "encoding": {"y": {"field": "tps", "type": "quantitative", "title": "tokens per second", "scale": {"domain": [0, 160]}},
-                      "color": {"field": "side", "type": "nominal", "scale": {"domain": SIDES4, "range": ["#7f8794", "#199e70", "#e6c229", "#b5179e"]}, "legend": {"title": None, "orient": "bottom", "labelFontSize": 12}}}},
-        {"mark": {"type": "text", "baseline": "bottom", "dy": -16, "fontSize": 11.5, "lineHeight": 13, "color": FG},
-         "encoding": {"y": {"field": "tps", "type": "quantitative"}, "text": {"field": "label"}}},
-    ],
+    "vconcat": [panel4a, {
+        "title": {"text": "The two LFM2.5 models, the same files in all three places",
+                  "subtitle": [f"llama-bench, 2026-12-29 and 2026-12-30, n={_lfm_n}. Box A: {_lfm_builds['box-a']} with CUDA. Box B: {_lfm_builds['box-b']} with Vulkan.",
+                               "All layers on the GPUs. Colours as above; the builds and the drivers differ, so this is no controlled benchmark either."],
+                  "anchor": "start", "color": FG, "fontSize": 15, "subtitleColor": MUTED, "subtitleFontSize": 11.5},
+        "hconcat": [_lfm_facet("decode", "Decode, 128 tokens out"), _lfm_facet("prefill", "Prompt processing, 4,096 tokens in")],
+        "spacing": 30, "resolve": {"scale": {"xOffset": "independent"}}}],
+    "resolve": {"scale": {"xOffset": "independent"}},
+    "spacing": 34,
 }
 p5 = [
     {"model": "qwen3-coder:30b", "device": "dgpu-b", "tps": 135.5, "label": "135.5  n=2", "ratio": "1.63×"},
@@ -1725,7 +1835,7 @@ def _qwen4_tasks():
 
 def _qwen4_timings():
     name = 'qwen4_timings.csv'
-    rows = _qwen4_rows(name, ('measurement', 'model', 'quant'))
+    rows = _qwen4_rows(name, ('measurement', 'model', 'quant', 'box', 'device'))
     for number, r in enumerate(rows, 1):
         _qwen4_need(name, number, r, 'value')
         if r['measurement'] not in QWEN4_UNITS:
@@ -2100,17 +2210,17 @@ panel10 = {
 
 
 # ---------------------------------------------------------------- one card of Box A against both
-CARDS_MODELS = {'gemma4:12b', 'gemma4:26b-a4b-it-qat', 'gemma4:31b-it-qat', 'LFM2.5-8B-A1B', 'Ornith-1.0-9B', 'Ornith-1.0-35B',
+CARDS_MODELS = {'gemma4:12b', 'gemma4:26b-a4b-it-qat', 'gemma4:31b-it-qat', 'LFM2.5-8B-A1B', 'LFM2.5-24B-A2B', 'Ornith-1.0-9B', 'Ornith-1.0-35B',
                 'qwen3-coder:30b', 'GLM-4.7-Flash-GGUF', 'qwen3.8:27b'}      # what was run, so that a lost model is not a smaller chart
 CARDS_WORK = {'decode': re.compile(r'(\d+) tokens out'), 'prefill': re.compile(r'(\d+)-token prompt')}
 CARDS = {'dgpu-a': 'one RTX 5060 Ti', 'both-dgpu': 'both RTX 5060 Ti'}
 
 
 def _card_pairs():
-    """The llama-bench rows of 2026-12-29 as pairs: every model has decode and prefill, on one card and on both."""
+    """The llama-bench rows of the two-card logs as pairs: every model has decode and prefill, on one card and on both."""
     pairs = {}
     for number, r in enumerate(_inventory, 1):
-        if r['source'] != CARDS_SOURCE:
+        if r['source'] not in CARDS_SOURCES:
             continue
         cell = (r['metric'], r['device'])
         if r['box'] != 'box-a' or cell not in [(m, d) for m in ('decode', 'prefill') for d in CARDS]:
@@ -2121,8 +2231,8 @@ def _card_pairs():
     for model, cells in pairs.items():
         if len(cells) != 4:
             _invalid(LOG, f'{model}: the two-card log has {len(cells)} of its 4 rows')
-        if len({(r['serving_stack'], r['quant'], r['n_runs_for_model']) for r in cells.values()}) != 1:
-            _invalid(LOG, f'{model}: its rows of the two-card log differ in program, quant or n')
+        if len({(r['source'], r['serving_stack'], r['quant'], r['n_runs_for_model']) for r in cells.values()}) != 1:
+            _invalid(LOG, f'{model}: its rows of the two-card log differ in day, program, quant or n')
         placed = {cell: sorted(_place(r)[0]) for cell, r in cells.items()}
         if not all(placed.values()):
             _invalid(LOG, f'{model}: a row of the two-card log does not say where the model was')
@@ -2187,7 +2297,13 @@ _stack11 = {(r['serving_stack'], r['n_runs_for_model']) for cells in card_pairs.
 if len(_stack11) != 1:
     _invalid(LOG, 'the two-card log has more than one program or n, and chart 11 names one')
 (_program11, _n11), = _stack11
-sub11 = [f'llama-bench, {_program11}, 2026-12-29, n={_n11} repetitions per bar. Each pair is the same file and the same workload.',
+_days11 = {}
+for _model, _cells in card_pairs.items():
+    _days11.setdefault(_cells['decode', 'both-dgpu']['source'][:10], []).append(_model)
+_first11, *_later11 = sorted(_days11)
+_when11 = _first11 + ''.join(f" ({', '.join(sorted(_days11[day]))}: {day})" for day in _later11)
+sub11 = [f'llama-bench, {_program11}, {_when11}, n={_n11} repetitions per bar.',
+         'Each pair is the same file and the same workload.',
          'A model that does not fit one card ran there with the smallest tried share on the CPU that loaded,',
          'so its pair compares two cards with one card and the CPU.',
          'A desktop session was open on one of the cards, the one of the one-card runs.',

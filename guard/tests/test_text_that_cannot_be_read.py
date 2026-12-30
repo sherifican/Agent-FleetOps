@@ -345,13 +345,14 @@ def test_each_brief_that_cannot_be_opened_is_named_and_none_is_called_clean(tmp_
     assert ["one.md" in line or "two.md" in line for line in out.splitlines()] == [True, True], out
 
 
-def test_a_disagreement_beside_a_surface_that_is_not_text_stays_a_violation(tmp_path):
+def test_a_disagreement_beside_a_surface_that_is_not_text_is_still_named(tmp_path):
+    """2 dominates 1 (guard/README.md): the answer is UNMEASURED, and the disagreement that was found is listed."""
     tree = contract_tree(tmp_path)
     addendum = tree / "ACTIONABLE_ADDENDUM.md"
     addendum.write_text(addendum.read_text(encoding="utf-8").replace("`P2`", "`P9`"), encoding="utf-8")
     offset = spoil(tree / "actionable_rollup.py")
     result = run("guard/contract_agreement.py", tree=tree)
-    assert_named(result, "actionable_rollup.py", offset, status=1)
+    assert_named(result, "actionable_rollup.py", offset)
     assert "PRIOS: validator has P2 not in addendum" in result[1]
 
 

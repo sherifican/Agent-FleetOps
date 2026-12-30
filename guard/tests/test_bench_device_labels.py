@@ -17,8 +17,8 @@ NOTES = " ".join((REPO / "bench" / "README.md").read_text(encoding="utf-8").spli
 CARD_GB = 16311 * 1024 ** 2 / 1e9  # what the driver reports for one RTX 5060 Ti 16 GB, before its own reserve
 # File sizes: the first group is in the root README or in the log, the second I read on Box A on 2026-12-29.
 SIZES = {
-    "LFM2.5-8B-A1B": 5.2, "Ornith-1.0-9B": 5.6, "gemma4:12b": 7.6, "deepseek-r1:14b": 9.0, "Ornith-1.0-35B": 21.0,
-    "Ornith-1.0-35B-A3B-MoE-Q4": 21.0, "GLM-4.7-Flash-GGUF": 18.31, "qwen3.6:35b-a3b-q4_K_M": 23.94, "Qwen4-35B-A3B": 23.4, "Muse-Glimmer-1.5-30B": 18.0,
+    "LFM2.5-8B-A1B": 5.2, "LFM2.5-24B-A2B": 14.53, "Ornith-1.0-9B": 5.6, "gemma4:12b": 7.6, "deepseek-r1:14b": 9.0, "Ornith-1.0-35B": 21.0,
+    "Ornith-1.0-35B-A3B-MoE-Q4": 21.0, "GLM-4.7-Flash-GGUF": 18.31, "qwen3.6:35b-a3b-q4_K_M": 23.94, "Qwen4-35B-A3B": 23.4, "Muse-Glimmer-1.5-30B": 15.69,
     "gemma4:26b-a4b-it-qat": 15.63, "qwen3.8:27b": 17.11, "qwen3-coder:30b": 18.56, "gemma4:31b-it-qat": 18.85,
 }
 NO_SIZE_ON_RECORD = {"Qwythos-9B"}
@@ -77,7 +77,7 @@ def test_the_rule_finds_a_wrong_label(model, condition, why):
 
 
 def test_a_model_that_is_partly_in_host_ram_may_be_on_one_card():
-    row = {"model": "Muse-Glimmer-1.5-30B", "condition": "a part of the model on the CPU", "box": "box-a", "device": "dgpu-a"}
+    row = {"model": "GLM-4.7-Flash-GGUF", "condition": "a part of the model on the CPU", "box": "box-a", "device": "dgpu-a"}
     assert impossible(row) == "" and impossible(row | {"condition": ""})
     ornith = row | {"model": "Ornith-1.0-35B-A3B-MoE-Q4", "condition": "llama.cpp pp2048; -ngl 24; -mmp 0"}
     assert impossible(ornith) == "" and impossible(row | {"condition": "-ngl 24"}), "the second has no layer count on record"
