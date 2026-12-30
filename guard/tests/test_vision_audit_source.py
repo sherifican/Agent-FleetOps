@@ -165,6 +165,32 @@ def test_control_an_answer_with_a_decision_is_followed(run, monkeypatch, end, ke
     assert "undecided" not in record and rest == [waits, saved]
 
 
+@pytest.mark.parametrize("raw", [
+    '"keep":true,"companion_score":1.5,"companion_score"', '"keep":true,"companion_score":1.5,"companion_score" \n', '"keep":false,"keep"',
+    '"companion_score":1,"keep":false, "k\\u0065ep"',
+    '"note":"k\\u0065ep":false,"verb', '"nest":[},"k\\u0065ep":false,"verb', '"note":"a" "k\\u0065ep":false,"verb',
+    '"l":1],"keep":false,"verb', '{]"keep":false', '],"o":{"keep":false},"verb', '"l":[{],"keep":false,"verb', '"keep":true,{]"companion_score":1,"verb',
+    '"keep":true,"note":"companion\\u005fscore":1,"verb',
+    '"keep":true,"companion_score":"1.5"} {"keep":false', '"keep":true,"companion_score":1} {"keep":false', '"keep":false}\n{"on_screen":"a ch',
+    '"keep":true,"companion_score":"1```json.5"}', '"keep":true,"companion_score":"1```json.5","verb', '"keep":true,"companion_score":"1```.5","verb',
+    '"keep":true,"companion_score":"11"', '"keep":true,"companion_score":"2', '"keep":true,"companion_score":2'], ids=ascii)
+def test_an_answer_that_leaves_a_doubt_keeps_the_picture(run, monkeypatch, raw):
+    """Cut names, names in odd places, a second answer and a mark inside a text were read as a clear no."""
+    record, waits, saved = answered(run, monkeypatch, '{"on_screen":"a chart",' + raw)
+    assert record["undecided"] is True and waits and not saved
+
+
+@pytest.mark.parametrize("before, raw, after, saved", [
+    ("", '"keep":true,"companion_score":"9"', "", True), ("", '"keep":true,"companion_score":"8"', "\r\n", True), ("", '"keep":true,"companion_score":"2"', "", False),
+    ("```json\n", '"keep":true,"companion_score":8}', "\n```", True), ("```json\n", '"keep":true,"companion_score":8,"verb', "\n```", True),
+    ("```json ", '"keep":false', "```", False), ("  ```\n", '"keep":true,"companion_score":"8"', "\n  ```\n", True),
+    ("", '"keep":false,"keep_reason":"keep"', "", False), ("", '"keep":false,"keep_reason": "keep" ,"verb', "", False),
+    ("", '"keep":true,"companion_score":8}', " I would \"keep\" it.", True)], ids=ascii)
+def test_control_a_finished_decision_is_followed(run, monkeypatch, before, raw, after, saved):
+    record, waits, kept = answered(run, monkeypatch, before + '{"on_screen":"a chart",' + raw + after)
+    assert "undecided" not in record and (waits, kept) == (False, saved)
+
+
 @pytest.mark.parametrize("text, shown", [("caf\u00e9 \u65e5\u672c", "caf\u00e9 \u65e5\u672c"), ("a \\ud83d\\ude00 b", "a \U0001f600 b"),
                                          ("a \ud800 b", "a \ufffd b"), ("a \\ud800 b", "a \ufffd b"), ("1\\n2", "1\n2")], ids=ascii)
 def test_the_text_of_a_cut_answer_is_read_as_it_was_written(run, monkeypatch, text, shown):

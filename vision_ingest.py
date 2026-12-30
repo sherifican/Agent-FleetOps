@@ -602,15 +602,23 @@ def _unescape(raw):
 
 
 def _settled(text, name, read):
-    """The one value that every mention of the field gives at the top level of a broken answer, or None."""
+    """The one value that every mention of the field gives at the top level of a broken answer, or None.
+
+    A name written with escapes, or cut before its colon, gives none: its place in the answer is not certain."""
     seen, inside = set(), []
-    for token in re.finditer(r'[\[\]{}]|"((?:[^"\\]|\\.)*)(?:("\s*:\s*)|"?)', text, re.DOTALL):
+    for token in re.finditer(r'[\[\]{}]|"((?:[^"\\]|\\.)*)(?:("\s*(?::\s*|\Z))|"?)', text, re.DOTALL):
         if token[0] in ("{", "["):
             inside.append(token[0])
         elif token[0] in ("}", "]"):
-            del inside[-1:]
+            if inside[-1:] == [{"}": "{", "]": "["}[token[0]]]:
+                inside.pop()
+            elif inside:
+                inside.insert(0, "?")   # nothing after a wrong bracket has a certain place
         elif token[2] and _unescape(token[1]) == name:
-            seen.add(read(text, token.end()) if inside == ["{"] else None)
+            if ":" in token[2]:
+                seen.add(read(text, token.end()) if inside == ["{"] and token[1] == name else None)
+            elif text[:token.start()].rstrip()[-1:] in ("{", ","):
+                seen.add(None)
     return seen.pop() if len(seen) == 1 else None
 
 
@@ -620,13 +628,13 @@ def _read_keep(text, at):
 
 
 def _read_score(text, at):
-    # A cut number is none, and neither is one that JSON would not take.
-    found = re.compile(r'(?:"((?:[^"\\]|\\.)*)"|(-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][-+]?[0-9]+)?))(?=\s*[,}])').match(text, at)
+    # A cut number is none, and neither is one that JSON would not take. Closing quotes show that a number is whole.
+    found = re.compile(r'"((?:[^"\\]|\\.)*)"(?=\s*(?:[,}]|\Z))|(-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][-+]?[0-9]+)?)(?=\s*[,}])').match(text, at)
     return found and _score(found[2] or _unescape(found[1]))
 
 
 def _parse_json(text):
-    text = re.sub(r"```(?:json)?", "", text)                 # strip markdown fences
+    text = re.sub(r"^[ \t]*```(?:json)?|```\s*\Z", "", text, flags=re.MULTILINE)   # strip markdown fences, not a mark inside a text
     text = re.sub(r"\n{3,}", "\n\n", text)                   # collapse runaway newline loops
     m = re.search(r"\{.*\}", text, re.DOTALL)
     if m:
@@ -641,7 +649,7 @@ def _parse_json(text):
             d.setdefault("on_screen", ""); d.setdefault("keep_reason", "")
             score = _score(d.get("companion_score"))
             d["companion_score"] = int(score or 0)
-            if d["keep"] and score is None:
+            if (d["keep"] and score is None) or "{" in text[m.end():]:   # or a second answer that was cut
                 d["undecided"] = True
             return d
         except Exception:
