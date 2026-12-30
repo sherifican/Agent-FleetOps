@@ -120,6 +120,9 @@ def test_the_two_card_figures_of_the_page_come_from_the_log():
                       for device in ("both-dgpu", ""))
     sparse = [float(r["tok_per_sec"]) for r in two if r["model"].startswith(("qwen3-coder", "qwen3.6:35b", "Ornith-1.0-35B", "GLM"))]
     assert f"~{min(sparse):.0f}\u2013{max(sparse):.0f} tok/s" in README
+    # The one row of August among them, which the range alone would let drift.
+    old = [r["tok_per_sec"] for r in two if r["model"] == "qwen3.8:27b" and not r["source"].startswith("2026-12-29")]
+    assert old == ["21.8"] and "21.8 \u2192 74.6 tok/s" in README
     assert len(dense) == 5 and f"those of the two dense models at ~{min(dense):.0f}\u2013{max(dense):.0f}." in README
     assert (f"The other Box A rows of the two dense models, at {min(nowhere):.0f}\u2013{max(nowhere):.0f}, have no recorded placement." in README)
     for model in ("qwen3-coder:30b", "gemma4:31b-it-qat", "qwen3.8:27b"):

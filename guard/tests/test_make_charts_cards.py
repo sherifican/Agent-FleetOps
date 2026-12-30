@@ -61,6 +61,26 @@ def moved(rows, metric, device, place):
     row["condition"] = "; ".join([*said[:at], place, *said[at + 1:]])
 
 
+def reword(rows, metric, device, old, new):
+    row = cell(rows, CODER, metric, device)
+    assert row["condition"].count(old) == 1
+    row["condition"] = row["condition"].replace(old, new)
+
+
+OLLAMA = "2026-12-29 two-card ollama log"
+QWEN36 = "qwen3.6:35b-a3b-q4_K_M"
+
+
+def one_ollama(rows, device="dgpu-a"):
+    return next(r for r in rows if (r["source"], r["model"], r["device"]) == (OLLAMA, QWEN36, device))
+
+
+def reword_ollama(rows, old, new):
+    row = one_ollama(rows)
+    assert row["condition"].count(old) == 1
+    row["condition"] = row["condition"].replace(old, new)
+
+
 @pytest.fixture
 def bench(tmp_path):
     return make_copy(tmp_path)
@@ -104,12 +124,21 @@ def test_the_log_has_whole_pairs():
      "the prefill rows of the two-card log do not all give one and the same number of tokens"),
     (lambda rows: [rows.remove(r) for r in list(rows) if (r["source"], r["model"]) == (SOURCE, "qwen3.8:27b")],
      "other models than the ones that were run: qwen3.8:27b"),
+    (lambda rows: reword(rows, "decode", "both-dgpu", "both cards, 64", "one card, 64"), "does not fit the row (cards)"),
+    (lambda rows: reword(rows, "prefill", "dgpu-a", "2026-12-29", "2026-08-22"), "does not fit the row (day)"),
+    (lambda rows: reword(rows, "decode", "dgpu-a", "2 repetitions", "9 repetitions"), "does not fit the row (number of runs)"),
+    (lambda rows: reword(rows, "decode", "dgpu-a", "128 tokens out", "not 128 tokens out"), "does not fit the row (its words)"),
+    (lambda rows: reword(rows, "prefill", "both-dgpu", "a desktop", "context 8192; a desktop"), "does not fit the row (workload)"),
+    (lambda rows: [reword(rows, metric, "dgpu-a", "experts of 10 layers on the CPU; a desktop session on one of the cards",
+                          "10 layers on the GPU; a desktop session on one of the cards; a part of the model on the CPU")
+                   for metric in ("decode", "prefill")], "does not say once where the model was"),
     (lambda rows: [r.update(source="another log") for r in rows if r["source"] == SOURCE], "other models than the ones that were run"),
     (lambda rows: [r.update(serving_stack="llama.cpp b1") for r in rows if r["source"] == SOURCE and r["model"] == CODER],
      "the two-card log has more than one program or n"),
 ], ids=["row missing", "row twice", "program", "quant", "runs", "box", "no device", "no place", "CPU with both cards",
         "CPU with both cards, prompt", "CPU in other words, prompt", "no place, prompt", "other CPU part, prompt", "no CPU part, prompt",
-        "other output length", "other prompt length", "model lost", "no rows", "two programs"])
+        "other output length", "other prompt length", "model lost", "other cards in words", "other day in words", "other runs in words",
+        "workload denied", "second workload", "place in two parts", "no rows", "two programs"])
 def test_a_broken_pair_is_refused(bench, fault, text):
     edit(bench, fault)
     result = run(bench)
@@ -257,6 +286,39 @@ def test_a_broken_pair_of_chart_01_is_refused(bench, fault, text):
     result = run(bench)
     assert result.returncode == 1 and text in result.stderr, result.stderr
     assert not list(bench.glob("*.png"))
+
+
+@pytest.mark.parametrize("change,text", [
+    (lambda rows: reword_ollama(rows, "context 8192, 300 tokens out", "context 512, 32 tokens out"), QWEN36 + ": the runs on one card and on both had different workloads"),
+    (lambda rows: reword_ollama(rows, "2026-12-29", "2026-12-28"), "does not fit the row (day)"),
+    (lambda rows: reword_ollama(rows, "one card, 64", "both cards, 64"), "does not fit the row (cards)"),
+    (lambda rows: rows.remove(one_ollama(rows)), OLLAMA + ": no whole pair for " + QWEN36),
+    (lambda rows: rows.remove(one_ollama(rows, "both-dgpu")), OLLAMA + ": no whole pair for " + QWEN36),
+    (lambda rows: one_ollama(rows).update(quant="q8_0"), OLLAMA + ": no whole pair for " + QWEN36),
+    (lambda rows: one_ollama(rows).update(metric="decode"), OLLAMA + ": no whole pair for " + QWEN36),
+    (lambda rows: rows.append({**one_ollama(rows), "tok_per_sec": "60"}), "a side of its pair is there twice"),
+], ids=["workload", "day", "cards", "one card lost", "both cards lost", "quant", "metric", "twice"])
+def test_a_pair_of_chart_01_that_is_no_pair_is_refused(bench, change, text):
+    edit(bench, change)
+    result = run(bench)
+    assert result.returncode == 1 and text in result.stderr, result.stderr
+    assert not list(bench.glob("*.png"))
+
+
+def test_the_page_gives_the_lfm_and_the_repetitions_of_the_log():
+    log = rows_of(BENCH / LOG)
+    lfm = [r for r in log if r["model"] == "LFM2.5-8B-A1B"]
+    speed = {metric: [float(r["tok_per_sec"]) for r in lfm if r["metric"] == metric] for metric in ("decode", "prefill")}
+    assert len(speed["decode"]) == len(speed["prefill"]) == 4
+    # The rows stand in the same order: the ends of the old range, then both cards and one card.
+    ratios = [read / write for read, write in zip(speed["prefill"], speed["decode"])]
+    text = " ".join((BENCH / "README.md").read_text(encoding="utf-8").split())
+    assert f"LFM's prefill figures are {min(ratios):.0f} to {max(ratios):.0f} times its decode figures." in text
+    assert f"LFM2.5-8B leads at {max(speed['decode']):.1f} tokens per second" in README
+    assert {r["n_runs_for_model"] for cells in pairs().values() for r in cells.values()} == {"2"}
+    assert "llama.cpp b10456, two repetitions)" in README
+    gemma = pairs()["gemma4:26b-a4b-it-qat"]
+    assert f"the second card adds {(ratio(gemma, 'decode') - 1) * 100:.0f}%" in README
 
 
 def test_the_page_counts_the_models_of_the_day():

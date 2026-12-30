@@ -464,12 +464,13 @@ Its runs with prediction are faster and stand in chart 08, and its speeds on rea
 ### One card or two
 
 On 2026-12-29 I ran nine models on one RTX 5060 Ti and on both, with the same file and the same
-workload in each pair (128 tokens out, a prompt of 4,096 tokens; llama-bench, llama.cpp f275595dd, two repetitions). Four of them fit one card. For those the
+workload in each pair (128 tokens out, a prompt of 4,096 tokens; llama-bench, llama.cpp b10456, two repetitions). Four of them fit one card. For those the
 second card adds little to the writing speed, 1.03 to 1.14 times, and more to reading the prompt, 1.65 to 1.71 times. The other
 five do not fit. On one card a part of them ran on the CPU, the smallest part that loaded of those I tried. There both
 cards write 1.7 to 3.3 times as fast and read 3.7 to 12.1 times as fast. A desktop was open on the card of the one-card runs.
-Qwen4 has the same pair in charts 07 and 08. The log also has five models on one card and on both with ollama 0.40.12.
-The two cards have unequal links, PCIe 4.0 x8 and 3.0 x4. I have not measured what that costs a model that is split over both.
+Charts 07 and 08 compare Qwen4 on one card and on both too, but their runs on one card are older (2026-12-06 and
+2026-12-09), and chart 08 has another workload: a code and a prose prompt, 256 tokens out. The log also has five models on one card and on both with ollama 0.40.12.
+The two cards have unequal links, PCIe 4.0 x8 and 3.0 x4, and the runs on one card used the one with 3.0 x4. I have not measured what that costs a model that is split over both.
 
 ![Nine models on one RTX 5060 Ti and on both, writing and prompt speed: gemma4 12b, gemma4 26b, LFM2.5-8B and Ornith-9B fit one card and write at nearly the same speed on two; qwen3-coder 30b goes from 75.7 to 156.6 tokens per second, qwen3.8 27b from 9.8 to 22.6 and gemma4 31b from 6.4 to 21.1](bench/11_one_card_or_two.png)
 
@@ -547,7 +548,8 @@ the one on Box B is set to draft (see the correction above), so its pair says li
 compared the files of the other three pairs. `Muse-Glimmer-1.5-30B` also ran on both boxes, 34.61 tok/s on Box B and
 11.53 on Box A. It is not in the chart, because a part of the model was on the CPU on Box A. Qwen4 has no pair here. The
 one quant that I ran on both boxes, UD-IQ4_XS, had the experts of 12 or more layers on the CPU on one card of Box A and none on both
-cards or on Box B; chart 07 shows all three and says so.
+cards or on Box B; chart 07 shows all three and says so. The pair of `gemma4:26b-a4b-it-qat` in this chart is about ollama, not about the card:
+ollama put a part of the model on the CPU on one card. With llama-bench it fits one card, and the second card adds 6% ([chart 11](#one-card-or-two)).
 
 ![Generation speed of four model tags on Box A and on Box B, with run counts: both cards of Box A lead on the two sparse models, 109.48 against 105.2 for gemma4 26b and 135.4 against 111.7 for qwen3-coder, and Box B leads on the two dense ones; one card of Box A with a part of the model on the CPU gives 76.09, 5.19, 66.92 and 9.88; of the August runs on Box A the log names a device for gemma4 26b only; the 46.0 against 21.2 of qwen3.8 27b is two different files, one of them set to draft](bench/04_cross_box.png)
 
@@ -655,11 +657,10 @@ on Box B and two on Box A. Box B was idle before the runs, and for UD-Q4_K_M I h
 Box A was quiet for UD-IQ4_XS, except in the failed try with 8 layers (that one is from my run notes, not in
 these files); for UD-IQ2_XXS no quiet box is recorded. In the runs of 2026-12-29 a desktop session was on one of the cards.
 
-**What the second card brings.** Both cards of Box A together hold UD-IQ4_XS whole. It decodes at 93.07 tok/s and reads
-a prompt of 4,096 tokens at 3,026 (2026-12-29), against 57.8 and 382 on one card with the experts of 12 layers on the CPU
-(2026-12-06). UD-IQ2_XXS fits on one
-card, and there the second one changes little: 93.67 against 86.59 tok/s decode, 2,805 against 2,598 prompt. I also
-repeated the runs on one card that day, and the picture is the same: 63.64 and 393 for UD-IQ4_XS, 89.13 and 2,612 for
+**What the second card brings.** Both cards of Box A together hold all layers of UD-IQ4_XS; its n-gram table stays in the
+host's RAM, as it does on one card. It decodes at 93.07 tok/s and reads a prompt of 4,096 tokens at 3,026 (2026-12-29),
+against 57.8 and 382 on one card with the experts of 12 layers on the CPU (2026-12-06). UD-IQ2_XXS fits on one card, and
+there the second one changes little: 93.67 against 86.59 tok/s decode, 2,805 against 2,598 prompt. I also repeated the runs on one card that day, and the picture is the same: 63.64 and 393 for UD-IQ4_XS, 89.13 and 2,612 for
 UD-IQ2_XXS (from my run notes, not in these files). So with this workload the second card helped much for the quant
 that does not fit one card, and little for the one that does.
 
@@ -670,7 +671,7 @@ that does not fit one card, and little for the one that does.
 the model kept 71% to 72% of its drafts on code and 46% to 57% on prose; two prompts do not show whether that is why
 prose gains less. On one card of Box A, MTP ran only with the experts of 15 or 16 layers on the CPU, and without it 13 were enough.
 Against the best setting without it, the gain there is 26% on code and 6% on prose. That card was not quiet: a desktop
-session held about 1.1 GB of it, and 12 layers on the CPU, which fit on a quiet card, did not fit. On both cards UD-IQ4_XS fits whole with MTP: 137.1 tok/s
+session held about 1.1 GB of it, and 12 layers on the CPU, which fit on a quiet card, did not fit. On both cards all layers of UD-IQ4_XS fit with MTP: 137.1 tok/s
 against 90.8 on code and 121.2 against 92.2 on prose, 1.51× and 1.31×, with 72% and 56% of the drafts kept. **MTP changes the
 text of the answer, at temperature 0 too, and I have not measured whether it changes the quality.** I leave it off for
 work. One code prompt and one prose prompt are the whole sample. A newer file for the prediction, on four prompts, is
@@ -849,7 +850,7 @@ mismatched, mainstream, lane-starved hardware** — that is the point, not an ap
 | **Storage** | 2 TB internal NVMe for models and working state; 1 TB USB-attached NVMe for backups |
 | **OS** | Ubuntu 26.04 LTS, kernel 7.0.0-31-generic |
 | **GPU power** | Applied stock limit 180 W per RTX 5060 Ti; both cards remain stock |
-| **Serving stack** | ollama 0.33.2 over CUDA (stock power study, 2026-09-06); llama.cpp b12997 over CUDA (Qwen4, 2026-12); llama.cpp b13696 (Muse-Glimmer-1.5-30B, 2026-12-25); llama.cpp f275595dd and ollama 0.40.12 (one card against both, 2026-12-29) |
+| **Serving stack** | ollama 0.33.2 over CUDA (stock power study, 2026-09-06); llama.cpp b12997 over CUDA (Qwen4, 2026-12); llama.cpp b13696 (Muse-Glimmer-1.5-30B, 2026-12-25); llama.cpp b10456 and ollama 0.40.12 (one card against both, 2026-12-29) |
 
 #### Box B — the second box (added 2026-08-22)
 

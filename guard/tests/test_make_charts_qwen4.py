@@ -858,11 +858,12 @@ def claims():
         f"{gain('Q8_0', 'prose'):.2f}×",
         f"kept {kept('code')} of its drafts on code and {kept('prose')} on prose",
         "On one card of Box A, MTP ran only with the experts of 15 or 16 layers on the CPU, and without it 13 were enough",
-        f"On both cards UD-IQ4_XS fits whole with MTP: {pair['code', 'on']['tok_per_sec']} tok/s against "
+        f"On both cards all layers of UD-IQ4_XS fit with MTP: {pair['code', 'on']['tok_per_sec']} tok/s against "
         f"{pair['code', 'off']['tok_per_sec']} on code and {pair['prose', 'on']['tok_per_sec']} against "
         f"{pair['prose', 'off']['tok_per_sec']} on prose, {pair_gain('code')} and {pair_gain('prose')}, with {pair_kept('code')} and "
         f"{pair_kept('prose')} of the drafts kept",
-        f"Both cards of Box A together hold UD-IQ4_XS whole. It decodes at {both['UD-IQ4_XS']['decode_tok_per_sec']} tok/s and reads a "
+        "Both cards of Box A together hold all layers of UD-IQ4_XS; its n-gram table stays in the host's RAM, as it does on one card. "
+        f"It decodes at {both['UD-IQ4_XS']['decode_tok_per_sec']} tok/s and reads a "
         f"prompt of 4,096 tokens at {speed('UD-IQ4_XS', 'both-dgpu', 'prefill'):,.0f} (2026-12-29), against {speed('UD-IQ4_XS', 'dgpu-a', layers='12')} and "
         f"{speed('UD-IQ4_XS', 'dgpu-a', 'prefill', '12'):.0f} on one card with the experts of 12 layers on the CPU "
         "(2026-12-06).",
@@ -1045,7 +1046,7 @@ def test_the_counts_of_the_bench_readme_are_those_of_the_log():
     pairs = [speed / chart11[model, device, "decode"] for (model, device, metric), speed in chart11.items() if metric == "prefill"]
     assert (len(pairs), len(chart11), len({model for model, _, _ in chart11})) == (18, 36, 9)
     assert {r["serving_stack"] for r in ours} == {"llama.cpp b12997", "llama-server b12997"}
-    assert {r["serving_stack"] for r in trials} == {"llama-server b12997", "llama-server b13696", "llama.cpp f275595dd",
+    assert {r["serving_stack"] for r in trials} == {"llama-server b12997", "llama-server b13696", "llama.cpp b10456",
                                                    "ollama 0.40.12"}
     for part in (f"The {len(ours)} rows of `Qwen4-35B-A3B` name", f"the {len(trials)} other rows of December name", f"The {len(old)} older rows of",
                  f"{sum(s.startswith('ollama') for s in stacks)} are ollama-family",

@@ -162,6 +162,16 @@ PAIR_SOURCES = {CARDS_SOURCE: CARDS_SOURCE, '2026-12-29 two-card ollama log': '2
                 '2026-12-29 Qwen4 variant log': '2026-12-06 Qwen4 variant log'}
 # What is wrong with the pairs. It is reported after the checks of the single logs, which name such a fault more exactly.
 PAIR_FAULTS = []
+# What has to be there, so that a lost partner is not a missing line only. The llama-bench pairs are checked at chart 11.
+PAIRS_RUN = {('2026-12-29 two-card ollama log', model) for model in (
+    'gemma4:26b-a4b-it-qat', 'gemma4:31b-it-qat', 'qwen3-coder:30b', 'qwen3.8:27b', 'qwen3.6:35b-a3b-q4_K_M')}
+PAIRS_RUN |= {('2026-12-29 Qwen4 variant log', quant) for quant in ('UD-IQ2_XXS', 'UD-IQ4_XS')}
+# A condition of these logs from its first word to its last: the day, the program and its runs, the workload, the cards.
+RUN_SAID = re.compile(r'(?P<day>\d{4}-\d\d-\d\d) (?:(?P<bench>llama-bench), (?P<reps>\d+) repetitions'
+                      r'|ollama requests, (?P<runs>\d+) counted runs [\d.]+/[\d.]+ tok/s), CUDA; (?:[^;]+; )+'
+                      r'(?P<work>\d+ tokens out|\d+-token prompt|context \d+, \d+ tokens out, thinking off); '
+                      r'(?P<cards>one card|both cards), 64 GB of host RAM')
+A_WORKLOAD = re.compile(r'tokens? out|token prompt|context \d')
 PART_ON_CPU = re.compile(r'; (?:experts of \d+ layers|a part of the model) on the CPU')
 
 
@@ -173,6 +183,22 @@ def _on_cpu(number, r):
     return part
 
 
+def _run_said(number, r):
+    """The workload that a condition gives, after its other words were compared with the columns of the row."""
+    said = RUN_SAID.fullmatch(r['condition'])
+    wrong = ['its words'] if not said else [name for name, right in (
+        ('day', said['day'] == r['source'][:10]),
+        ('program', r['serving_stack'].split()[0] == ('llama.cpp' if said['bench'] else 'ollama')),
+        ('number of runs', (said['reps'] or said['runs']) == r['n_runs_for_model']),
+        ('cards', said['cards'] == {'dgpu-a': 'one card', 'both-dgpu': 'both cards'}.get(r['device'])),
+        ('workload', len(A_WORKLOAD.findall(r['condition'])) == len(A_WORKLOAD.findall(said['work']))
+         and ('prompt' in said['work']) == (r['metric'] == 'prefill')),
+    ) if not right]
+    if wrong:
+        PAIR_FAULTS.append(f"row {number}: {r['model']}: the condition does not fit the row ({', '.join(wrong)})")
+    return said['work'] if said else None
+
+
 def _box_a_pairs():
     """model -> [(both, one, a part of the one-card run on the CPU)]: decode, with the same quant and program.
 
@@ -181,19 +207,28 @@ def _box_a_pairs():
     for number, r in enumerate(_inventory, 1):
         if (r['box'] == 'box-a' and r['metric'] in ('generation', 'decode') and not r['serving_stack'].startswith('llama-server')
                 and r['source'] in {*PAIR_SOURCES, *PAIR_SOURCES.values()}):
-            runs.setdefault((r['model'], r['source'], r['quant'], r['serving_stack'], r['device']), []).append((r, _on_cpu(number, r)))
+            runs.setdefault((r['model'], r['source'], r['quant'], r['serving_stack'], r['metric'], r['device']), []).append(
+                (r, _on_cpu(number, r), _run_said(number, r)))
     pairs = {}
-    for (model, source, quant, program, device), both in runs.items():
+    seen = set()
+    for (model, source, quant, program, metric, device), both in runs.items():
         if device != 'both-dgpu':
             continue
-        one = runs.get((model, PAIR_SOURCES.get(source), quant, program, 'dgpu-a'), [])
+        one = runs.get((model, PAIR_SOURCES.get(source), quant, program, metric, 'dgpu-a'), [])
         if one:
-            (b, b_part), (o, o_part) = (max(side, key=lambda run: float(run[0]['tok_per_sec'])) for side in (both, one))
+            seen.add((source, quant if 'Qwen4' in source else model))
+            # Qwen4 ran on one card with several parts on the CPU, and the fastest of them counts. All others ran once a side.
+            if len(both) > 1 or (len(one) > 1 and 'Qwen4' not in source):
+                PAIR_FAULTS.append(f'{model}: a side of its pair is there twice')
+            (b, b_part, b_work), (o, o_part, o_work) = (max(side, key=lambda run: float(run[0]['tok_per_sec'])) for side in (both, one))
+            if b_work != o_work:
+                PAIR_FAULTS.append(f'{model}: the runs on one card and on both had different workloads')
             if b_part:
                 PAIR_FAULTS.append(f'{model}: a part on the CPU although both cards were used')
             if b['n_runs_for_model'] != o['n_runs_for_model']:
                 PAIR_FAULTS.append(f'{model}: the runs on one card and on both have different counts')
             pairs.setdefault(model, []).append((b, o, o_part))
+    PAIR_FAULTS.extend(f'{source}: no whole pair for {name}' for source, name in sorted(PAIRS_RUN - seen))
     return pairs
 
 
@@ -2009,7 +2044,7 @@ CARDS_MODELS = {'gemma4:12b', 'gemma4:26b-a4b-it-qat', 'gemma4:31b-it-qat', 'LFM
                 'qwen3-coder:30b', 'GLM-4.7-Flash-GGUF', 'qwen3.8:27b'}      # what was run, so that a lost model is not a smaller chart
 CARDS_WORK = {'decode': re.compile(r'(\d+) tokens out'), 'prefill': re.compile(r'(\d+)-token prompt')}
 CARDS = {'dgpu-a': 'one RTX 5060 Ti', 'both-dgpu': 'both RTX 5060 Ti'}
-CARDS_ON_CPU = re.compile(r'experts of (\d+) layers on the CPU|(\d+) layers on the GPU; a part of the model on the CPU')
+CARDS_ON_CPU = re.compile(r'(?<=; )(?:experts of (\d+) layers on the CPU|(\d+) layers on the GPU; a part of the model on the CPU)(?=;)')
 
 
 def _card_pairs():
@@ -2029,8 +2064,8 @@ def _card_pairs():
             _invalid(LOG, f'{model}: the two-card log has {len(cells)} of its 4 rows')
         if len({(r['serving_stack'], r['quant'], r['n_runs_for_model']) for r in cells.values()}) != 1:
             _invalid(LOG, f'{model}: its rows of the two-card log differ in program, quant or n')
-        placed = {cell: [part for part in r['condition'].split('; ') if part == 'all layers on the GPU' or CARDS_ON_CPU.match(part + '; a part of the model on the CPU')]
-                  for cell, r in cells.items()}
+        placed = {cell: [part for part in r['condition'].split('; ') if part == 'all layers on the GPU']
+                  + [found[0] for found in CARDS_ON_CPU.finditer(r['condition'])] for cell, r in cells.items()}
         if any(len(said) != 1 for said in placed.values()) or any(_on_cpu(LOG, r) != (placed[cell] != ['all layers on the GPU']) for cell, r in cells.items()):
             _invalid(LOG, f'{model}: a row of the two-card log does not say once where the model was')
         if any(placed[metric, 'both-dgpu'] != ['all layers on the GPU'] for metric in CARDS_WORK):
@@ -2039,6 +2074,8 @@ def _card_pairs():
             _invalid(LOG, f'{model}: decode and prefill on one card had different parts on the CPU')
     if set(pairs) != CARDS_MODELS:
         _invalid(LOG, 'the two-card log has other models than the ones that were run: ' + ', '.join(sorted(set(pairs) ^ CARDS_MODELS)))
+    for r in (r for cells in pairs.values() for (metric, _), r in cells.items() if metric == 'prefill'):
+        _run_said(LOG, r)       # the decode rows were read for chart 01
     return pairs
 
 
