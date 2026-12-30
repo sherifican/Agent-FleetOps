@@ -148,8 +148,12 @@ POOL = {
     ("box-b", "igpu"):      (122 * 2 ** 30 / 1e9, "122 GiB shared with the CPU"),
 }
 SIZES = 'model_file_sizes.csv'
-# What of a file may stay in host RAM. A closed list: a note that says it in other words, or denies it, is refused.
-OFFLOADED = {f'the {part} of the file stays in host RAM' for part in ('n-gram table', 'per-layer embedding table')}
+# The models of which a part stays in host RAM, with the note that says so and the size of that part in GB. A closed list: the
+# note in other words, denied, or beside another model is refused. Sizes: qwen4_variants.csv (10.73 GiB) and the file header.
+OFFLOADED = {'Qwen4-35B-A3B': ('the n-gram table of the file stays in host RAM', 11.52),
+             'Agent-Venus-35BA3B': ('the per-layer embedding table of the file stays in host RAM', 21.76)}
+# A quant as a bar names it: Q4_K_M, UD-IQ2_XXS, INT4-Q4_K, bf16.
+NAMED_QUANT = re.compile(r'(?:UD-)?I?Q\d\w*(?:-qat)?|INT\d[\w-]*|(?:bf|fp)\d+', re.IGNORECASE)
 
 
 def _file_sizes():
@@ -159,7 +163,7 @@ def _file_sizes():
         known = re.fullmatch(PLAIN_NUMBER, r['file_gb'], re.ASCII) and float(r['file_gb']) > 0
         if not r['model'] or r['model'] in sizes or not r['quant'] or not (known or (not r['file_gb'] and r['note'] == 'not recorded')):
             _invalid(SIZES, f"row {number}: {r['model'][:40]!r} is there twice, or its quant or its size is not usable")
-        if r['box'] not in ('box-a', 'box-b', 'both') or ('host ram' in r['note'].lower() and r['note'] not in OFFLOADED):
+        if r['box'] not in ('box-a', 'box-b', 'both') or ('host ram' in r['note'].lower() and r['note'] != OFFLOADED.get(r['model'], ('',))[0]):
             _invalid(SIZES, f"row {number}: {r['model'][:40]!r} does not say whose file it is, or its note on host RAM is none of the known ones")
         sizes[r['model']] = (r['quant'], r['box'], float(r['file_gb']) if known else None, r['note'])
     return sizes
@@ -172,14 +176,18 @@ def _size_line(model, detail):
     """The size of the model file and the memory of the card or cards of the run that supplies the bar."""
     quant, box, size, note = FILE_SIZES.get(model) or _invalid(SIZES, f'{model} has a bar in chart 01 and no row here')
     r = _BEST[ALIAS.get(model, model)]
-    if (r['quant'].lower() != quant.lower() if r['quant'] else quant != 'not recorded' and quant not in detail.split(' \u00b7 ')):
-        _invalid(SIZES, f"{model}: the size is that of {quant}, the bar was measured with {r['quant'] or 'a quant that nobody recorded'}")
+    # Without a quant in the log, the one that the bar itself names counts. Where neither names one, the size may not name one either.
+    named = [part for part in detail.split(' \u00b7 ') if NAMED_QUANT.fullmatch(part)]
+    if quant.lower() not in ({r['quant'].lower()} if r['quant'] else {n.lower() for n in named} or {'not recorded'}):
+        _invalid(SIZES, f"{model}: the size is that of {quant}, the bar was measured with "
+                        f"{r['quant'] or ' and '.join(named) or 'a quant that nobody recorded'}")
     if box not in ('both', r['box']):
         _invalid(SIZES, f"{model}: the size is that of the file of {box}, the bar was measured on {r['box']}")
     pool, said = POOL.get((r['box'], r['device']), (None, 'card not recorded'))
-    split = note in OFFLOADED
-    if size is not None and pool is not None and size > pool and not split:
-        _invalid(SIZES, f'{model}: a file of {size:g} GB does not fit {said}, and its note does not say what was in host RAM')
+    split = model in OFFLOADED and note == OFFLOADED[model][0]
+    if size is not None and pool is not None and size - (OFFLOADED[model][1] if split else 0) > pool:
+        _invalid(SIZES, f'{model}: a file of {size:g} GB does not fit {said}, '
+                        + (f'even without the {OFFLOADED[model][1]:g} GB in host RAM' if split else 'and its note does not say what was in host RAM'))
     return (f'{size:.1f} GB' if size is not None else 'size not recorded') + f' / {said}' + (', a part in host RAM' if split else '')
 
 
@@ -364,6 +372,8 @@ def _detail(model, d):
 
 p1 = [{"model": m, "tps": v, "family": f, "detail": _detail(m, d), "pair": _pair_line(m, v),
        "earlier": _earlier_line(m, v), "size": _size_line(m, d)} for m, v, f, d in peak]
+if set(FILE_SIZES) != {m for m, *_ in peak}:
+    _invalid(SIZES, f"a size without a bar in chart 01: {', '.join(sorted(set(FILE_SIZES) - {m for m, *_ in peak}))}")
 
 ab = [
     ("gemma4 31b→26b-a4b · 18-issue corroborate",  21.0, 100.0, "swap", "same task · 18/18 vs 16/18"),
@@ -649,7 +659,8 @@ panel4a = {
 # The two LFM models on the cards of both boxes: the same two files, read from the log.
 LFM4 = ("LFM2.5-8B-A1B", "LFM2.5-24B-A2B")
 LFM_WORK = {"decode": "128 tokens out", "prefill": "4096-token prompt"}
-LFM_BACKEND = {"box-a": "CUDA", "box-b": "Vulkan"}
+# What a condition says between the runs and the workload, and after the workload. Chart and README state it, so it is one list for each box.
+LFM_SETUP = {"box-a": ("CUDA", WHOLE, "a desktop session on one of the cards"), "box-b": ("Vulkan", WHOLE, "no other model on the card")}
 LFM_SIDES = {("box-a", "dgpu-a"): SIDES4[1], ("box-a", "both-dgpu"): SIDES4[2], ("box-b", "dgpu-b"): SIDES4[3]}
 
 
@@ -663,14 +674,16 @@ def _lfm_cells():
         key = (r["model"], r["metric"], side)
         if side is None or r["metric"] not in ("decode", "prefill") or key in cells or WHOLE not in r["condition"].split("; "):
             _invalid(LOG, f"row {number}: {key} is there twice, or it is not a run of chart 04 with all layers on the GPU")
-        said = r["condition"].split("; ")
-        wanted = f"{r['source'][:10]} llama-bench, {r['n_runs_for_model']} repetitions, {LFM_BACKEND[r['box']]}"
-        if said[0] != wanted or [c for c in said if c in LFM_WORK.values()] != [LFM_WORK[r["metric"]]] or (r["source"] == R9700_SOURCE) != (r["box"] == "box-b"):
+        # Word for word, so that no clause can be added, lost or changed under a picture that states the setup.
+        wanted = [f"{r['source'][:10]} llama-bench, {r['n_runs_for_model']} repetitions, {LFM_SETUP[r['box']][0]}", *LFM_SETUP[r["box"]][1:],
+                  LFM_WORK[r["metric"]], *([RUN_CARDS[r["device"]]] if r["box"] == "box-a" else [])]
+        if r["condition"].split("; ") != wanted or (r["source"] == R9700_SOURCE) != (r["box"] == "box-b"):
             _invalid(LOG, f"row {number}: the condition of {key} does not give the day, runs, backend and workload that chart 04 states")
         cells[key] = r
     if len(cells) != len(LFM4) * 2 * len(LFM_SIDES) or len({(r["quant"], r["n_runs_for_model"]) for r in cells.values()}) != 1:
         _invalid(LOG, "chart 04 needs decode and prefill of both LFM models in three places, with one quant and one n")
-    if len({(r["box"], r["serving_stack"]) for r in cells.values()}) != 2:
+    # Two boxes with one build each, and not the same one: the text under the picture says that the builds differ.
+    if len({(r["box"], r["serving_stack"]) for r in cells.values()}) != 2 or len({r["serving_stack"] for r in cells.values()}) != 2:
         _invalid(LOG, "chart 04 names one llama.cpp build for each box, the LFM rows have others")
     return cells
 
@@ -712,7 +725,7 @@ panel4 = {
     "vconcat": [panel4a, {
         "title": {"text": "The two LFM2.5 models, the same files in all three places",
                   "subtitle": [f"llama-bench, 2026-12-29 and 2026-12-30, n={_lfm_n}. Box A: {_lfm_builds['box-a']} with CUDA. Box B: {_lfm_builds['box-b']} with Vulkan.",
-                               "All layers on the GPUs. Colours as above; the builds and the drivers differ, so this is no controlled benchmark either."],
+                               "All layers on the GPUs. Colours as above; the builds and the backends differ, so this is no controlled benchmark either."],
                   "anchor": "start", "color": FG, "fontSize": 15, "subtitleColor": MUTED, "subtitleFontSize": 11.5},
         "hconcat": [_lfm_facet("decode", "Decode, 128 tokens out"), _lfm_facet("prefill", "Prompt processing, 4,096 tokens in")],
         "spacing": 30, "resolve": {"scale": {"xOffset": "independent"}}}],
@@ -1860,6 +1873,8 @@ def _qwen4_timings():
             _invalid(name, f'row {number}: no box or no condition')
         if r['device'] and (r['box'], r['device']) not in QWEN4_PLACES:
             _invalid(name, f"row {number}: {r['box']}/{r['device']} is no published device")
+        if r['box'] == 'box-b' and not r['device']:
+            _invalid(name, f'row {number}: box-b has two devices, and the row does not say which one ran')
         if ('both cards' in r['condition'].split('; ')) != (r['device'] == 'both-dgpu'):
             _invalid(name, f'row {number}: the condition and the device do not agree on both cards')
         # A row of box-a that names no device is a run on one card: its table label is that of a dgpu-a row.
@@ -1867,6 +1882,11 @@ def _qwen4_timings():
         if place in places:
             _invalid(name, f'row {number} repeats {place}: a run on one card of box-a has one row, with or without a device')
         places.add(place)
+    # A table and a chart set the two speeds of a task run side by side, so one of them alone is a lost row.
+    speeds = [{p[1:] for p in places if p[0] == f'single-pass tasks, {kind}'} for kind in ('decode', 'whole request')]
+    if speeds[0] != speeds[1]:
+        lost = ', '.join(' '.join(p) for p in sorted(speeds[0] ^ speeds[1]))
+        _invalid(name, f'the task runs need a decode and a whole-request speed each; only one is there for {lost}')
     return rows
 
 

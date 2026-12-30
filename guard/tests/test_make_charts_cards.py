@@ -136,13 +136,14 @@ def test_the_log_has_whole_pairs():
     (lambda rows: reword(rows, "decode", "dgpu-a", "a desktop", "prompt of 512 tokens; a desktop"), "does not fit the row (its words)"),
     (lambda rows: reword(rows, "decode", "dgpu-a", "a desktop", "a desktop session on one of the cards; a desktop"), "does not fit the row (its words)"),
     (lambda rows: [moved(rows, metric, "dgpu-a", "experts of 0 layers on the CPU") for metric in ("decode", "prefill")], "does not say where the model was"),
-    (lambda rows: [r.update(source="another log") for r in rows if r["source"] in SOURCES], "chart 04 needs decode and prefill of both LFM models"),
+    (lambda rows: [r.update(source="another log") for r in rows if r["source"] in SOURCES and r["model"] == "qwen3.8:27b"],
+     "other models than the ones that were run: qwen3.8:27b"),
     (lambda rows: [r.update(serving_stack="llama.cpp b1") for r in rows if r["source"] == SOURCE and r["model"] == CODER],
      "the two-card log has more than one program or n"),
 ], ids=["row missing", "row twice", "program", "quant", "runs", "box", "no device", "no place", "CPU with both cards",
         "CPU with both cards, prompt", "CPU in other words, prompt", "no place, prompt", "other CPU part, prompt", "no CPU part, prompt",
         "other output length", "other prompt length", "model lost", "other cards in words", "other day in words", "other runs in words",
-        "workload denied", "second workload", "two workloads", "thinking on", "prompt depth", "clause twice", "no expert moved", "no rows", "two programs"])
+        "workload denied", "second workload", "two workloads", "thinking on", "prompt depth", "clause twice", "no expert moved", "rows of one model gone", "two programs"])
 def test_a_broken_pair_is_refused(bench, fault, text):
     edit(bench, fault)
     result = run(bench)

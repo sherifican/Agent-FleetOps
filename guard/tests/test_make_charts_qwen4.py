@@ -479,7 +479,7 @@ def test_chart_08_plots_every_setting_that_ran_and_names_what_did_not(specs):
 # The name of Box A has no number of cards: the log says it for one of the four rows only.
 # Later on 2026-12-29 chart 04 got two more bars per model, the runs on both cards of Box A and on one, and a new hash with them.
 # On 2026-12-30 it got the two LFM2.5 models on both boxes below the four pairs, and a new hash again.
-UNCHANGED = {4: "4fbcef9576a97c61394d23a08887a4fe896430b7883783426914d67cd920f60a",
+UNCHANGED = {4: "9f506c5bd4023e191070d01cad186e7c5e91270f358246ae51c6d0c189a0f418",
              5: "3e19582362604b9305b47c50d41c78f3907be61b13206e7b33d07ba8a3593adf",
              6: "e65fc35ba82f9f8a2c552f892a2826b8cf64bac7825f0b9060e66ffd4185bdf3"}
 
@@ -734,7 +734,7 @@ def test_the_table_of_the_task_speeds_is_the_csv():
                                 else ", all layers on the GPUs" if "all layers on the GPUs" in said else "")
         both = r["device"] == "both-dgpu"
         assert both == ("both cards" in said) and r["condition"].startswith("2026-12-30" if both else "2026-12-09")
-        want.append([{"dgpu-b": "Box B, R9700", "both-dgpu": "Box A, both RTX 5060 Ti"}.get(r["device"], "Box A"), name,
+        want.append([{("box-b", "dgpu-b"): "Box B, R9700", ("box-a", "both-dgpu"): "Box A, both RTX 5060 Ti", ("box-a", ""): "Box A"}[r["box"], r["device"]], name,
                      r["serving_stack"], r["value"], timing("single-pass tasks, whole request", r["model"], r["quant"], both)])
     assert tables()[3] == want
     assert len(tables()) == 4

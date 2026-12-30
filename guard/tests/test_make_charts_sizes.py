@@ -17,6 +17,7 @@ POOL = {("box-a", "dgpu-a"): (16, "16 GB"), ("box-a", "both-dgpu"): (32, "32 GB"
 LFM = ("LFM2.5-8B-A1B", "LFM2.5-24B-A2B")
 PLACES = {("box-a", "dgpu-a"): "one card", ("box-a", "both-dgpu"): "both cards", ("box-b", "dgpu-b"): "R9700"}
 ALIAS = {"qwen3.6:35b-a3b": "qwen3.6:35b-a3b-q4_K_M"}  # the tag of the log, where the bar has a shorter name
+QWEN4, VENUS = "Qwen4-35B-A3B", "Agent-Venus-35BA3B"
 RUNS = ("2026-12-29 two-card log", "2026-12-30 two-card log", "2026-12-30 R9700 llama-bench log")
 
 
@@ -130,11 +131,28 @@ def test_no_file_is_larger_than_the_memory_unless_the_note_says_where_the_rest_w
     (lambda rows: size(rows, "Agent-Venus-35BA3B").update(note="something stays in host RAM"), "its note on host RAM is none of the known ones"),
     (lambda rows: size(rows, "gemma4:12b").update(box=""), "does not say whose file it is"),
     (lambda rows: size(rows, "qwen3.8:27b").update(box="box-a", file_gb="17.11"), "qwen3.8:27b: the size is that of the file of box-a, the bar was measured on box-b"),
-    (lambda rows: size(rows, "gemma4:12b").update(quant="Q8_0"), "gemma4:12b: the size is that of Q8_0, the bar was measured with a quant that nobody recorded"),
-], ids=["no row", "twice", "empty", "zero", "words", "nan", "no quant", "size of another quant", "larger than the card", "no word on host RAM", "host RAM denied", "host RAM, nothing named", "no box", "file of the other box", "quant that the bar does not name"])
+    (lambda rows: size(rows, "gemma4:12b").update(quant="Q8_0"), "gemma4:12b: the size is that of Q8_0, the bar was measured with Q4_K_M"),
+    (lambda rows: size(rows, "gemma4:12b").update(quant="not recorded"), "gemma4:12b: the size is that of not recorded, the bar was measured with Q4_K_M"),
+    (lambda rows: size(rows, "GLM-4.7-Flash").update(quant="Q4_K_M"), "GLM-4.7-Flash: the size is that of Q4_K_M, the bar was measured with a quant that nobody recorded"),
+    (lambda rows: size(rows, VENUS).update(note=size(rows, QWEN4)["note"]), "its note on host RAM is none of the known ones"),
+    (lambda rows: size(rows, "gemma4:12b").update(note=size(rows, QWEN4)["note"]), "its note on host RAM is none of the known ones"),
+    (lambda rows: size(rows, QWEN4).update(file_gb="530"), "Qwen4-35B-A3B: a file of 530 GB does not fit 32 GB, even without the 11.52 GB in host RAM"),
+    (lambda rows: size(rows, VENUS).update(file_gb="54.2"), "Agent-Venus-35BA3B: a file of 54.2 GB does not fit 32 GB, even without the 21.76 GB in host RAM"),
+    (lambda rows: rows.append({**size(rows, "gemma4:12b"), "model": "gemma4:13b"}), "a size without a bar in chart 01: gemma4:13b"),
+], ids=["no row", "twice", "empty", "zero", "words", "nan", "no quant", "size of another quant", "larger than the card", "no word on host RAM", "host RAM denied", "host RAM, nothing named", "no box", "file of the other box", "quant that the bar does not name", "quant dropped that the bar names",
+        "quant where nobody recorded one", "note of the other split model", "note of a split model on a whole one", "530 GB with a part in host RAM",
+        "too large without the table", "size without a bar"])
 def test_a_size_that_does_not_belong_to_its_bar_is_refused(bench, change, text):
     edit(bench, SIZES, change)
     refused(bench, text)
+
+
+def test_the_part_of_qwen4_in_host_ram_has_the_size_of_the_variant_log():
+    """11.52 GB in the chart script is the 10.73 GiB that the server reported for the file of this bar."""
+    tables = {(r["file_gb"], r["ram_table_gib"]) for r in rows_of(BENCH / "qwen4_variants.csv") if r["quant"] == "UD-IQ2_XXS" and r["ram_table_gib"]}
+    assert tables == {("23.4", "10.73")}
+    script = (BENCH / "make_charts.py").read_text(encoding="utf-8")
+    assert f"stays in host RAM', {10.73 * 2 ** 30 / 1e9:.2f})" in script
 
 
 def test_chart_04_draws_the_lfm_rows_of_the_log(drawn):
@@ -179,9 +197,14 @@ def reword(rows, metric, old, new):
     (lambda rows: reword(rows, "decode", "2026-12-30", "2026-12-29"), WORDS),
     (lambda rows: lfm(rows).update(source="2026-12-30 two-card log"), WORDS),
     (lambda rows: lfm(rows).update(serving_stack="llama.cpp b1"), "chart 04 names one llama.cpp build for each box"),
+    (lambda rows: [r.update(serving_stack="llama.cpp b10456") for r in rows if r["source"] == RUNS[2]], "chart 04 names one llama.cpp build for each box"),
+    (lambda rows: reword(rows, "decode", "no other model on the card", "another model on the card"), WORDS),
+    (lambda rows: reword(rows, "decode", "no other model on the card; ", ""), WORDS),
+    (lambda rows: reword(rows, "decode", "128 tokens out", "128 tokens out; power limit 150 W"), WORDS),
+    (lambda rows: reword(rows, "decode", "128 tokens out", "128 tokens out; one card, 64 GB of host RAM"), WORDS),
 ], ids=["one row lost", "other number of runs", "another device", "twice", "not all layers", "other prompt", "prompt under decode", "other backend",
         "other runs in words", "other day",
-        "log of the other box", "other build"])
+        "log of the other box", "other build", "one build for both boxes", "card not free", "free card not stated", "power limit", "words of the other box"])
 def test_an_lfm_picture_with_a_hole_is_refused(bench, change, text):
     edit(bench, LOG, change)
     refused(bench, text)
@@ -206,6 +229,57 @@ def test_the_readme_gives_the_lfm_speeds_of_the_log():
             f"{read['R9700'][0]} and {read['R9700'][1]}") in alt
 
 
+def setup_said(page, rows):
+    """The sentence of the README on the two builds, written from the rows. Each box has one build and one backend."""
+    said = {box: {(r["serving_stack"].split()[1], r["condition"].split("; ")[0].split(", ")[2]) for r in rows.values() if r["box"] == box}
+            for box in ("box-a", "box-b")}
+    (a,), (b,) = said["box-a"], said["box-b"]
+    alt = " ".join(re.search(r"!\[([^\]]*)\]\(bench/04_cross_box\.png\)", page)[1].split())
+    return (f"Box A ran llama.cpp {a[0]} over {a[1]} and Box B {b[0]} over {b[1]}, so" in " ".join(page.split()),
+            f"Box A on llama.cpp {a[0]} with {a[1]}, Box B on {b[0]} with {b[1]}" in alt)
+
+
+def test_the_readme_and_the_caption_name_the_builds_of_the_log():
+    page = (REPO / "README.md").read_text(encoding="utf-8")
+    assert setup_said(page, lfm_rows()) == (True, True)
+    for box in ("box-a", "box-b"):
+        other = {key: {**r, "serving_stack": "llama.cpp b1"} if r["box"] == box else r for key, r in lfm_rows().items()}
+        assert setup_said(page, other) == (False, False), box
+
+
+def test_the_readme_counts_the_rows_and_tags_of_the_log():
+    page, log = " ".join((REPO / "README.md").read_text(encoding="utf-8").split()), rows_of(BENCH / LOG)
+    assert page.count(f"{len(log)} measurements over {len({r['model'] for r in log})} model tags") == 1
+    assert len(re.findall(r"\d+ measurements over \d+ model tags", page)) == 1
+
+
+def caption_figures(alt, bars):
+    """Each speed in the caption of chart 01, against the bar of its model; the first two and the last also have their rank."""
+    tps = {b["model"]: float(b["tps"]) for b in bars}
+    order = sorted(tps, key=tps.get, reverse=True)
+    lines = {"both": sum(bool(b["pair"]) for b in bars), "before": sum(bool(b["earlier"]) for b in bars)}
+    words = {7: "seven", 12: "twelve"}
+    return {"count": f"decode speed of {len(bars)} local models" in alt,
+            "first": order[0] == LFM[0] and f"LFM2.5-8B leads at {tps[LFM[0]]:.1f} tokens per second on the R9700" in alt,
+            "second": order[1] == LFM[1] and f"LFM2.5-24B follows at {tps[LFM[1]]:.1f}" in alt,
+            "qwen4": f"{QWEN4} stands at {tps[QWEN4]:.1f}," in alt,
+            "qwen3.8": f"qwen3.8:27b with drafting at {tps['qwen3.8:27b']:g}," in alt,
+            "last": order[-1] == "gemma4:31b-it-bf16" and f"the bf16 gemma4 31b ends at {tps[order[-1]]:g};" in alt,
+            "both cards": f"a line under {words.get(lines['both'])} of the names gives a run on both RTX 5060 Ti" in alt,
+            "before": f"a line under {words.get(lines['before'])} gives the best result from before 2026-12-29" in alt}
+
+
+def test_the_caption_of_chart_01_gives_the_figures_of_its_bars(drawn):
+    page = (REPO / "README.md").read_text(encoding="utf-8")
+    alt = " ".join(re.search(r"!\[([^\]]*)\]\(bench/01_peak_throughput\.png\)", page)[1].split())
+    bars = bars_of(drawn[1])
+    assert all(caption_figures(alt, bars).values()), caption_figures(alt, bars)
+    for model, claim in ((LFM[0], "first"), (LFM[1], "second"), (QWEN4, "qwen4"), ("qwen3.8:27b", "qwen3.8"), ("gemma4:31b-it-bf16", "last")):
+        moved = [{**b, "tps": float(b["tps"]) + 0.4} if b["model"] == model else b for b in bars]
+        assert [k for k, ok in caption_figures(alt, moved).items() if not ok] == [claim], model
+    assert [k for k, ok in caption_figures(alt, bars[:-1]).items() if not ok][0] == "count"
+
+
 def test_a_task_speed_may_stand_once_for_one_card_and_once_for_both(bench):
     """The box and the device belong to the key of a timing, so a second row for the same place is still refused."""
     rows = rows_of(BENCH / TIMINGS)
@@ -225,6 +299,24 @@ def test_one_card_of_box_a_has_one_task_speed(bench, change, text):
         rows.append({**one, **change})
     edit(bench, TIMINGS, fault)
     refused(bench, text)
+
+
+@pytest.mark.parametrize("fault,text", [
+    (lambda rows: rows.remove(speed(rows, "decode")), "need a decode and a whole-request speed each; only one is there for Qwen4-35B-A3B UD-Q6_K box-b dgpu-b"),
+    (lambda rows: rows.remove(speed(rows, "whole request")), "need a decode and a whole-request speed each; only one is there for Qwen4-35B-A3B UD-Q6_K box-b dgpu-b"),
+    (lambda rows: speed(rows, "decode").update(device="igpu"), "need a decode and a whole-request speed each; only one is there for"),
+    (lambda rows: speed(rows, "decode").update(device=""), "box-b has two devices, and the row does not say which one ran"),
+    (lambda rows: rows.append({**speed(rows, "decode"), "device": ""}), "box-b has two devices, and the row does not say which one ran"),
+    (lambda rows: speed(rows, "decode").update(box="box-a"), "box-a/dgpu-b is no published device"),
+    (lambda rows: speed(rows, "decode").update(box="box-a", device=""), "need a decode and a whole-request speed each; only one is there for"),
+], ids=["decode lost", "whole request lost", "one of two on another device", "no device", "copy with no device", "other box", "other box, no device"])
+def test_the_two_speeds_of_a_task_run_stay_together(bench, fault, text):
+    edit(bench, TIMINGS, fault)
+    refused(bench, text)
+
+
+def speed(rows, kind):
+    return next(r for r in rows if r["measurement"] == f"single-pass tasks, {kind}" and (r["quant"], r["device"]) == ("UD-Q6_K", "dgpu-b"))
 
 
 def test_a_row_for_both_cards_cannot_be_given_to_one(bench):
