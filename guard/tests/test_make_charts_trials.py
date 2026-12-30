@@ -773,7 +773,7 @@ def test_the_gate_line_counts_the_runs(drawn):
 
 # ---------------------------------------------------------------- the two pages
 
-README = (REPO / "README.md").read_text(encoding="utf-8")
+README = (REPO / "docs/measurements.md").read_text(encoding="utf-8")
 PAGE = (BENCH / "README.md").read_text(encoding="utf-8")
 
 
@@ -788,7 +788,7 @@ def test_the_pages_count_the_pictures_and_name_the_source():
 
 def test_the_picture_stands_after_the_table_and_its_text_is_true_of_the_rows():
     section = README.split("\n### Models tried in December 2026\n")[1].split("\n## ")[0]
-    alt = " ".join(re.search(rf"!\[([^\]]*)\]\(bench/{PICTURE}\)", section)[1].split())
+    alt = " ".join(re.search(rf"!\[([^\]]*)\]\(\.\./bench/{PICTURE}\)", section)[1].split())
     assert section.rindex("\n| ") < section.index(f"bench/{PICTURE}") < section.index("All rows are from the R9700")
     rows = rows_of(BENCH / NAME)
 

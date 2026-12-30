@@ -618,7 +618,7 @@ def test_chart_03_draws_both_units_on_one_axis(specs):
     assert not listed
     x = specs[3]["layer"][0]["encoding"]["x"]
     assert (x["field"], x["title"]) == ("gib", "gibibytes (GiB)")
-    for path in (REPO / "README.md", BENCH / "README.md"):
+    for path in (REPO / "docs/measurements.md", BENCH / "README.md"):
         text = " ".join(path.read_text(encoding="utf-8").split())
         assert "occupies **2.0×** its 9 GB" in text and "occupies **1.1× to 1.2×** its 23 GB" in text
 
@@ -657,7 +657,7 @@ def test_no_text_of_these_charts_is_set_smaller_than_11(specs, number):
 
 # ---------------------------------------------------------------- what the README says
 
-README = (REPO / "README.md").read_text(encoding="utf-8")
+README = (REPO / "docs/measurements.md").read_text(encoding="utf-8")
 SECTION = README.split("\n### Qwen4 on the two boxes\n")[1].split("\n### Drafting on the R9700\n")[0]
 NAMES = {"Qwen4-35B-A3B": "Qwen4-35B-A3B {quant}"}
 BOX = {"box-a": "Box A", "box-b": "Box B", "cloud": "cloud"}
@@ -973,13 +973,13 @@ def test_the_words_of_the_readme_are_those_of_the_csv():
 
 
 def test_every_image_of_bench_is_shown_with_a_description():
-    shown = dict((path, alt) for alt, path in re.findall(r"!\[([^\]]*)\]\((bench/[^)]+\.png)\)", README))
+    shown = dict((path, alt) for alt, path in re.findall(r"!\[([^\]]*)\]\(\.\./(bench/[^)]+\.png)\)", README))
     assert sorted(shown) == sorted(f"bench/{p.name}" for p in BENCH.glob("*.png"))
     assert all(len(alt) > 60 for alt in shown.values()), shown
 
 
 def test_the_descriptions_of_the_two_pictures_name_plotted_numbers(specs):
-    shown = dict((path, alt) for alt, path in re.findall(r"!\[([^\]]*)\]\((bench/[^)]+\.png)\)", README))
+    shown = dict((path, alt) for alt, path in re.findall(r"!\[([^\]]*)\]\(\.\./(bench/[^)]+\.png)\)", README))
     plotted = {7: {p["label"] for f in specs[7]["vconcat"] for p in f["data"]["values"]},
                8: {b["label"] for f in specs[8]["hconcat"][1:] for b in f["data"]["values"]}}
     for number, path in ((7, "bench/07_qwen4_variants.png"), (8, "bench/08_qwen4_mtp.png")):
@@ -1000,7 +1000,7 @@ def test_the_descriptions_of_the_two_pictures_name_plotted_numbers(specs):
 
 
 def test_the_description_of_chart_03_gives_the_units_of_its_labels(specs):
-    shown = dict((path, alt) for alt, path in re.findall(r"!\[([^\]]*)\]\((bench/[^)]+\.png)\)", README))
+    shown = dict((path, alt) for alt, path in re.findall(r"!\[([^\]]*)\]\(\.\./(bench/[^)]+\.png)\)", README))
     bars = specs[3]["data"]["values"]
     for model in {b["model"] for b in bars}:
         disk, used = (only(bars, model=model, kind=kind)["lbl"].split("  ")[0] for kind in ("weights on disk", "VRAM occupied"))

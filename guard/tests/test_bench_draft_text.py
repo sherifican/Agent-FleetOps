@@ -1,4 +1,4 @@
-"""The section "Drafting on the R9700" of the root README against the files it speaks of.
+"""The section "Drafting on the R9700" of docs/measurements.md against the files it speaks of.
 
 Every speed ratio, range and yes/no of its prose is computed here from `bench/draft_models.csv`. The numbers that come from run
 notes and are in no file are listed by name, so that a new one cannot slip in between the measured ones.
@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 
 REPO = Path(__file__).resolve().parents[2]
-README = (REPO / "README.md").read_text(encoding="utf-8")
+README = (REPO / "docs/measurements.md").read_text(encoding="utf-8")
 SECTION = README.split("\n### Drafting on the R9700\n")[1].split("\n### The boxes\n")[0]
 PROSE = " ".join(re.sub(r"^!\[.*$", "", SECTION, flags=re.M).split())
 QWEN4, DENSE = "Qwen4-35B-A3B", "qwen3.8:27b"
@@ -117,7 +117,7 @@ def test_no_other_number_stands_in_the_prose():
 
 
 def test_the_picture_description_names_plotted_numbers():
-    alt = re.search(r"!\[([^\]]*)\]\(bench/09_draft_models\.png\)", README)[1]
+    alt = re.search(r"!\[([^\]]*)\]\(\.\./bench/09_draft_models\.png\)", README)[1]
     plain = {m: [speed(m, "none", None, p) for p in PROMPTS[m]] for m in PROMPTS}
     top = [speed(QWEN4, NEW, 3, p) for p in PROMPTS[QWEN4]]
     for part in (f"{min(plain[QWEN4])} to {max(plain[QWEN4])} tokens per second without",
@@ -127,7 +127,7 @@ def test_the_picture_description_names_plotted_numbers():
         assert part in alt, part
 
 
-@pytest.mark.parametrize("path", ["README.md", "bench/README.md"])
+@pytest.mark.parametrize("path", ["docs/measurements.md", "bench/README.md"])
 def test_both_documents_say_that_the_tag_is_two_files(path):
     text = " ".join((REPO / path).read_text(encoding="utf-8").split())
     log = [r for r in _rows("local_model_throughput.csv") if r["model"] == DENSE and r["device"] == "dgpu-b"]
@@ -144,7 +144,7 @@ def test_the_rows_that_the_text_calls_drafted_are_above_what_the_card_allows_wit
     log = [r for r in _rows("local_model_throughput.csv") if r["model"].startswith(DENSE) and r["device"] == "dgpu-b"]
     old = [float(r["tok_per_sec"]) for r in log if r["condition"][:7] in ("2026-08", "2026-09")]
     assert len(old) >= 5 and min(old) == 46 and max(old) == 74.6
-    for path in ("README.md", "bench/README.md"):
+    for path in ("docs/measurements.md", "bench/README.md"):
         text = " ".join((REPO / path).read_text(encoding="utf-8").split())
         assert "640 GB/s" in text and "16.8 GB" in text and "about 40" in text
         # No log shows how the runs of August and September were set, so both pages must call it an inference.

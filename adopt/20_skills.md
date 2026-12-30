@@ -31,7 +31,7 @@ test -s adopt-scratch/inventory.md && find skills -mindepth 2 -maxdepth 2 -name 
 
 Create the adopter's routing table in its durable agent-rule location. For each task class, record: capability, primary candidate, fallback, serving path, context/step limit, evidence command or evaluation artifact, date, and known failure mode. Record a negative result rather than silently retrying it later. Prefer the cheapest capable local model; use cloud work as an explicit escalation for hard or long work.
 
-Before copying a routing table, fill the [budget-tier row](../README.md#why-the-routing-table-looks-like-that) that matches `adopt-scratch/inventory.md`.
+Before copying a routing table, fill the [budget-tier row](../docs/skill-patterns.md#why-the-routing-table-looks-like-that) that matches `adopt-scratch/inventory.md`.
 
 **ADOPTER COMMAND:**
 

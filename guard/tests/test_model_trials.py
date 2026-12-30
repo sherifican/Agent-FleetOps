@@ -1,7 +1,7 @@
 """`bench/model_trials.csv` and the two sections that speak of it.
 
 The file holds one row for each run of the model trials of December 2026. This test says what a row may hold, and works out again from
-the rows every number of the table "Models tried in December 2026" in the root README and the points that the operating log gives for
+the rows every number of the table "Models tried in December 2026" in docs/measurements.md and the points that the operating log gives for
 the same models. It cannot say whether a row agrees with the run record it was copied from: the records are not in this repository.
 """
 
@@ -50,7 +50,7 @@ def _read(name):
 HEADER, *CELLS = _read("model_trials.csv")
 ROWS = [dict(zip(HEADER, cells)) for cells in CELLS]
 LOG = [dict(zip(_read("local_model_throughput.csv")[0], cells)) for cells in _read("local_model_throughput.csv")[1:]]
-README = (REPO / "README.md").read_text(encoding="utf-8")
+README = (REPO / "docs/measurements.md").read_text(encoding="utf-8")
 SECTION = re.split(r"\n#{2,3} ", README.split("\n### Models tried in December 2026\n")[1])[0]
 PROSE = " ".join(re.sub(r"^\|.*$", "", SECTION, flags=re.M).split())
 BENCH = (REPO / "bench" / "README.md").read_text(encoding="utf-8")
@@ -146,7 +146,7 @@ def test_both_models_of_the_one_shot_trial_had_the_same_runs():
             assert sorted(one) == sorted(other) and len(one) == n
 
 
-# ---------------------------------------------------------------- the table of the root README
+# ---------------------------------------------------------------- the table of docs/measurements.md
 
 CONTROL = {GLIMMER: (TOOL_25, "effort low", QWEN4, "Qwen4", "Better than"), VENUS: (TOOL_26, "off", QWEN4, "Qwen4", "As good as"),
            ITERA: (LONG, "off", DENSE, "qwen3.8", "Better than")}

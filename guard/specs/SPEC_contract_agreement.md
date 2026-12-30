@@ -119,8 +119,10 @@ this constant — that is the point: the extension becomes a deliberate, reviewa
 
 **Exit 2 must never be silently folded into 0.** A surface that did not get checked is absent, and
 absent must be loud — a gate that quietly skips a file it cannot parse is worse than no gate, because it
-reports success. Print an explicit `UNMEASURED: <surface> — <reason>` line for each, and let exit 2
-dominate exit 1 only when there are no real disagreements (report both, exit 2 if any unmeasured).
+reports success. Print an explicit `UNMEASURED: <surface> — <reason>` line for each. When a run finds a real
+disagreement and also a surface that it could not read, it prints both and exits 2.
+
+`examples/demo_contract_verdicts.py` shows the three answers on temporary copies of the four surfaces.
 
 Print a one-line summary per vocabulary when clean, e.g. `ACTIONS: 4 surfaces agree (7 values)`, so a
 clean run still produces evidence it actually looked at something. A silent green light is not evidence.

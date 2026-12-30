@@ -12,10 +12,10 @@ from pathlib import Path
 import pytest
 
 REPO = Path(__file__).resolve().parents[2]
-README = " ".join((REPO / "README.md").read_text(encoding="utf-8").split())
+README = " ".join((REPO / "docs/measurements.md").read_text(encoding="utf-8").split())
 NOTES = " ".join((REPO / "bench" / "README.md").read_text(encoding="utf-8").split())
 CARD_GB = 16311 * 1024 ** 2 / 1e9  # what the driver reports for one RTX 5060 Ti 16 GB, before its own reserve
-# File sizes: the first group is in the root README or in the log, the second I read on Box A on 2026-12-29.
+# File sizes: the first group is in docs/measurements.md or in the log, the second I read on Box A on 2026-12-29.
 SIZES = {
     "LFM2.5-8B-A1B": 5.2, "LFM2.5-24B-A2B": 14.53, "Ornith-1.0-9B": 5.6, "gemma4:12b": 7.6, "deepseek-r1:14b": 9.0, "Ornith-1.0-35B": 21.0,
     "Ornith-1.0-35B-A3B-MoE-Q4": 21.0, "GLM-4.7-Flash-GGUF": 18.31, "qwen3.6:35b-a3b-q4_K_M": 23.94, "Qwen4-35B-A3B": 23.4, "Muse-Glimmer-1.5-30B": 15.69,

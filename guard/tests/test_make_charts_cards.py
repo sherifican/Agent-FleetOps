@@ -18,7 +18,7 @@ SOURCE = "2026-12-29 two-card log"
 SOURCES = (SOURCE, "2026-12-30 two-card log")  # LFM2.5-24B-A2B was run a day later
 NEW_DAYS = ("2026-12-29", "2026-12-30")
 SIDE = {"dgpu-a": "one RTX 5060 Ti", "both-dgpu": "both RTX 5060 Ti"}
-README = " ".join((REPO / "README.md").read_text(encoding="utf-8").split())
+README = " ".join((REPO / "docs/measurements.md").read_text(encoding="utf-8").split())
 CODER = "qwen3-coder:30b"
 
 
@@ -228,8 +228,22 @@ def test_the_readme_gives_the_ratios_of_the_log():
     assert "and read {} to {} times as fast.".format(*ends(part, "prefill", 1)) in README
 
 
+def test_the_front_page_gives_the_same_two_ratios():
+    page = " ".join((REPO / "README.md").read_text(encoding="utf-8").split())
+    section = page.split("## Measured on two boxes ")[1].split(" ## ")[0]
+    # Only the item about the ratios: the hardware table below it has numbers of its own (PCIe 4.0, PCIe 3.0).
+    assert section.count("- **What fits decides more than the card's name.** ") == 1
+    section = section.split("- **What fits decides more than the card's name.** ")[1].split(" - **")[0]
+    ends = []
+    for wanted, places in ((True, 2), (False, 1)):
+        values = [ratio(cells, "decode") for cells in pairs().values() if fits(cells) is wanted]
+        ends += [f"{min(values):.{places}f}", f"{max(values):.{places}f}"]
+    assert re.findall(r"(?<![\w.])\d+\.\d+(?![\w.])", section) == ends
+    assert "{} to {} times for writing. For a model that does not fit on one card it is {} to {} times.".format(*ends) in section
+
+
 def test_the_alternative_text_gives_the_speeds_of_the_log():
-    alt = " ".join(re.search(rf"!\[([^\]]*)\]\(bench/{re.escape(PICTURE)}\)", (REPO / "README.md").read_text(encoding="utf-8"))[1].split())
+    alt = " ".join(re.search(rf"!\[([^\]]*)\]\(\.\./bench/{re.escape(PICTURE)}\)", (REPO / "docs/measurements.md").read_text(encoding="utf-8"))[1].split())
     found = pairs()
     for model, words in ((CODER, "qwen3-coder 30b goes from {} to {} tokens per second"), ("qwen3.8:27b", "qwen3.8 27b from {} to {}"),
                          ("gemma4:31b-it-qat", "gemma4 31b from {} to {}")):
@@ -363,7 +377,7 @@ def test_a_pair_of_chart_01_that_is_no_pair_is_refused(bench, change, text):
 
 
 def picture_text(name):
-    return " ".join(re.search(rf"!\[([^\]]*)\]\(bench/{re.escape(name)}\)", (REPO / "README.md").read_text(encoding="utf-8"))[1].split())
+    return " ".join(re.search(rf"!\[([^\]]*)\]\(\.\./bench/{re.escape(name)}\)", (REPO / "docs/measurements.md").read_text(encoding="utf-8"))[1].split())
 
 
 def test_the_page_describes_chart_01_as_it_is_drawn(drawn):
@@ -426,7 +440,7 @@ def test_the_cross_box_text_gives_the_speeds_of_the_log():
     both = {m: day[m, "both-dgpu"] for m in boxb}
     assert (f"behind on the two sparse models, {boxb[sparse]} to {both[sparse]} and {boxb[coder]} to {both[coder]}, and ahead on the "
             f"two dense ones, {boxb[dense]} to {both[dense]} and {boxb[qwen]} to {both[qwen]}.") in README
-    alt = " ".join(re.search(r"!\[([^\]]*)\]\(bench/04_cross_box\.png\)", (REPO / "README.md").read_text(encoding="utf-8"))[1].split())
+    alt = " ".join(re.search(r"!\[([^\]]*)\]\(\.\./bench/04_cross_box\.png\)", (REPO / "docs/measurements.md").read_text(encoding="utf-8"))[1].split())
     assert f"{both[sparse]} against {boxb[sparse]} for gemma4 26b and {both[coder]} against {boxb[coder]} for qwen3-coder" in alt
     one = [day[m, "dgpu-a"] for m in (sparse, dense, coder, qwen)]
     assert "one card of Box A with a part of the model on the CPU gives {}, {}, {} and {};".format(*one) in alt

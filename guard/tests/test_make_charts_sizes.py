@@ -217,7 +217,7 @@ def test_an_lfm_picture_with_a_hole_is_refused(bench, change, text):
 
 
 def test_the_readme_gives_the_lfm_speeds_of_the_log():
-    page, rows = (REPO / "README.md").read_text(encoding="utf-8"), lfm_rows()
+    page, rows = (REPO / "docs/measurements.md").read_text(encoding="utf-8"), lfm_rows()
     text = " ".join(page.split())
 
     def speeds(metric, place, form):
@@ -228,7 +228,7 @@ def test_the_readme_gives_the_lfm_speeds_of_the_log():
     read = {place: speeds("prefill", place, ",.0f") for place in PLACES.values()}
     assert (f"{read['both cards'][0]} and {read['both cards'][1]} tok/s, against {read['R9700'][0]} and {read['R9700'][1]} on the R9700 and "
             f"{read['one card'][0]} and {read['one card'][1]} on one card.") in text
-    alt = " ".join(re.search(r"!\[([^\]]*)\]\(bench/04_cross_box\.png\)", page)[1].split())
+    alt = " ".join(re.search(r"!\[([^\]]*)\]\(\.\./bench/04_cross_box\.png\)", page)[1].split())
     whole = {place: speeds("decode", place, ".0f") for place in PLACES.values()}
     assert (f"{whole['R9700'][0]} and {whole['R9700'][1]} tokens per second against {whole['both cards'][0]} and {whole['both cards'][1]} on both "
             f"cards of Box A, and both cards read a prompt fastest, {read['both cards'][0]} and {read['both cards'][1]} against "
@@ -240,13 +240,13 @@ def setup_said(page, rows):
     said = {box: {(r["serving_stack"].split()[1], r["condition"].split("; ")[0].split(", ")[2]) for r in rows.values() if r["box"] == box}
             for box in ("box-a", "box-b")}
     (a,), (b,) = said["box-a"], said["box-b"]
-    alt = " ".join(re.search(r"!\[([^\]]*)\]\(bench/04_cross_box\.png\)", page)[1].split())
+    alt = " ".join(re.search(r"!\[([^\]]*)\]\(\.\./bench/04_cross_box\.png\)", page)[1].split())
     return (f"Box A ran llama.cpp {a[0]} over {a[1]} and Box B {b[0]} over {b[1]}, so" in " ".join(page.split()),
             f"Box A on llama.cpp {a[0]} with {a[1]}, Box B on {b[0]} with {b[1]}" in alt)
 
 
 def test_the_readme_and_the_caption_name_the_builds_of_the_log():
-    page = (REPO / "README.md").read_text(encoding="utf-8")
+    page = (REPO / "docs/measurements.md").read_text(encoding="utf-8")
     assert setup_said(page, lfm_rows()) == (True, True)
     for box in ("box-a", "box-b"):
         other = {key: {**r, "serving_stack": "llama.cpp b1"} if r["box"] == box else r for key, r in lfm_rows().items()}
@@ -281,8 +281,8 @@ def caption_figures(alt, bars):
 
 
 def test_the_caption_of_chart_01_gives_the_figures_of_its_bars(drawn):
-    page = (REPO / "README.md").read_text(encoding="utf-8")
-    alt = " ".join(re.search(r"!\[([^\]]*)\]\(bench/01_peak_throughput\.png\)", page)[1].split())
+    page = (REPO / "docs/measurements.md").read_text(encoding="utf-8")
+    alt = " ".join(re.search(r"!\[([^\]]*)\]\(\.\./bench/01_peak_throughput\.png\)", page)[1].split())
     bars = bars_of(drawn[1])
     assert all(caption_figures(alt, bars).values()), caption_figures(alt, bars)
     for model, claim in ((LFM[0], "first"), (LFM[1], "second"), (QWEN4, "qwen4"), ("qwen3.8:27b", "qwen3.8"), ("gemma4:31b-it-bf16", "last")):
@@ -349,7 +349,7 @@ def test_the_two_speeds_of_a_task_run_are_of_the_same_run():
 
 
 def test_the_readme_counts_the_bars_and_gives_the_size_band():
-    page = " ".join((REPO / "README.md").read_text(encoding="utf-8").split())
+    page = " ".join((REPO / "docs/measurements.md").read_text(encoding="utf-8").split())
     sizes = {r["model"]: r for r in rows_of(BENCH / SIZES)}
     tags = {r["model"] for r in rows_of(BENCH / LOG)}
     assert f"The bars are {len(sizes)} of the {len(tags)} tags in the operating log" in page
@@ -362,7 +362,7 @@ def test_the_readme_counts_the_bars_and_gives_the_size_band():
 
 def test_the_paragraph_on_the_lfm_models_gives_each_speed_with_its_model():
     """The paragraph itself and not the caption, so that one cannot cover for the other."""
-    page, rows = (REPO / "README.md").read_text(encoding="utf-8"), lfm_rows()
+    page, rows = (REPO / "docs/measurements.md").read_text(encoding="utf-8"), lfm_rows()
     start = page.index("The lower part of the picture has the two LFM2.5 models")
     text = " ".join(page[start:page.index("\n\n", start)].split())
     small, large = (float(rows[m, "decode", "R9700"]["tok_per_sec"]) for m in LFM)

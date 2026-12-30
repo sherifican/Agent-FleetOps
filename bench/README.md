@@ -113,7 +113,7 @@ Chart 06 renders a stock-only preview labeled “undervolt: not yet measured,”
 ## Qwen4
 
 I ran `Qwen4-35B-A3B` between 2026-12-06 and 2026-12-09 on both boxes, and on 2026-12-29 and 2026-12-30 on both cards of Box A; the tool loop of qwen3.6:35b-a3b that stands
-beside it is from 2026-12-10. The [root README](../README.md#qwen4-on-the-two-boxes) has the results and what I use the
+beside it is from 2026-12-10. The [root README](../docs/measurements.md#qwen4-on-the-two-boxes) has the results and what I use the
 model for; this section says what the files hold. A `condition` or `note` cell starts with the local date and the
 serving program of its run and gives the settings that the run records hold; "not recorded" means that I looked and
 found none.
@@ -166,7 +166,7 @@ older row are not a controlled pair either.
 
 **`draft_models.csv`** has one row for each model, drafter, draft length and prompt, 48 rows in all, all on `dgpu-b`
 with `llama-server b12997`, one request at a time, temperature 0, thinking off. The [root
-README](../README.md#drafting-on-the-r9700) has the results. `draft` is `none`, the head in the model file, a separate
+README](../docs/measurements.md#drafting-on-the-r9700) has the results. `draft` is `none`, the head in the model file, a separate
 MTP file, or the DFlash2 drafter; `draft_max` is the most tokens it may guess in one step. `tok_per_sec` is the median
 of `n_runs` runs, and `lowest` and `highest` are the slowest and the fastest of them. `drafts_accepted` and
 `drafts_offered` are counts of one run, or a range when the runs differed. `same_text_as_no_draft` says whether the
@@ -186,7 +186,7 @@ These speeds are not in the operating log, except where a row of `qwen3.8:27b` s
 288 rows. A row is one run: one model with one setting on one task with one seed. Two rows of 2026-12-20 are not: in one
 the server did not start, so it stands for three prompts, and in the other the server had already stopped, so the prompt
 never reached the model. Their `note` says so. The decisions are in the [root
-README](../README.md#models-tried-in-december-2026), the decode speeds of the three new models in
+README](../docs/measurements.md#models-tried-in-december-2026), the decode speeds of the three new models in
 `local_model_throughput.csv`.
 
 **Runs that failed are rows.** `status` is `scored`, `no answer` or `out of memory`. A run without an answer has empty
