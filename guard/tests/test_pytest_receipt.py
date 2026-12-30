@@ -125,6 +125,76 @@ def test_the_selftest_passes():
     assert code == 0 and "FAIL" not in out, out
 
 
+# --- an expected number of tests ------------------------------------------------------------------
+
+THREE = "import pytest\ndef test_a(): pass\n@pytest.mark.skip\ndef test_b(): pass\ndef test_c(): assert False\n"
+
+
+def _deselected(tmp_path):
+    """pytest's own report of a run in which the failing test was left out."""
+    (tmp_path / "test_x.py").write_text(THREE)
+    env = dict(os.environ, PYTEST_ADDOPTS="", PYTEST_DISABLE_PLUGIN_AUTOLOAD="1")
+    p = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "--junitxml=r.xml",
+                        "--deselect", "test_x.py::test_c", "test_x.py"], cwd=tmp_path, env=env,
+                       capture_output=True, text=True, timeout=60)
+    assert p.returncode == 0 and "1 deselected" in p.stdout, p.stdout + p.stderr
+    return tmp_path / "r.xml"
+
+
+def test_a_test_that_was_left_out_shows_only_against_an_expected_number(tmp_path):
+    report = _deselected(tmp_path)
+    line = "passed=1 tests=2 failures=0 errors=0 skipped=1\n"
+    # The named limit: without a number the report of the shorter run is accepted.
+    assert _receipt(report) == (0, "pytest receipt: " + line, "")
+    assert _receipt(report, "--tests", "3") == (
+        2, "pytest receipt: UNMEASURED, the report holds 2 of at least 3 expected tests: " + line, "")
+    # A skipped test is in the report, so two are there.
+    assert _receipt(report, "--tests", "2") == (0, "pytest receipt: " + line, "")
+
+
+@pytest.mark.parametrize("wanted,want", [("1", 0), ("2", 0), ("3", 0), ("4", 2), ("10", 2), ("9" * 18, 2)])
+def test_the_expected_number_is_a_lower_bound_on_the_records(tmp_path, wanted, want):
+    """The records are counted, not `tests`: pytest adds every passed subtest to that."""
+    path = tmp_path / "r.xml"
+    path.write_text(_suite("50", cases=PASSED + SKIPPED).replace("</testsuites>", _suite("50").replace("<testsuites>", "")))
+    code, out, err = _receipt(path, "--tests", wanted)
+    assert code == want and err == "" and out.count("\n") == 1, (code, out, err)
+    assert ("holds 3 of at least %s expected tests: " % wanted in out) == (want == 2), out
+
+
+def test_a_failure_is_named_before_a_missing_test(tmp_path):
+    path = tmp_path / "r.xml"
+    path.write_text(_suite("3", cases=PASSED + FAILED))
+    code, out, _ = _receipt(path, "--tests", "9")
+    assert code == 2 and "holds failed tests" in out and "expected" not in out, out
+
+
+@pytest.mark.parametrize("cases", [SKIPPED, PASSED], ids=["by-the-records", "only-by-the-totals"])
+def test_no_passed_test_is_named_before_a_missing_test(tmp_path, cases):
+    path = tmp_path / "r.xml"
+    path.write_text(_suite("1", skipped="1", cases=cases))
+    code, out, _ = _receipt(path, "--tests", "9")
+    assert code == 2 and "no test passed" in out and "expected" not in out, out
+
+
+@pytest.mark.parametrize("args", [
+    *(("--tests", n) for n in ("", "0", "00", "-1", "+1", "1.0", "1e1", " 1", "1\n", "1_0", "\u0663", "x", "9" * 19)),
+    ("--tests",), ("--tests=1",), ("--test", "1"), ("--tests", "1", "x"), ("--tests", "1", "--tests", "2")])
+def test_a_number_that_is_not_a_count_checks_nothing(tmp_path, args):
+    """0 would accept any report, as if no number had been given."""
+    path = tmp_path / "r.xml"
+    path.write_text(_suite())
+    code, out, err = _receipt(path, *args)
+    assert code == 2 and out == "" and err.startswith("usage: ") and "--tests" in err, (code, out, err)
+
+
+def test_the_limit_is_written_down_where_the_script_is_described():
+    said = " ".join(SCRIPT.read_text(encoding="utf-8").split('"""')[1].split())
+    guide = " ".join((REPO / "guard" / "README.md").read_text(encoding="utf-8").split())
+    for text in (said, guide):
+        assert "`--deselect`" in text and "`--tests <number>`" in text, text[:80]
+
+
 # --- the workflow --------------------------------------------------------------------------------
 
 STAND_IN = """#!/usr/bin/env bash

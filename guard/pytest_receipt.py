@@ -23,6 +23,8 @@ means that this script could not do its work, for example could not print; read 
 
 WHAT IT DOES NOT SEE: a session that was ended early but in order, for example by
 `pytest.exit(..., returncode=0)`. pytest still writes the report then, with the tests that ran.
+Tests that were left out of the run, for example with `--deselect`, `-k` or `-m`, leave no trace in the report either. With
+`--tests <number>` the script asks for the records of at least that many tests; without it, nobody has said how many there are.
 
 GUARD-CLASS: guard — a pytest run with exit 0 in which no test passed must not count as ok
 """
@@ -56,7 +58,7 @@ def read_report(path):
     return totals, [{child.tag for child in case} for suite in suites for case in suite.iter("testcase")]
 
 
-def check(path):
+def check(path, wanted=0):
     """Return (exit status, one line for the reader)."""
     try:
         totals, cases = read_report(path)
@@ -66,20 +68,22 @@ def check(path):
     line = "passed=%d " % passed + " ".join("%s=%d" % item for item in totals.items())
     if totals["failures"] or totals["errors"] or any(tags & {"failure", "error"} for tags in cases):
         return 2, "UNMEASURED, pytest exited 0 but its report holds failed tests: " + line
-    if passed > 0 and any("skipped" not in tags for tags in cases):
-        return 0, line
-    return 2, "UNMEASURED, no test passed: " + line
+    if passed <= 0 or all("skipped" in tags for tags in cases):
+        return 2, "UNMEASURED, no test passed: " + line
+    if len(cases) < wanted:
+        return 2, "UNMEASURED, the report holds %d of at least %d expected tests: " % (len(cases), wanted) + line
+    return 0, line
 
 
 def _selftest():
     failures = []
 
-    def case(name, want, text):
+    def case(name, want, text, wanted=0):
         path = os.path.join(td, "report.xml")
         if text is not None:
             with open(path, "w", encoding="utf-8") as fh:
                 fh.write(text)
-        ok = check(path)[0] == want
+        ok = check(path, wanted)[0] == want
         print(f"   {'ok  ' if ok else 'FAIL'}  {name}")
         if not ok:
             failures.append(name)
@@ -110,6 +114,8 @@ def _selftest():
         case("a missing number is unmeasured", 2, '<testsuite tests="3" failures="0" errors="0"/>')
         case("a negative number is unmeasured", 2, suite(1, 0, 0, -1))
         case("a number that is not whole is unmeasured", 2, suite("1.5", 0, 0, 0))
+        case("one record of two expected tests is unmeasured", 2, suite(1, 0, 0, 0), wanted=2)
+        case("one record of one expected test is accepted", 0, suite(1, 0, 0, 0), wanted=1)
 
     if failures:
         print(f"SELFTEST FAILED ({len(failures)}): " + ", ".join(failures))
@@ -122,10 +128,11 @@ def _selftest():
 def main(argv):
     if argv == ["--selftest"]:
         return _selftest()
-    if len(argv) != 1:
-        print("usage: guard/pytest_receipt.py <junitxml file> | --selftest", file=sys.stderr)
+    counted = len(argv) == 3 and argv[1] == "--tests" and re.fullmatch("[0-9]{1,18}", argv[2]) and int(argv[2]) > 0
+    if len(argv) != 1 and not counted:
+        print("usage: guard/pytest_receipt.py <junitxml file> [--tests <number>] | --selftest", file=sys.stderr)
         return 2
-    code, line = check(argv[0])
+    code, line = check(argv[0], int(argv[2]) if counted else 0)
     print("pytest receipt: " + re.sub(r"(?ai)(##(?:vso)?)\[", r"\1\\x5b", line))      # an error text can quote the report
     return code
 
