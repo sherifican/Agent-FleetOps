@@ -69,7 +69,7 @@ loaded as 5435 / 5315 MiB across both, while `lfm:8b` at 5.2 GB stayed on a sing
 
 The bars are 25 of the 27 tags in the operating log, each with its own prompt, serving stack and
 run count, so the order of the bars is no ranking of models. The bar of `qwen3.8:27b`, 86.05 tok/s, is a run
-with drafting; without it the same file gives about 31 on that card ([why](#drafting-on-the-r9700)). Three bars are
+with drafting; without it the same file gives about 31 on that card ([why](#drafting)). Three bars are
 trials of December 2026: `Agent-Venus-35BA3B` and `IteraCoder-27B-v3`, which I did not adopt, and
 `Muse-Glimmer-1.5-30B`, which I keep in reserve. The bar of `Qwen4-35B-A3B` is its
 fastest run without multi-token prediction: 93.7 tok/s with the UD-IQ2_XXS quant on both RTX 5060 Ti (n=2).
@@ -124,7 +124,7 @@ ollama to draft up to 4 tokens with the MTP head of the file; the definition on 
 August run. That it drafted is my inference from its speed: AMD gives 640 GB/s as the peak memory bandwidth of this
 card, the file has 16.8 GB, and a dense model reads nearly all of it for each token, so I estimate at most about 40
 tok/s without drafting. Measured in December without drafting, the same file gave 30.8 tok/s ([chart
-09](#drafting-on-the-r9700); other prompts, another server). So the +242% compares a card, a file and very probably
+09](#drafting); other prompts, another server). So the +242% compares a card, a file and very probably
 drafting at once, and I cannot say how much each of them gave. The same holds for **every** comparison of this tag
 between the boxes on this page: chart 04, and the dense rows of the power study.
 
@@ -190,8 +190,8 @@ b10456 over CUDA and Box B b10656 over Vulkan, so these are speeds of the two se
 Qwen4 UD-IQ4_XS ran on llama.cpp b12997 in all three places. Both cards of Box A and the R9700 are close when it writes, 93.07 and
 89.52 tok/s, and the R9700 reads a prompt faster, 3,690 against 3,026. One card of Box A gives 57.8 and 382: the model does not fit
 it, and the experts of 12 layers are on the CPU. The runs on one card are from 2026-12-06 and those on both from 2026-12-29, so
-read the difference as one between two setups. The picture rounds these speeds to whole numbers; charts 02 and 05 show the
-same runs with decimals.
+read the difference as one between two setups. The picture rounds these speeds to whole numbers. With decimals, chart 02 has the
+writing speeds of one card and of both, and chart 05 that of the R9700.
 
 ![Generation speed of four model tags on Box A and on Box B, with run counts: both cards of Box A lead on the two sparse models, 109.48 against 105.2 for gemma4 26b and 135.4 against 111.7 for qwen3-coder, and Box B leads on the two dense ones; one card of Box A with a part of the model on the CPU gives 76.09, 5.19, 66.92 and 9.88; of the August runs on Box A the log names a device for gemma4 26b only; the 46.0 against 21.2 of qwen3.8 27b is two different files, one of them set to draft. Below, the two LFM2.5 models, Box A on llama.cpp b10456 with CUDA, Box B on b10656 with Vulkan: the R9700 writes fastest, 307 and 208 tokens per second against 287 and 186 on both cards of Box A, and both cards read a prompt fastest, 13,654 and 6,038 against 8,895 and 4,534; Qwen4 UD-IQ4_XS writes 93 on both cards, 90 on the R9700 and 58 on one card with the experts of 12 layers on the CPU, and reads a prompt at 3,026, 3,690 and 382](../bench/04_cross_box.png)
 
@@ -276,9 +276,9 @@ Two of the 1 Hz readings in this telemetry file are above the 300 W cap, 302 W a
 
 My planned Box B ladder is −60/−80/−100/−120 mV at 300 W, with greedy golden-output checks, kernel-log monitoring, a junction-temperature abort rule and a long hot run before accepting a setting. Silent output corruption matters even when nothing crashes. A lower power-cap arm is only a possibility; neither arm has run. Box A stays stock.
 
-![Stock decode and prefill speeds of a sparse and a dense model on both boxes and of Qwen4 on Box B, ten bars with n=5 each; undervolt not yet measured](../bench/06_undervolt_vs_stock.png)
+![Stock decode and prefill speeds of a sparse and a dense model on both boxes and of Qwen4 on Box B, ten bars with n=5 each. The two Qwen4 bars are from 2026-12-30, on ollama 0.40.21 with MTP drafting on. Undervolt not yet measured](../bench/06_undervolt_vs_stock.png)
 
-Chart 06 reads `bench/power_undervolt.csv`: one panel per box, with separate decode and prefill facets and sample sizes on every bar. Today it shows ten stock bars, two of them Qwen4 on Box B from a later day and a newer server, and “undervolt: not yet measured”; Box A is marked “stock only; no tuning planned.” I keep the sustain and post-reboot parity rows in the CSV, outside the plot. Actual comparison bars require measured ladder rows with setting-specific correctness and hot-run acceptance evidence.
+Chart 06 reads `bench/power_undervolt.csv`: one panel per box, with separate decode and prefill facets and sample sizes on every bar. Today it shows ten stock bars, two of them Qwen4 on Box B from 2026-12-30, on ollama 0.40.21 and with drafting from the MTP head of its file on, and “undervolt: not yet measured”; Box A is marked “stock only; no tuning planned.” I keep the sustain and post-reboot parity rows in the CSV, outside the plot. Actual comparison bars require measured ladder rows with setting-specific correctness and hot-run acceptance evidence.
 
 I list the six instrument defects exposed by running the harness in [bench/README.md](../bench/README.md#power-and-undervolt).
 
@@ -329,7 +329,7 @@ session held about 1.1 GB of it, and 12 layers on the CPU, which fit on a quiet 
 against 90.8 on code and 121.2 against 92.2 on prose, 1.51× and 1.31×, with 72% and 56% of the drafts kept. **MTP changes the
 text of the answer, at temperature 0 too, and I have not measured whether it changes the quality.** I leave it off for
 work. One code prompt and one prose prompt are the whole sample. A newer file for the prediction, on four prompts, is
-under [drafting](#drafting-on-the-r9700).
+under [drafting](#drafting).
 
 ![Bar chart of Qwen4 with multi-token prediction off and on, for a code prompt and a prose prompt. R9700: about 86 off, 120 to 121 on for code and 99 to 108 on for prose. iGPU: 46 off, 65.4 and 54.4 on. One RTX 5060 Ti: 56.7 and 56.6 off with 13 layers on the CPU, where prediction does not fit; best with prediction 71.2 and 60.1. Both RTX 5060 Ti: 90.8 and 92.2 off, 137.1 and 121.2 on](../bench/08_qwen4_mtp.png)
 
@@ -478,7 +478,7 @@ No local answer is final here, whichever model wrote it: a cloud model or a test
 and conditions are in `bench/qwen4_variants.csv`, `bench/qwen4_mtp.csv`, `bench/qwen4_tasks.csv` and
 `bench/qwen4_timings.csv`; [bench/README.md](../bench/README.md#qwen4) says how to read them.
 
-### Drafting on the R9700
+### Drafting
 
 Drafting means that something fast guesses the next tokens and the model checks the guesses in one step. The guess comes
 from the model's own multi-token head (MTP) or from a separate draft model. Chart 09 has two models on the
@@ -486,7 +486,7 @@ R9700, each without drafting and with several drafters, on four prompts, and one
 ran at a time, at temperature 0 and with thinking off. A cell is the median of six runs, of three or, on Box A, of two; `bench/draft_models.csv` has the lowest and the highest
 run as well.
 
-![Decode speed of two models on the R9700 without drafting and with each drafter, on four prompts. Qwen4-35B-A3B: 84.1 to 84.9 tokens per second without, up to 145.4 on code, 112.4 on prose, 164.0 on an edit and 168.4 on JSON with the newer MTP file. qwen3.8:27b: 30.7 to 30.8 without, 87.1 on code with its own head at 4 tokens and 109.0 with DFlash2 at 7. The same tag on one RTX 5060 Ti with a part of the model on the CPU: 5.2 to 5.4 without, 13.7 on code, 8.0 on prose, 15.7 on the table and 13.7 on math with its own head at 4](../bench/09_draft_models.png)
+![Decode speed of two models on the R9700 without drafting and with each drafter, on four prompts. Qwen4-35B-A3B: 84.1 to 84.9 tokens per second without, up to 145.4 on code, 112.4 on prose, 164.0 on an edit and 168.4 on JSON with the newer MTP file. qwen3.8:27b: 30.7 to 30.8 without, 87.1 on code with its own head at 4 tokens and 109.0 with DFlash2 at 7. The same tag, but another file, with ollama on one RTX 5060 Ti and a part of the model on the CPU: 5.2 to 5.4 without a draft and 14.1 of 19.9 GB on the card; 13.7 on code, 8.0 on prose, 15.7 on the table and 13.7 on math with its own head at 4 and 12.2 of 19.6 GB on the card](../bench/09_draft_models.png)
 
 **Qwen4-35B-A3B, UD-Q6_K.** The publisher has a separate MTP file of 2026-12-07. Used with up to 3 drafted tokens it is
 the fastest setting on all four prompts: 1.22× the built-in head at 2 tokens on code, 1.08× on prose, 1.20× on the edit
@@ -504,12 +504,13 @@ beats the head at 4 on code, table and math, by 1.19× to 1.36×, and loses on p
 days. I first compared DFlash2 with no drafting at all, which made it look far better than it is against what the server
 did already. I keep the head.
 
-**qwen3.8:27b on one RTX 5060 Ti.** The file does not fit this card, so ollama 0.40.12 left a part of it on the CPU. The
-head at 4 tokens, set in the request, gave about 2.5 times the speed without drafting on code, 1.5 times on prose, 3.0
-times on the table and 2.7 times on math, with the same prompts as above. It kept 38% of the drafts on prose and 83% to 100% on the other
-three. Two things got worse: less of the model fitted on the card, 12.2 GB against 14.1, and the prompt was read at 70%
-to 76% of the speed without drafting (from my run notes, not in these files). The prompts were short, and with a long
-one the slower reading can cost more than the drafts give; I have not measured that.
+**qwen3.8:27b on one RTX 5060 Ti.** The file does not fit this card, so ollama 0.40.12 left a part of it on the CPU, and
+the two settings differ in more than the draft. Without drafting 14.1 of 19.9 GB were on the card; with the head at 4
+tokens, set in the request, it was 12.2 of 19.6 GB. The setting with the head ran at about 2.5 times the speed of the one
+without on code, 1.5 times on prose, 3.0 times on the table and 2.7 times on math, with the same prompts as above. It
+kept 38% of the drafts on prose and 83% to 100% on the other three. The prompt was read more slowly, at 70% to 76% of the
+speed without drafting (from my run notes, not in these files). The prompts were short, and with a long one the slower
+reading can cost more than the drafts give; I have not measured that.
 
 **Limits.** Drafting can change the text at temperature 0. With Qwen4 the edit and the JSON came out the same as without
 drafting, and the code and the prose did not, with every drafter. With qwen3.8:27b all four texts were the same at 3

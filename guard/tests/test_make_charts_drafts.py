@@ -502,7 +502,9 @@ def test_a_condition_that_names_no_known_program_after_the_date_is_refused(bench
     check_refused(bench, change, "row 1", "the condition does not name a known program after the date")
 
 
-@pytest.mark.parametrize("old, new", [("ollama 0.40.12", "llama-server b12997"), ("part of the model on the CPU, ", "")])
+@pytest.mark.parametrize("old, new", [("ollama 0.40.12", "llama-server b12997"), ("ollama 0.40.12", "ollama 0.40.13"),
+                                      ("context 64000", "context 32768"), ("context 64000; ", ""),
+                                      ("part of the model on the CPU, 14.1 of 19.9 GB on the card; ", "")])
 def test_a_block_whose_rows_differ_in_program_or_in_the_part_on_the_cpu_is_refused(bench, old, new):
     def change(rows):
         row = next(row for row in rows if row["box"] == "box-a")
@@ -512,6 +514,62 @@ def test_a_block_whose_rows_differ_in_program_or_in_the_part_on_the_cpu_is_refus
     edit(bench, change)
     result = run(bench)
     assert result.returncode == 1 and "'box-a', 'dgpu-a') mixes " in result.stderr, result.stderr
+
+
+@pytest.mark.parametrize("old, new", [("part of the model on the CPU, ", ""), ("part of the model", "no part of the model"),
+                                      (", 14.1 of 19.9 GB on the card", ""), ("14.1 of 19.9", "19.9 of 14.1"), ("14.1 of", "0.0 of"),
+                                      ("GB on the card", "GB on the card at first"), ("; median", "; 2.0 GB of context; median")])
+def test_a_condition_that_tells_the_part_on_the_card_in_other_words_is_refused(bench, old, new):
+    number = next(i for i, row in enumerate(rows_of(bench / NAME), 1) if row["box"] == "box-a")
+
+    def change(rows):
+        assert rows[number - 1]["condition"].count(old) == 1
+        rows[number - 1]["condition"] = rows[number - 1]["condition"].replace(old, new)
+
+    check_refused(bench, change, f"row {number}:", "the condition does not say in the known words how much of the model was on the card")
+
+
+def test_one_setting_has_one_amount_on_the_card(bench):
+    def change(rows):
+        row = next(row for row in rows if row["box"] == "box-a")
+        row["condition"] = row["condition"].replace("14.1 of 19.9", "14.2 of 19.9")
+
+    check_refused(bench, change, "'box-a', 'dgpu-a', 'none', None) has more than one amount on the card")
+
+
+def two_run_row(rows):
+    number, row = next((i, row) for i, row in enumerate(rows, 1) if row["box"] == "box-a" and row["n_runs"] == "2")
+    return number, row, (Decimal(row["lowest"]) + Decimal(row["highest"])) / 2
+
+
+@pytest.mark.parametrize("off", ["0.013", "-0.013", "lowest"])
+def test_the_median_of_two_runs_is_their_middle(bench, off):
+    def change(rows):
+        _, row, middle = two_run_row(rows)
+        row["tok_per_sec"] = row["lowest"] if off == "lowest" else str(middle + Decimal(off))
+
+    check_refused(bench, change, f"row {two_run_row(rows_of(bench / NAME))[0]}:", "tok_per_sec is not the middle of its two runs")
+
+
+@pytest.mark.parametrize("rounding", ["ROUND_UP", "ROUND_DOWN"])
+def test_a_median_of_two_runs_may_be_rounded_either_way(bench, rounding):
+    def change(rows):
+        _, row, middle = two_run_row(rows)
+        row["tok_per_sec"] = str(middle.quantize(Decimal("0.01"), rounding))
+
+    edit(bench, change)
+    accepted(bench)
+
+
+def test_the_caption_gives_the_part_on_the_card_of_each_setting(drawn):
+    parts = {}
+    for row in drawn["rows"]:
+        if row["box"] == "box-a":
+            found = re.search(r"part of the model on the CPU, ([\d.]+ of [\d.]+ GB) on the card", row["condition"])
+            parts.setdefault("no draft" if row["draft"] == "none" else row["draft"], set()).add(found[1])
+    assert {len(p) for p in parts.values()} == {1} and set(parts) == {"no draft", "built-in MTP head"}
+    want = "On the card: " + ", ".join(f"{name} {min(parts[name])}" for name in ("no draft", "built-in MTP head"))
+    assert any(want + ". The rest was on the CPU." in text for text in _strings(_chart(drawn))), want
 
 
 def test_the_title_of_each_block_names_card_program_and_a_part_on_the_cpu(drawn):
@@ -1409,9 +1467,9 @@ def test_differing_sample_sizes_print_the_lowest_and_the_highest(bench):
     def change(rows):
         _, group = first_group(rows)
         _, members = next((key, members) for key, members in settings_of(group) if key[0] != "none")
-        members[0]["n_runs"] = "2"
+        members[0]["n_runs"] = "4"
         members[-1]["n_runs"] = "9"
-        change.texts = detail_texts(members[0]["draft"], members[0]["draft_max"], [2, 9, *(
+        change.texts = detail_texts(members[0]["draft"], members[0]["draft_max"], [4, 9, *(
             int(row["n_runs"]) for row in members[1:-1])])
 
     edit(bench, change)

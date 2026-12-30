@@ -166,7 +166,7 @@ older row are not a controlled pair either.
 
 **`draft_models.csv`** has one row for each model, drafter, draft length and prompt, 56 rows in all: 48 on `dgpu-b`
 with `llama-server b12997`, and 8 on `dgpu-a` with `ollama 0.40.12`. One request at a time, temperature 0, thinking off. The [root
-README](../docs/measurements.md#drafting-on-the-r9700) has the results. `draft` is `none`, the head in the model file, a separate
+README](../docs/measurements.md#drafting) has the results. `draft` is `none`, the head in the model file, a separate
 MTP file, or the DFlash2 drafter; `draft_max` is the most tokens it may guess in one step. `tok_per_sec` is the median
 of `n_runs` runs, and `lowest` and `highest` are the slowest and the fastest of them. `drafts_accepted` and
 `drafts_offered` are counts of one run, or a range when the runs differed. `same_text_as_no_draft` says whether the

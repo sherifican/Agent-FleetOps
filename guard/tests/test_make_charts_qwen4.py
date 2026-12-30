@@ -502,7 +502,7 @@ def test_a_caption_for_several_places_needs_one_value(bench, old, new, places):
 def test_chart_03_refuses_more_memory_than_both_cards_have(bench):
     edit(bench, VARIANTS, lambda rows: only(rows, quant="UD-IQ4_XS", device="both-dgpu", context="32768", prompt_tokens="30011")
          .update(peak_gpu_memory="31.87 GiB"))
-    refused(bench, VARIANTS, "chart 03: 31.87 GiB is more than the 31.86 GiB of both cards of box-a")
+    refused(bench, VARIANTS, "chart 03: 31.87 GiB is more than the 31.857 GiB of both cards of box-a")
 
 
 def test_a_drafting_speed_vouches_for_its_own_bar_only(bench):
@@ -889,7 +889,7 @@ def test_no_text_of_these_charts_is_set_smaller_than_11(specs, number):
 # ---------------------------------------------------------------- what the README says
 
 README = (REPO / "docs/measurements.md").read_text(encoding="utf-8")
-SECTION = README.split("\n### Qwen4 on the two boxes\n")[1].split("\n### Drafting on the R9700\n")[0]
+SECTION = README.split("\n### Qwen4 on the two boxes\n")[1].split("\n### Drafting\n")[0]
 NAMES = {"Qwen4-35B-A3B": "Qwen4-35B-A3B {quant}"}
 BOX = {"box-a": "Box A", "box-b": "Box B", "cloud": "cloud"}
 
@@ -1394,11 +1394,25 @@ def test_chart_06_says_drafting_only_when_the_row_does(bench, metric):
     power_refused(bench, change, "the caption says that Qwen4 drafts")
 
 
+@pytest.mark.parametrize("old, new", (("; drafting up to 4", "; not drafting up to 4"), ("server log)", "server log) was off"),
+                                      ("drafting up to 4", "drafting up to 40")))
+def test_chart_06_reads_the_whole_note_on_drafting(bench, old, new):
+    def change(rows):
+        row = power_row(rows, "decode")
+        assert old in row["notes"]
+        row["notes"] = row["notes"].replace(old, new)
+    power_refused(bench, change, "the caption says that Qwen4 drafts")
+
+
 def test_the_measurements_page_gives_the_qwen4_power_rows_as_published():
     rows = rows_of(BENCH / POWER)
     for metric, name in (("decode", "Qwen4 MoE decode / 256"), ("prefill", "Qwen4 MoE prefill 8k / 32")):
         r = power_row(rows, metric)
         cells = [name, r["n"], r["prompt_tok_per_sec"], r["gen_tok_per_sec"], f"{r['watts_med']} / {r['watts_max']}",
-                 r["temp_max_c"], f"{r['sclk_med_mhz']} / {r['sclk_min_mhz']}"]
-        assert README.count("| " + " | ".join(cells) + " |") == 1
-    assert "ten bars with n=5 each" in README and "ten stock bars" in README
+                 r["temp_max_c"], f"{r['sclk_med_mhz']} / {r['sclk_min_mhz']}",
+                 {"5/5": "5/5 identical", "n/a (nonce)": "n/a: nonce"}[r["hashes"]]]
+        assert README.count("| " + " | ".join(cells) + " |\n") == 1
+        day, server = r["date"], r["serving_stack"].split(" over ")[0]
+        assert f"ten bars with n=5 each. The two Qwen4 bars are from {day}, on {server} with MTP drafting on." in README
+        assert (f"ten stock bars, two of them Qwen4 on Box B from {day}, on {server} and with drafting from the MTP head of its file "
+                "on,") in README

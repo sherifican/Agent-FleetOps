@@ -1,4 +1,4 @@
-"""The section "Drafting on the R9700" of docs/measurements.md against the files it speaks of.
+"""The section "Drafting" of docs/measurements.md against the files it speaks of.
 
 Every speed ratio, range and yes/no of its prose is computed here from `bench/draft_models.csv`. The numbers that come from run
 notes and are in no file are listed by name, so that a new one cannot slip in between the measured ones.
@@ -6,13 +6,14 @@ notes and are in no file are listed by name, so that a new one cannot slip in be
 
 import csv
 import re
+from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 
 import pytest
 
 REPO = Path(__file__).resolve().parents[2]
 README = (REPO / "docs/measurements.md").read_text(encoding="utf-8")
-SECTION = README.split("\n### Drafting on the R9700\n")[1].split("\n### The boxes\n")[0]
+SECTION = README.split("\n### Drafting\n")[1].split("\n### The boxes\n")[0]
 PROSE = " ".join(re.sub(r"^!\[.*$", "", SECTION, flags=re.M).split())
 QWEN4, DENSE = "Qwen4-35B-A3B", "qwen3.8:27b"
 HEAD, NEW, OLD, DFLASH = "built-in MTP head", "MTP file of 2026-12-07", "MTP file of 2026-12-04", "DFlash2 drafter"
@@ -113,19 +114,33 @@ def test_the_sample_sizes_and_settings():
     assert all(" ollama 0.40.12;" in r["condition"] and "part of the model on the CPU" in r["condition"] for r in BOX_A)
 
 
+def _on_the_card(row):
+    return re.search(r"on the CPU, ([\d.]+ of [\d.]+ GB) on the card", row["condition"])[1]
+
+
+def test_the_speeds_of_box_a_are_the_middle_of_the_two_runs_with_a_half_rounded_up():
+    """5.07 and 5.28 give 5.175. All eight cells follow one rule, so that is 5.18 here as 5.375 is 5.38 for the code prompt."""
+    assert len(BOX_A) == 8
+    for r in BOX_A:
+        assert r["n_runs"] == "2"
+        middle = (Decimal(r["lowest"]) + Decimal(r["highest"])) / 2
+        assert r["tok_per_sec"] == str(middle.quantize(Decimal("0.01"), ROUND_HALF_UP)), (r["draft"], r["prompt"])
+
+
 def test_the_paragraph_on_box_a_is_what_the_rows_say():
     rows = {(r["draft"], r["prompt"]): r for r in BOX_A}
     assert len(rows) == len(BOX_A) == 8 and {r["draft_max"] for r in BOX_A if r["draft"] == HEAD} == {"4"}
     gain = {p: float(rows[HEAD, p]["tok_per_sec"]) / float(rows["none", p]["tok_per_sec"]) for p in PROMPTS[DENSE]}
     kept = {p: 100 * int(rows[HEAD, p]["drafts_accepted"]) / int(rows[HEAD, p]["drafts_offered"]) for p in PROMPTS[DENSE]}
     prose = kept.pop("prose")
-    size = {d: re.search(r"on the CPU, ([\d.]+) of [\d.]+ GB on the card", rows[d, "code"]["condition"])[1] for d in (HEAD, "none")}
+    size = {d: _on_the_card(rows[d, "code"]) for d in (HEAD, "none")}
     text = ON_BOX_A
-    for part in (f"gave about {gain['code']:.1f} times the speed without drafting on code, {gain['prose']:.1f} times on prose, "
+    for part in (f"ran at about {gain['code']:.1f} times the speed of the one without on code, {gain['prose']:.1f} times on prose, "
                  f"{gain['table']:.1f} times on the table and {gain['math']:.1f} times on math",
                  f"It kept {prose:.0f}% of the drafts on prose and {min(kept.values()):.0f}% to {max(kept.values()):.0f}% on the other three.",
-                 f"less of the model fitted on the card, {size[HEAD]} GB against {size['none']}", "so ollama 0.40.12 left a part of it on the CPU",
-                 "at 70% to 76% of the speed without drafting (from my run notes, not in these files)", "head at 4 tokens",
+                 f"Without drafting {size['none']} were on the card; with the head at 4 tokens, set in the request, it was {size[HEAD]}.",
+                 "so ollama 0.40.12 left a part of it on the CPU, and the two settings differ in more than the draft",
+                 "at 70% to 76% of the speed without drafting (from my run notes, not in these files)",
                  "qwen3.8:27b on one RTX 5060 Ti"):
         assert part in text, part
         text = text.replace(part, " ")
@@ -157,8 +172,11 @@ def test_the_picture_description_names_plotted_numbers():
     here = {(r["draft"], r["prompt"]): float(r["tok_per_sec"]) for r in BOX_A}
     without = [v for (d, _), v in here.items() if d == "none"]
     on = [f"{here[HEAD, p]:.1f} on {name}" for p, name in (("code", "code"), ("prose", "prose"), ("table", "the table"), ("math", "math"))]
-    assert (f"on one RTX 5060 Ti with a part of the model on the CPU: {min(without):.1f} to {max(without):.1f} without, "
-            f"{on[0]}, {on[1]}, {on[2]} and {on[3]} with its own head at 4") in alt
+    card = {d: {_on_the_card(r) for r in BOX_A if r["draft"] == d} for d in ("none", HEAD)}
+    (plain_card,), (head_card,) = card["none"], card[HEAD]
+    assert (f"The same tag, but another file, with ollama on one RTX 5060 Ti and a part of the model on the CPU: {min(without):.1f} to "
+            f"{max(without):.1f} without a draft and {plain_card} on the card; {on[0]}, {on[1]}, {on[2]} and {on[3]} with its own "
+            f"head at 4 and {head_card} on the card") in alt
 
 
 @pytest.mark.parametrize("path", ["docs/measurements.md", "bench/README.md"])

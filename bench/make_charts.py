@@ -598,7 +598,7 @@ def _qwen4_file(column):
     if len(found) != 1 or not re.fullmatch(r"[0-9]+\.[0-9]+( GiB)?", str(found[0][column])):
         _invalid("qwen4_variants.csv", f"chart 03 needs the {column} of one request, {QWEN4_VRAM_RUN}, for UD-IQ4_XS on both cards of box-a")
     if column == "peak_gpu_memory" and float(found[0][column].removesuffix(" GiB")) > BOX_A_BOTH_GIB:
-        _invalid("qwen4_variants.csv", f"chart 03: {found[0][column]} is more than the {BOX_A_BOTH_GIB:.2f} GiB of both cards of box-a")
+        _invalid("qwen4_variants.csv", f"chart 03: {found[0][column]} is more than the {BOX_A_BOTH_GIB:.3f} GiB of both cards of box-a")
     said = f"; {WHOLE}; n-gram table in host RAM; MTP off; context {QWEN4_VRAM_RUN['context']}; prompt of {QWEN4_VRAM_RUN['prompt']} tokens; "
     logged = [r["condition"] for r in _inventory if (r["model"], r["quant"], r["box"], r["device"]) == (QWEN4, *want[:3]) and said in r["condition"]]
     days = {c[:10] for c in logged}
@@ -1143,6 +1143,7 @@ POWER_QWEN4 = 'qwen4:35b-a3b-q4_K_M'
 POWER_QWEN4_DAY = '2026-12-30'
 POWER_QWEN4_OLLAMA = 'ollama 0.40.21'
 POWER_QWEN4_DRAFT = 'drafting up to 4 tokens with the MTP head'
+POWER_QWEN4_NOTE = f'{POWER_QWEN4_DRAFT} of the file (model definition and server log)'
 POWER_BACKEND = {'box-a': 'CUDA', 'box-b': 'Vulkan (RADV GFX1201)'}
 POWER_STOCK = {(b, model, a, m, f'{POWER_OLLAMA} over {POWER_BACKEND[b]}')
                for b in POWER_BACKEND for a, model in (('moe', 'gemma4:26b-a4b-it-qat'), ('dense', 'qwen3.8:27b'))
@@ -1245,7 +1246,8 @@ def _read_power_csv():
             raise ValueError(f'the stock bars must be the {len(POWER_STOCK)} measured cells; not measured: '
                              f'{sorted(set(stock) - POWER_STOCK)}, missing: {sorted(POWER_STOCK - set(stock))}')
         for r in rows:
-            if r['model'] == POWER_QWEN4 and POWER_QWEN4_DRAFT not in r['notes']:
+            # The note is a list of fields. The whole field counts, so a note that denies the drafting does not pass.
+            if r['model'] == POWER_QWEN4 and POWER_QWEN4_NOTE not in r['notes'].split('; '):
                 raise ValueError(f'the caption says that Qwen4 drafts, and the notes do not: {r["box"]} {r["metric"]}')
         return rows
     except FileNotFoundError:
@@ -1760,10 +1762,22 @@ DRAFT_ON_CPU = 'part of the model on the CPU'
 DRAFT_PROGRAMS = ('llama-server', 'ollama')
 
 
+DRAFT_RUN = re.compile(r'[0-9]{4}-[0-9]{2}-[0-9]{2} (?P<program>[a-z-]+) (?P<version>[0-9a-z.]+)')
+DRAFT_PART = re.compile(rf'{DRAFT_ON_CPU}, (?P<on_card>[0-9]+[.][0-9]) of (?P<whole>[0-9]+[.][0-9]) GB on the card')
+
+
 def _draft_where(condition):
-    """The program that a row ran on, and whether a part of the model was on the CPU; both stand over its block."""
-    program = (condition[11:].split() or [''])[0]
-    return ' · '.join([program, DRAFT_ON_CPU] if DRAFT_ON_CPU in condition else [program])
+    """What one row says about its run: program, version, context, and the GB on the card and in all if a part was on the CPU.
+    None in place of the program or the GB when the condition names it in words that this file does not use."""
+    fields = condition.split('; ')
+    run = DRAFT_RUN.fullmatch(fields[0])
+    program = run['program'] if run and run['program'] in DRAFT_PROGRAMS else None
+    context = next((field for field in fields if field.startswith('context ')), '')
+    about = [field for field in fields if re.search(r'\b(CPU|GB)\b', field)]
+    part = DRAFT_PART.fullmatch(about[0]) if len(about) == 1 else None
+    if about and not (part and 0 < Decimal(part['on_card']) < Decimal(part['whole'])):
+        return program, run and run['version'], context, None
+    return program, run and run['version'], context, (part['on_card'], part['whole']) if part else ()
 
 
 def _draft_models():
@@ -1792,13 +1806,20 @@ def _draft_models():
             _invalid(name, f'{prefix} tok_per_sec is outside its own range')
         if row['n_runs'] == 1 and row['lowest'] != row['highest']:
             _invalid(name, f'{prefix} one run has no range')
+        # The median of two runs is their mean. Each of the three cells is rounded, so it may miss by half of its last digit.
+        slack = sum(Decimal(1).scaleb(row[f].as_tuple().exponent) * share for f, share in
+                    (('tok_per_sec', 1), ('lowest', Decimal('0.5')), ('highest', Decimal('0.5'))))
+        if row['n_runs'] == 2 and abs(2 * row['tok_per_sec'] - row['lowest'] - row['highest']) > slack:
+            _invalid(name, f'{prefix} tok_per_sec is not the middle of its two runs')
         if row['statistic'] != 'median':
             _invalid(name, f'{prefix} the statistic is not median')
         if not re.match(r'[0-9]{4}-[0-9]{2}-[0-9]{2} ', row['condition']):
             _invalid(name, f'{prefix} the condition does not start with a date')
-        row['where'] = _draft_where(row['condition'])
-        if row['where'].split(' · ')[0] not in DRAFT_PROGRAMS:
+        *row['run'], row['part'] = _draft_where(row['condition'])
+        if row['run'][0] is None:
             _invalid(name, f'{prefix} the condition does not name a known program after the date')
+        if row['part'] is None:
+            _invalid(name, f'{prefix} the condition does not say in the known words how much of the model was on the card')
 
         cap, accepted_cell, offered_cell, same = (row[field] for field in
                                                 ('draft_max', 'drafts_accepted', 'drafts_offered', 'same_text_as_no_draft'))
@@ -1829,8 +1850,13 @@ def _draft_models():
     for block in prompts_by_block:
         if (*block, 'none', None) not in settings:
             _invalid(name, f'{block} has no run without a draft')
-        if len(places := {row['where'] for row in rows if _draft_setting(row)[:4] == block}) > 1:
-            _invalid(name, f'{block} mixes {" and ".join(sorted(places))}')
+        of_block = [row for row in rows if _draft_setting(row)[:4] == block]
+        said = {' '.join([*row['run'], DRAFT_ON_CPU if row['part'] else 'whole on the card']) for row in of_block}
+        if len(said) > 1:
+            _invalid(name, f'{block} mixes {" and ".join(sorted(said))}')
+        for setting in dict.fromkeys(map(_draft_setting, of_block)):
+            if len({row['part'] for row in of_block if _draft_setting(row) == setting}) > 1:
+                _invalid(name, f'{setting} has more than one amount on the card')
     return rows
 
 
@@ -2259,8 +2285,13 @@ def _draft_block(block, rows):
                                                          'legend': legend}}},
                                  {'mark': {'type': 'text', 'align': 'left', 'dx': 6, 'fontSize': 11.5, 'color': FG},
                                   'encoding': {'text': {'field': 'label'}}}]})
-    return {'title': {'text': f"{model} · {quant} · {QWEN4_PLACES[box, device]} · {rows[0]['where']}",
-                      'fontSize': 14, 'anchor': 'start', 'offset': 11},
+    where = ' · '.join([rows[0]['run'][0], DRAFT_ON_CPU] if rows[0]['part'] else [rows[0]['run'][0]])
+    title = {'text': f"{model} · {quant} · {QWEN4_PLACES[box, device]} · {where}", 'fontSize': 14, 'anchor': 'start', 'offset': 11}
+    if rows[0]['part']:      # drafting needs memory too, so the settings differ in more than the drafts
+        parts = [f"{labels[at]['draft']} {runs[0]['part'][0]} of {runs[0]['part'][1]} GB" for at, runs in enumerate(settings.values())]
+        title |= {'subtitle': f"On the card: {', '.join(parts)}. The rest was on the CPU.", 'subtitleFontSize': 11.5,
+                  'subtitleColor': MUTED, 'subtitlePadding': 5}
+    return {'title': title,
             'hconcat': [left, *facets], 'spacing': spacing}
 
 
