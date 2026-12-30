@@ -175,7 +175,11 @@ def test_control_an_earlier_measurement_stays(video, monkeypatch, earlier, neste
 
 
 @pytest.mark.parametrize("raw", ["", " \n", "The picture shows a slide.", "{}", '{"keep":null}', '{"keep":"no"}', '{"keep_reason":"a slide"}',
-                                 '{"on_screen":"a slide","verb'], ids=repr)
+                                 '{"on_screen":"a slide","verb', '{"on_screen":"a slide","keep":"no","keep":false,"verb',
+                                 '{"on_screen":"a slide","keep":true,"keep":false,"verb', '{"on_screen":"a slide","keep":false,"keep":"no","verb',
+                                 '{"on_screen":"a slide","keep":"no","other":{"keep":false},"verb',
+                                 '{"on_screen":"a slide","other":{"keep":false},"keep":"no","verb',
+                                 '{"on_screen":"a slide","other":{"keep":false},"verb'], ids=repr)
 def test_reprune_keeps_a_picture_without_a_usable_answer(video, monkeypatch, capsys, raw):
     """It was deleted, though nothing had said that it no longer qualifies."""
     monkeypatch.setattr(vi, "_gemma_call", lambda path: raw)
@@ -187,9 +191,22 @@ def test_reprune_keeps_a_picture_without_a_usable_answer(video, monkeypatch, cap
     assert "reprune: 1 kept, 0 dropped (from 1; 1 errored→kept)" in out
 
 
+def test_reprune_counts_every_answer_it_could_not_use(video, monkeypatch, capsys):
+    """One such answer does not tell a counter from a flag."""
+    keeps = video / "vision/keeps"
+    for name in ("g.jpg", "h.jpg"):
+        (keeps / name).write_bytes(b"x")
+    monkeypatch.setattr(vi, "_gemma_call", lambda path: '{"keep":false,"keep_reason":"a face"}' if path.endswith("g.jpg") else "")
+    assert vi.reprune(str(video)) is None
+    assert sorted(p.name for p in keeps.iterdir()) == ["f.jpg", "h.jpg"]
+    assert "reprune: 2 kept, 1 dropped (from 3; 2 errored→kept)" in capsys.readouterr().out
+
+
 @pytest.mark.parametrize("raw, kept, reason", [
     ('{"keep":false,"keep_reason":"a face"}', False, "a face"), ('{"keep":false}', False, ""),
     ('{"on_screen":"a face","keep":false,"companion', False, "SALVAGED"),
+    ('{"on_screen":"a face","keep":false,"keep":false,"companion', False, "SALVAGED"),
+    ('{"on_screen":"say \\"keep\\": true {","keep":false,"companion', False, "SALVAGED"),
     ('{"keep":true,"companion_score":8,"keep_reason":"a slide"}', True, "a slide"), ('{"keep":true,"keep_reason":"a slide"}', True, "a slide")])
 def test_control_reprune_follows_an_answer(video, monkeypatch, capsys, raw, kept, reason):
     monkeypatch.setattr(vi, "_gemma_call", lambda path: raw)

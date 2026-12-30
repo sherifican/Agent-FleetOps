@@ -86,7 +86,8 @@ def test_a_reply_without_a_verdict_is_no_second_opinion(video, monkeypatch, caps
 
 @pytest.mark.parametrize("correct", ["true", "false"])
 @pytest.mark.parametrize("keep", ['"keep": "false", "companion_score": 0', '"keep": "true", "companion_score": 9', '"keep": 0',
-                                  '"keep": null', '"companion_score": 9', '"keep": true', '"keep": true, "companion_score": "high"'])
+                                  '"keep": null', '"companion_score": 9', '"keep": true', '"keep": true, "companion_score": "high"',
+                                  '"keep": true, "companion_score": -1', '"keep": true, "companion_score": 11'])
 def test_a_reply_without_a_usable_keep_decides_nothing(video, monkeypatch, capsys, correct, keep):
     """With "correct": false such a reply threw the picture out, and the frame counted as checked twice."""
     assert audit(video, monkeypatch, GOOD, '{"correct": %s, %s, "missed": "more words"}' % (correct, keep), GOOD) == 2

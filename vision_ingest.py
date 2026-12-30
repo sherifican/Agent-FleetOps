@@ -580,21 +580,19 @@ def _parse_json(text):
             d.pop("undecided", None)   # our own mark, never the model's
             if d.get("keep") is None:
                 d["keep"], d["undecided"] = False, True
-            elif d["keep"] is True:
-                try:
-                    if isinstance(d.get("companion_score"), bool):
-                        raise ValueError("true or false is no score")
-                    int(d.get("companion_score"))
-                except (ValueError, TypeError):
-                    d["undecided"] = True
-            elif d["keep"] is not False:
+            elif d["keep"] is not True and d["keep"] is not False:
                 d["keep"], d["undecided"] = False, True
             d.setdefault("keep", False); d.setdefault("verbatim", "")
             d.setdefault("on_screen", ""); d.setdefault("keep_reason", "")
+            score = d.get("companion_score")
             try:
-                d["companion_score"] = int(d.get("companion_score", 0) or 0)
-            except (ValueError, TypeError):
+                if isinstance(score, bool) or not 0 <= float(score) <= 10:
+                    raise ValueError("no score from 0 to 10")
+                d["companion_score"] = int(float(score))
+            except (ValueError, TypeError, OverflowError):
                 d["companion_score"] = 0
+                if d["keep"] is True:
+                    d["undecided"] = True
             return d
         except Exception:
             pass
@@ -602,15 +600,26 @@ def _parse_json(text):
     def field(name):
         fm = re.search(rf'"{name}"\s*:\s*"((?:[^"\\]|\\.)*)', text)  # may be unterminated
         return re.sub(r"\n{2,}", "\n", fm.group(1).encode().decode("unicode_escape", "ignore")).strip() if fm else ""
-    km = re.search(r'"keep"\s*:\s*(true|false)\b', text)
-    sm = re.search(r'"companion_score"\s*:\s*(?:"(\d{1,4})"|(\d{1,4})(?=\s*[,}]))', text)
+    def settled(name, value):
+        """The one value that every mention of the field gives at the top level, or None."""
+        seen = set()
+        for mention in re.finditer(rf'"{name}"\s*:\s*', text):
+            before = re.sub(r'"(?:[^"\\]|\\.)*"', "", text[:mention.start()], flags=re.DOTALL)
+            vm = re.match(value, text[mention.end():])
+            nested = before.count("{") - before.count("}") > 1
+            seen.add(None if nested or not vm else next(g for g in vm.groups() if g))
+        return seen.pop() if len(seen) == 1 else None
+    kept = settled("keep", r"(true|false)\b")
+    score = settled("companion_score", r'(?:"(\d{1,4})"|(\d{1,4})(?=\s*[,}]))')
+    if score is not None and int(score) > 10:
+        score = None
     on_s, vb = field("on_screen"), field("verbatim")
     if on_s or vb:
-        keep = bool(km and km.group(1) == "true")
+        keep = kept == "true"
         rec = {"on_screen": on_s, "verbatim": vb, "keep": keep,
-               "companion_score": int(sm.group(1) or sm.group(2)) if sm else 0,
+               "companion_score": int(score or 0),
                "keep_reason": "SALVAGED", "_raw": text[:300]}
-        if not km or (keep and not sm):
+        if kept is None or (keep and score is None):
             rec["undecided"] = True
         return rec
     return {"on_screen": text[:200], "verbatim": "", "keep": False, "undecided": True, "keep_reason": "PARSE_FAIL",

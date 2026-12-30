@@ -124,6 +124,41 @@ def test_late_invalid_row_stops_gc_before_first_delete(run):
     assert failure.value.code == 2 and (work / "f.jpg").exists()
 
 
+def answered(run, monkeypatch, raw):
+    """gc after a run whose only answer was `raw`; the stored record."""
+    root, work, _, _ = run
+    (work / "records_audited.jsonl").unlink()
+    monkeypatch.setattr(vi, "_gemma_call", lambda path: raw)
+    vi.gemma(root)
+    record = json.loads((work / "records.jsonl").read_text())
+    vi.gc(root)
+    return record, (work / "f.jpg").exists(), bool(list((root / "vision/keeps").glob("*.jpg")))
+
+
+@pytest.mark.parametrize("score", ["-1", "11", "-0.5", "10.5", '"11"', "Infinity", "1e999", "NaN", pytest.param("1" + "0" * 400, id="too large for a float")])
+def test_a_score_outside_0_to_10_is_no_score(run, monkeypatch, score):
+    """-1 with "keep": true was deleted as a low score, and 11 was saved as a top one."""
+    record, waits, saved = answered(run, monkeypatch, '{"on_screen":"a chart","keep":true,"keep_reason":"a slide","companion_score":%s}' % score)
+    assert (record["keep"], record["companion_score"], record["undecided"], record["keep_reason"]) == (True, 0, True, "a slide")
+    assert waits and not saved
+
+
+@pytest.mark.parametrize("score", ["11", '"high","companion_score":9', '9,"companion_score":3', '"high","other":{"companion_score":9}'])
+def test_a_cut_answer_without_one_usable_score_is_undecided(run, monkeypatch, score):
+    record, waits, saved = answered(run, monkeypatch, '{"on_screen":"a chart","keep":true,"companion_score":%s,"verb' % score)
+    assert (record["keep"], record["companion_score"], record["undecided"]) == (True, 0, True)
+    assert waits and not saved
+
+
+@pytest.mark.parametrize("end", ["}", ',"verb'], ids=["whole", "cut"])
+@pytest.mark.parametrize("keep, score, waits, saved", [
+    ("true", "10", False, True), ("true", '"7"', False, True), ("true", "0", False, False), ("true", "6", False, False),
+    ("false", "0", False, False), ("false", "11", False, False), ("false", "-1", False, False)])
+def test_control_an_answer_with_a_decision_is_followed(run, monkeypatch, end, keep, score, waits, saved):
+    record, *rest = answered(run, monkeypatch, '{"on_screen":"a chart","keep":%s,"companion_score":%s%s' % (keep, score, end))
+    assert "undecided" not in record and rest == [waits, saved]
+
+
 @pytest.mark.parametrize("keep", ["true", 1, None])
 def test_a_keep_that_is_no_boolean_does_not_block_gc(run, keep):
     """No decision can be read from it: gc goes on, does not save the picture as kept, and leaves it in place."""
