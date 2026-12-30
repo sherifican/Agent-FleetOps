@@ -438,7 +438,7 @@ def test_a_chart_without_its_one_llama_bench_row_is_refused(bench):
 
 def test_chart_03_needs_the_memory_of_its_context(bench):
     edit(bench, VARIANTS, lambda rows: only(rows, quant="UD-IQ4_XS", device="both-dgpu", prompt_tokens="30011").update(peak_gpu_memory=""))
-    refused(bench, VARIANTS, "chart 03 needs one peak_gpu_memory for UD-IQ4_XS on both cards of box-a, not []")
+    refused(bench, VARIANTS, "chart 03 needs the peak_gpu_memory of one request")
 
 
 def test_chart_05_states_one_number_of_repetitions(bench):
@@ -452,7 +452,59 @@ def test_chart_05_states_one_number_of_repetitions(bench):
             row["condition"] = row["condition"].replace("llama-bench, 3 repetitions", "llama-bench, 2 repetitions")
             row["n_runs_for_model"] = "2"
     edit(bench, LOG, log)
-    refused(bench, LOG, "chart 05 states one number of repetitions for Qwen4")
+    refused(bench, LOG, "on box-b/igpu: the captions say ('2026-12-06', '3'), the row says otherwise")
+
+
+@pytest.mark.parametrize("quant,device,old,place", [
+    ("UD-IQ4_XS", "dgpu-a", "2026-12-06", "box-a/dgpu-a"),
+    ("UD-IQ4_XS", "both-dgpu", "2026-12-29", "box-a/both-dgpu"),
+    ("UD-Q6_K", "dgpu-b", "2026-12-06", "box-b/dgpu-b"),
+    ("UD-Q6_K", "igpu", "2026-12-06", "box-b/igpu"),
+])
+def test_a_bench_run_of_another_day_is_refused(bench, quant, device, old, place):
+    def log(rows):
+        found = [r for r in rows if (r["model"], r["quant"], r["device"]) == ("Qwen4-35B-A3B", quant, device) and " llama-bench, " in r["condition"]]
+        assert found and {r["condition"][:10] for r in found} == {old}
+        for row in found:
+            row["condition"] = "2026-12-20" + row["condition"][10:]
+    edit(bench, LOG, log)
+    refused(bench, LOG, f"on {place}: the captions say ('{old}', ")
+
+
+@pytest.mark.parametrize("change", [{"moe_layers_on_cpu": "4"}, {"condition": "2026-12-09 llama-server b12997; context 32768"}])
+def test_chart_02_refuses_drafting_pairs_of_another_setting(bench, change):
+    def all_four(rows):                 # changed alike in the four rows, so the pairs still agree with each other
+        found = [r for r in rows if (r["quant"], r["device"]) == ("UD-Q6_K", "dgpu-b")]
+        assert len(found) == 4 and all(r[k] != v for r in found for k, v in change.items())
+        for row in found:
+            row.update(change)
+    edit(bench, "qwen4_mtp.csv", all_four)
+    refused(bench, "qwen4_mtp.csv", "chart 02 needs one row of UD-Q6_K, whole on the R9700, for code with MTP off")
+
+
+def test_chart_03_does_not_take_the_memory_of_another_prompt(bench):
+    def move(rows):
+        ours = {p: only(rows, quant="UD-IQ4_XS", device="both-dgpu", context="32768", prompt_tokens=p) for p in ("30011", "14011")}
+        ours["14011"]["peak_gpu_memory"], ours["30011"]["peak_gpu_memory"] = ours["30011"]["peak_gpu_memory"], ""
+    edit(bench, VARIANTS, move)
+    refused(bench, VARIANTS, "chart 03 needs the peak_gpu_memory of one request")
+
+
+def test_chart_03_refuses_a_day_that_its_caption_does_not_say(bench):
+    def log(rows):
+        found = [r for r in rows if r["model"] == "Qwen4-35B-A3B" and r["device"] == "both-dgpu" and "; prompt of 30011 tokens; " in r["condition"]]
+        assert len(found) == 2 and {r["condition"][:10] for r in found} == {"2026-12-29"}
+        for row in found:
+            row["condition"] = "2026-12-20" + row["condition"][10:]
+    edit(bench, LOG, log)
+    refused(bench, LOG, "chart 03 says 2026-12-29 for the memory of Qwen4-35B-A3B, the log says ['2026-12-20']")
+
+
+def test_the_captions_say_the_day_and_the_repetitions_of_the_qwen4_runs(specs):
+    said = {n: " ".join(t for t in json.dumps(specs[n], ensure_ascii=False).split()) for n in (3, 4, 5)}
+    assert "context of 32,768 tokens (2026-12-29)" in said[3]
+    assert "n=2 on Box A and n=3 on Box B. One card and R9700: 2026-12-06, both cards: 2026-12-29." in said[4]
+    assert "decode of 128 tokens, 2026-12-06, llama.cpp b12997 with Vulkan, n=3, MTP off" in said[5]
 
 
 @pytest.mark.parametrize("change", [
@@ -533,8 +585,11 @@ def test_chart_08_plots_every_setting_that_ran_and_names_what_did_not(specs):
 # On 2026-12-30 it got the two LFM2.5 models on both boxes below the four pairs, and a new hash again.
 # Later that day charts 04 and 05 got their Qwen4 rows, each with a new hash; the rows themselves are checked against the
 # logs further down. Only chart 06 still has the data that it had before the Qwen4 rows.
-UNCHANGED = {4: "fd6f4c588fbd8f7e617477a76825653335c482e0e2ca426c81f556f7f7b141fc",
-             5: "a9cd708241067ba091ec8015a2c958d341fbf319c7a7b4313e335af800caa539",
+# The hash of chart 05 changed once more when a field that nothing drew, the repetitions, left its Qwen4 rows. With that field
+# taken out of the old specification as well, the two are equal.
+# The hash of chart 04 changed with one sentence under its lower half, about which builds differ.
+UNCHANGED = {4: "0fb0baea8f3f463a7295ccc2f4a796fc6994170212864c9c419eb18017e3ea30",
+             5: "1f3b930ddbedf790fd9a299c266f0f12839db42346383dbb45e3fb85c336b821",
              6: "e65fc35ba82f9f8a2c552f892a2826b8cf64bac7825f0b9060e66ffd4185bdf3"}
 
 
@@ -642,6 +697,24 @@ def test_chart_02_takes_its_qwen4_pairs_from_the_logs(specs):
         off, on = (only(rows_of(BENCH / "qwen4_mtp.csv"), quant="UD-Q6_K", device="dgpu-b", prompt=prompt, mtp=mtp) for mtp in ("off", "on"))
         want[f"R9700 · drafting with MTP, {prompt}"] = (off["tok_per_sec"], on["tok_per_sec"])
     assert pairs == {name: pytest.approx((float(after) / float(before) - 1) * 100) for name, (before, after) in want.items()}
+    # A wrong pair of speeds can have the right ratio, so the speeds themselves are compared too.
+    speeds = {r["change"].split(" · ", 1)[1]: (r["before"], r["after"]) for r in specs[2]["hconcat"][1]["data"]["values"]
+              if r["change"].startswith("Qwen4")}
+    assert speeds == {name: (float(before), float(after)) for name, (before, after) in want.items()}
+    left = {r["change"].split(" · ", 1)[1]: (r["before"], r["after"]) for r in specs[2]["hconcat"][0]["data"]["values"]
+            if r["change"].startswith("Qwen4")}
+    assert left == speeds
+    for r in specs[2]["hconcat"][1]["data"]["values"]:      # the line between the two dots
+        assert (r["lo"], r["hi"]) == tuple(sorted((r["before"], r["after"])))
+    assert "so this is not the gain from the second card alone" in " ".join(README.split())
+
+
+def test_no_note_of_chart_02_is_cut_off(specs):
+    # The picture cuts a longer line and ends it with three dots; 75 characters were too many, 62 fit.
+    rows = specs[2]["hconcat"][0]["data"]["values"]
+    assert len(rows) == 10
+    assert [r["note"] for r in rows if len(r["note"]) > 62] == []
+    assert [r["change"] for r in rows if len(r["change"]) > 62] == []
 
 
 def test_chart_05_takes_its_qwen4_pairs_from_the_log(specs):

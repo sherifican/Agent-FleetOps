@@ -145,8 +145,10 @@ evidence the routing-swap first rested on; they are a different dense model.
 
 A record that only keeps its wins is not a record.
 
-Three of the pairs are Qwen4-35B-A3B. A second 16 GB card takes the UD-IQ4_XS file from 57.8 to 93.07 tok/s (+61.0%),
-because one card alone needs the experts of 12 layers on the CPU. Drafting with MTP on the R9700 takes UD-Q6_K from 85.1 to
+Three of the pairs are Qwen4-35B-A3B. The UD-IQ4_XS file ran at 57.8 tok/s on one 16 GB card on 2026-12-06, with the
+experts of 12 layers on the CPU, and at 93.07 tok/s on both cards on 2026-12-29, with all layers on them: 61.0% more. The
+day, the placement and the state of the box differ as well as the number of cards, so this is not the gain from the
+second card alone. Drafting with MTP on the R9700 takes UD-Q6_K from 85.1 to
 120.9 tok/s on the code prompt (+42.1%) and from 84.9 to 104.4 on the prose prompt (+23.0%).
 
 ![Ten before and after pairs in tokens per second: three model swaps gained 295 to 376 percent, a move to one 32 GB card, with another file and drafting switched on, 242 percent, a second 16 GB card for Qwen4 61 percent, speculative decoding 13 percent for qwen3-coder and 42 and 23 percent for Qwen4 on code and on prose, and two offload builds lost 1.4 and 5.6 percent](../bench/02_before_after.png)
