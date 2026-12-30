@@ -393,6 +393,7 @@ QWEN4_MEASURED = 'file_gb gpu_part_gib ram_table_gib decode_tok_per_sec prefill_
 QWEN4_QUANTS = ('UD-IQ2_XXS', 'UD-IQ4_XS', 'UD-Q4_K_M', 'UD-Q5_K_M', 'UD-Q6_K', 'Q8_0')
 QWEN4_PLACES = {('box-a', 'dgpu-a'): 'Box A · one RTX 5060 Ti', ('box-b', 'dgpu-b'): 'Box B · R9700',
                 ('box-b', 'igpu'): 'Box B · 8060S iGPU', ('box-a', 'both-dgpu'): 'Box A · both RTX 5060 Ti'}
+QWEN4_BACKENDS = {'box-a': 'CUDA', 'box-b': 'Vulkan'}      # the captions name one for each box
 QWEN4_CONTEXTS = (16384, 32768, 65536, 131072)
 QWEN4_BENCH_PROMPT = 4096
 QWEN4_SHORT_PROMPT = 6          # too short for a prompt speed, so its cell stays blank
@@ -408,7 +409,7 @@ QWEN4_UNITS = {'single-pass tasks, decode': 'tok/s', 'single-pass tasks, whole r
                'one short code job, load included, files cached': 's'}
 # What the condition of a Qwen4 row in the operating log says about its placement and its test.
 QWEN4_CONDITION = re.compile(
-    r'[0-9]{4}-[0-9]{2}-[0-9]{2} (?:llama-bench, (?P<n>[0-9]) repetitions|one request), (?:CUDA|Vulkan); '
+    r'[0-9]{4}-[0-9]{2}-[0-9]{2} (?:llama-bench, (?P<n>[0-9]) repetitions|one request), (?P<backend>CUDA|Vulkan); '
     r'(?:all layers on the GPU|experts of (?P<layers>[1-9][0-9]?) layers on the CPU); n-gram table in host RAM; MTP off; '
     r'(?:context (?P<context>[0-9]{1,9}); prompt of (?P<prompt>[0-9]{1,9}) tokens; .+'
     r'|.+; (?P<bench>128 tokens out|4096-token prompt)(?:; (?:one card|both cards), 64 GB of host RAM)?)')
@@ -470,6 +471,8 @@ def _qwen4_log():
         said = QWEN4_CONDITION.fullmatch(r['condition'])
         if not said:
             _invalid(LOG, f"row {number}: the condition does not say placement and test: {r['condition']!r}")
+        if said['backend'] != QWEN4_BACKENDS.get(r['box']):
+            _invalid(LOG, f"row {number}: {said['backend']} on {r['box']}; the charts name {QWEN4_BACKENDS.get(r['box'])} for it")
         bench = said['bench'] is not None
         if (r['serving_stack'].split()[:1] != ['llama.cpp' if bench else 'llama-server']
                 or bench != (said['n'] is not None) or r['n_runs_for_model'] != (said['n'] or '1')
@@ -565,6 +568,11 @@ qwen4_variants, qwen4_mtp = _qwen4_variants(), _qwen4_mtp()
 # each place, the one request whose memory chart 03 shows, and the condition of the drafting pairs of chart 02.
 QWEN4_BENCHED = {("box-a", "dgpu-a"): ("2026-12-06", "2"), ("box-a", "both-dgpu"): ("2026-12-29", "2"),
                  ("box-b", "dgpu-b"): ("2026-12-06", "3"), ("box-b", "igpu"): ("2026-12-06", "3")}
+_q4_day, _q4_n = ({device: said[i] for (_, device), said in QWEN4_BENCHED.items()} for i in (0, 1))
+for _said, _places in ((_q4_n, ("dgpu-a", "both-dgpu")), (_q4_n, ("dgpu-b", "igpu")), (_q4_day, ("dgpu-a", "dgpu-b", "igpu"))):
+    if len({_said[d] for d in _places}) != 1:
+        _invalid(LOG, f"the captions of charts 04 and 05 give one day or one n for {', '.join(_places)}, the runs have several")
+BOX_A_BOTH_GIB = 2 * 16311 / 1024      # nvidia-smi: 16311 MiB for each card
 QWEN4_VRAM_RUN = {"day": "2026-12-29", "context": 32768, "prompt": 30011}
 QWEN4_DRAFTED = ("2026-12-09 llama-server b12997; context 16384; thinking off; temperature 0; at most 256 tokens out; "
                  "median of runs 1 to 3; state of the box not recorded")
@@ -589,10 +597,15 @@ def _qwen4_file(column):
         "quant", "box", "device", "moe_layers_on_cpu", "test", "context", "prompt_tokens", "status")) == want]
     if len(found) != 1 or not re.fullmatch(r"[0-9]+\.[0-9]+( GiB)?", str(found[0][column])):
         _invalid("qwen4_variants.csv", f"chart 03 needs the {column} of one request, {QWEN4_VRAM_RUN}, for UD-IQ4_XS on both cards of box-a")
-    said = f"; context {QWEN4_VRAM_RUN['context']}; prompt of {QWEN4_VRAM_RUN['prompt']} tokens; "
-    days = {r["condition"][:10] for r in _inventory if (r["model"], r["quant"], r["box"], r["device"]) == (QWEN4, *want[:3]) and said in r["condition"]}
+    if column == "peak_gpu_memory" and float(found[0][column].removesuffix(" GiB")) > BOX_A_BOTH_GIB:
+        _invalid("qwen4_variants.csv", f"chart 03: {found[0][column]} is more than the {BOX_A_BOTH_GIB:.2f} GiB of both cards of box-a")
+    said = f"; {WHOLE}; n-gram table in host RAM; MTP off; context {QWEN4_VRAM_RUN['context']}; prompt of {QWEN4_VRAM_RUN['prompt']} tokens; "
+    logged = [r["condition"] for r in _inventory if (r["model"], r["quant"], r["box"], r["device"]) == (QWEN4, *want[:3]) and said in r["condition"]]
+    days = {c[:10] for c in logged}
     if days != {QWEN4_VRAM_RUN["day"]}:
         _invalid(LOG, f"chart 03 says {QWEN4_VRAM_RUN['day']} for the memory of {QWEN4}, the log says {sorted(days)}")
+    if not all(f"{said}a desktop session on one of the cards; " in c for c in logged):
+        _invalid(LOG, f"chart 03 says that a desktop session was on one of the cards for {QWEN4}, a row of the log does not")
     return str(found[0][column]).removesuffix(" GiB")
 
 
@@ -684,7 +697,7 @@ tune = {kind: ", ".join(r["dlabel"] for r in p2 if r["group"] == "tune" and _kin
 sub2 = (f"mean of the {len(pos)} that improved ({_pos_kind}): {_pos_mean}   ·   "
         f"mean of the {len(neg)} that did not ({_neg_kind}): {_neg_mean}\n"
         f"model swap, mean of {len(swap)}: {_mean(swap)[1]}   ·   "
-        f"other card (also another file, with drafting): {_mean(place)[1]}   ·   second card, same file: {_mean(cards)[1]}\n"
+        f"other card (also another file, with drafting): {_mean(place)[1]}   ·   one card → both, same file, other day and placement: {_mean(cards)[1]}\n"
         f"same-model tuning, row by row: decode {tune['decode']}   ·   prompt processing {tune['prompt processing']}")
 
 
@@ -847,8 +860,8 @@ panel3 = {
                            "deepseek-r1:14b takes about twice the size of its 9 GB file.",
                            "File sizes are decimal GB as ollama lists them (23 GB is cut, not rounded), memory is GiB; the bars are all in GiB.",
                            "The first three are the models of one ollama bake-off. A model that is not here is not zero.",
-                           f"Qwen4 ran on llama.cpp with a context of {QWEN4_VRAM_RUN['context']:,} tokens ({QWEN4_VRAM_RUN['day']}). Its n-gram table stays in host RAM on purpose,",
-                           "so its memory is smaller than its file and says nothing about the overhead of the others."],
+                           f"Qwen4 ran on llama.cpp with a context of {QWEN4_VRAM_RUN['context']:,} tokens ({QWEN4_VRAM_RUN['day']}), with a desktop session on one of the cards.",
+                           "Its n-gram table stays in host RAM on purpose, so its memory is smaller than its file and says nothing about the others."],
               "anchor": "start", "color": FG, "fontSize": 16, "subtitleColor": MUTED, "subtitleFontSize": 11},
     "width": 730, "height": 235,
     "data": {"values": p3},
@@ -950,7 +963,6 @@ for _metric in LFM_WORK:
         _layers = QWEN4_ONE_CARD_LAYERS if _device == "dgpu-a" else 0
         _tps = float(_qwen4_bench(_metric, _box, _device, "UD-IQ4_XS", _layers)["tok_per_sec"])
         p4_qwen.append({"model": QWEN4, "metric": _metric, "side": _side, "tps": _tps, "label": f"{_tps:,.0f}" + ("*" if _layers else "")})
-_q4_day, _q4_n = ({device: said[i] for (_, device), said in QWEN4_BENCHED.items()} for i in (0, 1))
 
 
 def _lfm_facet(metric, title):
@@ -1075,11 +1087,11 @@ def _verify_against_csv():
     allvals = {}
     for r in _inventory:
         allvals.setdefault(float(r["tok_per_sec"]), set()).add(r["metric"])
-    for v in _drafts.values():      # these four are read from qwen4_mtp.csv
-        allvals.setdefault(v, set()).add("decode")
     for lab, b, a, _grp, _note in ab:
-        for v in (b, a):
-            metrics = allvals.get(v)
+        # The drafting pairs, and only they, are read from qwen4_mtp.csv: each has to be its own row's.
+        drafted = next(((_drafts[p, "off"], _drafts[p, "on"]) for p in ("code", "prose") if lab.endswith(f"drafting with MTP, {p}")), None)
+        for i, v in enumerate((b, a)):
+            metrics = ({"decode"} if v == drafted[i] else None) if drafted else allvals.get(v)
             if metrics is None:
                 bad.append(f"before/after '{lab}': {v} is not in the CSV record")
             elif metrics == {"prefill"} and "prefill" not in lab.lower():

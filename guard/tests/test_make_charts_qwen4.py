@@ -471,6 +471,55 @@ def test_a_bench_run_of_another_day_is_refused(bench, quant, device, old, place)
     refused(bench, LOG, f"on {place}: the captions say ('{old}', ")
 
 
+@pytest.mark.parametrize("box,device,old,new", [("box-a", "both-dgpu", "CUDA", "Vulkan"), ("box-b", "dgpu-b", "Vulkan", "CUDA"),
+                                                ("box-b", "igpu", "Vulkan", "CUDA")])
+def test_a_run_on_the_backend_of_the_other_box_is_refused(bench, box, device, old, new):
+    def log(rows):
+        row = next(r for r in rows if (r["model"], r["box"], r["device"]) == ("Qwen4-35B-A3B", box, device))
+        assert row["condition"].count(f", {old}; ") == 1
+        row["condition"] = row["condition"].replace(f", {old}; ", f", {new}; ")
+    edit(bench, LOG, log)
+    refused(bench, LOG, f"{new} on {box}; the charts name {old} for it")
+
+
+def script_edit(bench, old, new):
+    script = bench / "make_charts.py"
+    text = script.read_text(encoding="utf-8")
+    assert text.count(old) == 1, (old, text.count(old))
+    script.write_text(text.replace(old, new), encoding="utf-8")
+
+
+@pytest.mark.parametrize("old,new,places", [
+    ('("box-a", "both-dgpu"): ("2026-12-29", "2")', '("box-a", "both-dgpu"): ("2026-12-29", "3")', "dgpu-a, both-dgpu"),
+    ('("box-b", "igpu"): ("2026-12-06", "3")', '("box-b", "igpu"): ("2026-12-06", "2")', "dgpu-b, igpu"),
+    ('("box-b", "igpu"): ("2026-12-06", "3")', '("box-b", "igpu"): ("2026-12-07", "3")', "dgpu-a, dgpu-b, igpu"),
+])
+def test_a_caption_for_several_places_needs_one_value(bench, old, new, places):
+    script_edit(bench, old, new)
+    refused(bench, LOG, f"give one day or one n for {places}, the runs have several")
+
+
+def test_chart_03_refuses_more_memory_than_both_cards_have(bench):
+    edit(bench, VARIANTS, lambda rows: only(rows, quant="UD-IQ4_XS", device="both-dgpu", context="32768", prompt_tokens="30011")
+         .update(peak_gpu_memory="31.87 GiB"))
+    refused(bench, VARIANTS, "chart 03: 31.87 GiB is more than the 31.86 GiB of both cards of box-a")
+
+
+def test_a_drafting_speed_vouches_for_its_own_bar_only(bench):
+    script_edit(bench, "95.6, 108.1,", "95.6, 120.9,")
+    result = run(bench)
+    assert result.returncode == 1 and "120.9 is not in the CSV record" in result.stderr, result.stderr
+    assert not list(bench.glob("*.png"))
+
+
+@pytest.mark.parametrize("old,new,value", [('_drafts["code", "off"]', '_drafts["prose", "off"]', "84.9"),
+                                           ('_drafts["code", "on"]', '_drafts["prose", "on"]', "104.4")])
+def test_a_drafting_bar_with_the_speed_of_the_other_prompt_is_refused(bench, old, new, value):
+    script_edit(bench, old, new)
+    result = run(bench)
+    assert result.returncode == 1 and f"drafting with MTP, code': {value} is not in the CSV record" in result.stderr, result.stderr
+
+
 @pytest.mark.parametrize("change", [{"moe_layers_on_cpu": "4"}, {"condition": "2026-12-09 llama-server b12997; context 32768"}])
 def test_chart_02_refuses_drafting_pairs_of_another_setting(bench, change):
     def all_four(rows):                 # changed alike in the four rows, so the pairs still agree with each other
@@ -500,9 +549,19 @@ def test_chart_03_refuses_a_day_that_its_caption_does_not_say(bench):
     refused(bench, LOG, "chart 03 says 2026-12-29 for the memory of Qwen4-35B-A3B, the log says ['2026-12-20']")
 
 
+@pytest.mark.parametrize("which", [0, 1])
+def test_chart_03_refuses_a_session_that_the_log_does_not_say(bench, which):
+    def log(rows):
+        found = [r for r in rows if r["model"] == "Qwen4-35B-A3B" and r["device"] == "both-dgpu" and "; prompt of 30011 tokens; " in r["condition"]]
+        assert len(found) == 2 and all("; a desktop session on one of the cards; " in r["condition"] for r in found)
+        found[which]["condition"] = found[which]["condition"].replace("a desktop session on one of the cards", "quiet box")
+    edit(bench, LOG, log)
+    refused(bench, LOG, "chart 03 says that a desktop session was on one of the cards for Qwen4-35B-A3B, a row of the log does not")
+
+
 def test_the_captions_say_the_day_and_the_repetitions_of_the_qwen4_runs(specs):
     said = {n: " ".join(t for t in json.dumps(specs[n], ensure_ascii=False).split()) for n in (3, 4, 5)}
-    assert "context of 32,768 tokens (2026-12-29)" in said[3]
+    assert "context of 32,768 tokens (2026-12-29), with a desktop session on one of the cards." in said[3]
     assert "n=2 on Box A and n=3 on Box B. One card and R9700: 2026-12-06, both cards: 2026-12-29." in said[4]
     assert "decode of 128 tokens, 2026-12-06, llama.cpp b12997 with Vulkan, n=3, MTP off" in said[5]
 
@@ -704,6 +763,17 @@ def test_chart_02_takes_its_qwen4_pairs_from_the_logs(specs):
     left = {r["change"].split(" · ", 1)[1]: (r["before"], r["after"]) for r in specs[2]["hconcat"][0]["data"]["values"]
             if r["change"].startswith("Qwen4")}
     assert left == speeds
+    for r in specs[2]["hconcat"][1]["data"]["values"]:
+        assert r["dlabel"] == f"{(r['after'] - r['before']) / r['before'] * 100:+.1f}%", r["change"]
+    # The words beside the pictures give the same numbers.
+    prose = " ".join(README.split())
+    (one_card, both_cards), (code_off, code_on), (prose_off, prose_on) = want.values()
+    gain = {name: f"{pairs[name]:.1f}" for name in pairs}
+    names = list(want)
+    assert f"The UD-IQ4_XS file ran at {one_card} tok/s on one 16 GB card" in prose
+    assert f"at {both_cards} tok/s on both cards on 2026-12-29, with all layers on them: {gain[names[0]]}% more" in prose
+    assert (f"from {code_off} to {code_on} tok/s on the code prompt (+{gain[names[1]]}%) and from {prose_off} to {prose_on} "
+            f"on the prose prompt (+{gain[names[2]]}%)") in prose
     for r in specs[2]["hconcat"][1]["data"]["values"]:      # the line between the two dots
         assert (r["lo"], r["hi"]) == tuple(sorted((r["before"], r["after"])))
     assert "so this is not the gain from the second card alone" in " ".join(README.split())
@@ -721,7 +791,7 @@ def test_chart_05_takes_its_qwen4_pairs_from_the_log(specs):
     rows = specs[5]["vconcat"][1]["data"]["values"]
     bench = [r for r in rows_of(BENCH / "qwen4_variants.csv") if r["test"] == "llama-bench" and r["status"] == "ok" and r["box"] == "box-b"]
     assert [r["model"] for r in rows[::2]] == ["UD-IQ4_XS", "UD-Q4_K_M", "UD-Q5_K_M", "UD-Q6_K", "Q8_0*"]
-    for discrete, integrated in zip(rows[::2], rows[1::2]):
+    for discrete, integrated in zip(rows[::2], rows[1::2], strict=True):
         quant = discrete["model"].removesuffix("*")
         # The star marks the one file that the discrete GPU cannot hold whole: 8 layers have their experts on the CPU there.
         fast = only(bench, quant=quant, device="dgpu-b", moe_layers_on_cpu="8" if quant == "Q8_0" else "0")

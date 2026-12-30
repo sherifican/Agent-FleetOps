@@ -151,7 +151,7 @@ day, the placement and the state of the box differ as well as the number of card
 second card alone. Drafting with MTP on the R9700 takes UD-Q6_K from 85.1 to
 120.9 tok/s on the code prompt (+42.1%) and from 84.9 to 104.4 on the prose prompt (+23.0%).
 
-![Ten before and after pairs in tokens per second: three model swaps gained 295 to 376 percent, a move to one 32 GB card, with another file and drafting switched on, 242 percent, a second 16 GB card for Qwen4 61 percent, speculative decoding 13 percent for qwen3-coder and 42 and 23 percent for Qwen4 on code and on prose, and two offload builds lost 1.4 and 5.6 percent](../bench/02_before_after.png)
+![Ten before and after pairs in tokens per second: three model swaps gained 295 to 376 percent, a move to one 32 GB card, with another file and drafting switched on, 242 percent, Qwen4 on both 16 GB cards instead of one, on another day and with another placement, 61 percent, speculative decoding 13 percent for qwen3-coder and 42 and 23 percent for Qwen4 on code and on prose, and two offload builds lost 1.4 and 5.6 percent](../bench/02_before_after.png)
 
 **Weights vs VRAM actually occupied.** Runtime footprint does not scale with weight size —
 `deepseek-r1:14b` occupies **2.0×** its 9 GB of weights once loaded, while `qwen3.6:35b-a3b`
@@ -189,7 +189,9 @@ b10456 over CUDA and Box B b10656 over Vulkan, so these are speeds of the two se
 
 Qwen4 UD-IQ4_XS ran on llama.cpp b12997 in all three places. Both cards of Box A and the R9700 are close when it writes, 93.07 and
 89.52 tok/s, and the R9700 reads a prompt faster, 3,690 against 3,026. One card of Box A gives 57.8 and 382: the model does not fit
-it, and the experts of 12 layers are on the CPU. That is what the second card buys for this model.
+it, and the experts of 12 layers are on the CPU. The runs on one card are from 2026-12-06 and those on both from 2026-12-29, so
+read the difference as one between two setups. The picture rounds these speeds to whole numbers; charts 02 and 05 show the
+same runs with decimals.
 
 ![Generation speed of four model tags on Box A and on Box B, with run counts: both cards of Box A lead on the two sparse models, 109.48 against 105.2 for gemma4 26b and 135.4 against 111.7 for qwen3-coder, and Box B leads on the two dense ones; one card of Box A with a part of the model on the CPU gives 76.09, 5.19, 66.92 and 9.88; of the August runs on Box A the log names a device for gemma4 26b only; the 46.0 against 21.2 of qwen3.8 27b is two different files, one of them set to draft. Below, the two LFM2.5 models, Box A on llama.cpp b10456 with CUDA, Box B on b10656 with Vulkan: the R9700 writes fastest, 307 and 208 tokens per second against 287 and 186 on both cards of Box A, and both cards read a prompt fastest, 13,654 and 6,038 against 8,895 and 4,534; Qwen4 UD-IQ4_XS writes 93 on both cards, 90 on the R9700 and 58 on one card with the experts of 12 layers on the CPU, and reads a prompt at 3,026, 3,690 and 382](../bench/04_cross_box.png)
 
