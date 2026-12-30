@@ -213,9 +213,15 @@ def test_a_handover_that_changes_a_status_or_loses_a_source_is_found():
     assert (rc, lines) == (1, ['FIELD GONE  "q3": "source"', 'MISSING  "f1"', SUMMARY % (2, 1, 2, 0)]), lines
     rc, lines, _ = check(jl(ask, fact), jl(unsourced, fact), args=how)                                       # only the source is gone
     assert (rc, lines) == (1, ['FIELD GONE  "q3": "source"', SUMMARY % (2, 2, 1, 0)]), lines
+    rc, lines, _ = check(jl(ask, fact), jl(dict(unsourced, status="decision"), fact), args=how)              # both on one item
+    assert (rc, sorted(lines)) == (1, ['CHANGED  "q3": "status"', 'FIELD GONE  "q3": "source"', SUMMARY % (2, 2, 2, 0)]), lines
     rc, lines, _ = check(jl(ask, fact), jl(dict(ask, source="df, May 4"), fact), args=how)                   # another source in its place
     assert (rc, lines) == (1, ['CHANGED  "q3": "source"', SUMMARY % (2, 2, 1, 0)]), lines
-    # The named limits: a text that says more than its status, and one source behind two items.
+    # The named limits: a field that neither file has, a text that says more than its status, and one source behind two items.
+    bare = {"id": "q3", "text": "Does the copy run at night?"}
+    for empty in (bare, dict(bare, status="", source="")):
+        rc, lines, _ = check(jl(empty), jl(dict(empty, text="The copy runs at night.")), args=how)
+        assert (rc, lines) == (0, [SUMMARY % (1, 1, 0, 0)]), (empty, lines)
     rc, lines, _ = check(jl(ask, fact), jl(dict(ask, text="The copy runs at night."), fact), args=how)
     assert (rc, lines) == (0, [SUMMARY % (2, 2, 0, 0)]), lines
     twin = dict(fact, source=ask["source"])

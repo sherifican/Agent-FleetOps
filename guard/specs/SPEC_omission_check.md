@@ -65,6 +65,9 @@ the record holds the status and the source of each item as fields, and not only 
 and reports the rest: `CHANGED  "q3": "status"` if the question became a decision, `FIELD GONE  "q3": "source"` if the source
 was lost, `MISSING  "q3"` if the item was dropped.
 
+This works only if your own record has both fields, filled in, for every item. A field that is absent or empty in both files
+is no difference, and the check exits 0. Look at your record before you hand it over.
+
 A status that really changed is declared, in a file of its own, and the reason names who decided it:
 
     {"key": "q3", "field": "status", "reason": "the owner, May 5"}
@@ -82,7 +85,7 @@ not show what it was before.
   person reads the declared lines.
 - It says nothing about the input. An item that was lost before `approved.jsonl` was written is not found.
 - Two items can name the same source, and it does not say so. Two entries from one source are not two proofs. A `source` that
-  stayed the same shows that nobody changed it, not that it supports the item.
+  stayed the same has the same value in both files. That does not show that it supports the item.
 - An item whose key was changed is reported as `MISSING` and as `EXTRA`, not as a change.
 - It reads JSON objects with a key. For running text, a table without keys, or records nested in other records, it has no answer.
 - Keys, names of fields and reasons are printed. Values of fields are not, so the report says where to look, not what stands there.
