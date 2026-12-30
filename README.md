@@ -795,8 +795,10 @@ On Box A the model was loaded before the first question in all of them.
 | Box A | gemma4:26b-a4b-it-qat | ollama | 68.3 | 47.8 |
 | Box A, both RTX 5060 Ti | gemma4:26b-a4b-it-qat | ollama | 101.9 | 87.1 |
 
-The second card helps the whole request most: 71.0 against 30.1 tok/s for Qwen4, 89.3 against 24.5 for qwen3.6:35b-a3b
-and 87.1 against 47.8 for gemma4:26b-a4b-it-qat. The answers are not the same texts, so read these as speeds only.
+On both cards the whole request ran at 71.0 tok/s against 30.1 for Qwen4, 89.3 against 24.5 for qwen3.6:35b-a3b
+and 87.1 against 47.8 for gemma4:26b-a4b-it-qat. Three weeks lie between the two sets of runs, the older records name no
+card, and Qwen4 had the experts of 13 layers on the CPU then, so the difference is that of the two setups and not of the
+second card alone. The answers are not the same texts either: read these as speeds only.
 
 On the R9700, Qwen4 decodes at 76.2 tok/s against 79.9 for the dense qwen3.8:27b, and its whole request runs at 65.2
 against 58.8: behind on one count, ahead on the other, on two different runtimes. ollama drafted for the dense model

@@ -842,10 +842,8 @@ def claims():
     def pair_kept(prompt):
         return f"{100 * int(pair[prompt, 'on']['drafts_accepted']) / int(pair[prompt, 'on']['drafts_offered']):.0f}%"
     decode, request_speed = "single-pass tasks, decode", "single-pass tasks, whole request"
-    task_pairs = [(qwen4, "UD-IQ4_XS", " tok/s for Qwen4")] + [(m, None, f" for {m}") for m in ("qwen3.6:35b-a3b", "gemma4:26b-a4b-it-qat")]
-    two_cards = [f"{timing(request_speed, m, q, True)} against {timing(request_speed, m, q)}{name}" for m, q, name in task_pairs]
-    sped_up = {what: [float(timing(what, m, q, True)) / float(timing(what, m, q)) for m, q, _ in task_pairs] for what in (decode, request_speed)}
-    assert all(whole > writing > 1 for writing, whole in zip(sped_up[decode], sped_up[request_speed])), "the prose says where the gain is larger"
+    task_pairs = [(qwen4, "UD-IQ4_XS", " for Qwen4")] + [(m, None, f" for {m}") for m in ("qwen3.6:35b-a3b", "gemma4:26b-a4b-it-qat")]
+    two_cards = [f"{timing(request_speed, m, q, True)}{' tok/s' if m == qwen4 else ''} against {timing(request_speed, m, q)}{name}" for m, q, name in task_pairs]
     assert "parallel tool calls off; experts of 12 layers on the CPU" in \
         only(ROWS[TIMINGS], measurement="tool-call chains, one pass over 7 tasks", quant="UD-IQ4_XS")["condition"]
     assert count(edits, "UD-Q6_K") == count(edits, "UD-IQ4_XS")
@@ -912,7 +910,7 @@ def claims():
         f"with 50 cases, separated nobody with the tool: every local run got 50. Without it {moe} got "
         f"{count(split, moe, **once)} and the others 50",
         f"pooled over the {timing_n('single-pass tasks, decode')} sessions of each model",
-        "The second card helps the whole request most: " + " and ".join([", ".join(two_cards[:2]), two_cards[2]]),
+        "On both cards the whole request ran at " + " and ".join([", ".join(two_cards[:2]), two_cards[2]]),
         f"On the R9700, Qwen4 decodes at {timing(decode, qwen4, 'UD-Q6_K')} tok/s against {timing(decode, dense)} for the dense "
         f"{dense}, and its whole request runs at {timing(request_speed, qwen4, 'UD-Q6_K')} against {timing(request_speed, dense)}",
         f"took {timing(chain, qwen4, 'UD-Q6_K')} s with UD-Q6_K and {timing(chain, dense)} s with {dense}",
@@ -938,6 +936,7 @@ OTHER = {
     "at temperature 0 too": "a setting",
     "whose 23 items are one below the floor of 24": "the rules",
     "the experts of 14 layers on the CPU, because 12 leaves no room": "the setting of the server",
+    "Qwen4 had the experts of 13 layers on the CPU then": "the setting of the server",
     "except in the failed try with 8 layers": "the state of the box", "In December 2026": "a date",
 }
 

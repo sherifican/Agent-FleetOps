@@ -249,7 +249,7 @@ the chart lists them:
 | `09_draft_models.png` | two models on the R9700 without drafting and with each drafter, four prompts each |
 | `10_model_trials.png` | three model trials of December 2026 beside their controls, one mark per run on one scale; runs without an answer stand apart; a table counts the rows that are not drawn |
 | `11_one_card_or_two.png` | ten models on one RTX 5060 Ti and on both, writing speed and prompt speed; says where a part ran on the CPU |
-| `model_file_sizes.csv` | the size of each model file in chart 01 in decimal GB, its quant, and what of it stays in host RAM; an empty size means that none was recorded |
+| `model_file_sizes.csv` | the size of each model file in chart 01 in decimal GB, its quant, the box whose file it is (`both`: the same size on both), and what of it stays in host RAM; an empty size means that none was recorded |
 | `draft_models.csv` | the data of chart 09, with the spread of the runs and the counts of drafts |
 | `qwen4_variants.csv`, `qwen4_mtp.csv` | the data of charts 07 and 08, with the settings that ran out of memory |
 | `model_trials.csv` | points of the models tried in December 2026 and of their controls, one row per run; the data of chart 10 |

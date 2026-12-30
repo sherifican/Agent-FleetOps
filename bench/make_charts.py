@@ -148,31 +148,36 @@ POOL = {
     ("box-b", "igpu"):      (122 * 2 ** 30 / 1e9, "122 GiB shared with the CPU"),
 }
 SIZES = 'model_file_sizes.csv'
-IN_HOST_RAM = 'stays in host RAM'
+# What of a file may stay in host RAM. A closed list: a note that says it in other words, or denies it, is refused.
+OFFLOADED = {f'the {part} of the file stays in host RAM' for part in ('n-gram table', 'per-layer embedding table')}
 
 
 def _file_sizes():
-    """model -> (quant, size of its file in GB or None, note). A size nobody recorded is said to be missing, never guessed."""
+    """model -> (quant, box of the file, its size in GB or None, note). A size nobody recorded is said to be missing, never guessed."""
     sizes = {}
-    for number, r in enumerate(_csv_rows(SIZES, lambda names: names != ['model', 'quant', 'file_gb', 'note']), 1):
+    for number, r in enumerate(_csv_rows(SIZES, lambda names: names != ['model', 'quant', 'box', 'file_gb', 'note']), 1):
         known = re.fullmatch(PLAIN_NUMBER, r['file_gb'], re.ASCII) and float(r['file_gb']) > 0
         if not r['model'] or r['model'] in sizes or not r['quant'] or not (known or (not r['file_gb'] and r['note'] == 'not recorded')):
             _invalid(SIZES, f"row {number}: {r['model'][:40]!r} is there twice, or its quant or its size is not usable")
-        sizes[r['model']] = (r['quant'], float(r['file_gb']) if known else None, r['note'])
+        if r['box'] not in ('box-a', 'box-b', 'both') or ('host ram' in r['note'].lower() and r['note'] not in OFFLOADED):
+            _invalid(SIZES, f"row {number}: {r['model'][:40]!r} does not say whose file it is, or its note on host RAM is none of the known ones")
+        sizes[r['model']] = (r['quant'], r['box'], float(r['file_gb']) if known else None, r['note'])
     return sizes
 
 
 FILE_SIZES = _file_sizes()
 
 
-def _size_line(model):
+def _size_line(model, detail):
     """The size of the model file and the memory of the card or cards of the run that supplies the bar."""
-    quant, size, note = FILE_SIZES.get(model) or _invalid(SIZES, f'{model} has a bar in chart 01 and no row here')
+    quant, box, size, note = FILE_SIZES.get(model) or _invalid(SIZES, f'{model} has a bar in chart 01 and no row here')
     r = _BEST[ALIAS.get(model, model)]
-    if r['quant'] and r['quant'].lower() != quant.lower():
-        _invalid(SIZES, f"{model}: the size is that of {quant}, the bar was measured with {r['quant']}")
+    if (r['quant'].lower() != quant.lower() if r['quant'] else quant != 'not recorded' and quant not in detail.split(' \u00b7 ')):
+        _invalid(SIZES, f"{model}: the size is that of {quant}, the bar was measured with {r['quant'] or 'a quant that nobody recorded'}")
+    if box not in ('both', r['box']):
+        _invalid(SIZES, f"{model}: the size is that of the file of {box}, the bar was measured on {r['box']}")
     pool, said = POOL.get((r['box'], r['device']), (None, 'card not recorded'))
-    split = IN_HOST_RAM in note
+    split = note in OFFLOADED
     if size is not None and pool is not None and size > pool and not split:
         _invalid(SIZES, f'{model}: a file of {size:g} GB does not fit {said}, and its note does not say what was in host RAM')
     return (f'{size:.1f} GB' if size is not None else 'size not recorded') + f' / {said}' + (', a part in host RAM' if split else '')
@@ -358,7 +363,7 @@ def _detail(model, d):
 
 
 p1 = [{"model": m, "tps": v, "family": f, "detail": _detail(m, d), "pair": _pair_line(m, v),
-       "earlier": _earlier_line(m, v), "size": _size_line(m)} for m, v, f, d in peak]
+       "earlier": _earlier_line(m, v), "size": _size_line(m, d)} for m, v, f, d in peak]
 
 ab = [
     ("gemma4 31b→26b-a4b · 18-issue corroborate",  21.0, 100.0, "swap", "same task · 18/18 vs 16/18"),
@@ -643,6 +648,8 @@ panel4a = {
 }
 # The two LFM models on the cards of both boxes: the same two files, read from the log.
 LFM4 = ("LFM2.5-8B-A1B", "LFM2.5-24B-A2B")
+LFM_WORK = {"decode": "128 tokens out", "prefill": "4096-token prompt"}
+LFM_BACKEND = {"box-a": "CUDA", "box-b": "Vulkan"}
 LFM_SIDES = {("box-a", "dgpu-a"): SIDES4[1], ("box-a", "both-dgpu"): SIDES4[2], ("box-b", "dgpu-b"): SIDES4[3]}
 
 
@@ -656,9 +663,15 @@ def _lfm_cells():
         key = (r["model"], r["metric"], side)
         if side is None or r["metric"] not in ("decode", "prefill") or key in cells or WHOLE not in r["condition"].split("; "):
             _invalid(LOG, f"row {number}: {key} is there twice, or it is not a run of chart 04 with all layers on the GPU")
+        said = r["condition"].split("; ")
+        wanted = f"{r['source'][:10]} llama-bench, {r['n_runs_for_model']} repetitions, {LFM_BACKEND[r['box']]}"
+        if said[0] != wanted or [c for c in said if c in LFM_WORK.values()] != [LFM_WORK[r["metric"]]] or (r["source"] == R9700_SOURCE) != (r["box"] == "box-b"):
+            _invalid(LOG, f"row {number}: the condition of {key} does not give the day, runs, backend and workload that chart 04 states")
         cells[key] = r
     if len(cells) != len(LFM4) * 2 * len(LFM_SIDES) or len({(r["quant"], r["n_runs_for_model"]) for r in cells.values()}) != 1:
         _invalid(LOG, "chart 04 needs decode and prefill of both LFM models in three places, with one quant and one n")
+    if len({(r["box"], r["serving_stack"]) for r in cells.values()}) != 2:
+        _invalid(LOG, "chart 04 names one llama.cpp build for each box, the LFM rows have others")
     return cells
 
 
@@ -1835,7 +1848,7 @@ def _qwen4_tasks():
 
 def _qwen4_timings():
     name = 'qwen4_timings.csv'
-    rows = _qwen4_rows(name, ('measurement', 'model', 'quant', 'box', 'device'))
+    rows, places = _qwen4_rows(name, ('measurement', 'model', 'quant', 'box', 'device')), set()
     for number, r in enumerate(rows, 1):
         _qwen4_need(name, number, r, 'value')
         if r['measurement'] not in QWEN4_UNITS:
@@ -1847,6 +1860,13 @@ def _qwen4_timings():
             _invalid(name, f'row {number}: no box or no condition')
         if r['device'] and (r['box'], r['device']) not in QWEN4_PLACES:
             _invalid(name, f"row {number}: {r['box']}/{r['device']} is no published device")
+        if ('both cards' in r['condition'].split('; ')) != (r['device'] == 'both-dgpu'):
+            _invalid(name, f'row {number}: the condition and the device do not agree on both cards')
+        # A row of box-a that names no device is a run on one card: its table label is that of a dgpu-a row.
+        place = (r['measurement'], r['model'], r['quant'], r['box'], r['device'] or ('dgpu-a' if r['box'] == 'box-a' else ''))
+        if place in places:
+            _invalid(name, f'row {number} repeats {place}: a run on one card of box-a has one row, with or without a device')
+        places.add(place)
     return rows
 
 

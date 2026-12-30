@@ -1789,7 +1789,7 @@ REVIEWED = {
     "bench/gpu_bench.py": (
         'kind.__name__'),
     "bench/make_charts.py": (                      # fixed source and chart names, and the labels of ab
-        "LOG ; kind.__name__ ; name ; r['change'] ; source_name"),
+        "LOG ; SIZES ; kind.__name__ ; name ; r['change'] ; source_name"),
     "guard/banner_render.py": (
         'code'),
     "guard/brief_scan.py": (

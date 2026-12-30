@@ -1,26 +1,26 @@
-model,quant,file_gb,note
-LFM2.5-8B-A1B,Q4_K_M,5.16,
-LFM2.5-24B-A2B,Q4_K_M,14.53,
-Ornith-1.0-35B,Q4_K_M,21.16,
-Ornith-1.0-9B,Q4_K_M,5.62,
-qwen3-coder:30b,Q4_K_M,18.56,
-gemma4:26b-a4b-it-qat,q4_0-qat,15.63,with the vision part
-gemma4:31b-it-qat,q4_0-qat,18.85,
-qwen3.6:35b-a3b,Q4_K_M,23.94,
-GLM-4.7-Flash-GGUF,Q4_K_M,18.31,
-GLM-4.7-Flash,not recorded,18,"as noted at the time, whole GB; the quant was not recorded"
-Qwen4-35B-A3B,UD-IQ2_XXS,23.40,the n-gram table of the file stays in host RAM
-qwen3.8:27b,Q4_K_M,17.74,the file of Box B; the one of Box A has 17.11 GB
-gemma4:12b,Q4_K_M,7.56,
-Agent-Venus-35BA3B,Q6_K,53.66,the per-layer embedding table of the file stays in host RAM
-Muse-Glimmer-1.5-30B,INT4-Q4_K,15.69,
-IteraCoder-27B-v3,Q4_K_M,17.01,
-muse-glimmer,not recorded,18.16,
-qwen3.8-flash-next-stock,UD-Q3_K_XL,89.99,three files
-deepseek-r1:14b,Q4_K_M,8.99,read from the ollama registry on 2026-12-30
-qwen3:14b,Q4_K_M,9.28,read from the ollama registry on 2026-12-30
-gemma4:26b-a4b-it-bf16,bf16,51.70,read from the ollama registry on 2026-12-30
-gemma4:31b-it-bf16,bf16,62.61,read from the ollama registry on 2026-12-30
-gemma4:31b-it-q8_0,q8_0,33.84,read from the ollama registry on 2026-12-30
-qwen3.8:27b-devicepinned,not recorded,,not recorded
-Qwythos-9B,not recorded,,not recorded
+model,quant,box,file_gb,note
+LFM2.5-8B-A1B,Q4_K_M,both,5.16,
+LFM2.5-24B-A2B,Q4_K_M,both,14.53,
+Ornith-1.0-35B,Q4_K_M,box-a,21.16,
+Ornith-1.0-9B,Q4_K_M,box-a,5.62,
+qwen3-coder:30b,Q4_K_M,both,18.56,
+gemma4:26b-a4b-it-qat,q4_0-qat,both,15.63,with the vision part
+gemma4:31b-it-qat,q4_0-qat,both,18.85,
+qwen3.6:35b-a3b,Q4_K_M,box-a,23.94,the file of Box A; the one of Box B has 22.62 GB
+GLM-4.7-Flash-GGUF,Q4_K_M,box-a,18.31,
+GLM-4.7-Flash,not recorded,box-a,18,"as noted at the time, whole GB; the quant was not recorded"
+Qwen4-35B-A3B,UD-IQ2_XXS,box-a,23.40,the n-gram table of the file stays in host RAM
+qwen3.8:27b,Q4_K_M,box-b,17.74,the file of Box B; the one of Box A has 17.11 GB
+gemma4:12b,Q4_K_M,both,7.56,
+Agent-Venus-35BA3B,Q6_K,box-b,53.66,the per-layer embedding table of the file stays in host RAM
+Muse-Glimmer-1.5-30B,INT4-Q4_K,both,15.69,
+IteraCoder-27B-v3,Q4_K_M,box-b,17.01,
+muse-glimmer,not recorded,box-b,18.16,
+qwen3.8-flash-next-stock,UD-Q3_K_XL,box-b,89.99,three files
+deepseek-r1:14b,Q4_K_M,box-a,8.99,read from the ollama registry on 2026-12-30
+qwen3:14b,Q4_K_M,box-a,9.28,read from the ollama registry on 2026-12-30
+gemma4:26b-a4b-it-bf16,bf16,box-b,51.70,read from the ollama registry on 2026-12-30
+gemma4:31b-it-bf16,bf16,box-b,62.61,read from the ollama registry on 2026-12-30
+gemma4:31b-it-q8_0,q8_0,box-b,33.84,read from the ollama registry on 2026-12-30
+qwen3.8:27b-devicepinned,not recorded,box-b,,not recorded
+Qwythos-9B,not recorded,box-a,,not recorded

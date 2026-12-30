@@ -16,6 +16,7 @@ POOL = {("box-a", "dgpu-a"): (16, "16 GB"), ("box-a", "both-dgpu"): (32, "32 GB"
         ("box-b", "igpu"): (131, "122 GiB shared with the CPU")}
 LFM = ("LFM2.5-8B-A1B", "LFM2.5-24B-A2B")
 PLACES = {("box-a", "dgpu-a"): "one card", ("box-a", "both-dgpu"): "both cards", ("box-b", "dgpu-b"): "R9700"}
+ALIAS = {"qwen3.6:35b-a3b": "qwen3.6:35b-a3b-q4_K_M"}  # the tag of the log, where the bar has a shorter name
 RUNS = ("2026-12-29 two-card log", "2026-12-30 two-card log", "2026-12-30 R9700 llama-bench log")
 
 
@@ -77,15 +78,17 @@ def test_every_bar_gives_the_size_of_its_file_and_the_memory_of_its_cards(drawn)
     said = {}
     for bar in bars:
         row = sizes[bar["model"]]
-        runs = [r for r in log if r["model"] == bar["model"] and r["metric"] != "prefill" and float(r["tok_per_sec"]) == float(f"{bar['tps']:g}")]
+        runs = [r for r in log if r["model"] in (bar["model"], ALIAS.get(bar["model"])) and r["metric"] != "prefill" and float(r["tok_per_sec"]) == float(bar["tps"])]
         places = {(r["box"], r["device"]) for r in runs}
+        assert len(places) == 1, (bar["model"], places)
+        assert row["box"] in ("both", *(box for box, _ in places)), (bar["model"], row["box"], places)
+        quants = {r["quant"].lower() for r in runs}
+        assert quants in ({row["quant"].lower()}, {""}), (bar["model"], quants)
         want = {(f"{float(row['file_gb']):.1f} GB" if row["file_gb"] else "size not recorded") + " / "
                 + (POOL[place][1] if place in POOL else "card not recorded")
                 + (", a part in host RAM" if "stays in host RAM" in row["note"] else "") for place in places}
-        if places:  # the bar of a tag that is an alias, or rounded, has no row under its own name
-            assert bar["size"] in want, (bar["model"], bar["size"], want)
+        assert {bar["size"]} == want, (bar["model"], bar["size"], want)
         said[bar["model"]] = bar["size"]
-    assert len([b for b in bars if any(float(r["tok_per_sec"]) == b["tps"] and r["model"] == b["model"] for r in log)]) >= 20
     assert (said[LFM[0]], said[LFM[1]]) == ("5.2 GB / 32 GB", "14.5 GB / 32 GB")
     assert said["gemma4:12b"] == "7.6 GB / 16 GB" and said["Qwen4-35B-A3B"] == "23.4 GB / 32 GB, a part in host RAM"
     assert sorted(m for m, text in said.items() if text.startswith("size not recorded")) == sorted(m for m, r in sizes.items() if not r["file_gb"])
@@ -123,7 +126,12 @@ def test_no_file_is_larger_than_the_memory_unless_the_note_says_where_the_rest_w
     (lambda rows: size(rows, LFM[1]).update(quant="Q8_0"), "LFM2.5-24B-A2B: the size is that of Q8_0, the bar was measured with"),
     (lambda rows: size(rows, "gemma4:12b").update(file_gb="17.5"), "gemma4:12b: a file of 17.5 GB does not fit 16 GB"),
     (lambda rows: size(rows, "Agent-Venus-35BA3B").update(note=""), "Agent-Venus-35BA3B: a file of 53.66 GB does not fit 32 GB"),
-], ids=["no row", "twice", "empty", "zero", "words", "nan", "no quant", "size of another quant", "larger than the card", "no word on host RAM"])
+    (lambda rows: size(rows, "Agent-Venus-35BA3B").update(note="No part stays in host RAM"), "its note on host RAM is none of the known ones"),
+    (lambda rows: size(rows, "Agent-Venus-35BA3B").update(note="something stays in host RAM"), "its note on host RAM is none of the known ones"),
+    (lambda rows: size(rows, "gemma4:12b").update(box=""), "does not say whose file it is"),
+    (lambda rows: size(rows, "qwen3.8:27b").update(box="box-a", file_gb="17.11"), "qwen3.8:27b: the size is that of the file of box-a, the bar was measured on box-b"),
+    (lambda rows: size(rows, "gemma4:12b").update(quant="Q8_0"), "gemma4:12b: the size is that of Q8_0, the bar was measured with a quant that nobody recorded"),
+], ids=["no row", "twice", "empty", "zero", "words", "nan", "no quant", "size of another quant", "larger than the card", "no word on host RAM", "host RAM denied", "host RAM, nothing named", "no box", "file of the other box", "quant that the bar does not name"])
 def test_a_size_that_does_not_belong_to_its_bar_is_refused(bench, change, text):
     edit(bench, SIZES, change)
     refused(bench, text)
@@ -148,14 +156,32 @@ def lfm(rows, model=LFM[1], metric="decode", place=("box-b", "dgpu-b")):
     return next(r for r in rows if (r["model"], r["metric"], (r["box"], r["device"])) == (model, metric, place) and r["source"] in RUNS)
 
 
+WORDS = "does not give the day, runs, backend and workload that chart 04 states"
+
+
+def reword(rows, metric, old, new):
+    row = lfm(rows, metric=metric)
+    assert row["condition"].count(old) == 1
+    row["condition"] = row["condition"].replace(old, new)
+
+
 @pytest.mark.parametrize("change,text", [
     (lambda rows: rows.remove(lfm(rows)), "chart 04 needs decode and prefill of both LFM models in three places"),
-    (lambda rows: lfm(rows).update(n_runs_for_model="3"), "chart 04 needs decode and prefill of both LFM models in three places"),
+    (lambda rows: (reword(rows, "decode", "2 repetitions", "3 repetitions"), lfm(rows).update(n_runs_for_model="3")), "chart 04 needs decode and prefill of both LFM models in three places"),
     (lambda rows: lfm(rows).update(device="igpu"), "is there twice, or it is not a run of chart 04"),
     (lambda rows: rows.append(dict(lfm(rows))), "is there twice, or it is not a run of chart 04"),
     (lambda rows: lfm(rows).update(condition=lfm(rows)["condition"].replace("all layers on the GPU", "30 of 40 layers on the GPU")),
      "is there twice, or it is not a run of chart 04"),
-], ids=["one row lost", "other number of runs", "another device", "twice", "not all layers"])
+    (lambda rows: reword(rows, "prefill", "4096-token prompt", "2048-token prompt"), WORDS),
+    (lambda rows: reword(rows, "decode", "128 tokens out", "4096-token prompt"), WORDS),
+    (lambda rows: reword(rows, "decode", "Vulkan", "CUDA"), WORDS),
+    (lambda rows: reword(rows, "decode", "2 repetitions", "9 repetitions"), WORDS),
+    (lambda rows: reword(rows, "decode", "2026-12-30", "2026-12-29"), WORDS),
+    (lambda rows: lfm(rows).update(source="2026-12-30 two-card log"), WORDS),
+    (lambda rows: lfm(rows).update(serving_stack="llama.cpp b1"), "chart 04 names one llama.cpp build for each box"),
+], ids=["one row lost", "other number of runs", "another device", "twice", "not all layers", "other prompt", "prompt under decode", "other backend",
+        "other runs in words", "other day",
+        "log of the other box", "other build"])
 def test_an_lfm_picture_with_a_hole_is_refused(bench, change, text):
     edit(bench, LOG, change)
     refused(bench, text)
@@ -186,3 +212,53 @@ def test_a_task_speed_may_stand_once_for_one_card_and_once_for_both(bench):
     assert len([r for r in rows if r["device"] == "both-dgpu"]) == 6
     edit(bench, TIMINGS, lambda rows: rows.append({**next(r for r in rows if r["device"] == "both-dgpu"), "value": "12.3"}))
     refused(bench, "repeats")
+
+
+@pytest.mark.parametrize("change,text", [
+    (dict(device="dgpu-a"), "repeats"),
+    (dict(device="dgpu-a", value="12.3"), "a run on one card of box-a has one row, with or without a device"),
+    (dict(device="both-dgpu", measurement="load, files cached", unit="s"), "the condition and the device do not agree on both cards"),
+], ids=["same run, card named", "other speed, card named", "both cards, not in words"])
+def test_one_card_of_box_a_has_one_task_speed(bench, change, text):
+    def fault(rows):
+        one = next(r for r in rows if (r["measurement"], r["model"], r["box"]) == ("single-pass tasks, decode", "Qwen4-35B-A3B", "box-a") and not r["device"])
+        rows.append({**one, **change})
+    edit(bench, TIMINGS, fault)
+    refused(bench, text)
+
+
+def test_a_row_for_both_cards_cannot_be_given_to_one(bench):
+    edit(bench, TIMINGS, lambda rows: next(r for r in rows if r["device"] == "both-dgpu").update(device="igpu", box="box-b"))
+    refused(bench, "the condition and the device do not agree on both cards")
+
+
+def test_the_two_speeds_of_a_task_run_are_of_the_same_run():
+    """Decode and whole request of one place come from the same sessions: day, server, quant, n and settings are the same."""
+    said = {}
+    for r in rows_of(BENCH / TIMINGS):
+        if r["measurement"].startswith("single-pass tasks, "):
+            rest = [c for c in r["condition"].split("; ")[1:]]
+            key = (r["model"], r["quant"], r["box"], r["device"])
+            said.setdefault(key, {})[r["measurement"].split(", ")[1]] = (r["condition"][:10], r["serving_stack"], r["n_runs"], rest)
+    assert len(said) == 8 and all(set(two) == {"decode", "whole request"} and two["decode"] == two["whole request"] for two in said.values()), said
+
+
+def test_the_readme_counts_the_bars_and_gives_the_size_band():
+    page = " ".join((REPO / "README.md").read_text(encoding="utf-8").split())
+    sizes = {r["model"]: r for r in rows_of(BENCH / SIZES)}
+    tags = {r["model"] for r in rows_of(BENCH / LOG)}
+    assert f"The bars are {len(sizes)} of the {len(tags)} tags in the operating log" in page
+    band = re.search(r"named models in this band have weight files of ([\d.]+)\u2013([\d.]+) GB: (.*?)\. Do not infer", page)
+    names = {"LFM2.5-8B": LFM[0], "Ornith-9B": "Ornith-1.0-9B", "LFM2.5-24B": LFM[1]}
+    said = [(names.get(n, n), g) for n, g in re.findall(r"`?([\w.:-]+)`? \(([\d.]+)\)", band[3])]
+    assert len(said) == 6 and said == [(m, f"{float(sizes[m]['file_gb']):.1f}") for m, _ in said]
+    assert (band[1], band[2]) == (said[0][1], said[-1][1]) == (min(said, key=lambda x: float(x[1]))[1], max(said, key=lambda x: float(x[1]))[1])
+
+
+def test_the_paragraph_on_the_lfm_models_gives_each_speed_with_its_model():
+    """The paragraph itself and not the caption, so that one cannot cover for the other."""
+    page, rows = (REPO / "README.md").read_text(encoding="utf-8"), lfm_rows()
+    start = page.index("The lower part of the picture has the two LFM2.5 models")
+    text = " ".join(page[start:page.index("\n\n", start)].split())
+    small, large = (float(rows[m, "decode", "R9700"]["tok_per_sec"]) for m in LFM)
+    assert f"The R9700 writes fastest: {small:.1f} tok/s with the 8B model and {large:.1f} with the 24B one, against " in text
