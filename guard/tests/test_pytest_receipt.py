@@ -162,6 +162,19 @@ def test_the_expected_number_is_a_lower_bound_on_the_records(tmp_path, wanted, w
     assert ("holds 3 of at least %s expected tests: " % wanted in out) == (want == 2), out
 
 
+@pytest.mark.parametrize("inside", ["<properties>%s</properties>", "<testsuite>%s</testsuite>"])
+def test_only_a_record_directly_in_a_suite_counts_as_one_of_the_expected_tests(tmp_path, inside):
+    """pytest writes its records there and nowhere else."""
+    path = tmp_path / "r.xml"
+    path.write_text(_suite("2", cases=PASSED + inside % PASSED))
+    line = "passed=2 tests=2 failures=0 errors=0 skipped=0\n"
+    assert _receipt(path, "--tests", "2") == (
+        2, "pytest receipt: UNMEASURED, the report holds 1 of at least 2 expected tests: " + line, "")
+    assert _receipt(path, "--tests", "1") == (0, "pytest receipt: " + line, "")
+    # Without a number the report is read as before.
+    assert _receipt(path) == (0, "pytest receipt: " + line, "")
+
+
 def test_a_failure_is_named_before_a_missing_test(tmp_path):
     path = tmp_path / "r.xml"
     path.write_text(_suite("3", cases=PASSED + FAILED))
@@ -169,10 +182,11 @@ def test_a_failure_is_named_before_a_missing_test(tmp_path):
     assert code == 2 and "holds failed tests" in out and "expected" not in out, out
 
 
-@pytest.mark.parametrize("cases", [SKIPPED, PASSED], ids=["by-the-records", "only-by-the-totals"])
-def test_no_passed_test_is_named_before_a_missing_test(tmp_path, cases):
+@pytest.mark.parametrize("skipped,cases", [("1", SKIPPED), ("0", SKIPPED), ("1", PASSED)],
+                         ids=["by-both", "only-by-the-records", "only-by-the-totals"])
+def test_no_passed_test_is_named_before_a_missing_test(tmp_path, skipped, cases):
     path = tmp_path / "r.xml"
-    path.write_text(_suite("1", skipped="1", cases=cases))
+    path.write_text(_suite("1", skipped=skipped, cases=cases))
     code, out, _ = _receipt(path, "--tests", "9")
     assert code == 2 and "no test passed" in out and "expected" not in out, out
 
@@ -188,11 +202,28 @@ def test_a_number_that_is_not_a_count_checks_nothing(tmp_path, args):
     assert code == 2 and out == "" and err.startswith("usage: ") and "--tests" in err, (code, out, err)
 
 
+@pytest.mark.parametrize("args", [("--tests",), ("--tests", "--tests", "1"), ("--selftest", "--tests", "1")])
+def test_an_option_is_not_taken_for_the_report(tmp_path, monkeypatch, args):
+    monkeypatch.chdir(tmp_path)
+    for name in ("--tests", "--selftest"):
+        (tmp_path / name).write_text(_suite())
+    code, out, err = _receipt(*args)
+    assert code == 2 and out == "" and err.startswith("usage: "), (code, out, err)
+    # Control: a file of that name can still be given as a path.
+    assert _receipt("./" + args[0], "--tests", "1")[0] == 0
+
+
 def test_the_limit_is_written_down_where_the_script_is_described():
     said = " ".join(SCRIPT.read_text(encoding="utf-8").split('"""')[1].split())
     guide = " ".join((REPO / "guard" / "README.md").read_text(encoding="utf-8").split())
     for text in (said, guide):
         assert "`--deselect`" in text and "`--tests <number>`" in text, text[:80]
+    assert "without it, nobody has said how many there are." in said
+    assert "but neither the runner nor the workflow gives a number." in guide
+    # And that is so: a caller that gives one makes the sentence wrong.
+    for caller in (REPO / "guard" / "run_guards.sh", WORKFLOW):
+        calls = [ln for ln in caller.read_text(encoding="utf-8").splitlines() if "pytest_receipt" in ln]
+        assert calls and not any("--tests" in ln for ln in calls), (caller.name, calls)
 
 
 # --- the workflow --------------------------------------------------------------------------------

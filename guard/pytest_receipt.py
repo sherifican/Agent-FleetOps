@@ -38,7 +38,8 @@ COUNTS = ("tests", "failures", "errors", "skipped")
 
 
 def read_report(path):
-    """The summed counts of every testsuite, and for each testcase the tags in it.
+    """The summed counts of every testsuite, for each testcase the tags in it, and the number of
+    testcases that stand directly in a testsuite, where pytest writes them.
 
     Raises ValueError when the file is not such a report.
     """
@@ -55,13 +56,14 @@ def read_report(path):
             totals[name] += int(value)
         if int(suite.get("skipped")) > int(suite.get("tests")):
             raise ValueError("a testsuite with more skipped tests than tests")
-    return totals, [{child.tag for child in case} for suite in suites for case in suite.iter("testcase")]
+    cases = [{child.tag for child in case} for suite in suites for case in suite.iter("testcase")]
+    return totals, cases, sum(len(suite.findall("testcase")) for suite in suites)
 
 
 def check(path, wanted=0):
     """Return (exit status, one line for the reader)."""
     try:
-        totals, cases = read_report(path)
+        totals, cases, records = read_report(path)
     except Exception as exc:  # whatever is wrong with the file, the run has no receipt
         return 2, "UNMEASURED, no usable report: %s %s" % (type(exc).__name__, ascii(str(exc)))
     passed = totals["tests"] - totals["failures"] - totals["errors"] - totals["skipped"]
@@ -70,8 +72,8 @@ def check(path, wanted=0):
         return 2, "UNMEASURED, pytest exited 0 but its report holds failed tests: " + line
     if passed <= 0 or all("skipped" in tags for tags in cases):
         return 2, "UNMEASURED, no test passed: " + line
-    if len(cases) < wanted:
-        return 2, "UNMEASURED, the report holds %d of at least %d expected tests: " % (len(cases), wanted) + line
+    if records < wanted:
+        return 2, "UNMEASURED, the report holds %d of at least %d expected tests: " % (records, wanted) + line
     return 0, line
 
 
@@ -129,7 +131,7 @@ def main(argv):
     if argv == ["--selftest"]:
         return _selftest()
     counted = len(argv) == 3 and argv[1] == "--tests" and re.fullmatch("[0-9]{1,18}", argv[2]) and int(argv[2]) > 0
-    if len(argv) != 1 and not counted:
+    if len(argv) != 1 and not counted or argv[0] in ("--tests", "--selftest"):
         print("usage: guard/pytest_receipt.py <junitxml file> [--tests <number>] | --selftest", file=sys.stderr)
         return 2
     code, line = check(argv[0], int(argv[2]) if counted else 0)
