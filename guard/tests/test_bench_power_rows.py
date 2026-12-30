@@ -85,14 +85,29 @@ def test_a_wrong_speed_is_named_in_either_of_two_rows_that_differ_in_the_date(ve
 
 
 def test_control_two_rows_with_right_speeds_are_only_one_too_many(verify):
-    assert "expected ten published summaries, found 11" in verify(two_dates("54.1", "54"))
+    assert "expected 12 published summaries, found 13" in verify(two_dates("54.1", "54"))
 
 
 def test_control_the_published_rows_agree_with_the_records(verify):
-    assert "raw cross-check: OK — 10 summaries" in verify()
+    assert "raw cross-check: OK — 12 summaries" in verify()
 
 
 def test_control_a_wrong_speed_in_a_row_without_a_twin_is_named(verify):
     def change(rows):
         rows[0].update(tok_per_sec="107.4", gen_tok_per_sec="107.4")
     assert "published gen_tok_per_sec=107.4 but" in verify(change)
+
+
+@pytest.mark.parametrize("metric,column,wrong,said", [
+    ("decode", "gen_tok_per_sec", "87.9", "gen_tok_per_sec=87.9"),
+    ("prefill", "prompt_tok_per_sec", "3136", "prompt_tok_per_sec=3136"),
+    ("decode", "watts_med", "219", "219"),
+    ("prefill", "watts_max", "300", "published max 300.0 W but the telemetry peaks at 330.0 W")])
+def test_a_wrong_qwen4_figure_is_named(verify, metric, column, wrong, said):
+    def change(rows):
+        row, = [r for r in rows if r["model"].startswith("qwen4") and r["metric"] == metric]
+        row[column] = wrong
+        if column.endswith("tok_per_sec"):
+            row["tok_per_sec"] = wrong
+    message = verify(change)
+    assert "power CSV invalid" in message and "qwen4" in message and said in message

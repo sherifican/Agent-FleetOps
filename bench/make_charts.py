@@ -1135,6 +1135,23 @@ def _power_error(message):
     sys.exit(1)
 
 
+# The stock bars of chart 06, each with the server that its caption names. The days are compared after the raw records.
+POWER_CELL = ('box', 'model', 'arch', 'metric', 'serving_stack')
+POWER_DAY = '2026-09-06'
+POWER_OLLAMA = 'ollama 0.33.2'
+POWER_QWEN4 = 'qwen4:35b-a3b-q4_K_M'
+POWER_QWEN4_DAY = '2026-12-30'
+POWER_QWEN4_OLLAMA = 'ollama 0.40.21'
+POWER_QWEN4_DRAFT = 'drafting up to 4 tokens with the MTP head'
+POWER_BACKEND = {'box-a': 'CUDA', 'box-b': 'Vulkan (RADV GFX1201)'}
+POWER_STOCK = {(b, model, a, m, f'{POWER_OLLAMA} over {POWER_BACKEND[b]}')
+               for b in POWER_BACKEND for a, model in (('moe', 'gemma4:26b-a4b-it-qat'), ('dense', 'qwen3.8:27b'))
+               for m in ('decode', 'prefill')} | {
+    ('box-b', POWER_QWEN4, 'moe', m, f'{POWER_QWEN4_OLLAMA} over {POWER_BACKEND["box-b"]}')
+    for m in ('decode', 'prefill')}
+POWER_SUMMARIES = len(POWER_STOCK) + 2     # and the sustain and parity rows, which are not drawn
+
+
 def _read_power_csv():
     """Validate configuration summaries; plotting never reads the raw JSONL.
 
@@ -1223,10 +1240,13 @@ def _read_power_csv():
                 hashes = re.fullmatch(r'(\d+)/(\d+)', r['hashes'])
                 if not hashes or not (0 <= int(hashes[1]) <= int(hashes[2]) == r['n']):
                     raise ValueError(f'hash count disagrees with n: {key}')
-        stock_cells = {(r['box'], r['arch'], r['metric']) for r in rows if r['condition'] == 'stock'}
-        expected = {(b, a, m) for b in ('box-a', 'box-b') for a in ('moe', 'dense') for m in ('decode', 'prefill')}
-        if stock_cells != expected or sum(r['condition'] == 'stock' for r in rows) != len(expected):
-            raise ValueError('stock baseline must contain exactly the eight measured cells')
+        stock = [tuple(r[k] for k in POWER_CELL) for r in rows if r['condition'] == 'stock']
+        if sorted(stock) != sorted(POWER_STOCK):
+            raise ValueError(f'the stock bars must be the {len(POWER_STOCK)} measured cells; not measured: '
+                             f'{sorted(set(stock) - POWER_STOCK)}, missing: {sorted(POWER_STOCK - set(stock))}')
+        for r in rows:
+            if r['model'] == POWER_QWEN4 and POWER_QWEN4_DRAFT not in r['notes']:
+                raise ValueError(f'the caption says that Qwen4 drafts, and the notes do not: {r["box"]} {r["metric"]}')
         return rows
     except FileNotFoundError:
         sys.stderr.write('make_charts: power_undervolt.csv missing; images not refreshed\n')
@@ -1268,20 +1288,30 @@ def _power_facet(box, metric):
         ]}
 
 
+# The boxes have different numbers of models. One shared offset scale would give all bars the
+# width that fits two models, and three of them would run into each other.
+OWN_BAR_WIDTH = {'scale': {'xOffset': 'independent'}}
+
 panel6 = {
     'title': {'text': 'Power study — stock baseline', 'subtitle': [sub6,
               'Short-prompt decode and nonced prefill are separate measurements. Sustain and parity remain in the CSV.'],
               'anchor': 'start', 'fontSize': 19, 'color': FG, 'subtitleColor': MUTED, 'subtitleFontSize': 12},
     'vconcat': [
         {'title': {'text': 'Box A · 2 × RTX 5060 Ti · both-dgpu',
-                   'subtitle': ['stock only; no tuning planned', '180 W cap per card; reported watts sum both cards'],
+                   'subtitle': ['stock only; no tuning planned · Qwen4 not measured in this study yet',
+                                '180 W cap per card; reported watts sum both cards'],
                    'anchor': 'start', 'fontSize': 16, 'color': FG, 'subtitleColor': MUTED},
-         'hconcat': [_power_facet('box-a', 'decode'), _power_facet('box-a', 'prefill')], 'spacing': 35},
+         'hconcat': [_power_facet('box-a', 'decode'), _power_facet('box-a', 'prefill')], 'spacing': 35,
+         'resolve': OWN_BAR_WIDTH},
         {'title': {'text': 'Box B · Radeon AI PRO R9700 · dgpu-b',
-                   'subtitle': ['300 W board cap · Vulkan (RADV GFX1201)', 'Different silicon and serving stack; an operating comparison'],
+                   'subtitle': [f'300 W board cap · {POWER_BACKEND["box-b"]}',
+                                f'Qwen4: {POWER_QWEN4_DAY}, {POWER_QWEN4_OLLAMA}, {POWER_QWEN4_DRAFT} · '
+                                f'other bars: {POWER_DAY}, {POWER_OLLAMA}',
+                                'Different silicon and serving stack; an operating comparison'],
                    'anchor': 'start', 'fontSize': 16, 'color': FG, 'subtitleColor': MUTED},
-         'hconcat': [_power_facet('box-b', 'decode'), _power_facet('box-b', 'prefill')], 'spacing': 35}],
-    'spacing': 45, 'resolve': {'scale': {'y': 'independent'}}}
+         'hconcat': [_power_facet('box-b', 'decode'), _power_facet('box-b', 'prefill')], 'spacing': 35,
+         'resolve': OWN_BAR_WIDTH}],
+    'spacing': 45, 'resolve': {'scale': {'y': 'independent', 'xOffset': 'independent'}}}
 
 
 def _published_tolerance(text):
@@ -1674,10 +1704,15 @@ def _verify_power_against_raw():
     conditions = {row['condition'] for row in _read_power_csv()}
     for required in ('stock_sustain', 'overdrive_exposed'):
         if required not in conditions:
-            _power_error(f'the {required} row is missing; the documents describe ten rows and the '
+            _power_error(f'the {required} row is missing; the documents describe {POWER_SUMMARIES} rows and the '
                          f'sustain and parity records are part of the published evidence')
-    if checked != 10:
-        _power_error(f'expected ten published summaries, found {checked}')
+    if checked != POWER_SUMMARIES:
+        _power_error(f'expected {POWER_SUMMARIES} published summaries, found {checked}')
+    for row in _read_power_csv():
+        day = POWER_QWEN4_DAY if row['model'] == POWER_QWEN4 else POWER_DAY
+        if row['condition'] == 'stock' and row['date'] != day:
+            _power_error(f'the caption of chart 06 dates the {row["model"]} bars {day}; the {row["box"]} '
+                         f'{row["metric"]} row says {row["date"]}')
     print(f'raw cross-check: OK — {checked} summaries re-derived from the retained records '
           f'(both rates, the named sensor, and both power statistics)')
 

@@ -635,7 +635,7 @@ def test_chart_08_plots_every_setting_that_ran_and_names_what_did_not(specs):
         assert bar["detail"].endswith("n=2" if r["box"] == "box-a" else "n=3")
 
 
-# sha256 of the specifications of charts 04 to 06 before the Qwen4 rows came in. Their data did not change, so they may not.
+# sha256 of the specifications of charts 04 to 06. A chart whose data did not change may not change either.
 # Chart 04 was corrected on 2026-12-29: the words over it (two files under one tag), which the hash leaves out, and one bar
 # label, "35.6  n=1 · ollama", which ran into the next bar. It is "35.6  n=1" now. The same day its two colours got the names of
 # the boxes in place of "box-a / dgpu-a" and "box-b / dgpu-b", because three of the four models did not run on one card of Box A.
@@ -643,13 +643,13 @@ def test_chart_08_plots_every_setting_that_ran_and_names_what_did_not(specs):
 # Later on 2026-12-29 chart 04 got two more bars per model, the runs on both cards of Box A and on one, and a new hash with them.
 # On 2026-12-30 it got the two LFM2.5 models on both boxes below the four pairs, and a new hash again.
 # Later that day charts 04 and 05 got their Qwen4 rows, each with a new hash; the rows themselves are checked against the
-# logs further down. Only chart 06 still has the data that it had before the Qwen4 rows.
+# logs further down. Chart 06 got its two Qwen4 bars, the captions that date them, and an offset scale for each group of bars.
 # The hash of chart 05 changed once more when a field that nothing drew, the repetitions, left its Qwen4 rows. With that field
 # taken out of the old specification as well, the two are equal.
 # The hash of chart 04 changed with one sentence under its lower half, about which builds differ.
 UNCHANGED = {4: "0fb0baea8f3f463a7295ccc2f4a796fc6994170212864c9c419eb18017e3ea30",
              5: "1f3b930ddbedf790fd9a299c266f0f12839db42346383dbb45e3fb85c336b821",
-             6: "e65fc35ba82f9f8a2c552f892a2826b8cf64bac7825f0b9060e66ffd4185bdf3"}
+             6: "b3249de780eaf1298af506e97db3ab4c7a5f7f54280c13afb832457b999bac68"}
 
 
 @pytest.mark.parametrize("number", UNCHANGED)
@@ -1307,3 +1307,98 @@ def test_the_counts_of_the_bench_readme_are_those_of_the_log():
                  f"For Qwen4 the ratio runs from {min(speeds):.0f} to {max(speeds):.0f}, for the ten models of chart 11 "
                  f"from {min(pairs):.0f} to {max(pairs):.0f}."):
         assert part in text, part
+
+
+# ---------------------------------------------------------------- chart 06, the power study
+
+POWER = "power_undervolt.csv"
+QWEN4 = "qwen4:35b-a3b-q4_K_M"
+
+
+def power_row(rows, metric):
+    return only(rows, model=QWEN4, metric=metric)
+
+
+def power_refused(bench, change, *parts):
+    edit(bench, POWER, change)
+    result = run(bench)
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert result.stderr.startswith("make_charts: power CSV invalid: "), result.stderr
+    assert "Traceback" not in result.stderr
+    for part in parts:
+        assert part in result.stderr
+    assert not list(bench.glob("*.png"))
+
+
+def test_chart_06_draws_ten_stock_bars_and_qwen4_on_box_b_only(specs):
+    box_a, box_b = specs[6]["vconcat"]
+    drawn = [[(bar["model"], bar["tok_per_sec"], bar["n"]) for bar in facet["data"]["values"]]
+             for box in (box_a, box_b) for facet in box["hconcat"]]
+    gemma, dense = "gemma4:26b-a4b-it-qat", "qwen3.8:27b"
+    assert [sorted(facet) for facet in drawn] == [
+        [(gemma, 106.4, 5), (dense, 23.0, 5)], [(gemma, 4214.0, 5), (dense, 1294.0, 5)],
+        [(gemma, 110.0, 5), (dense, 53.5, 5), (QWEN4, 86.9, 5)], [(gemma, 3385.0, 5), (dense, 880.0, 5), (QWEN4, 3036.0, 5)]]
+    assert "Qwen4 not measured in this study yet" in box_a["title"]["subtitle"][0]
+
+
+def test_chart_06_dates_the_qwen4_bars_and_says_that_they_drafted(specs):
+    caption = specs[6]["vconcat"][1]["title"]["subtitle"]
+    rows = [r for r in rows_of(BENCH / POWER) if r["box"] == "box-b" and r["condition"] == "stock"]
+    qwen4 = {(r["date"], r["serving_stack"].split(" over ")[0]) for r in rows if r["model"] == QWEN4}
+    others = {(r["date"], r["serving_stack"].split(" over ")[0]) for r in rows if r["model"] != QWEN4}
+    (day, server), = qwen4
+    (old_day, old_server), = others
+    assert caption[1] == (f"Qwen4: {day}, {server}, drafting up to 4 tokens with the MTP head · "
+                          f"other bars: {old_day}, {old_server}")
+
+
+def test_chart_06_gives_every_group_of_bars_its_own_width(specs):
+    """With one shared offset scale, three models on Box B got bars as wide as for two, and the bars overlapped."""
+    chart = specs[6]
+    for level in (chart, *chart["vconcat"]):
+        assert level["resolve"]["scale"]["xOffset"] == "independent"
+    assert {facet["encoding"]["xOffset"]["field"] for box in chart["vconcat"] for facet in box["hconcat"]} == {"condition"}
+
+
+@pytest.mark.parametrize("metric", ("decode", "prefill"))
+@pytest.mark.parametrize("change", (
+    lambda rows, row: rows.remove(row),
+    lambda rows, row: row.update(serving_stack="ollama 0.33.2 over Vulkan (RADV GFX1201)"),
+    lambda rows, row: row.update(model="qwen4:35b-a3b"),
+), ids=("no row", "other server", "other model"))
+def test_chart_06_needs_the_two_qwen4_cells(bench, metric, change):
+    power_refused(bench, lambda rows: change(rows, power_row(rows, metric)), "the stock bars must be the 10 measured cells", QWEN4)
+
+
+@pytest.mark.parametrize("model,metric,day", ((QWEN4, "decode", "2026-12-31"), (QWEN4, "prefill", "2026-12-31"),
+                                              ("gemma4:26b-a4b-it-qat", "decode", "2026-09-07")))
+def test_chart_06_needs_the_day_that_its_caption_names(bench, model, metric, day):
+    """The runs fit both days, because it was the later one somewhere on earth; the caption names one."""
+    def change(rows):
+        only(rows, model=model, metric=metric, box="box-b", condition="stock")["date"] = day
+    power_refused(bench, change, f"the caption of chart 06 dates the {model} bars", day)
+
+
+def test_chart_06_refuses_a_stock_cell_that_nobody_measured(bench):
+    def change(rows):
+        rows.append(dict(power_row(rows, "decode"), box="box-a", device="both-dgpu", power_cap_w="180", voltage_offset_mv=""))
+    power_refused(bench, change)
+
+
+@pytest.mark.parametrize("metric", ("decode", "prefill"))
+def test_chart_06_says_drafting_only_when_the_row_does(bench, metric):
+    def change(rows):
+        row = power_row(rows, metric)
+        assert "drafting up to 4 tokens" in row["notes"]
+        row["notes"] = row["notes"].split("; drafting")[0]
+    power_refused(bench, change, "the caption says that Qwen4 drafts")
+
+
+def test_the_measurements_page_gives_the_qwen4_power_rows_as_published():
+    rows = rows_of(BENCH / POWER)
+    for metric, name in (("decode", "Qwen4 MoE decode / 256"), ("prefill", "Qwen4 MoE prefill 8k / 32")):
+        r = power_row(rows, metric)
+        cells = [name, r["n"], r["prompt_tok_per_sec"], r["gen_tok_per_sec"], f"{r['watts_med']} / {r['watts_max']}",
+                 r["temp_max_c"], f"{r['sclk_med_mhz']} / {r['sclk_min_mhz']}"]
+        assert README.count("| " + " | ".join(cells) + " |") == 1
+    assert "ten bars with n=5 each" in README and "ten stock bars" in README
