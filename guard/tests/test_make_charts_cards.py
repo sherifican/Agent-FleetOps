@@ -239,7 +239,10 @@ def test_the_front_page_gives_the_same_two_ratios():
         values = [ratio(cells, "decode") for cells in pairs().values() if fits(cells) is wanted]
         ends += [f"{min(values):.{places}f}", f"{max(values):.{places}f}"]
     assert re.findall(r"(?<![\w.])\d+\.\d+(?![\w.])", section) == ends
-    assert "{} to {} times for writing. For a model that does not fit on one card it is {} to {} times.".format(*ends) in section
+    assert "In [ten paired runs on Box A](docs/measurements.md#one-card-or-two)" in section and len(pairs()) == 10
+    assert sum(fits(cells) for cells in pairs().values()) == 5
+    assert ("little speed to the five models that fit on one, {} to {} times for writing. For the five that did not fit on one card "
+            "it was {} to {} times.").format(*ends) in section
 
 
 def test_the_alternative_text_gives_the_speeds_of_the_log():

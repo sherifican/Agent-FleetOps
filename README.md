@@ -8,25 +8,26 @@ Agent-FleetOps is a harness for people who run several AI agents at once. A harn
 
 >**So you wanna run an AI Fleet without it turning into a hallucination circus? I've put together a generalized version of my collection of skills and tools, please use as you see fit. This is not prompt engineering, more like automatic babysitting. I hope it helps, if you like what I've put together, throw me a star and I'll keep updating as I improve on the design, thanks!**
 
-## See it work in one command
+## See it work
 
-This needs Git and Python 3. It installs nothing and needs no model, no graphics card and no account:
+Three commands. They need Git and Python (tested with 3.11 and 3.12), install nothing, and need no model, no graphics card and no account:
 
 ```bash
-git clone https://github.com/sherifican/Agent-FleetOps.git
-cd Agent-FleetOps
+git clone https://github.com/sherifican/Agent-FleetOps.git &&
+cd Agent-FleetOps &&
 python3 examples/demo_contract_verdicts.py
 ```
 
-The demo makes three temporary copies of four files that must share one vocabulary, damages two of the copies on purpose, and runs the real [contract guard](guard/contract_agreement.py) on each one:
+The demo makes four temporary copies of four files that must share one vocabulary, damages three of the copies on purpose, and runs the real [contract guard](guard/contract_agreement.py) on each one:
 
 | What the demo did | What the guard says | Exit status |
 |---|---|---|
 | Left the copy alone | all surfaces agree | `0` clean |
 | Added a word to one file that the others do not know | `addendum has SHELVE not in validator` | `1` violation |
 | Deleted one of the files | `UNMEASURED: rollup` | `2` no verdict |
+| Did both | both messages | `2` no verdict |
 
-The third row is the point of this project. A check that could not look is not a pass, so it gets its own answer. When this guard finds a violation and also a file it could not read, it answers `2`.
+The third row is the point of this project. A check that could not look is not a pass, so it gets its own answer. The fourth row shows which answer wins when both happen: the guard still names the violation, and the exit status says that not everything was read.
 
 > **A report that cannot fail is indistinguishable from a report that passed.**
 > Bind every guard, test, count, path and status to a live target, and run the case that turns it red.
@@ -98,7 +99,7 @@ flowchart TD
 
 </details>
 
-Observation never mutates, writes serialize behind a lock, verification must be able to fail, and
+Observation never mutates, writers that take the driver lock work one at a time, verification must be able to fail, and
 evolution of the rules themselves passes a review panel (verifier first, then independent-model vote). The three loops share one substrate: recorded artifacts and rule changes are file-backed and
 diffable. Git-tracked edits are revertible; model calls, live fleet activity, and external actions
 (services, cron, shell hooks) need their own rollback.
@@ -114,12 +115,13 @@ I run local models on two machines: Box A with two RTX 5060 Ti of 16 GB each, an
 32 GB and a large pool of shared memory. Before a model gets work here I measure what fits, how fast it is and what it
 can do beside the alternatives.
 
-![Bar chart of the best recorded writing speed of each local model, with the size of the model file and the memory pool in each bar. The figures behind it are in docs/measurements.md and bench/README.md.](bench/01_peak_throughput.png)
+![Bar chart of the best recorded writing speed of each model shown, with the size of the model file and the memory pool in each bar. The figures behind it are in docs/measurements.md and bench/README.md.](bench/01_peak_throughput.png)
 
 What I took from the numbers:
 
-- **What fits decides more than the card's name.** A second 16 GB card adds little speed to a model that fits on one,
-  1.03 to 1.14 times for writing. For a model that does not fit on one card it is 1.7 to 3.3 times.
+- **What fits decides more than the card's name.** In [ten paired runs on Box A](docs/measurements.md#one-card-or-two), a
+  second 16 GB card added little speed to the five models that fit on one, 1.03 to 1.14 times for writing. For the five that
+  did not fit on one card it was 1.7 to 3.3 times.
 - **A new model has to win a place.** In December 2026 I tried several. Qwen4 got the reading work and the code drafts that a
   test decides. Others were turned down against rules that I had written before the run.
 - **Corrections stay on the page.** Where I had labelled a run with the wrong device or described a comparison wrongly, the text
@@ -150,9 +152,9 @@ The harness, by directory:
 | `skills/` | **Generalized agent-discipline procedures** — evaluation integrity, model routing (the living-table method), the local-lane build loop, multi-agent code workflow, research dispatch/verification, memory ops, brain bookkeeping, protected-function guards, blocked-page retrieval, the [should-we](skills/should-we/SKILL.md) directive check (interrogate the premise before executing an imperative), and more. Each encodes failure stories from real operation. The portable start-list is in [`adopt/20_skills.md`](adopt/20_skills.md); you are not expected to install them all. |
 | `templates/` | Copyable dispatch, honesty, pinned-environment, and research-artifact patterns. Templates are adoption patterns, not automatic enforcement. |
 | `_tools/` | The export pipeline's own gates — provenance wall-checker, secrets/personal-data scanner, and a **ref gate**, all mutation-proven (`--self-test`). The first two ask "is this tree safe to publish?"; the third asks the question they structurally cannot: **"what would a push actually publish?"** A history rewrite is only true of the branch you rewrote — this repo's own rewrite left a clean `main` beside two leftover refs that still carried the trailers and build artifacts the rewrite removed, the backup branch one `push --all` and both one `push --mirror` away from being republished. That is history, not current state; what the gate reports today is what it finds on the clone it is pointed at: refs outside the publishable allow-list, never-publish paths still reachable, and AI co-author trailers. Content gates scan a worktree; pushes carry refs. |
-| `guard/` + pipeline surfaces | **The drift-guard core** — teeth-prover (each of the 10 judging checks in `research_properties` proven able to fail), contract-agreement across four vocabulary surfaces, 15327 tests collected in `guard/tests/`, and a sandboxing mutation harness that fail-closes without its measurement corpus, and the [honesty stop hook](specs/honesty-stop-gate.md) in `guard/` that blocks a turn asserting unmeasured live state. `2 = UNMEASURED` dominates `1 = violation` throughout. |
+| `guard/` + pipeline surfaces | **The drift-guard core** — teeth-prover (each of the 10 judging checks in `research_properties` proven able to fail), contract-agreement across four vocabulary surfaces, 15327 tests collected in `guard/tests/`, and a sandboxing mutation harness that fail-closes without its measurement corpus, and the [honesty stop hook](specs/honesty-stop-gate.md) in `guard/` that blocks a turn asserting unmeasured live state. In the contract guard `2 = UNMEASURED` wins over `1 = violation`. |
 | `specs/` | The multi-agent **driver-lock protocol**, the **curation-loop architecture**, the verified-system-map pattern, and the [research-team](specs/research-team-protocol.md), [rigor-spectrum](specs/rigor-spectrum.md), and [honesty-stop-gate](specs/honesty-stop-gate.md) guides. |
-| `bench/` | **The two-box throughput operating log** — 197 measurements over 27 model tags, with sample sizes and device labels attached, the records of the [Qwen4 runs](docs/measurements.md#qwen4-on-the-two-boxes): speed by quant, prediction, memory and task counts against other local and cloud models, and the speed of [two models with drafting](docs/measurements.md#drafting-on-the-r9700). See below. |
+| `bench/` | **The two-box throughput operating log** — 197 measurements over 27 model tags, with sample sizes and device labels attached, the records of the [Qwen4 runs](docs/measurements.md#qwen4-on-the-two-boxes): speed by quant, prediction, memory and task counts against other local and cloud models, and the speed of [two models with drafting](docs/measurements.md#drafting-on-the-r9700). |
 
 ### fleet-tui, running
 
@@ -188,7 +190,7 @@ has on disk.
 
 Some panels mix the boxes on purpose. Receipts give each box its own column, and the jobs panel lists the scheduled
 jobs of both side by side, so a job that exists on only one of them is visible without comparing anything. The header
-shows the running version, which is how a relaunch proves it picked up fresh code rather than a cached build.
+shows the running version, so a look after a relaunch shows which version is on the screen.
 
 What the monitor is *for* is in the cloud rows. **Five runs are in flight, through three providers**: a grok session and
 codex on GPT-6.2 Sol, both 2 minutes old and both checking the same brief of that day; codex on GPT-6
@@ -325,7 +327,7 @@ The installer refuses, installing nothing, when either input is missing, when th
 ## The guard ladder
 
 `guard/run_guards.sh` runs eight guards in order, and always all eight. The first one damages good input on purpose and
-checks that the guards notice, because a guard that has never been seen to fail proves nothing. Two more guards work on the
+checks that the ten judging checks in `research_properties` notice, because a check that has never been seen to fail proves nothing. Two more guards work on the
 agent itself: one refuses a job whose result would have nowhere to land, and the
 [honesty stop gate](docs/guard-ladder.md#the-honesty-stop-gate--a-guard-that-watches-the-agents-words) refuses to end a
 turn that claims a state nobody measured.
@@ -400,7 +402,7 @@ MIT — see LICENSE.
 
 The TUI count above was collected on Python 3.12. CI's python-floor job
 runs the TUI suite on Python 3.11, except `tui/tests/test_home_isolation.py`, which it only collects.
-Python 3.12 execution at this revision: 4133 passed, 1 skipped. Python 3.11, 3.13 and 3.14 execution at this revision is unmeasured.
+Python 3.12 execution at this revision: 4133 passed, 1 skipped. I did not record a count for Python 3.11, 3.13 or 3.14 on the release host.
 Python 3.11/3.12 skip the unavailable Unicode array typecode w case.
 Baseline Python 3.13 skips the unwritten Unicode 15.1.0 census.
 Collection on Python 3.14 was not measured on the release host.

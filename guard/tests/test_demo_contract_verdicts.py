@@ -36,14 +36,32 @@ def break_guard(tree, old, new):
     path.write_text(text.replace(old, new), encoding="utf-8")
 
 
-def test_three_cases_with_the_guards_own_lines(tmp_path):
+VOCABS = ["ACTIONS", "BUCKETS", "PRIOS", "RATINGS", "PROJECTS"]
+AGREE = r"%s: \d+ surfaces agree \([1-9]\d* values\)"
+
+
+def guard_lines(done):
+    """The guard's lines of each case: the ones that the demo indents by four spaces."""
+    parts = re.split(r"^exit status: \d+.*$", done.stdout, flags=re.M)
+    return [[line[4:] for line in part.splitlines() if line.startswith("    ")] for part in parts[:-1]]
+
+
+def test_four_cases_with_the_guards_own_lines(tmp_path):
     done = run(ROOT, tmp_path)
     assert done.returncode == 0, done.stdout + done.stderr
-    assert re.findall(r"^exit status: (\d+)", done.stdout, re.M) == ["0", "1", "2"]
-    clean, violation, unmeasured = re.split(r"^exit status: \d+.*$", done.stdout, flags=re.M)[:3]
-    assert "surfaces agree" in clean and "UNMEASURED" not in clean and " not in " not in clean
-    assert re.search(r"^\s*ACTIONS: \w+ has \w+ not in \w+", violation, re.M) and "UNMEASURED: " not in violation
-    assert re.search(r"^\s*UNMEASURED: \w+ — ", unmeasured, re.M)
+    assert re.findall(r"^exit status: (\d+)", done.stdout, re.M) == ["0", "1", "2", "2"]
+    clean, violation, unmeasured, both = guard_lines(done)
+    for lines, wanted in (
+            (clean, [AGREE % v for v in VOCABS]),
+            (violation, ["ACTIONS: addendum has SHELVE not in validator", "ACTIONS: addendum has SHELVE not in rollup"]
+             + [AGREE % v for v in VOCABS[1:]]),
+            (unmeasured, [r"UNMEASURED: rollup — \S.*"] + [AGREE % v for v in VOCABS]),
+            (both, [r"UNMEASURED: rollup — \S.*", "ACTIONS: addendum has SHELVE not in validator"]
+             + [AGREE % v for v in VOCABS[1:]])):
+        assert len(lines) == len(wanted), lines
+        for line, pattern in zip(lines, wanted):
+            assert re.fullmatch(pattern, line), (line, pattern)
+    assert "All four cases were as expected." in done.stdout
 
 
 def test_the_result_does_not_depend_on_the_current_directory(tmp_path):
@@ -52,7 +70,7 @@ def test_the_result_does_not_depend_on_the_current_directory(tmp_path):
     assert there.stdout == here.stdout
 
 
-def test_the_checkout_is_not_changed_and_nothing_is_left_behind(copy, tmp_path):
+def test_the_files_of_the_checkout_and_the_temporary_folder_stay_as_they_were(copy, tmp_path):
     before = {p.relative_to(copy): p.read_bytes() for p in copy.rglob("*") if p.is_file() and "__pycache__" not in p.parts}
     scratch = tmp_path / "scratch"
     scratch.mkdir()
@@ -70,12 +88,38 @@ def test_the_checkout_is_not_changed_and_nothing_is_left_behind(copy, tmp_path):
     ("    return 1 if disagreements else 0\n", "    return 1\n"),                       # clean text fails
     ('        print(f"UNMEASURED: {surface} — {display_value(error)}")\n', "        pass\n"),  # the reason is gone
     ("    disagreements = compare(readings)\n", "    disagreements = ['ACTIONS: wrong'] if compare(readings) else []\n"),
+    # the right exit status with the wrong text
+    ("    disagreements = compare(readings)\n",
+     "    disagreements = ['ACTIONS: addendum has SHELVE not in banana'] if compare(readings) else []\n"),
+    ("    disagreements = compare(readings)\n", "    disagreements = compare(readings)[:1]\n"),
+    ('        print(f"UNMEASURED: {surface} — {display_value(error)}")\n', '        print(f"UNMEASURED: {surface}_extra — x")\n'),
+    ('        print(f"UNMEASURED: {surface} — {display_value(error)}")\n', '        print(f"UNMEASURED: {surface} — ")\n'),
+    ('            print(f"{vocab}: {len(declared)} surfaces agree ({len(_normalised(declared[0]))} values)")\n',
+     '            print(f"{vocab}: {len(declared)} surfaces agree (0 values)")\n'),
+    ('            print(f"{vocab}: {len(declared)} surfaces agree ({len(_normalised(declared[0]))} values)")\n',
+     '            print("ACTIONS: 3 surfaces agree (7 values)")\n'),
 ])
 def test_a_guard_that_gives_a_wrong_answer_makes_the_demo_fail(copy, tmp_path, old, new):
     break_guard(copy, old, new)
     done = run(copy, tmp_path)
     assert done.returncode == 1, done.stdout + done.stderr
     assert "NOT AS EXPECTED" in done.stdout
+
+
+def test_the_old_exit_order_fails_only_the_case_with_both_faults(copy, tmp_path):
+    break_guard(copy, "    if errors:\n        return 2\n    return 1 if disagreements else 0\n",
+                "    if disagreements:\n        return 1\n    return 2 if errors else 0\n")
+    done = run(copy, tmp_path)
+    assert done.returncode == 1, done.stdout + done.stderr
+    assert re.findall(r"^exit status: (\d+)", done.stdout, re.M) == ["0", "1", "2", "1"]
+    assert done.stdout.count("NOT AS EXPECTED") == 1
+
+
+def test_what_the_guard_writes_to_stderr_is_shown(copy, tmp_path):
+    break_guard(copy, "    del argv  # The public hook is intentionally argument-free for use from tests and CI.\n",
+                "    sys.stderr.write('planted warning\\n')\n")
+    done = run(copy, tmp_path)
+    assert "planted warning" in done.stdout
 
 
 def test_a_guard_that_crashes_makes_the_demo_fail(copy, tmp_path):
