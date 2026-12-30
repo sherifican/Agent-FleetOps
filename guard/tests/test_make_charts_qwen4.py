@@ -737,7 +737,7 @@ def test_the_table_of_the_task_speeds_is_the_csv():
         want.append([{("box-b", "dgpu-b"): "Box B, R9700", ("box-a", "both-dgpu"): "Box A, both RTX 5060 Ti", ("box-a", ""): "Box A"}[r["box"], r["device"]], name,
                      r["serving_stack"], r["value"], timing("single-pass tasks, whole request", r["model"], r["quant"], both)])
     assert tables()[3] == want
-    assert len(tables()) == 4
+    assert len(tables()) == 5       # the last one, the chains on Box A, has its own test in test_make_charts_sizes.py
 
 
 def claims():
@@ -844,8 +844,12 @@ def claims():
     decode, request_speed = "single-pass tasks, decode", "single-pass tasks, whole request"
     task_pairs = [(qwen4, "UD-IQ4_XS", " for Qwen4")] + [(m, None, f" for {m}") for m in ("qwen3.6:35b-a3b", "gemma4:26b-a4b-it-qat")]
     two_cards = [f"{timing(request_speed, m, q, True)}{' tok/s' if m == qwen4 else ''} against {timing(request_speed, m, q)}{name}" for m, q, name in task_pairs]
-    assert "parallel tool calls off; experts of 12 layers on the CPU" in \
-        only(ROWS[TIMINGS], measurement="tool-call chains, one pass over 7 tasks", quant="UD-IQ4_XS")["condition"]
+    # The three runs on Box A, by date and cards; test_make_charts_sizes.py holds their table to the same rows.
+    box_a = {(r["condition"][:10], r["device"]): r for r in ROWS[TIMINGS] if r["measurement"] == chain and r["box"] == "box-a"}
+    two, one, old = (box_a[k] for k in (("2026-12-30", "both-dgpu"), ("2026-12-30", "dgpu-a"), ("2026-12-07", "dgpu-a")))
+    assert len(box_a) == 3 and all("parallel tool calls off" in r["condition"] and r["n_runs"] == "3" for r in box_a.values())
+    assert all("experts of 12 layers on the CPU" in r["condition"] for r in (one, old)) and "all layers on the GPUs" in two["condition"]
+    assert "the card without the desktop session" in one["condition"]
     assert count(edits, "UD-Q6_K") == count(edits, "UD-IQ4_XS")
     assert count(hard, "GPT-6.2 Sol", **ran_code) == count(hard, "Grok 4.7", **ran_code) == 48
     assert {r["passed"] for r in ROWS[TASKS] if r["task"] == split and "seed" in r["attempt"]} == {"50"}
@@ -915,8 +919,10 @@ def claims():
         f"{dense}, and its whole request runs at {timing(request_speed, qwen4, 'UD-Q6_K')} against {timing(request_speed, dense)}",
         f"took {timing(chain, qwen4, 'UD-Q6_K')} s with UD-Q6_K and {timing(chain, dense)} s with {dense}",
         f"{timing_n(chain)} repeats, 2026-12-07",
-        f"UD-IQ4_XS on Box A took {timing(chain, qwen4, 'UD-IQ4_XS')} s, with parallel calls off and the experts of 12 layers on "
-        "the CPU",
+        "UD-IQ4_XS ran the same seven chains on Box A, with parallel calls off",
+        f"All {7 * int(one['n_runs'])} chains of each run finished. The two runs of 2026-12-30",
+        f"the 12 layers off the CPU, saved {Decimal(one['value']) - Decimal(two['value'])} s of {one['value']}. The one-card run of 2026-12-07",
+        f"it took {Decimal(old['value']) - Decimal(one['value'])} s longer",
         f"it took {timing(job, dense)} s with {dense} on ollama and {timing(job, qwen4)} s with Qwen4 on llama-server",
         f"{timing(load, dense)} s and {timing(load, qwen4)} s",
     ]

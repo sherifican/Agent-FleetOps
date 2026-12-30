@@ -91,7 +91,9 @@ def test_the_shipping_entry_point_reads_the_newly_scoped_files(monkeypatch):
     # 50 -> 51 with guard/specs/SPEC_guard_side_effects.md.
     # 51 -> 52 with docs/screenshots/README.md.
     # 52 -> 53 with guard/specs/SPEC_hook_allow_audit.md, 54 with SPEC_omission_check.md.
-    assert "scanned 54 text file(s)" in run.stdout, (
+    # 54 -> 60 when long README sections moved into pages of their own under docs/: disk.md,
+    # guard-ladder.md, measurements.md, phone.md, skill-patterns.md and why.md.
+    assert "scanned 60 text file(s)" in run.stdout, (
         "the front-facing files did not join the scanned set: " + run.stdout)
     assert "1 declared exemption(s)" in run.stdout, (
         "the addendum's exemption is not being counted: " + run.stdout)

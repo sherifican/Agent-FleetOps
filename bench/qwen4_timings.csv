@@ -18,6 +18,8 @@ measurement,model,quant,box,device,serving_stack,value,unit,n_runs,condition
 "tool-call chains, one pass over 7 tasks",Qwen4-35B-A3B,UD-Q6_K,box-b,dgpu-b,llama-server b12997,125.9,s,3,"2026-12-07 sum of the mean times of 7 tasks, 3 repeats each; thinking off; temperature 0; one task from its rerun with parallel tool calls off"
 "tool-call chains, one pass over 7 tasks",qwen3.8:27b,q4_K_M,box-b,dgpu-b,llama-server b12997,300.9,s,3,"2026-12-07 sum of the mean times of 7 tasks, 3 repeats each; thinking off; temperature 0"
 "tool-call chains, one pass over 7 tasks",Qwen4-35B-A3B,UD-IQ4_XS,box-a,dgpu-a,llama-server b12997,287.0,s,3,"2026-12-07 sum of the mean times of 7 tasks, 3 repeats each; thinking off; temperature 0; parallel tool calls off; experts of 12 layers on the CPU"
+"tool-call chains, one pass over 7 tasks",Qwen4-35B-A3B,UD-IQ4_XS,box-a,dgpu-a,llama-server b12997,173.9,s,3,"2026-12-30 sum of the mean times of 7 tasks, 3 repeats each; thinking off; temperature 0; parallel tool calls off; experts of 12 layers on the CPU; the card without the desktop session"
+"tool-call chains, one pass over 7 tasks",Qwen4-35B-A3B,UD-IQ4_XS,box-a,both-dgpu,llama-server b12997,122.4,s,3,"2026-12-30 sum of the mean times of 7 tasks, 3 repeats each; thinking off; temperature 0; parallel tool calls off; both cards; all layers on the GPUs; a desktop session on one of the two cards"
 "load, files not cached",Qwen4-35B-A3B,UD-Q6_K,box-b,dgpu-b,llama-server,13.6,s,1,"2026-12-09 pilot, one client, card empty before"
 "load, files not cached",qwen3.8:27b,q4_K_M,box-b,dgpu-b,ollama,9.9,s,1,"2026-12-09 pilot, one client, card empty before"
 "load, files cached",Qwen4-35B-A3B,UD-Q6_K,box-b,dgpu-b,llama-server,7.2,s,1,"2026-12-09 pilot, one client, card empty before"

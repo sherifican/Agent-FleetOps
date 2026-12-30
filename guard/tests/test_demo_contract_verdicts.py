@@ -98,6 +98,8 @@ def test_the_files_of_the_checkout_and_the_temporary_folder_stay_as_they_were(co
      '            print(f"{vocab}: {len(declared)} surfaces agree (0 values)")\n'),
     ('            print(f"{vocab}: {len(declared)} surfaces agree ({len(_normalised(declared[0]))} values)")\n',
      '            print("ACTIONS: 3 surfaces agree (7 values)")\n'),
+    ('            print(f"{vocab}: {len(declared)} surfaces agree (', '            print(f"{vocab}: {len(declared) + 1} surfaces agree ('),
+    ('        print(f"UNMEASURED: {surface} — {display_value(error)}")\n', '        print(f"UNMEASURED: {surface} — a reason that says nothing")\n'),
 ])
 def test_a_guard_that_gives_a_wrong_answer_makes_the_demo_fail(copy, tmp_path, old, new):
     break_guard(copy, old, new)
@@ -119,7 +121,9 @@ def test_what_the_guard_writes_to_stderr_is_shown(copy, tmp_path):
     break_guard(copy, "    del argv  # The public hook is intentionally argument-free for use from tests and CI.\n",
                 "    sys.stderr.write('planted warning\\n')\n")
     done = run(copy, tmp_path)
-    assert "planted warning" in done.stdout
+    assert done.returncode == 0 and "All four cases were as expected." in done.stdout
+    parts = re.split(r"^exit status: .*$", done.stdout, flags=re.M)
+    assert len(parts) == 5 and [part.count("stderr:     planted warning") for part in parts] == [1, 1, 1, 1, 0]
 
 
 def test_a_guard_that_crashes_makes_the_demo_fail(copy, tmp_path):

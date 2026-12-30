@@ -1446,9 +1446,9 @@ QWEN4_CONDITION = re.compile(
     r'|.+; (?P<bench>128 tokens out|4096-token prompt)(?:; (?:one card|both cards), 64 GB of host RAM)?)')
 
 
-def _qwen4_rows(name, key):
+def _qwen4_rows(name, key, more=lambda row: ()):
     """The rows of a Qwen4 file with their number cells parsed, a blank one as None. KEY names the columns that may not
-    repeat; parsed cells are compared, so 8 and 08 are the same."""
+    repeat; parsed cells are compared, so 8 and 08 are the same. MORE gives what else tells two rows apart."""
     rows = _csv_rows(name, lambda names: names != QWEN4_COLUMNS[name].split())
     seen = set()
     for number, r in enumerate(rows, 1):
@@ -1462,7 +1462,7 @@ def _qwen4_rows(name, key):
                 r[field] = None
         if r.get('model', QWEN4) == QWEN4 and r['quant'] not in QWEN4_QUANTS:
             _invalid(name, f"row {number}: unknown quant {r['quant']!r}")
-        cell = tuple(r[k] for k in key)
+        cell = tuple(r[k] for k in key) + more(r)
         if cell in seen:
             _invalid(name, f'row {number} repeats {cell}')
         seen.add(cell)
@@ -1861,9 +1861,14 @@ def _qwen4_tasks():
     return rows
 
 
+def _chain_day(row):
+    """The chains ran on two days on one card of box-a, and docs/measurements.md shows both by date."""
+    return (row['condition'][:10],) if row['measurement'].startswith('tool-call chains') else ()
+
+
 def _qwen4_timings():
     name = 'qwen4_timings.csv'
-    rows, places = _qwen4_rows(name, ('measurement', 'model', 'quant', 'box', 'device')), set()
+    rows, places = _qwen4_rows(name, ('measurement', 'model', 'quant', 'box', 'device'), _chain_day), set()
     for number, r in enumerate(rows, 1):
         _qwen4_need(name, number, r, 'value')
         if r['measurement'] not in QWEN4_UNITS:
@@ -1880,7 +1885,8 @@ def _qwen4_timings():
         if ('both cards' in r['condition'].split('; ')) != (r['device'] == 'both-dgpu'):
             _invalid(name, f'row {number}: the condition and the device do not agree on both cards')
         # A row of box-a that names no device is a run on one card: its table label is that of a dgpu-a row.
-        place = (r['measurement'], r['model'], r['quant'], r['box'], r['device'] or ('dgpu-a' if r['box'] == 'box-a' else ''))
+        place = (r['measurement'], r['model'], r['quant'], r['box'], r['device'] or ('dgpu-a' if r['box'] == 'box-a' else ''),
+                 *_chain_day(r))
         if place in places:
             _invalid(name, f'row {number} repeats {place}: a run on one card of box-a has one row, with or without a device')
         places.add(place)

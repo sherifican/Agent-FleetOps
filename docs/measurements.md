@@ -422,8 +422,20 @@ against 58.8: behind on one count, ahead on the other, on two different runtimes
 there and Qwen4 ran without prediction. In another test, without drafting on either side and with many turns, seven
 tool-call chains took 125.9 s with UD-Q6_K and 300.9 s with qwen3.8:27b, on the same card and the same llama.cpp build,
 though with a different quant (q4_K_M; sums of mean times, 3 repeats, 2026-12-07). The UD-Q6_K sum takes the chain that
-did not finish from its rerun with parallel calls off. UD-IQ4_XS on Box A took 287.0 s, with parallel calls off and the
-experts of 12 layers on the CPU.
+did not finish from its rerun with parallel calls off.
+
+UD-IQ4_XS ran the same seven chains on Box A, with parallel calls off:
+
+| Date | Cards | Experts on the CPU | One pass |
+|---|---|---|---:|
+| 2026-12-30 | both RTX 5060 Ti | none | 122.4 s |
+| 2026-12-30 | one RTX 5060 Ti | 12 layers | 173.9 s |
+| 2026-12-07 | one RTX 5060 Ti | 12 layers | 287.0 s |
+
+All 21 chains of each run finished. The two runs of 2026-12-30 are the comparison to use: the second card, which also
+takes the 12 layers off the CPU, saved 51.5 s of 173.9. The one-card run of 2026-12-07 had the same layer split,
+context size and task settings, but it used the other card, which also drives the desktop, and it took 113.1 s longer.
+I did not find out why, so I don't count that difference as a gain from the second card.
 
 **What I use it for.** Thinking off, MTP off, no tools:
 

@@ -296,7 +296,7 @@ def test_the_caption_of_chart_01_gives_the_figures_of_its_bars(drawn):
 def test_a_task_speed_may_stand_once_for_one_card_and_once_for_both(bench):
     """The box and the device belong to the key of a timing, so a second row for the same place is still refused."""
     rows = rows_of(BENCH / TIMINGS)
-    assert len([r for r in rows if r["device"] == "both-dgpu"]) == 6
+    assert len([r for r in rows if r["device"] == "both-dgpu" and r["measurement"].startswith("single-pass tasks")]) == 6
     edit(bench, TIMINGS, lambda rows: rows.append({**next(r for r in rows if r["device"] == "both-dgpu"), "value": "12.3"}))
     refused(bench, "repeats")
 
@@ -367,3 +367,41 @@ def test_the_paragraph_on_the_lfm_models_gives_each_speed_with_its_model():
     text = " ".join(page[start:page.index("\n\n", start)].split())
     small, large = (float(rows[m, "decode", "R9700"]["tok_per_sec"]) for m in LFM)
     assert f"The R9700 writes fastest: {small:.1f} tok/s with the 8B model and {large:.1f} with the 24B one, against " in text
+
+
+def chain_rows(text):
+    """date, cards, layers on the CPU, seconds of the chain table in docs/measurements.md"""
+    return re.findall(r"^\| (\S+) \| (both|one) RTX 5060 Ti \| (none|12 layers) \| (\d+\.\d) s \|$", text, re.M)
+
+
+def test_the_chain_table_says_what_the_timing_file_says():
+    text = (REPO / "docs" / "measurements.md").read_text(encoding="utf-8")
+    want = []
+    for row in rows_of(BENCH / TIMINGS):
+        if row["measurement"].startswith("tool-call chains") and row["box"] == "box-a":
+            cpu = "12 layers" if "experts of 12 layers on the CPU" in row["condition"] else "none"
+            want.append((row["condition"][:10], {"dgpu-a": "one", "both-dgpu": "both"}[row["device"]], cpu, row["value"]))
+    assert len(want) == 3 and sorted(chain_rows(text)) == sorted(want)
+    seconds = {(day, cards): float(value) for day, cards, _, value in want}
+    both, one, before = seconds["2026-12-30", "both"], seconds["2026-12-30", "one"], seconds["2026-12-07", "one"]
+    flat = " ".join(text.split())
+    assert f"saved {one - both:.1f} s of {one:.1f}" in flat and f"took {before - one:.1f} s longer" in flat
+
+
+def chain_row(rows, day, device):
+    return next(r for r in rows if r["measurement"].startswith("tool-call chains") and r["condition"].startswith(day) and r["device"] == device)
+
+
+@pytest.mark.parametrize("device,text", [("dgpu-a", "repeats"), ("", "a run on one card of box-a has one row, with or without a device")],
+                         ids=["card named", "no card named"])
+def test_a_chain_run_of_the_same_day_and_cards_is_refused(bench, device, text):
+    edit(bench, TIMINGS, lambda rows: rows.append({**chain_row(rows, "2026-12-30", "dgpu-a"), "device": device, "value": "99.9"}))
+    refused(bench, text)
+
+
+def test_a_task_speed_of_another_day_is_still_a_repeat(bench):
+    def fault(rows):
+        one = next(r for r in rows if r["measurement"] == "single-pass tasks, decode" and r["device"] == "both-dgpu")
+        rows.append({**one, "condition": "2026-12-31" + one["condition"][10:]})
+    edit(bench, TIMINGS, fault)
+    refused(bench, "repeats")

@@ -11,8 +11,13 @@ FILES = ["guard/contract_agreement.py", "check_leg_contract.py", "ACTIONABLE_ADD
          "actionable_rollup.py", "stage_video_research.py"]
 GUARD = "guard/contract_agreement.py"
 MEANING = {0: "clean", 1: "violation found", 2: "UNMEASURED: no verdict; not a pass"}
-VOCABS = ["ACTIONS", "BUCKETS", "PRIOS", "RATINGS", "PROJECTS"]
-AGREE = r"%s: \d+ surfaces agree \([1-9]\d* values\)"
+READ_FROM = {"ACTIONS": 3, "BUCKETS": 3, "PRIOS": 3, "RATINGS": 2, "PROJECTS": 3}    # how many files give each word list
+NOT_READ = r"UNMEASURED: rollup — \[Errno 2\] .*actionable_rollup\.py'"
+
+
+def agree(*without, unread=()):
+    """The lines for the word lists that agree; UNREAD lists lost the file that was deleted. How many words a list has is free."""
+    return [rf"{v}: {n - (v in unread)} surfaces agree \([1-9]\d* values\)" for v, n in READ_FROM.items() if v not in without]
 
 
 def make_copy():
@@ -67,20 +72,20 @@ def main():
     cases = [
         ("The four files agree", "Copies unchanged.", 0,
          lambda d: None,
-         [AGREE % v for v in VOCABS]),
+         agree()),
         ("One file offers a word the others do not know",
          "Replaced the first `REJECT` in ACTIONABLE_ADDENDUM.md with `REJECT` · `SHELVE`.", 1,
          lambda d: replace_first(d, "ACTIONABLE_ADDENDUM.md", "`REJECT`", "`REJECT` · `SHELVE`"),
          ["ACTIONS: addendum has SHELVE not in validator", "ACTIONS: addendum has SHELVE not in rollup"]
-         + [AGREE % v for v in VOCABS[1:]]),
+         + agree("ACTIONS")),
         ("One file cannot be read", "Deleted actionable_rollup.py from the copy.", 2,
          lambda d: os.unlink(os.path.join(d, "actionable_rollup.py")),
-         [r"UNMEASURED: rollup — \S.*"] + [AGREE % v for v in VOCABS]),
+         [NOT_READ] + agree(unread=("ACTIONS", "BUCKETS", "PRIOS"))),
         ("Both faults at once", "Added SHELVE as above and deleted actionable_rollup.py from the copy.", 2,
          lambda d: (replace_first(d, "ACTIONABLE_ADDENDUM.md", "`REJECT`", "`REJECT` · `SHELVE`"),
                     os.unlink(os.path.join(d, "actionable_rollup.py"))),
-         [r"UNMEASURED: rollup — \S.*", "ACTIONS: addendum has SHELVE not in validator"]
-         + [AGREE % v for v in VOCABS[1:]]),
+         [NOT_READ, "ACTIONS: addendum has SHELVE not in validator"]
+         + agree("ACTIONS", unread=("BUCKETS", "PRIOS"))),
     ]
 
     failures = 0
