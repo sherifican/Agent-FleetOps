@@ -10,6 +10,7 @@ import sys
 from pathlib import Path
 
 import pytest
+import yaml
 
 from test_skill_frontmatter import _require_yaml
 
@@ -229,9 +230,9 @@ def test_the_limit_is_written_down_where_the_script_is_described():
     assert "without it, nobody has said how many there are." in said
     assert "but neither the runner nor the workflow gives a number." in guide
     # And that is so: a caller that gives one makes the sentence wrong.
-    for caller in (REPO / "guard" / "run_guards.sh", WORKFLOW):
-        calls = _calls(caller.read_text(encoding="utf-8"))
-        assert calls and not any("--tests" in ln for ln in calls), (caller.name, calls)
+    for text in ((REPO / "guard" / "run_guards.sh").read_text(encoding="utf-8"), _workflow_commands(WORKFLOW.read_text(encoding="utf-8"))):
+        calls = [ln for ln in _calls(text) if not ln.lstrip().startswith("#")]
+        assert calls and not any("--tests" in ln for ln in calls), calls
 
 
 @pytest.mark.parametrize("wanted", ["01", "0" * 16 + "1", "0" * 17 + "1"])
@@ -247,12 +248,13 @@ def test_control_a_padded_number_of_up_to_18_digits_is_a_count(tmp_path, wanted)
 
 @pytest.mark.parametrize("args", [(), ("r.xml", "--tests", "0"), ("r.xml", "--tests", "0" * 18 + "1"),
                                   ("r.xml", "--tests"), ("--tests",), ("--selftest", "--tests", "1")])
-def test_a_usage_error_reads_no_report(monkeypatch, capsys, args):
-    module = _load()
-    read = []
-    monkeypatch.setattr(module, "check", lambda *a: read.append(a) or (0, "x"))
-    assert module.main(list(args)) == 2 and not read, read
-    assert module.main(["r.xml"]) == 0 and read == [("r.xml", 0)]      # control: the stand-in is the one called
+def test_a_usage_error_reads_no_report(monkeypatch, capsys, tmp_path, args):
+    module, opened, real = _load(), [], open
+    (tmp_path / "r.xml").write_text(_suite("1"))
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr("builtins.open", lambda file, *a, **k: opened.append(str(file)) or real(file, *a, **k))
+    assert module.main(list(args)) == 2 and not opened, opened
+    assert module.main(["r.xml", "--tests", "1"]) == 0 and opened == ["r.xml"]   # control: a read is seen here
     capsys.readouterr()
 
 
@@ -274,6 +276,16 @@ def test_only_a_record_directly_in_a_suite_shows_that_an_expected_test_passed(tm
 def _calls(text):
     """The commands that name the receipt script, each with its continued lines."""
     return [ln for ln in re.sub(r"\\\n\s*", " ", text).splitlines() if "pytest_receipt" in ln]
+
+
+def _workflow_commands(text):
+    """What the steps really run: YAML joins the lines of a folded block before the shell sees them."""
+    return "\n".join(step["run"] for job in yaml.safe_load(text)["jobs"].values() for step in job["steps"] if "run" in step)
+
+
+def test_control_a_number_on_the_next_line_of_a_folded_command_is_seen():
+    text = "jobs:\n  a:\n    steps:\n      - run: >\n          python3 guard/pytest_receipt.py r.xml\n          --tests 3\n"
+    assert _calls(_workflow_commands(text)) == ["python3 guard/pytest_receipt.py r.xml --tests 3"]
 
 
 def test_control_a_number_on_a_continued_line_is_seen():
