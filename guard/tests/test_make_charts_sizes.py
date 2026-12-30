@@ -126,7 +126,10 @@ def test_no_file_is_larger_than_the_memory_unless_the_note_says_where_the_rest_w
     (lambda rows: size(rows, "gemma4:12b").update(quant=""), "is there twice, or its quant or its size is not usable"),
     (lambda rows: size(rows, LFM[1]).update(quant="Q8_0"), "LFM2.5-24B-A2B: the size is that of Q8_0, the bar was measured with"),
     (lambda rows: size(rows, "gemma4:12b").update(file_gb="17.5"), "gemma4:12b: a file of 17.5 GB does not fit 16 GB"),
-    (lambda rows: size(rows, "Agent-Venus-35BA3B").update(note=""), "Agent-Venus-35BA3B: a file of 53.66 GB does not fit 32 GB"),
+    (lambda rows: size(rows, "Agent-Venus-35BA3B").update(note=""), "its note on host RAM is none of the known ones"),
+    (lambda rows: size(rows, QWEN4).update(note="everything on the cards"), "its note on host RAM is none of the known ones"),
+    (lambda rows: size(rows, QWEN4).update(file_gb="1"), "Qwen4-35B-A3B: the 11.52 GB in host RAM are not a part of a file of 1 GB"),
+    (lambda rows: size(rows, QWEN4).update(file_gb="11.52"), "Qwen4-35B-A3B: the 11.52 GB in host RAM are not a part of a file of 11.52 GB"),
     (lambda rows: size(rows, "Agent-Venus-35BA3B").update(note="No part stays in host RAM"), "its note on host RAM is none of the known ones"),
     (lambda rows: size(rows, "Agent-Venus-35BA3B").update(note="something stays in host RAM"), "its note on host RAM is none of the known ones"),
     (lambda rows: size(rows, "gemma4:12b").update(box=""), "does not say whose file it is"),
@@ -139,7 +142,7 @@ def test_no_file_is_larger_than_the_memory_unless_the_note_says_where_the_rest_w
     (lambda rows: size(rows, QWEN4).update(file_gb="530"), "Qwen4-35B-A3B: a file of 530 GB does not fit 32 GB, even without the 11.52 GB in host RAM"),
     (lambda rows: size(rows, VENUS).update(file_gb="54.2"), "Agent-Venus-35BA3B: a file of 54.2 GB does not fit 32 GB, even without the 21.76 GB in host RAM"),
     (lambda rows: rows.append({**size(rows, "gemma4:12b"), "model": "gemma4:13b"}), "a size without a bar in chart 01: gemma4:13b"),
-], ids=["no row", "twice", "empty", "zero", "words", "nan", "no quant", "size of another quant", "larger than the card", "no word on host RAM", "host RAM denied", "host RAM, nothing named", "no box", "file of the other box", "quant that the bar does not name", "quant dropped that the bar names",
+], ids=["no row", "twice", "empty", "zero", "words", "nan", "no quant", "size of another quant", "larger than the card", "no word on host RAM", "no word on host RAM in a file that would fit", "smaller than its part in host RAM", "only the part in host RAM", "host RAM denied", "host RAM, nothing named", "no box", "file of the other box", "quant that the bar does not name", "quant dropped that the bar names",
         "quant where nobody recorded one", "note of the other split model", "note of a split model on a whole one", "530 GB with a part in host RAM",
         "too large without the table", "size without a bar"])
 def test_a_size_that_does_not_belong_to_its_bar_is_refused(bench, change, text):
@@ -152,7 +155,10 @@ def test_the_part_of_qwen4_in_host_ram_has_the_size_of_the_variant_log():
     tables = {(r["file_gb"], r["ram_table_gib"]) for r in rows_of(BENCH / "qwen4_variants.csv") if r["quant"] == "UD-IQ2_XXS" and r["ram_table_gib"]}
     assert tables == {("23.4", "10.73")}
     script = (BENCH / "make_charts.py").read_text(encoding="utf-8")
-    assert f"stays in host RAM', {10.73 * 2 ** 30 / 1e9:.2f})" in script
+    table = re.search(r"^OFFLOADED = \{.*?\}$", script, re.S | re.M)[0]
+    parts = dict(re.findall(r"'([^']+)': \('[^']+', ([0-9.]+)\)", table))
+    # The table of Agent-Venus-35BA3B has 21,760,487,424 bytes in the header of its file.
+    assert parts == {QWEN4: f"{10.73 * 2 ** 30 / 1e9:.2f}", VENUS: f"{21760487424 / 1e9:.2f}"}
 
 
 def test_chart_04_draws_the_lfm_rows_of_the_log(drawn):

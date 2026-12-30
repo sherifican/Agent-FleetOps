@@ -163,7 +163,7 @@ def _file_sizes():
         known = re.fullmatch(PLAIN_NUMBER, r['file_gb'], re.ASCII) and float(r['file_gb']) > 0
         if not r['model'] or r['model'] in sizes or not r['quant'] or not (known or (not r['file_gb'] and r['note'] == 'not recorded')):
             _invalid(SIZES, f"row {number}: {r['model'][:40]!r} is there twice, or its quant or its size is not usable")
-        if r['box'] not in ('box-a', 'box-b', 'both') or ('host ram' in r['note'].lower() and r['note'] != OFFLOADED.get(r['model'], ('',))[0]):
+        if r['box'] not in ('box-a', 'box-b', 'both') or ((r['model'] in OFFLOADED or 'host ram' in r['note'].lower()) and r['note'] != OFFLOADED.get(r['model'], ('',))[0]):
             _invalid(SIZES, f"row {number}: {r['model'][:40]!r} does not say whose file it is, or its note on host RAM is none of the known ones")
         sizes[r['model']] = (r['quant'], r['box'], float(r['file_gb']) if known else None, r['note'])
     return sizes
@@ -185,6 +185,8 @@ def _size_line(model, detail):
         _invalid(SIZES, f"{model}: the size is that of the file of {box}, the bar was measured on {r['box']}")
     pool, said = POOL.get((r['box'], r['device']), (None, 'card not recorded'))
     split = model in OFFLOADED and note == OFFLOADED[model][0]
+    if split and (size is None or size <= OFFLOADED[model][1]):
+        _invalid(SIZES, f'{model}: the {OFFLOADED[model][1]:g} GB in host RAM are not a part of a file of {size or 0:g} GB')
     if size is not None and pool is not None and size - (OFFLOADED[model][1] if split else 0) > pool:
         _invalid(SIZES, f'{model}: a file of {size:g} GB does not fit {said}, '
                         + (f'even without the {OFFLOADED[model][1]:g} GB in host RAM' if split else 'and its note does not say what was in host RAM'))
