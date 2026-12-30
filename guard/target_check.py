@@ -3,7 +3,7 @@
 
     python3 guard/target_check.py target.json result.json
 
-target.json holds name, unit, compare and threshold. result.json holds name, unit, value, artifact and field.
+target.json holds name, unit, compare and threshold, and may hold the field. result.json holds name, unit, value, artifact and field.
 The value is read from the artifact and must be the same number. See guard/specs/SPEC_target_check.md.
 
 Exit: 0 MET · 1 NOT MET or NOT SHOWN · 2 NOT EVALUATED.
@@ -26,6 +26,7 @@ class NotShown(Exception):
 
 
 TARGET_FIELDS = ("name", "unit", "compare", "threshold")
+MAY_HOLD = ("field",)                           # where the number has to stand, when the target says so
 
 COMPARE = {
     ">=": operator.ge,
@@ -68,6 +69,14 @@ def unique(pairs):
     return found
 
 
+def number(text):
+    """The number as it is written, or None for one that no Decimal can hold. It matters only where it is used."""
+    try:
+        return decimal.Decimal(text)
+    except ArithmeticError:
+        return None
+
+
 def load(path, wrong):
     """Read one JSON document from path. Raises wrong(reason) on any failure."""
     try:
@@ -76,7 +85,7 @@ def load(path, wrong):
         with open(path, "rb") as fh:
             raw = fh.read()
         text = raw.decode("utf-8-sig")
-        return json.loads(text, parse_float=decimal.Decimal, parse_int=decimal.Decimal,
+        return json.loads(text, parse_float=number, parse_int=number,
                           parse_constant=no_constant, object_pairs_hook=unique)
     except UnicodeDecodeError as exc:
         raise wrong("%s: not UTF-8 at byte %d" % (path, exc.start)) from None
@@ -161,7 +170,7 @@ def read_target(path):
         if key not in data:
             raise NotEvaluated("target is missing %r" % key)
     for key in data:
-        if key not in TARGET_FIELDS:
+        if key not in TARGET_FIELDS + MAY_HOLD:
             raise NotEvaluated("target has a field that is not known: %r" % key)
     name = data["name"]
     if not isinstance(name, str) or not name.strip():
@@ -175,7 +184,10 @@ def read_target(path):
     threshold = data["threshold"]
     if not is_number(threshold):
         raise NotEvaluated("target threshold must be a number")
-    return name, unit, compare, threshold
+    field = data.get("field")
+    if "field" in data and (not isinstance(field, str) or field and not field.startswith("/")):
+        raise NotEvaluated("target field must be a JSON Pointer")
+    return name, unit, compare, threshold, field
 
 
 def read_result(path):
@@ -193,7 +205,7 @@ def main(argv=None):
     args = ap.parse_args(argv)
 
     try:
-        name, unit, compare, threshold = read_target(args.target)
+        name, unit, compare, threshold, wanted = read_target(args.target)
         result = read_result(args.result)
     except NotEvaluated as exc:
         print("NOT EVALUATED  %s" % display_value(str(exc)))
@@ -220,6 +232,8 @@ def main(argv=None):
             raise NotShown("artifact must be a non-empty string")
         if not isinstance(r_field, str):
             raise NotShown("field must be a string")
+        if wanted is not None and r_field != wanted:
+            raise NotShown("the target asks for the number at %r, the result points at %r" % (wanted, r_field))
 
         artifact_path = r_artifact if os.path.isabs(r_artifact) else os.path.join(os.path.dirname(args.result), r_artifact)
 

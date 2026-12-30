@@ -151,6 +151,39 @@ def test_numbers_are_compared_as_they_are_written():
     assert check(target % "100", result % "101.50", run % "1.015e2")[0] == 0        # one number, written in two ways
 
 
+def test_big_whole_numbers_are_not_rounded():
+    low, high = "9007199254740992", "9007199254740993"                    # one and the same as machine numbers
+    target = '{"name": "decode speed", "unit": "tok/s", "compare": ">=", "threshold": %s}'
+    result = '{"name": "decode speed", "unit": "tok/s", "value": %s, "artifact": "run.json", "field": ""}'
+    assert check(target % "1", result % low, high)[1].startswith("NOT SHOWN  ")
+    assert check(target % high, result % low, low)[1].startswith("NOT MET  ")
+    assert check(target % high, result % high, high)[1].startswith("MET  ")     # the whole artifact is the number
+
+
+def test_a_number_that_cannot_be_held_matters_only_where_it_is_used():
+    huge = "1e999999999999999999999"
+    result = '{"name": "decode speed", "unit": "tok/s", "value": %s, "artifact": "run.json", "field": "/v", "extra": ' + huge + "}"
+    assert check(result=result % "101.5", run='{"x": %s, "v": 101.5}' % huge)[0] == 0
+    for value, held in ((huge, "101.5"), ("101.5", huge), (huge, huge)):
+        rc, line = check(result=result % value, run='{"v": %s}' % held)
+        assert rc == 1 and line.startswith("NOT SHOWN  "), line
+    rc, line = check(target='{"name": "decode speed", "unit": "tok/s", "compare": ">=", "threshold": %s}' % huge)
+    assert rc == 2 and line.startswith("NOT EVALUATED  "), line
+
+
+def test_a_target_can_say_where_the_number_has_to_stand():
+    prompt = but(RESULT, value=100, field="/runs/0/prompt")
+    slow = {"runs": [{"decode": 90, "prompt": 100}]}
+    assert check(result=prompt, run=slow)[0] == 0                         # the named limit: the line shows the field
+    rc, line = check(but(TARGET, field="/runs/0/decode"), prompt, slow)
+    assert rc == 1 and line.startswith("NOT SHOWN  ") and "/runs/0/prompt" in line, line
+    assert check(but(TARGET, field="/runs/0/decode"))[0] == 0
+    assert check(but(TARGET, field=""), but(RESULT, field=""), "101.5")[0] == 0
+    for field in (None, 3, "runs/0/decode"):
+        rc, line = check(but(TARGET, field=field))
+        assert rc == 2 and line.startswith("NOT EVALUATED  "), (field, line)
+
+
 def test_a_pointer_with_escapes_and_an_absolute_path():
     rc, line = check(result=but(RESULT, field="/a~1b/~0c/"), run={"a/b": {"~c": {"": 101.5}}})
     assert rc == 0, line

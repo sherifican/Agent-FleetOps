@@ -55,7 +55,8 @@ TAKES_VALUE = {                                 # options with a value of their 
     "tmux": {"-t", "-L", "-S", "-f", "-c"},
     "xargs": {"-I", "-n", "-P", "-L", "-s", "-d", "-a", "-E"},
 }
-SIGNAL = {"kill": {"-s", "-n"}, "pkill": {"--signal"}, "killall": {"-s", "--signal"}}
+SIGNAL = {"kill": {"-s", "-n", "--signal"}, "pkill": {"--signal"}, "killall": {"-s", "--signal"}}
+ALL = {"-a", "--all"}                          # podman stops every container with it, and names none
 TMUX_WORDS = {"kill-session", "kill-server", "kill-window", "kill-pane"}
 TOOLS = {"TaskStop": "task_id", "KillShell": "shell_id", "KillBash": "shell_id"}
 HANDBACK = "SubagentHandback"
@@ -73,6 +74,14 @@ def stages(command, depth=0):
                 yield from stages(text[1:end].removesuffix(")"), depth + 1)
             else:
                 yield stage
+
+
+def spaced(stage):
+    """The stage with a blank before every redirection that is written against a word: `pkill cache>log`. A number
+    against it is no word but the file that is redirected, and what stands in quotes stays."""
+    def apart(match):
+        return " " + match[1] if match[1] else match[0]
+    return re.sub(r"""'[^']*'|"(?:\\.|[^"\\])*"|\\.|(?<!\S)\d+[<>]|(?<=[^\s<>&|(])([<>])""", apart, stage, flags=re.S)
 
 
 def split_args(head, args):
@@ -94,17 +103,24 @@ def split_args(head, args):
 def stops_nothing(head, options):
     """Signal 0 only asks whether the process is there, and `kill -l` lists the signals."""
     names = {name for name, _ in options}
-    return ("-0" in names or any(name in SIGNAL[head] and value == "0" for name, value in options)
+    return (any(re.fullmatch(r"-[sn]?0+", name) or name in SIGNAL[head] and re.fullmatch("0+", value or "") for name, value in options)
             or head != "pkill" and bool(names & {"-l", "-L", "--list", "--table"}))
 
 
 def stops_in(command):
     """The (word, target) pairs of a shell command. The target is None when the command names none."""
     for stage in stages(gate.without_heredoc_bodies(command)):
-        head, args, _, _ = gate._stage_head(gate._blank_groups(stage))
+        head, args, _, _ = gate._stage_head(gate._blank_groups(spaced(stage)))
         if head in TAKES_VALUE:
             for word, target in stops_of(head, args):
-                yield word, target and target.replace("_GROUP_", "$(...)")
+                yield word, target and shown(target)
+
+
+def shown(target):
+    """The target without the text of a command in it: that text can hold a credential, and names no target."""
+    if "$(" in target or "`" in target:
+        return "$(...)"
+    return target.replace("_GROUP_", "$(...)")
 
 
 def stops_of(head, args):
@@ -117,10 +133,11 @@ def stops_of(head, args):
         # Without a pattern pkill stops what its options select; the other two stop nothing.
         return [(head, target) for target in plain] or [(head, None)] * (head == "pkill" and bool(options))
     if head == "xargs":
-        if not plain or plain[0] not in KILLERS:
+        word = plain[0].rsplit("/", 1)[-1] if plain else None
+        if word not in KILLERS:
             return []
-        behind = split_args(plain[0], args[args.index(plain[0]) + 1:])[1]
-        return [] if stops_nothing(plain[0], behind) else [(plain[0], None)]
+        behind = split_args(word, args[args.index(plain[0]) + 1:])[1]
+        return [] if stops_nothing(word, behind) else [(word, None)]
     if head == "tmux":
         word = next((word for word in plain if word in TMUX_WORDS), None)
         return [("tmux " + word, dict(options).get("-t"))] if word and word == plain[0] else []
@@ -128,7 +145,7 @@ def stops_of(head, args):
         plain = plain[1:]
     word = plain[0] if plain else None
     if word in ("stop", "kill") or head == "systemctl" and word in ("disable", "mask") and "--now" in names:
-        return [("%s %s" % (head, word), target) for target in plain[1:]]
+        return [("%s %s" % (head, word), target) for target in plain[1:] or [None] * (head == "podman" and bool(names & ALL))]
     return []
 
 
@@ -142,7 +159,8 @@ def tool_stop(name, tool_input):
 
 STOP = re.compile(r"(?ai)\b(?:stop(?:s|ped|ping)?|kill(?:s|ed|ing)?|terminat(?:e|es|ed|ing)|ended|halted|"
                   r"shut(?:s|ting)? ?down)\b")
-DENIED = re.compile(r"(?ai)(?:\b(?:not|never|no|without|neither|nor)|n['’]t)\b")
+# A stop that was denied, tried or planned is not one that was reported.
+DENIED = re.compile(r"(?ai)(?:\b(?:not|never|no|without|neither|nor|cannot|fail(?:s|ed|ing|ure)?|unable|tr(?:y|ies|ied|ying)|attempt(?:s|ed|ing)?|will|should|could|would|please)|n['’]t)\b")
 
 
 def sentences(message):
@@ -182,17 +200,19 @@ def unknown(target):
 # --- the turn ---------------------------------------------------------------------------------------
 
 def final_message(records):
-    """The text of the assistant after the last tool call of the turn. A sub-agent hands its report back in a call."""
-    text = []
+    """The text of the assistant after the last tool call of the turn. A sub-agent hands its report back in a call,
+    and then its last report is the final message, whatever comes after it."""
+    text, report = [], None
     for record in records:
         for block in gate._blocks(record):
             if block.get("type") == "tool_use":
                 handed = block.get("input") if block.get("name") == HANDBACK else None
-                report = handed.get("message") if isinstance(handed, dict) else None
-                text = [report] if isinstance(report, str) else []
+                message = handed.get("message") if isinstance(handed, dict) else None
+                report = message if isinstance(message, str) else report
+                text = []
             elif record.get("type") == "assistant" and block.get("type") == "text" and isinstance(block.get("text"), str):
                 text.append(block["text"])
-    return "\n".join(text)
+    return "\n".join(text) if report is None else report
 
 
 def collected(records):
