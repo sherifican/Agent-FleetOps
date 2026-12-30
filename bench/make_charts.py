@@ -89,18 +89,18 @@ FAM = {"qwen": "#4cc9f0", "gemma": "#b5179e", "ornith": "#f7b801", "lfm": "#43e9
        "deepseek": "#f56565", "glm": "#9d8df1", "other": "#7f8794"}
 
 peak = [
-    ("LFM2.5-8B-A1B",         230.0, "lfm",      "5.2 GB · Q4_K_M · MoE A1B · top of a 130-230 range"),
+    ("LFM2.5-8B-A1B",         286.64, "lfm",     "box-a · both-dgpu · 5.2 GB · Q4_K_M · MoE A1B"),
     # Ornith-1.0-35B-A3B 199.9 REMOVED 2026-08-23: that figure is llama.cpp `pp2048` = PROMPT
     # PROCESSING, not decode. It sat on this generation axis at ~2x the same model's real
     # decode row (115.0, below). The CSV rows are now metric=prefill; this chart is decode-only.
-    ("Ornith-1.0-35B",        115.0, "ornith",   "21 GB · Q4_K_M · MoE A3B"),
+    ("Ornith-1.0-35B",        132.97, "ornith",  "box-a · both-dgpu · 21 GB · Q4_K_M · MoE A3B"),
     ("qwen3.6:35b-a3b",       114.43, "qwen",    "box-a · both-dgpu · Q4_K_M"),
-    ("qwen3-coder:30b",       135.5, "qwen",     "box-b · dgpu-b · quant unknown"),
-    ("gemma4:26b-a4b-it-qat", 109.05, "gemma",   "box-b · dgpu-b · q4_0-qat"),
-    ("Qwen4-35B-A3B",          89.52, "qwen",    "box-b · dgpu-b · 32 GB · UD-IQ4_XS · MoE A3B · MTP off"),
+    ("qwen3-coder:30b",       156.57, "qwen",    "box-a · both-dgpu · 19 GB · Q4_K_M"),
+    ("gemma4:26b-a4b-it-qat", 124.54, "gemma",   "box-a · both-dgpu · 14 GB · q4_0-qat"),
+    ("Qwen4-35B-A3B",          93.67, "qwen",    "box-a · both-dgpu · 23 GB · UD-IQ2_XXS · MoE A3B · MTP off"),
     ("GLM-4.7-Flash",         105.0, "glm",      "18 GB · quant unrecorded · vLLM/endpoint probe"),
-    ("GLM-4.7-Flash-GGUF",    105.0, "glm",      "box-a · both-dgpu · quant unknown"),
-    ("Ornith-1.0-9B",          67.0, "ornith",   "5.6 GB · Q4_K_M · 9B dense"),
+    ("GLM-4.7-Flash-GGUF",    110.67, "glm",     "box-a · both-dgpu · 18 GB · Q4_K_M"),
+    ("Ornith-1.0-9B",          70.12, "ornith",  "box-a · both-dgpu · 5.6 GB · Q4_K_M · 9B dense"),
     ("qwen3.8:27b-devicepinned", 56.4, "qwen",   "box-b · dgpu-b · device-pinned build"),
     ("gemma4:12b",             54.0, "gemma",    "7.6 GB · Q4_K_M · 11.9B dense · max of 3 conditions"),
     ("qwen3.8:27b",            86.05, "qwen",    "box-b · dgpu-b · q4_K_M · ollama drafts with the MTP head"),
@@ -156,6 +156,18 @@ def _silicon():
 _SIL = _silicon()
 
 
+def _one_card():
+    """model -> its best decode figure on one box-a card, to name beside a peak that came from both cards."""
+    best = {}
+    for r in _inventory:
+        if r["metric"] in ("generation", "decode") and (r["box"], r["device"]) == ("box-a", "dgpu-a"):
+            best[r["model"]] = max(best.get(r["model"], 0.0), float(r["tok_per_sec"]))
+    return best
+
+
+_ONE_CARD = _one_card()
+
+
 def _detail(model, d):
     """Lead with the silicon, end with the sample size; drop the box·device prefix so it is not stated twice."""
     parts = [x.strip() for x in d.split("·")]
@@ -165,7 +177,9 @@ def _detail(model, d):
     if not gpu:
         # Never silently print a model with no device: say it is unrecorded.
         gpu = "device unrecorded"
-    return " · ".join([gpu] + parts + [f"n={runs}" if runs else "n not recorded"])
+    one = _ONE_CARD.get(ALIAS.get(model, model)) if gpu == GPU[("box-a", "both-dgpu")] else None
+    return " · ".join([gpu] + parts + [f"n={runs}" if runs else "n not recorded"]
+                      + ([f"one card {one:g}"] if one else []))
 
 
 p1 = [{"model": m, "tps": v, "family": f, "detail": _detail(m, d)} for m, v, f, d in peak]
@@ -399,27 +413,31 @@ panel3 = {
 # picture was really generation-vs-decode. Box-b now uses its generation rows.
 p4 = [
     {"model": "gemma4:26b-a4b-it-qat", "side": "Box A · RTX 5060 Ti", "tps": 83.3, "label": "83.3  n=1"},
+    {"model": "gemma4:26b-a4b-it-qat", "side": "Box A · both RTX 5060 Ti", "tps": 109.48, "label": "109.48  n=2"},
     {"model": "gemma4:26b-a4b-it-qat", "side": "Box B · Radeon AI PRO R9700", "tps": 105.2, "label": "105.2  n=2"},
     {"model": "gemma4:31b-it-qat", "side": "Box A · RTX 5060 Ti", "tps": 18.2, "label": "18.2  n=1"},
+    {"model": "gemma4:31b-it-qat", "side": "Box A · both RTX 5060 Ti", "tps": 21.4, "label": "21.4  n=2"},
     {"model": "gemma4:31b-it-qat", "side": "Box B · Radeon AI PRO R9700", "tps": 28.25, "label": "28.25  n=2"},
     {"model": "qwen3-coder:30b", "side": "Box A · RTX 5060 Ti", "tps": 35.6, "label": "35.6  n=1"},
+    {"model": "qwen3-coder:30b", "side": "Box A · both RTX 5060 Ti", "tps": 135.4, "label": "135.4  n=2"},
     {"model": "qwen3-coder:30b", "side": "Box B · Radeon AI PRO R9700", "tps": 111.7, "label": "111.7  n=1"},
     {"model": "qwen3.8:27b", "side": "Box A · RTX 5060 Ti", "tps": 21.2, "label": "21.2  n=1"},
+    {"model": "qwen3.8:27b", "side": "Box A · both RTX 5060 Ti", "tps": 22.48, "label": "22.48  n=2"},
     {"model": "qwen3.8:27b", "side": "Box B · Radeon AI PRO R9700", "tps": 46.0, "label": "46.0  n=1"},
 ]
 panel4 = {
     "title": {"text": "Generation speed by box — same model tag, two machines",
               "subtitle": ["Each bar is one row of the published CSV with its n. The two machines differ in cards and in serving stacks: no controlled benchmark.",
-                           "Box A: gemma4:26b is labelled as on one card. The files of the other three do not fit one card, and where these runs were placed was not recorded.",
-                           "qwen3-coder:30b reached 128.1 there one day earlier, on both cards. Do not read its pair as Box B being faster.",
+                           "Yellow: both cards of Box A, measured on 2026-12-29 with ollama 0.40.12, all layers on the two GPUs.",
+                           "Blue: runs of August 2026. gemma4:26b is labelled as on one card. The files of the other three do not fit one card, and where these runs were placed was not recorded.",
                            "The two boxes hold two different files as qwen3.8:27b, and only the one on Box B is set to draft tokens with its MTP head."],
               "anchor": "start", "color": FG, "fontSize": 18, "subtitleColor": MUTED, "subtitleFontSize": 11.5},
-    "width": 900, "height": 280, "data": {"values": p4},
-    "encoding": {"x": {"field": "model", "type": "nominal", "title": None, "axis": {"labelAngle": 0, "labelLimit": 260, "labelFontSize": 11}}, "xOffset": {"field": "side"}},
+    "width": 1040, "height": 280, "data": {"values": p4},
+    "encoding": {"x": {"field": "model", "type": "nominal", "title": None, "axis": {"labelAngle": 0, "labelLimit": 260, "labelFontSize": 11}}, "xOffset": {"field": "side", "sort": ["Box A · RTX 5060 Ti", "Box A · both RTX 5060 Ti", "Box B · Radeon AI PRO R9700"]}},
     "layer": [
         {"mark": {"type": "bar", "cornerRadiusEnd": 3},
          "encoding": {"y": {"field": "tps", "type": "quantitative", "title": "tokens per second", "scale": {"zero": True}},
-                      "color": {"field": "side", "type": "nominal", "scale": {"domain": ["Box A · RTX 5060 Ti", "Box B · Radeon AI PRO R9700"], "range": ["#4cc9f0", "#b5179e"]}, "legend": {"title": None, "orient": "bottom"}}}},
+                      "color": {"field": "side", "type": "nominal", "scale": {"domain": ["Box A · RTX 5060 Ti", "Box A · both RTX 5060 Ti", "Box B · Radeon AI PRO R9700"], "range": ["#4cc9f0", "#e6c229", "#b5179e"]}, "legend": {"title": None, "orient": "bottom"}}}},
         {"mark": {"type": "text", "dy": -7, "fontSize": 10.5, "color": FG},
          "encoding": {"y": {"field": "tps", "type": "quantitative"}, "text": {"field": "label"}}},
     ],
@@ -1114,7 +1132,7 @@ QWEN4_WHOLE = 'moe_layers_on_cpu context prompt_tokens n_runs passed total sessi
 QWEN4_MEASURED = 'file_gb gpu_part_gib ram_table_gib decode_tok_per_sec prefill_tok_per_sec tok_per_sec value'.split()
 QWEN4_QUANTS = ('UD-IQ2_XXS', 'UD-IQ4_XS', 'UD-Q4_K_M', 'UD-Q5_K_M', 'UD-Q6_K', 'Q8_0')
 QWEN4_PLACES = {('box-a', 'dgpu-a'): 'Box A · one RTX 5060 Ti', ('box-b', 'dgpu-b'): 'Box B · R9700',
-                ('box-b', 'igpu'): 'Box B · 8060S iGPU'}
+                ('box-b', 'igpu'): 'Box B · 8060S iGPU', ('box-a', 'both-dgpu'): 'Box A · both RTX 5060 Ti'}
 QWEN4_CONTEXTS = (16384, 32768, 65536, 131072)
 QWEN4_BENCH_PROMPT = 4096
 QWEN4_SHORT_PROMPT = 6          # too short for a prompt speed, so its cell stays blank
@@ -1133,7 +1151,7 @@ QWEN4_CONDITION = re.compile(
     r'[0-9]{4}-[0-9]{2}-[0-9]{2} (?:llama-bench, (?P<n>[0-9]) repetitions|one request), (?:CUDA|Vulkan); '
     r'(?:all layers on the GPU|experts of (?P<layers>[1-9][0-9]?) layers on the CPU); n-gram table in host RAM; MTP off; '
     r'(?:context (?P<context>[0-9]{1,9}); prompt of (?P<prompt>[0-9]{1,9}) tokens; .+'
-    r'|.+; (?P<bench>128 tokens out|4096-token prompt)(?:; one card, 64 GB of host RAM)?)')
+    r'|.+; (?P<bench>128 tokens out|4096-token prompt)(?:; (?:one card|both cards), 64 GB of host RAM)?)')
 
 
 def _qwen4_rows(name, key):
@@ -1579,9 +1597,10 @@ trial_blocks, trial_seeds, trial_place, trial_repeated, trial_rest = _trial_bloc
 print(f'trial gate: OK — {len(model_trials)} rows, of which chart 10 draws {len(model_trials) - len(trial_rest)} in '
       f'{len(trial_blocks)} trials and lists {len(trial_rest)}')
 
-# The first three hues of a palette checked for colour vision deficiency on this background, one for each device.
-PLACE_SCALE = {'domain': [QWEN4_PLACES[k] for k in (('box-b', 'dgpu-b'), ('box-b', 'igpu'), ('box-a', 'dgpu-a'))],
-               'range': ['#3987e5', '#d95926', '#199e70']}
+# One hue for each place, checked for colour vision deficiency; each place also has its own shape of point.
+PLACE_SCALE = {'domain': [QWEN4_PLACES[k] for k in (('box-b', 'dgpu-b'), ('box-b', 'igpu'), ('box-a', 'dgpu-a'),
+                                                    ('box-a', 'both-dgpu'))],
+               'range': ['#3987e5', '#d95926', '#199e70', '#e6c229']}
 # For each quant and device the row with the fewest layers on the CPU that ran.
 _fit = {}
 for _r in qwen4_variants:
@@ -1602,9 +1621,12 @@ _size_labels = ' : '.join(f"datum.value == {gb} ? ['{q}', '{gb:.1f} GB']" for gb
 def _qwen4_facet(metric, title, step, last, height=270):
     rows = [r for r in p7 if r['metric'] == metric]
     scale, ticks = tps_axis([r['tps'] * 1.08 for r in rows], step=step)
-    for r in rows:      # the lowest of several points at one size has its label below, if that clears the zero line; the others above
-        column = [o['tps'] for o in rows if o['gb'] == r['gb']]
-        r['below'] = len(column) > 1 and r['tps'] == min(column) and r['tps'] / scale['domain'][1] * height >= 30
+    # A label stands above its point. It goes below, if that clears the zero line, for the lowest of several points at one
+    # size and for a point whose next higher neighbour is too close to leave room for it.
+    for r in rows:
+        pixels = [(o['tps'] - r['tps']) / scale['domain'][1] * height for o in rows if o['gb'] == r['gb'] and o is not r]
+        crowded = any(0 <= gap < 32 for gap in pixels)
+        r['below'] = bool(pixels) and (crowded or max(pixels) > 0 and min(pixels) > 0) and r['tps'] / scale['domain'][1] * height >= 30
     x = {'field': 'gb', 'type': 'quantitative', 'scale': {'domain': [20, 63]},
          'title': 'size of the file on disk, decimal GB' if last else None,
          'axis': {'values': [gb for gb, _ in _sizes], 'labelExpr': _size_labels, 'labelOverlap': False}}
@@ -1614,7 +1636,7 @@ def _qwen4_facet(metric, title, step, last, height=270):
               'legend': {'title': None, 'orient': 'bottom', 'labelLimit': 300, 'labelFontSize': 11,
                          'symbolSize': 110, 'symbolOpacity': 1}}
     shape = {'field': 'place', 'type': 'nominal', 'legend': colour['legend'],
-             'scale': {'domain': PLACE_SCALE['domain'], 'range': ['circle', 'square', 'triangle-up']}}
+             'scale': {'domain': PLACE_SCALE['domain'], 'range': ['circle', 'square', 'triangle-up', 'diamond']}}
     marks = [{'transform': [{'filter': "datum.offload == 0 && datum.place != '" + PLACE_SCALE['domain'][2] + "'"}],
               'mark': {'type': 'line', 'strokeWidth': 2, 'opacity': 0.45},
               'encoding': {'x': x, 'y': y, 'color': colour}},
@@ -1634,13 +1656,13 @@ def _qwen4_facet(metric, title, step, last, height=270):
 
 _n7 = {place: sorted({r['n'] for r in p7 if r['place'] == place}) for place in PLACE_SCALE['domain']}
 _box_n = {b: '/'.join(map(str, sorted({n for p, ns in _n7.items() if p.startswith(b) for n in ns}))) for b in ('Box A', 'Box B')}
-_offloaded = ' and '.join(f"{r['quant'].replace('UD-', '')} on the {r['place'].split(' · ')[1].replace('one ', '')} ({r['offload']} layers)"
+_offloaded = ' and '.join(f"{r['quant'].replace('UD-', '')} on {r['place'].split(' · ')[1].replace('R9700', 'the R9700')} ({r['offload']} layers)"
                           for r in p7 if r['offload'] and r['metric'] == 'decode')
 panel7 = {
     'title': {'text': 'Qwen4 35B-A3B — speed against file size, by device',
               'subtitle': [f"llama-bench, llama.cpp b12997, MTP off. Each point is the mean of n repetitions of one run: n={_box_n['Box B']} on Box B, n={_box_n['Box A']} on Box A.",
                            f'Hollow points keep the experts of some layers on the CPU: {_offloaded}.',
-                           'Box A has two cards, but only one was in service, so nothing here shows the speed on both.',
+                           'Box A has two cards: triangles are runs on one of them (2026-12-06), diamonds runs split over both (2026-12-29).',
                            'Different vendors, backends and memory: an operating comparison, not a controlled benchmark.'],
               'anchor': 'start', 'color': FG, 'fontSize': 18, 'subtitleColor': MUTED, 'subtitleFontSize': 11.5},
     'vconcat': [_qwen4_facet('decode', 'Decode, 128 tokens out', 25, False),
@@ -1660,7 +1682,7 @@ for _r in qwen4_mtp:
     p8.append({'setting': ' '.join(map(str, _k)), 'prompt': _r['prompt'], 'mtp': f"MTP {_r['mtp']}",
                'tps': float(_r['tok_per_sec'] or 0), 'ran': _r['status'] == 'ok',
                'label': _qwen4_rounded(_r['tok_per_sec'], 1) if _r['status'] == 'ok' else _r['status'].replace(' at a memory allocation', ', no memory'),
-               'name': f"{_r['quant'].replace('UD-', '')} · {QWEN4_PLACES[_k[1], _k[2]].split(' · ')[1].replace('one ', '')}",
+               'name': f"{_r['quant'].replace('UD-', '')} · {QWEN4_PLACES[_k[1], _k[2]].split(' · ')[1]}",
                'detail': (f"{_k[3]} layers' experts on the CPU · " if _k[3] else '') + f'n={_n}'})
 _settings = [' '.join(map(str, k)) for k in _ran]
 MTP_SCALE = {'domain': ['MTP off', 'MTP on'], 'range': ['#9085e9', '#c98500']}
@@ -1688,9 +1710,9 @@ def _mtp_facet(prompt):
 panel8 = {
     'title': {'text': 'Qwen4 35B-A3B — decode speed with multi-token prediction off and on',
               'subtitle': ['One code prompt and one prose prompt, temperature 0, at most 256 tokens out, llama.cpp b12997. Box B (R9700, iGPU):',
-                           'median of 3 runs. Box A (RTX 5060 Ti): mean of runs 2 and 3, a desktop session on the card; there MTP fits only with more',
-                           'layers on the CPU. Only one of its two cards was in service, so nothing here shows the speed on both. MTP also changes',
-                           'the text of the answer, and I have not measured what that does to quality.'],
+                           'median of 3 runs. Box A (RTX 5060 Ti): mean of runs 2 and 3, with a desktop session on one card. On one card (2026-12-09)',
+                           'MTP fits only with more layers on the CPU; on both cards (2026-12-29) no layer is on the CPU. MTP also changes the text',
+                           'of the answer, and I have not measured what that does to quality.'],
               'anchor': 'start', 'color': FG, 'fontSize': 18, 'subtitleColor': MUTED, 'subtitleFontSize': 11.5},
     'hconcat': [
         {'title': {'text': ' ', 'fontSize': 14}, 'width': 215, 'height': len(_settings) * ROWH8,
@@ -1923,6 +1945,92 @@ panel10 = {
 }
 
 
+# ---------------------------------------------------------------- one card of Box A against both
+CARDS_SOURCE = '2026-12-29 two-card log'
+CARDS = {'dgpu-a': 'one RTX 5060 Ti', 'both-dgpu': 'both RTX 5060 Ti'}
+CARDS_ON_CPU = re.compile(r'experts of (\d+) layers on the CPU|(\d+) layers on the GPU; a part of the model on the CPU')
+
+
+def _card_pairs():
+    """The llama-bench rows of 2026-12-29 as pairs: every model has decode and prefill, on one card and on both."""
+    pairs = {}
+    for number, r in enumerate(_inventory, 1):
+        if r['source'] != CARDS_SOURCE:
+            continue
+        cell = (r['metric'], r['device'])
+        if r['box'] != 'box-a' or cell not in [(m, d) for m in ('decode', 'prefill') for d in CARDS]:
+            _invalid(LOG, f"row {number}: {r['box']} {cell} is no part of the two-card log")
+        if cell in pairs.setdefault(r['model'], {}):
+            _invalid(LOG, f"row {number}: {r['model']} {cell} is there twice")
+        pairs[r['model']][cell] = r
+    for model, cells in pairs.items():
+        if len(cells) != 4:
+            _invalid(LOG, f'{model}: the two-card log has {len(cells)} of its 4 rows')
+        if len({(r['serving_stack'], r['quant'], r['n_runs_for_model']) for r in cells.values()}) != 1:
+            _invalid(LOG, f'{model}: its rows of the two-card log differ in program, quant or n')
+        if CARDS_ON_CPU.search(cells['decode', 'both-dgpu']['condition']):
+            _invalid(LOG, f'{model}: a part on the CPU although both cards were used')
+    if not pairs:
+        _invalid(LOG, 'the two-card log has no rows')
+    return pairs
+
+
+card_pairs = _card_pairs()
+
+
+def _card_note(cells):
+    """What one card could not hold, in the words under the name of the model."""
+    said = CARDS_ON_CPU.search(cells['decode', 'dgpu-a']['condition'])
+    if not said:
+        return 'fits one card'
+    return f'one card: experts of {said[1]} layers on the CPU' if said[1] else f'one card: {said[2]} layers on it, the rest on the CPU'
+
+
+p11 = [{'model': model, 'note': _card_note(cells), 'metric': metric, 'side': CARDS[device], 'tps': float(r['tok_per_sec']),
+        'label': _qwen4_rounded(Decimal(r['tok_per_sec']), 1 if metric == 'decode' else 0)}
+       for model, cells in card_pairs.items() for (metric, device), r in cells.items()]
+_whole = [m for m, cells in card_pairs.items() if _card_note(cells) == 'fits one card']
+# First the models that fit one card, then the others; in each group the fastest on both cards first.
+_order11 = sorted(card_pairs, key=lambda m: (m not in _whole, -float(card_pairs[m]['decode', 'both-dgpu']['tok_per_sec'])))
+_names11 = ' : '.join(f"datum.value == {json.dumps(m)} ? {json.dumps([m, _card_note(card_pairs[m])])}" for m in _order11) + " : ''"
+
+
+def _cards_facet(metric, title, step, first):
+    rows = [r for r in p11 if r['metric'] == metric]
+    scale, ticks = tps_axis([r['tps'] * 1.16 for r in rows], step=step)
+    y = {'field': 'model', 'type': 'nominal', 'sort': _order11, 'title': None, 'scale': {'paddingInner': 0.3, 'paddingOuter': 0.15},
+         'axis': {'labelExpr': _names11, 'labelLimit': 330, 'labelFontSize': 11.5, 'labelLineHeight': 15, 'ticks': False} if first else None}
+    base = {'y': y, 'yOffset': {'field': 'side', 'sort': list(CARDS.values())},
+            'x': {'field': 'tps', 'type': 'quantitative', 'title': 'tokens per second', 'scale': scale, 'axis': ticks}}
+    return {'title': {'text': title, 'color': FG, 'fontSize': 14, 'anchor': 'start'},
+            'width': 400, 'height': {'step': 23}, 'data': {'values': rows},
+            'layer': [{'mark': {'type': 'bar', 'cornerRadiusEnd': 3},
+                       'encoding': {**base, 'color': {'field': 'side', 'type': 'nominal',
+                                                      'scale': {'domain': list(CARDS.values()), 'range': PLACE_SCALE['range'][2:]},
+                                                      'legend': {'title': None, 'orient': 'bottom', 'labelFontSize': 12}}}},
+                      {'mark': {'type': 'text', 'align': 'left', 'dx': 5, 'fontSize': 11, 'color': FG},
+                       'encoding': {**base, 'text': {'field': 'label'}}}]}
+
+
+_stack11 = {(r['serving_stack'], r['n_runs_for_model']) for cells in card_pairs.values() for r in cells.values()}
+if len(_stack11) != 1:
+    _invalid(LOG, 'the two-card log has more than one program or n, and chart 11 names one')
+(_program11, _n11), = _stack11
+sub11 = [f'llama-bench, {_program11}, 2026-12-29, n={_n11} repetitions per bar. Same file and same settings in each pair.',
+         'A model that does not fit one card ran there with the smallest tried share on the CPU that loaded, so its pair compares',
+         'two cards with one card and the CPU. A desktop session was open on one of the cards, the one of the one-card runs.',
+         'Qwen4 has its own pair in charts 07 and 08.']
+panel11 = {
+    'title': {'text': 'Box A — one RTX 5060 Ti against both', 'subtitle': sub11,
+              'anchor': 'start', 'color': FG, 'fontSize': 18, 'subtitleColor': MUTED, 'subtitleFontSize': 11.5},
+    'hconcat': [_cards_facet('decode', 'Decode, 128 tokens out', 100, True),
+                _cards_facet('prefill', 'Prompt processing, 4,096 tokens in', 5000, False)],
+    'spacing': 26,
+}
+print(f'card gate: OK — {len(card_pairs)} models, each on one card and on both')
+
+
+
 def _png_description(png, description, keyword='Description'):
     """Retain the human-readable subtitle as standard PNG Description metadata, or another text under its KEYWORD."""
     import struct, zlib
@@ -1951,13 +2059,14 @@ for name, panel in [("01_peak_throughput", panel1),
                     ("07_qwen4_variants", panel7),
                     ("08_qwen4_mtp", panel8),
                     ("09_draft_models", panel9),
-                    ("10_model_trials", panel10)]:
+                    ("10_model_trials", panel10),
+                    ("11_one_card_or_two", panel11)]:
     spec = dict(COMMON); spec.update(panel)
     png = vlc.vegalite_to_png(json.dumps(spec), scale=2)
     if name == "06_undervolt_vs_stock":
         png = _png_description(png, sub6)
-    if name == "10_model_trials":
-        png = _png_description(png, ' '.join(sub10))
+    if name in ("10_model_trials", "11_one_card_or_two"):
+        png = _png_description(png, ' '.join(sub10 if name == "10_model_trials" else sub11))
         # The digest of what was drawn. A test compares it with what the data asks for today, so a stale picture is found.
         png = _png_description(png, hashlib.sha256(json.dumps(spec).encode()).hexdigest(), 'Specification')
     open(OUT + name + ".png", "wb").write(png)

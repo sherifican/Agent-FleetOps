@@ -93,7 +93,7 @@ The harness, by directory:
 | `_tools/` | The export pipeline's own gates — provenance wall-checker, secrets/personal-data scanner, and a **ref gate**, all mutation-proven (`--self-test`). The first two ask "is this tree safe to publish?"; the third asks the question they structurally cannot: **"what would a push actually publish?"** A history rewrite is only true of the branch you rewrote — this repo's own rewrite left a clean `main` beside two leftover refs that still carried the trailers and build artifacts the rewrite removed, the backup branch one `push --all` and both one `push --mirror` away from being republished. That is history, not current state; what the gate reports today is what it finds on the clone it is pointed at: refs outside the publishable allow-list, never-publish paths still reachable, and AI co-author trailers. Content gates scan a worktree; pushes carry refs. |
 | `guard/` + pipeline surfaces | **The drift-guard core** — teeth-prover (each of the 10 judging checks in `research_properties` proven able to fail), contract-agreement across four vocabulary surfaces, 15342 tests collected in `guard/tests/`, and a sandboxing mutation harness that fail-closes without its measurement corpus, and the [honesty stop hook](specs/honesty-stop-gate.md) in `guard/` that blocks a turn asserting unmeasured live state. `2 = UNMEASURED` dominates `1 = violation` throughout. |
 | `specs/` | The multi-agent **driver-lock protocol**, the **curation-loop architecture**, the verified-system-map pattern, and the [research-team](specs/research-team-protocol.md), [rigor-spectrum](specs/rigor-spectrum.md), and [honesty-stop-gate](specs/honesty-stop-gate.md) guides. |
-| `bench/` | **The two-box throughput operating log** — 131 measurements over 26 model tags, with sample sizes and device labels attached, the records of the [Qwen4 runs](#qwen4-on-the-two-boxes): speed by quant, prediction, memory and task counts against other local and cloud models, and the speed of [two models with drafting](#drafting-on-the-r9700). See below. |
+| `bench/` | **The two-box throughput operating log** — 189 measurements over 26 model tags, with sample sizes and device labels attached, the records of the [Qwen4 runs](#qwen4-on-the-two-boxes): speed by quant, prediction, memory and task counts against other local and cloud models, and the speed of [two models with drafting](#drafting-on-the-r9700). See below. |
 
 ### fleet-tui, running
 
@@ -393,9 +393,10 @@ rather than a slope — a model either fits or it doesn't:
   gemma4:26b-a4b-it-qat (15). Do not infer 16 GiB fit or KV-cache headroom from those sizes — the
   third chart is the evidence: a 9 GB file (`deepseek-r1:14b`) occupies **17.0 GiB** loaded. Use the
   CSV's measured loaded footprint at the intended context length. `gemma4:26b-a4b-it-qat` is the
-  largest model that the log has on one of these cards without a share on the CPU. That label was
-  written by hand, I have no record of the placement behind it, and the power study of September found
-  the same model on both cards. The review leg is re-derived as hardware and roster change (best model
+  largest model that I have measured whole on one of these cards: on 2026-12-29 llama-bench held all of
+  it there and wrote 117.48 tok/s, with 15,529 MiB of the card in use. ollama 0.40.12 keeps about 2 GB
+  of a card free. It put a part of the experts of 5 layers on the CPU and wrote 76.09 tok/s. The one-card
+  label of the August rows was written by hand, and I have no record of the placement behind it. The review leg is re-derived as hardware and roster change (best model
   on the fastest capable GPU, never pinned to one tag). This export does not establish a general
   minimum configuration.
 - **The second 16 GB card** is what this dual-5060-Ti box needed for the ~18–23 GB-weight MoEs.
@@ -404,9 +405,9 @@ rather than a slope — a model either fits or it doesn't:
   pattern, different totals: Ornith-35B 11839 / 11323 MiB; GLM-4.7-Flash 11447 / 10789 MiB.
   `qwen3-coder:30b` (18.56 GB), `gemma4:31b-it-qat` (18.85) and `qwen3.8:27b` (17.11) do not fit one
   card either. A single 32 GB card is a different layout. On decode the two-card rows of the sparse
-  models land at ~96–128 tok/s (the higher figures that used to sit here were prompt-processing, not
-  decode), the one of the dense `qwen3.8:27b` at 21.8. The other Box A rows of the two dense models, at
-  18–21, have no recorded placement.
+  models land at ~96–157 tok/s, those of the two dense models at ~21–23. With a part on the CPU each of
+  them also runs on one card, more slowly ([one card or two](#one-card-or-two)). The other Box A rows of
+  the two dense models, at 18–21, have no recorded placement.
 - **Correction, 2026-12-29: this page said that `qwen3-coder:30b` and `gemma4:31b-it-qat` ran on one
   card.** They cannot have: a card reports 16,311 MiB, and their files are larger. Nine rows of the log had
   the label `dgpu-a` wrongly. Three now say `both-dgpu`, because their notes record both cards. The
@@ -418,15 +419,15 @@ rather than a slope — a model either fits or it doesn't:
   subtraction; ollama cuts the last one to 23) — the largest file there carries less than half the
   overhead of the 9 GB one. Budget it per model from the log; it is not a percentage.
 - **CPU is not the bottleneck** for GPU-resident inference; it matters for loading and for the
-  orchestration around the models. System RAM matters more than core count. The throughput charts were
-  measured with 32 GB, which was adequate but not generous once several services and a browser were
-  running alongside; this box now has 64 GB, and everything measured from 2026-09-06 on was taken on that.
+  orchestration around the models. System RAM matters more than core count. The throughput runs of
+  August were measured with 32 GB, which was adequate but not generous once several services and a browser
+  were running alongside; this box now has 64 GB, and everything measured from 2026-09-06 on was taken on that.
 - Model weights are large. Hundreds of GB of models and working state on the internal NVMe here (not inventoried in this export).
 - **Box A is an AM4 board (MSI B550 Tomahawk Max)** feeding one card at **PCIe 4.0 x8** and the
   other at **PCIe 3.0 x4**. Every **box-a** number in the charts was measured through exactly those
-  links. The memory behind them is not one configuration: the Box A numbers of charts 01–05 come from the
-  mismatched 32 GB kit at 2933 MT/s, and the power study with chart 06 and the Qwen4 runs with charts 07 and 08
-  ran on the matched 64 GB kit at 3200 MT/s (the hardware table gives both, with the 2026-09-06 boundary); the cross-box and
+  links. The memory behind them is not one configuration: the Box A numbers of August in charts 01–05 come
+  from the mismatched 32 GB kit at 2933 MT/s. The power study with chart 06, the Qwen4 runs with charts 07 and 08, and
+  the runs of 2026-12-29 (chart 11 and their bars in charts 01 and 04) ran on the matched 64 GB kit at 3200 MT/s (the hardware table gives both, with the 2026-09-06 boundary); the cross-box and
   device-split panels also carry box-b values, which run on that machine's own unified-memory path.
   This log has no x16 or different-platform control, so it cannot say what the links do or do not
   slow, and it cannot call the VRAM cliff the only gate. VRAM is the hard fit/no-fit cliff on this
@@ -451,11 +452,22 @@ run count, so the order of the bars is no ranking of models. The bar of `qwen3.8
 with drafting; without it the same file gives about 31 on that card ([why](#drafting-on-the-r9700)). Three bars are
 trials of December 2026: `Agent-Venus-35BA3B` and `IteraCoder-27B-v3`, which I did not adopt, and
 `Muse-Glimmer-1.5-30B`, which I keep in reserve. The bar of `Qwen4-35B-A3B` is its
-fastest run without multi-token prediction: 89.5 tok/s with the UD-IQ4_XS quant on the R9700 (n=3).
+fastest run without multi-token prediction: 93.7 tok/s with the UD-IQ2_XXS quant on both RTX 5060 Ti (n=2).
+On the R9700 the best is 89.5 with UD-IQ4_XS (n=3). A bar of two cards also gives the best run on one card, where I have one.
 Its runs with prediction are faster and stand in chart 08, and its speeds on real tasks stand in
 [their own table](#qwen4-on-the-two-boxes), because each has a condition of its own.
 
-![Bar chart of the best recorded decode speed of 24 local models, each with its GPU, quant and run count: LFM2.5-8B leads at 230 tokens per second, Qwen4-35B-A3B stands at 89.5, qwen3.8:27b with drafting at 86.05, the bf16 gemma4 31b ends at 3.6](bench/01_peak_throughput.png)
+![Bar chart of the best recorded decode speed of 24 local models, each with its GPU, quant and run count: LFM2.5-8B leads at 286.6 tokens per second, Qwen4-35B-A3B stands at 93.7, qwen3.8:27b with drafting at 86.05, the bf16 gemma4 31b ends at 3.6](bench/01_peak_throughput.png)
+
+<a id="one-card-or-two"></a>
+**One card or two.** On 2026-12-29 I ran nine models on one RTX 5060 Ti and on both, with the same file and the same
+settings in each pair (llama-bench, llama.cpp f275595dd, two repetitions). Four of them fit one card. For those the
+second card adds little to the writing speed, 1.03 to 1.14 times, and more to reading the prompt, 1.65 to 1.71 times. The other
+five do not fit. On one card a part of them ran on the CPU, the smallest part that loaded of those I tried. There both
+cards write 1.7 to 3.3 times as fast and read 3.7 to 12.1 times as fast. A desktop was open on the card of the one-card runs.
+Qwen4 has the same pair in charts 07 and 08. The log also has five models on one card and on both with ollama 0.40.12.
+
+![Nine models on one RTX 5060 Ti and on both, writing and prompt speed: gemma4 12b, gemma4 26b, LFM2.5-8B and Ornith-9B fit one card and write at nearly the same speed on two; qwen3-coder 30b goes from 75.7 to 156.6 tokens per second, qwen3.8 27b from 9.8 to 22.6 and gemma4 31b from 6.4 to 21.1](bench/11_one_card_or_two.png)
 
 **Before / after.** Seven A/B pairs, grouped by what actually changed between the two runs: the model, a flag on one
 model, or the device it landed on. The deltas below are the ones the chart already shows. The first two groups hold the
@@ -495,7 +507,7 @@ thinking on for audit passes. The current pick is a different dense model from t
 On the same review prompt, same discrete card, measured 2026-08-29 20:31: 58.8 tok/s (dense 27B) vs 62.2 tok/s (25.2B
 MoE tagged `26b`), within ~6%, timed with the serving runtime's per-run stats (e.g. `ollama run <tag> --verbose`). The
 run count on those CSV rows is blank because it was not recorded. That ~6% is this audit prompt only. The
-peak-throughput chart, on the same card, shows the MoE at 109.0 tok/s and the dense model at 86.05 — a different
+best decode rows of the log on the same card have the MoE at 109.0 tok/s and the dense model at 86.05 — a different
 condition, 1.27×. With reasoning enabled, seeded-bug review on this pair scored 5/5 and the run surfaced seven further
 real bugs, at 1.8–4.6× wall time. The 86.05 of the dense model is with drafting, and judging by its speed so is the
 58.8: I estimate at most about 40 tok/s without it (see the correction above). The dense model is the slower of the two
@@ -519,17 +531,21 @@ memory do not answer this panel's question. Its memory is in the
 ![Weights on disk against VRAM occupied for three models on Box A: qwen3.6:35b-a3b 23 GB against 25.1 GiB, deepseek-r1:14b 9 GB against 17 GiB, gemma4:12b 7.6 GB against 9.3 GiB](bench/03_weights_vs_vram.png)
 
 **Cross-box.** The headline comparison places identical model tags on Box A and Box B. The bars do not turn differing
-stacks into a controlled benchmark. On Box A only `gemma4:26b-a4b-it-qat` has a device in the log, one card. The files of
+stacks into a controlled benchmark. Box A has two bars for each model. The yellow bar is a run on both cards of
+2026-12-29, with ollama 0.40.12 and all layers on the two GPUs. The blue bar is a run of August 2026. Of the blue ones
+only `gemma4:26b-a4b-it-qat` has a device in the log, one card. The files of
 the other three do not fit one card, and the placement of these runs was not recorded. The 35.6 of `qwen3-coder:30b` is
 one run. One day earlier the same tag gave 128.1 there on both cards, also with ollama, so this pair does not show that
-Box B is faster. The tag `qwen3.8:27b` stands for two different files, and only
+Box B is faster. Against both cards of Box A, Box B is behind on the two sparse models, 105.2 to 109.48 and 111.7 to
+135.4, and ahead on the two dense ones, 28.25 to 21.4 and 46.0 to 22.48. The runs of Box B are four months older, with
+an older ollama and other prompts. The tag `qwen3.8:27b` stands for two different files, and only
 the one on Box B is set to draft (see the correction above), so its pair says little about the cards. I have not
 compared the files of the other three pairs. `Muse-Glimmer-1.5-30B` also ran on both boxes, 34.61 tok/s on Box B and
 11.53 on Box A. It is not in the chart, because a part of the model was on the CPU on Box A. Qwen4 has no pair here. The
-one quant that I ran on both boxes, UD-IQ4_XS, had the experts of 12 or more layers on the CPU on Box A and none on Box
-B; chart 07 shows both and says so.
+one quant that I ran on both boxes, UD-IQ4_XS, had the experts of 12 or more layers on the CPU on one card of Box A and none on both
+cards or on Box B; chart 07 shows all three and says so.
 
-![Generation speed of four model tags on Box A and on Box B, with run counts: the bar of Box B is the taller one in every pair, from 105.2 against 83.3 for gemma4 26b to 111.7 against 35.6 for qwen3-coder; on Box A the log names a device for gemma4 26b only; the 46.0 against 21.2 of qwen3.8 27b is two different files, one of them set to draft](bench/04_cross_box.png)
+![Generation speed of four model tags on Box A and on Box B, with run counts: both cards of Box A lead on the two sparse models, 109.48 against 105.2 for gemma4 26b and 135.4 against 111.7 for qwen3-coder, and Box B leads on the two dense ones; of the August runs on Box A the log names a device for gemma4 26b only; the 46.0 against 21.2 of qwen3.8 27b is two different files, one of them set to draft](bench/04_cross_box.png)
 
 **Box-b device split.** Four models, each measured on both of Box B's GPUs in one sitting by the same harness — same
 prompt, context pinned on both devices, model unloaded in between so the second reading cannot silently reuse the first
@@ -540,10 +556,11 @@ measured on the same two GPUs months later with another tool, so its split is in
 
 `bench/device_split_bench.py` is the written-down method for those eight cells — the originals came from an ad-hoc command on the second box, and this file is that protocol recorded so the comparison can be re-run rather than taken on trust. It drives one model onto each GPU through `options.main_gpu`, discards a warm-up so model-load time is not counted as decode rate, and **asks the runtime to unload between devices** — without that, the second request quietly reuses the copy already resident on the first device and the run reports that device twice, which is the exact failure the benchmark exists to detect. ⚠ **That unload is requested, not verified:** `unload()` runs `ollama stop` with `capture_output=True` and never inspects its return code, and `one_rep()` asks for `options.main_gpu` without observing where the model actually ended up. If a stop fails silently, both bars can measure the same device — the failure this method is meant to prevent. Check the unload, or confirm residency per device, before trusting a fresh run.
 
-`bench/make_charts.py` regenerates all ten images from the CSVs in `bench/`, and **fails closed** before rendering:
+`bench/make_charts.py` regenerates all eleven images from the CSVs in `bench/`, and **fails closed** before rendering:
 exit 1 on chart/data disagreement or invalid power-study, Qwen4, drafting or model-trial data, exit 2 when a source CSV
 is absent — unverifiable is not the same as clean. Panel 10, the [model trials](#models-tried-in-december-2026), comes
-from `bench/model_trials.csv` alone.
+from `bench/model_trials.csv` alone. Panel 11 needs four rows for each of its models, from one card and from both, with the
+same program, quant and run count.
 
 ### Power before tuning: stock measurements, undervolt pending
 
@@ -555,8 +572,8 @@ I ran `gemma4:26b-a4b-it-qat` (MoE, 25.2B total / 4B active, QAT) and `qwen3.8:2
 
 Box A's memory changed before this study: it now carries 4 × 16 GB at 3200 MT/s (64 GB) where the
 throughput charts above were measured on a mismatched 4 × 8 GB kit running at 2933 MT/s (32 GB). Every Box A
-measurement dated 2026-09-06 or later, this study included, is on the 64 GB configuration. I have not
-re-measured the older charts on the new memory, so do not read a difference between this section and
+measurement dated 2026-09-06 or later, this study included, is on the 64 GB configuration. On 2026-12-29 I
+ran nine of the older models again on the new memory (chart 11), but not the rest of the older log, so do not read a difference between this section and
 chart 01 as an effect of anything I changed on the GPUs.
 
 The dense model of this study is not one file. `qwen3.8:27b` on Box A and on Box B are two different files, and only the
@@ -616,10 +633,11 @@ Three terms: a **quant** is one compressed version of the model's weights. The *
 inside the processor of Box B, which shares the system memory. **Layers on the CPU** means that the expert parts
 of that many layers stay in system memory and are computed by the processor, because the graphics card is full.
 
-**Why Box A shows one card and not two.** Box A has two RTX 5060 Ti, but one of them has been out of service since
-2026-09-23: it dropped off the bus four times while models ran, and I have not found the cause yet. So every Qwen4
-number of Box A is from one card with 16 GB, with part of the model on the CPU for all but the smallest quant. I have
-not measured Qwen4 on both cards.
+**Why Box A has rows for one card and for both.** Box A has two RTX 5060 Ti. One of them dropped off the bus four times
+in September while models ran, so I kept it out of use from 2026-09-23 to 2026-12-29. The Qwen4 runs of early December
+are therefore from one card with 16 GB, with part of the model on the CPU for all but the smallest quant. On 2026-12-29
+I ran the same program with the same settings on both cards and put the results beside the old ones. No card failed in
+these runs. I have not found the cause of the drops, and one afternoon does not show that they are over.
 
 **Speed by quant and device.** The file grows from 32.0 GB to 51.0 GB between UD-IQ4_XS and UD-Q6_K, and
 decode falls by 9% on the R9700 and by 11% on the iGPU. The settings with experts on the CPU read their
@@ -630,24 +648,33 @@ lowest that ran (57.8 tok/s decode, 382 tok/s prompt). With 14, 16 and 20 it ran
 with 8 or 10 it runs out of memory. Each of these is one llama-bench run of three repetitions
 on Box B and two on Box A. Box B was idle before the runs, and for UD-Q4_K_M I have no record of that.
 Box A was quiet for UD-IQ4_XS, except in the failed try with 8 layers (that one is from my run notes, not in
-these files); for UD-IQ2_XXS no quiet box is recorded.
+these files); for UD-IQ2_XXS no quiet box is recorded. In the runs of 2026-12-29 a desktop session was on one of the cards.
 
-![Two panels of Qwen4 speed against file size on three devices. Decode: the R9700 stays between 81.5 and 89.5 tokens per second from IQ4_XS to Q6_K, the iGPU between 48.3 and 54.3, one RTX 5060 Ti reaches 86.6 with IQ2_XXS and 57.8 with IQ4_XS. Prompt processing: about 3,400 to 3,700 on the R9700, about 1,200 to 1,300 on the iGPU, and only 382 and 449 where experts run on the CPU](bench/07_qwen4_variants.png)
+**What the second card brings.** Both cards of Box A together hold UD-IQ4_XS whole. It decodes at 93.07 tok/s and reads
+a prompt at 3,026, against 57.8 and 382 on one card with the experts of 12 layers on the CPU. UD-IQ2_XXS fits on one
+card, and there the second one changes little: 93.67 against 86.59 tok/s decode, 2,805 against 2,598 prompt. I also
+repeated the runs on one card that day, and the picture is the same: 63.64 and 393 for UD-IQ4_XS, 89.13 and 2,612 for
+UD-IQ2_XXS (from my run notes, not in these files). So the second card pays through its memory, which keeps the experts
+off the CPU, and hardly through its computing.
+
+![Two panels of Qwen4 speed against file size in four places. Decode: the R9700 stays between 81.5 and 89.5 tokens per second from IQ4_XS to Q6_K, the iGPU between 48.3 and 54.3, one RTX 5060 Ti reaches 86.6 with IQ2_XXS and 57.8 with IQ4_XS, both RTX 5060 Ti together 93.7 and 93.1. Prompt processing: about 3,400 to 3,700 on the R9700, about 1,200 to 1,300 on the iGPU, 2,805 and 3,026 on both RTX 5060 Ti, and only 382 and 449 where experts run on the CPU](bench/07_qwen4_variants.png)
 
 **Multi-token prediction (MTP)**, where the model drafts its next tokens itself. On the R9700 it makes the code prompt
 1.39× to 1.42× as fast and the prose prompt 1.14× to 1.25×; on the iGPU the factors are 1.42× and 1.18×. On the R9700
 the model kept 71% to 72% of its drafts on code and 46% to 57% on prose; two prompts do not show whether that is why
-prose gains less. On Box A, MTP ran only with the experts of 15 or 16 layers on the CPU, and without it 13 were enough.
+prose gains less. On one card of Box A, MTP ran only with the experts of 15 or 16 layers on the CPU, and without it 13 were enough.
 Against the best setting without it, the gain there is 26% on code and 6% on prose. That card was not quiet: a desktop
-session held about 1.1 GB of it, and 12 layers on the CPU, which fit on a quiet card, did not fit. **MTP changes the
+session held about 1.1 GB of it, and 12 layers on the CPU, which fit on a quiet card, did not fit. On both cards UD-IQ4_XS fits whole with MTP: 137.1 tok/s
+against 90.8 on code and 121.2 against 92.2 on prose, 1.51× and 1.31×, with 72% and 56% of the drafts kept. **MTP changes the
 text of the answer, at temperature 0 too, and I have not measured whether it changes the quality.** I leave it off for
 work. One code prompt and one prose prompt are the whole sample. A newer file for the prediction, on four prompts, is
 under [drafting](#drafting-on-the-r9700).
 
-![Bar chart of Qwen4 with multi-token prediction off and on, for a code prompt and a prose prompt. R9700: about 86 off, 120 to 121 on for code and 99 to 108 on for prose. iGPU: 46 off, 65.4 and 54.4 on. One RTX 5060 Ti: 56.7 and 56.6 off with 13 layers on the CPU, where prediction does not fit; best with prediction 71.2 and 60.1](bench/08_qwen4_mtp.png)
+![Bar chart of Qwen4 with multi-token prediction off and on, for a code prompt and a prose prompt. R9700: about 86 off, 120 to 121 on for code and 99 to 108 on for prose. iGPU: 46 off, 65.4 and 54.4 on. One RTX 5060 Ti: 56.7 and 56.6 off with 13 layers on the CPU, where prediction does not fit; best with prediction 71.2 and 60.1. Both RTX 5060 Ti: 90.8 and 92.2 off, 137.1 and 121.2 on](bench/08_qwen4_mtp.png)
 
-**Context that fits.** One request per row with a filler prompt, 2026-12-06, and 2026-12-09 for the
-longest. In that one the model also recalled 3 of 3 planted facts. With a prompt of only 6 tokens the R9700
+**Context that fits.** One request per row with a filler prompt, 2026-12-06, 2026-12-09 for the longest on Box B, and
+2026-12-29 for both cards of Box A. In the longest on Box B the model also recalled 3 of 3 planted facts. The memory of
+both cards is their sum, with the desktop session in it. With a prompt of only 6 tokens the R9700
 decoded at 64.9 tok/s at a context of 65,536 and at 66.5 at 131,072. I have no such run at a smaller context, so
 these two do not show what a large context costs.
 
@@ -657,6 +684,10 @@ these two do not show what a large context costs.
 | Box A, one RTX 5060 Ti, UD-IQ4_XS | 12 | 32,768 | out of memory | | | |
 | Box A, one RTX 5060 Ti, UD-IQ4_XS | 14 | 32,768 | 30,011 | 923.2 | 52.4 | 14.76 GiB |
 | Box A, one RTX 5060 Ti, UD-IQ4_XS | 12 | 65,536 | out of memory | | | |
+| Box A, both RTX 5060 Ti, UD-IQ4_XS | 0 | 32,768 | 14,011 | 3,638.2 | 86.1 | not recorded |
+| Box A, both RTX 5060 Ti, UD-IQ4_XS | 0 | 32,768 | 30,011 | 3,641.6 | 86.3 | 20.79 GiB |
+| Box A, both RTX 5060 Ti, UD-IQ4_XS | 0 | 65,536 | 60,011 | 3,580.1 | 78.6 | 21.86 GiB |
+| Box A, both RTX 5060 Ti, UD-IQ4_XS | 0 | 131,072 | 125,011 | 3,332.4 | 71.2 | 24.01 GiB |
 | Box B, R9700, UD-Q6_K | 0 | 16,384 | 14,011 | 3,538.3 | 77.2 | not recorded |
 | Box B, R9700, UD-Q6_K | 0 | 32,768 | 30,011 | 3,407.2 | 75.6 | 29.29 GB |
 | Box B, R9700, UD-Q6_K | 0 | 65,536 | 60,011 | 3,076.4 | 62.6 | 30.33 GB |
@@ -805,14 +836,14 @@ mismatched, mainstream, lane-starved hardware** — that is the point, not an ap
 
 | | |
 |---|---|
-| **GPU** | 2 × NVIDIA RTX 5060 Ti, **16 GB GDDR7 each (32 GB total)**, one of them out of service since 2026-09-23 · Blackwell, compute capability **12.0 (sm_120)** · driver 595.84 (stock power study, 2026-09-06; earlier charts recorded 595.71.05), CUDA 13.2 toolkit (one llama.cpp binary in the log was built against 13.3) |
+| **GPU** | 2 × NVIDIA RTX 5060 Ti, **16 GB GDDR7 each (32 GB total)**, one of them kept out of use from 2026-09-23 to 2026-12-29 · Blackwell, compute capability **12.0 (sm_120)** · driver 595.84 (stock power study, 2026-09-06; earlier charts recorded 595.71.05; the runs of 2026-12-29 had 595.112.07), CUDA 13.2 toolkit (one llama.cpp binary in the log was built against 13.3) |
 | **CPU** | AMD Ryzen 7 5800XT — 8 cores / 16 threads, rated boost 4.8 GHz (≈4.97 GHz observed under PBO) |
 | **Motherboard** | MSI MAG B550 TOMAHAWK MAX WIFI — **AM4**, a mainstream 2020-era board. One GPU runs at **PCIe 4.0 x8**, the other at **PCIe 3.0 x4** (chipset slot). Neither gets a full x16 link. |
-| **RAM** | **64 GB DDR4 (60.7 GiB usable) + 8 GB swap — 4 × 16 GB, all four DIMMs running at 3200 MT/s** (`MemTotal 63665876 kB`; `dmidecode` reports Speed and Configured Memory Speed 3200 for every slot, measured 2026-09-07). **This is the configuration for every measurement dated 2026-09-06 or later, which is the power study with chart 06, the Qwen4 runs with charts 07 and 08, and one row of `Muse-Glimmer-1.5-30B`.** Before that it was 32 GB (30 GB usable) as 4 × 8 GB settling at **2933 MT/s**, deliberately mismatched: 3 × DDR4-3200 CL16 single-rank + 1 × DDR4-3000 CL15 dual-rank, so the controller ran below both kits' ratings. **Every Box A row in `bench/local_model_throughput.csv` except those of `Qwen4-35B-A3B` and the one of `Muse-Glimmer-1.5-30B` (2026-12-25), and the Box A share of charts 01–05, was measured on that older mismatched kit**; the older Box A source rows that carry a date fall between 2026-08-21 and 2026-08-23, all before the memory change; the rest of the older log is undated in the CSV itself. The Qwen4 rows of that file on this box are dated 2026-12-06, the runs of chart 08 2026-12-09, and all ran on the 64 GB kit, which matters for them, and for Muse-Glimmer, because a part of the model runs from host RAM. Box B rows are a different machine and are unaffected by this box's memory. Both configurations are stated because the memory changed between the two sets of numbers. |
+| **RAM** | **64 GB DDR4 (60.7 GiB usable) + 8 GB swap — 4 × 16 GB, all four DIMMs running at 3200 MT/s** (`MemTotal 63665876 kB`; `dmidecode` reports Speed and Configured Memory Speed 3200 for every slot, measured 2026-09-07). **This is the configuration for every measurement dated 2026-09-06 or later, which is the power study with chart 06, the Qwen4 runs with charts 07 and 08, one row of `Muse-Glimmer-1.5-30B`, and the runs of ten models on 2026-12-29 (chart 11 and their bars in charts 01 and 04).** Before that it was 32 GB (30 GB usable) as 4 × 8 GB settling at **2933 MT/s**, deliberately mismatched: 3 × DDR4-3200 CL16 single-rank + 1 × DDR4-3000 CL15 dual-rank, so the controller ran below both kits' ratings. **Every Box A row in `bench/local_model_throughput.csv` except those of `Qwen4-35B-A3B`, the one of `Muse-Glimmer-1.5-30B` (2026-12-25) and those dated 2026-12-29, and with them the August share of Box A in charts 01–05, was measured on that older mismatched kit**; the older Box A source rows that carry a date fall between 2026-08-21 and 2026-08-23, all before the memory change; the rest of the older log is undated in the CSV itself. The Qwen4 rows of that file on this box are dated 2026-12-06 (one card) and 2026-12-29 (both cards), the runs of chart 08 2026-12-09 and 2026-12-29, and all ran on the 64 GB kit, which matters for them, and for Muse-Glimmer, because a part of the model runs from host RAM. Box B rows are a different machine and are unaffected by this box's memory. Both configurations are stated because the memory changed between the two sets of numbers. |
 | **Storage** | 2 TB internal NVMe for models and working state; 1 TB USB-attached NVMe for backups |
 | **OS** | Ubuntu 26.04 LTS, kernel 7.0.0-31-generic |
 | **GPU power** | Applied stock limit 180 W per RTX 5060 Ti; both cards remain stock |
-| **Serving stack** | ollama 0.33.2 over CUDA (stock power study, 2026-09-06); llama.cpp b12997 over CUDA (Qwen4, 2026-12); llama.cpp b13696 (Muse-Glimmer-1.5-30B, 2026-12-25) |
+| **Serving stack** | ollama 0.33.2 over CUDA (stock power study, 2026-09-06); llama.cpp b12997 over CUDA (Qwen4, 2026-12); llama.cpp b13696 (Muse-Glimmer-1.5-30B, 2026-12-25); llama.cpp f275595dd and ollama 0.40.12 (one card against both, 2026-12-29) |
 
 #### Box B — the second box (added 2026-08-22)
 

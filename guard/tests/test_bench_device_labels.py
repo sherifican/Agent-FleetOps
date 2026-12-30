@@ -18,7 +18,7 @@ CARD_GB = 16311 * 1024 ** 2 / 1e9  # what the driver reports for one RTX 5060 Ti
 # File sizes: the first group is in the root README or in the log, the second I read on Box A on 2026-12-29.
 SIZES = {
     "LFM2.5-8B-A1B": 5.2, "Ornith-1.0-9B": 5.6, "gemma4:12b": 7.6, "deepseek-r1:14b": 9.0, "Ornith-1.0-35B": 21.0,
-    "Ornith-1.0-35B-A3B-MoE-Q4": 21.0, "Qwen4-35B-A3B": 23.4, "Muse-Glimmer-1.5-30B": 18.0,
+    "Ornith-1.0-35B-A3B-MoE-Q4": 21.0, "GLM-4.7-Flash-GGUF": 18.31, "qwen3.6:35b-a3b-q4_K_M": 23.94, "Qwen4-35B-A3B": 23.4, "Muse-Glimmer-1.5-30B": 18.0,
     "gemma4:26b-a4b-it-qat": 15.63, "qwen3.8:27b": 17.11, "qwen3-coder:30b": 18.56, "gemma4:31b-it-qat": 18.85,
 }
 NO_SIZE_ON_RECORD = {"Qwythos-9B"}
@@ -26,7 +26,8 @@ NO_SIZE_ON_RECORD = {"Qwythos-9B"}
 PARTLY_IN_HOST_RAM = re.compile(r"experts of [1-9]\d* layers on the CPU|a part of the model on the CPU|n-gram table in host RAM")
 LAYERS = {"Ornith-1.0-35B-A3B-MoE-Q4": 40}  # block_count in the header of the file; `-ngl` below it leaves layers in host RAM
 TWO_CARDS = re.compile(r"\b\d+/([1-9]\d*) MiB")
-BOTH_CARDS = re.compile(rf"{TWO_CARDS.pattern}|\b(on|across|used) both (cards|dGPUs)\b|\btwo 16 GB cards\b")
+BOTH_CARDS = re.compile(rf"{TWO_CARDS.pattern}|\b(on|across|used) both (cards|dGPUs)\b|\btwo 16 GB cards\b"
+                        r"|(?:^|; )both cards(?:, 64 GB of host RAM)?(?:;|$)")
 
 
 def rows():
@@ -119,7 +120,7 @@ def test_the_two_card_figures_of_the_page_come_from_the_log():
                       for device in ("both-dgpu", ""))
     sparse = [float(r["tok_per_sec"]) for r in two if r["model"].startswith(("qwen3-coder", "qwen3.6:35b", "Ornith-1.0-35B", "GLM"))]
     assert f"~{min(sparse):.0f}\u2013{max(sparse):.0f} tok/s" in README
-    assert len(dense) == 1 and f"the one of the dense `qwen3.8:27b` at {dense[0]}." in README
+    assert len(dense) == 5 and f"those of the two dense models at ~{min(dense):.0f}\u2013{max(dense):.0f}." in README
     assert (f"The other Box A rows of the two dense models, at {min(nowhere):.0f}\u2013{max(nowhere):.0f}, have no recorded placement." in README)
     for model in ("qwen3-coder:30b", "gemma4:31b-it-qat", "qwen3.8:27b"):
         assert re.search(rf"`{re.escape(model)}` \({SIZES[model]}( GB)?\)", README), model
@@ -131,21 +132,26 @@ def test_the_pair_of_the_coder_is_not_read_as_a_faster_box():
     assert len(both) == 1 and both[0]["serving_stack"] == "ollama" and both[0]["condition"].startswith("2026-08-21")
     assert "One day earlier the same tag gave 128.1 there on both cards, also with ollama, so this pair does not show that Box B is faster." in README
     charts = (REPO / "bench" / "make_charts.py").read_text(encoding="utf-8")
-    assert "qwen3-coder:30b reached 128.1 there one day earlier, on both cards. Do not read its pair as Box B being faster." in charts
+    # Since 2026-12-29 chart 04 shows the run on both cards beside the other two, so the picture itself says it.
+    now = [r["tok_per_sec"] for r in log if (r["model"], r["device"], r["source"]) == ("qwen3-coder:30b", "both-dgpu", "2026-12-29 two-card ollama log")]
+    assert len(now) == 1 and f'{{"model": "qwen3-coder:30b", "side": "Box A · both RTX 5060 Ti", "tps": {float(now[0])},' in charts
     assert "The files of the other three do not fit one card, and where these runs were placed was not recorded." in charts
     assert "Box B is faster in every pair" not in README and "the Box B card is faster in every pair" not in README
 
 
-def test_the_legend_of_chart_04_says_no_number_of_cards():
-    """Of its four Box A rows one is labelled as on one card and three have no device, so the legend can name the box only."""
+def test_the_legend_of_chart_04_says_both_cards_only_for_the_rows_that_record_them():
+    """Of the four rows of August on Box A one is labelled as on one card and three have no device, so their legend can name the box only."""
     charts = (REPO / "bench" / "make_charts.py").read_text(encoding="utf-8")
     panel = charts.split("\np4 = [\n")[1].split("\npanel5 = ")[0]
     sides = set(re.findall(r'"side": "(Box A[^"]*)"', panel))
-    assert sides == {"Box A · RTX 5060 Ti"} and '"domain": ["Box A · RTX 5060 Ti", ' in panel
+    assert sides == {"Box A · RTX 5060 Ti", "Box A · both RTX 5060 Ti"} and '"domain": ["Box A · RTX 5060 Ti", ' in panel
     shown = {(r["model"], r["device"]) for r in rows() if r["box"] == "box-a" and r["condition"].startswith("2026-08-22 cross-box")
              and f'"model": "{r["model"]}"' in panel}
     assert shown == {("gemma4:26b-a4b-it-qat", "dgpu-a"), ("gemma4:31b-it-qat", ""), ("qwen3-coder:30b", ""), ("qwen3.8:27b", "")}
     assert "gemma4:26b is labelled as on one card." in panel
+    drawn = {(m, float(v)) for m, v in re.findall(r'"model": "([^"]*)", "side": "Box A · both RTX 5060 Ti", "tps": ([\d.]+)', panel)}
+    logged = {(r["model"], float(r["tok_per_sec"])) for r in rows() if r["source"] == "2026-12-29 two-card ollama log" and r["device"] == "both-dgpu"}
+    assert len(drawn) == 4 and drawn == {(m, v) for m, v in logged if m in {m for m, _ in shown}}
 
 
 def test_the_old_claim_about_one_card_does_not_come_back():

@@ -179,7 +179,7 @@ def test_a_log_row_that_the_variants_do_not_have_is_refused(bench):
 
 def test_a_log_row_that_is_there_twice_is_refused(bench):
     edit(bench, LOG, lambda rows: rows.append(dict(last_of_qwen4(rows))))
-    refused(bench, VARIANTS, "49 speeds here, 50 in the operating log")
+    refused(bench, VARIANTS, "61 speeds here, 62 in the operating log")
 
 
 def test_control_a_log_row_of_another_model_is_not_asked_for_here(bench):
@@ -268,7 +268,7 @@ def test_a_value_outside_what_was_recorded_is_refused(bench, name, where, change
 
 def test_a_setting_that_repeats_in_another_spelling_is_refused(bench):
     edit(bench, VARIANTS, lambda rows: rows.append(dict(only(rows, moe_layers_on_cpu="8", box="box-a"), moe_layers_on_cpu="08")))
-    refused(bench, VARIANTS, "row 31 repeats ('UD-IQ4_XS', 'box-a', 'dgpu-a', 8,")
+    refused(bench, VARIANTS, "row 37 repeats ('UD-IQ4_XS', 'box-a', 'dgpu-a', 8,")
 
 
 def qwen4_log_row(rows, **cells):
@@ -444,18 +444,20 @@ def test_chart_07_plots_each_quant_once_on_each_device_that_ran_it(specs):
                 cell = r[f"{metric}_tok_per_sec"]
                 want.add((r["quant"], float(r["file_gb"]), metric, float(cell), int(r["n_runs"]), fewest, rounded(cell, places)))
     assert {(p["quant"], p["gb"], p["metric"], p["tps"], p["n"], p["offload"], p["label"]) for p in points} == want
-    assert len(points) == len(want) == 24
-    assert {p["place"] for p in points} == {"Box B · R9700", "Box B · 8060S iGPU", "Box A · one RTX 5060 Ti"}
+    assert len(points) == len(want) == 28
+    assert {p["place"] for p in points} == {"Box B · R9700", "Box B · 8060S iGPU", "Box A · one RTX 5060 Ti",
+                                           "Box A · both RTX 5060 Ti"}
     said = " ".join(specs[7]["title"]["subtitle"])
     assert "n=3 on Box B, n=2 on Box A" in said
-    assert "Q8_0 on the R9700 (8 layers) and IQ4_XS on the RTX 5060 Ti (12 layers)" in said
+    assert "Q8_0 on the R9700 (8 layers) and IQ4_XS on one RTX 5060 Ti (12 layers)" in said
+    assert "triangles are runs on one of them (2026-12-06), diamonds runs split over both (2026-12-29)" in said
 
 
 def test_chart_08_plots_every_setting_that_ran_and_names_what_did_not(specs):
     bars = [b for facet in specs[8]["hconcat"][1:] for b in facet["data"]["values"]]
     ran = {(r["quant"], r["moe_layers_on_cpu"]) for r in ROWS[MTP] if r["status"] == "ok"}
     want = [r for r in ROWS[MTP] if (r["quant"], r["moe_layers_on_cpu"]) in ran]
-    assert len(bars) == len(want) == 32
+    assert len(bars) == len(want) == 36
     for r in want:
         bar = only(bars, prompt=r["prompt"], mtp=f"MTP {r['mtp']}",
                    setting=" ".join((r["quant"], r["box"], r["device"], r["moe_layers_on_cpu"])))
@@ -472,7 +474,8 @@ def test_chart_08_plots_every_setting_that_ran_and_names_what_did_not(specs):
 # label, "35.6  n=1 · ollama", which ran into the next bar. It is "35.6  n=1" now. The same day its two colours got the names of
 # the boxes in place of "box-a / dgpu-a" and "box-b / dgpu-b", because three of the four models did not run on one card of Box A.
 # The name of Box A has no number of cards: the log says it for one of the four rows only.
-UNCHANGED = {4: "31d49ecefab8245d8cef8b4fdd47a1ab4e8db42a15a2a6d24f5d498e34cb3628",
+# Later on 2026-12-29 chart 04 got a third bar per model, the run on both cards of Box A, and a new hash with it.
+UNCHANGED = {4: "825dc789a116a3133c8da4802f03c901cb35df3d18d054da7a9e3e257adc3f75",
              5: "3e19582362604b9305b47c50d41c78f3907be61b13206e7b33d07ba8a3593adf",
              6: "e65fc35ba82f9f8a2c552f892a2826b8cf64bac7825f0b9060e66ffd4185bdf3"}
 
@@ -504,32 +507,50 @@ def test_the_qwen4_bar_of_chart_01_is_the_fastest_run_of_the_log(specs, bench):
     assert bar["tps"] == float(fastest["tok_per_sec"])
     said = rounded(fastest["tok_per_sec"], 1)
     text = " ".join(README.split())
-    assert f"fastest run without multi-token prediction: {said} tok/s with the {fastest['quant']} quant on the R9700 " \
-           f"(n={fastest['n_runs_for_model']})" in text
+    places = {"dgpu-a": "one RTX 5060 Ti", "both-dgpu": "both RTX 5060 Ti", "dgpu-b": "the R9700"}
+    assert f"fastest run without multi-token prediction: {said} tok/s with the {fastest['quant']} quant on " \
+           f"{places[fastest['device']]} (n={fastest['n_runs_for_model']})" in text
+    radeon = max((r for r in rows_of(BENCH / LOG) if (r["model"], r["metric"], r["device"]) == ("Qwen4-35B-A3B", "decode", "dgpu-b")),
+                 key=lambda r: float(r["tok_per_sec"]))
+    assert f"On the R9700 the best is {rounded(radeon['tok_per_sec'], 1)} with {radeon['quant']} (n={radeon['n_runs_for_model']})" in text
     assert f"Qwen4-35B-A3B stands at {said}," in text
     for name, cell in ((LOG, "tok_per_sec"), (VARIANTS, "decode_tok_per_sec")):
-        edit(bench, name, lambda rows: only(rows, **{cell: "89.52"}).update({cell: "90.52"}))
+        edit(bench, name, lambda rows: only(rows, **{cell: "93.67"}).update({cell: "94.67"}))
     result = run(bench)
-    assert result.returncode == 1 and "Qwen4-35B-A3B: chart 89.52 vs CSV 90.52" in result.stderr
+    assert result.returncode == 1 and "Qwen4-35B-A3B: chart 93.67 vs CSV 94.67" in result.stderr
 
 
 def test_the_protocol_that_chart_08_names_is_in_its_file(specs):
     said = " ".join(specs[8]["title"]["subtitle"])
     for part in ("temperature 0, at most 256 tokens out, llama.cpp b12997", "median of 3 runs",
-                 "mean of runs 2 and 3, a desktop session on the card"):
+                 "mean of runs 2 and 3, with a desktop session on one card", "On one card (2026-12-09)", "on both cards (2026-12-29)"):
         assert part in said
     for r in ROWS[MTP]:
-        assert r["condition"].startswith("2026-12-09 llama-server b12997; context 16384; thinking off; temperature 0; "
+        day = "2026-12-29" if r["device"] == "both-dgpu" else "2026-12-09"
+        assert r["condition"].startswith(f"{day} llama-server b12997; context 16384; thinking off; temperature 0; "
                                          "at most 256 tokens out; ")
-        assert r["condition"].endswith("mean of runs 2 and 3, run 1 was the warm-up; a desktop session held about 1.1 GB of the card"
-                                       if r["box"] == "box-a" else "median of runs 1 to 3; state of the box not recorded")
+        assert r["condition"].endswith(
+            {"dgpu-a": "mean of runs 2 and 3, run 1 was the warm-up; a desktop session held about 1.1 GB of the card",
+             "both-dgpu": "mean of runs 2 and 3, run 1 was the warm-up; both cards, a desktop session on one of them"}.get(
+                r["device"], "median of runs 1 to 3; state of the box not recorded"))
 
 
 def test_chart_01_shows_qwen4_and_a_sample_size_on_every_bar(specs):
     bars = specs[1]["hconcat"][1]["data"]["values"]
     assert only(bars, model="Qwen4-35B-A3B")["detail"] == \
-        "Radeon AI PRO R9700 31GB · 32 GB · UD-IQ4_XS · MoE A3B · MTP off · n=3"
-    assert all(re.search(r" · n=\d+\Z", bar["detail"]) for bar in bars)
+        "2× RTX 5060 Ti · 32GB · 23 GB · UD-IQ2_XXS · MoE A3B · MTP off · n=2 · one card 86.59"
+    log = rows_of(BENCH / LOG)
+    in_log = {"qwen3.6:35b-a3b": "qwen3.6:35b-a3b-q4_K_M"}          # the chart shows the first name, the log has the second
+    assert not [r for r in log if r["model"] in in_log], "the log has the short name too: the test would read one of the two only"
+    for bar in bars:
+        one = re.search(r" · n=\d+(?: · one card ([\d.]+))?\Z", bar["detail"])
+        assert one, bar["detail"]
+        best = [float(r["tok_per_sec"]) for r in log if (r["model"], r["device"]) == (in_log.get(bar["model"], bar["model"]), "dgpu-a")
+                and r["metric"] in ("generation", "decode")]
+        if bar["detail"].startswith("2× RTX 5060 Ti"):           # a bar of two cards names the best run on one, if there is one
+            assert (float(one[1]) if one[1] else None) == (max(best) if best else None), bar["detail"]
+        else:
+            assert one[1] is None, bar["detail"]
 
 
 def test_chart_01_names_the_eligible_tag_without_a_bar_and_the_reason(specs, bench):
@@ -620,7 +641,7 @@ def test_chart_07_keeps_every_label_off_the_zero_line(specs):
 
 def test_control_chart_07_keeps_the_other_labels_where_they_were(specs):
     below = sorted(p["label"] for f in specs[7]["vconcat"] for p in f["data"]["values"] if p["below"] and not p["offload"])
-    assert below == sorted(["54.3", "49.0", "50.0", "48.3", "46.7", "1,254", "1,202", "1,209"])
+    assert below == sorted(["54.3", "49.0", "50.0", "48.3", "46.7", "1,254", "1,202", "1,209", "86.6", "89.5", "2,598"])
 
 
 def _sizes(node):
@@ -667,7 +688,7 @@ def timing(measurement, model, quant=None):
 
 
 def test_the_context_table_is_the_csv():
-    device = {"dgpu-a": "one RTX 5060 Ti", "dgpu-b": "R9700", "igpu": "iGPU"}
+    device = {"dgpu-a": "one RTX 5060 Ti", "both-dgpu": "both RTX 5060 Ti", "dgpu-b": "R9700", "igpu": "iGPU"}
     want = []
     for r in ROWS[VARIANTS]:
         if r["test"] != "one request" or r["prompt_tokens"] == "6":
@@ -745,7 +766,7 @@ def claims():
 
     def best(prompt, on):
         return max(float(r["tok_per_sec"]) for r in ROWS[MTP]
-                   if r["box"] == "box-a" and (r["prompt"], r["mtp"], r["status"]) == (prompt, on, "ok"))
+                   if r["device"] == "dgpu-a" and (r["prompt"], r["mtp"], r["status"]) == (prompt, on, "ok"))
 
     def count(name, who, **where):
         r = task(name, **{"quant" if who.startswith("UD-") else "model": who}, **where)
@@ -808,9 +829,18 @@ def claims():
     assert min(ran, key=int) == "12" and sorted(ran, key=int)[1:] == ["14", "16", "20"]
     assert all(float(bench_a[n][f"{m}_tok_per_sec"]) < float(bench_a["12"][f"{m}_tok_per_sec"])
                for n in ran[1:] for m in ("decode", "prefill"))
-    fits = {on: sorted({int(r["moe_layers_on_cpu"]) for r in ROWS[MTP] if (r["box"], r["mtp"], r["status"]) == ("box-a", on, "ok")})
+    fits = {on: sorted({int(r["moe_layers_on_cpu"]) for r in ROWS[MTP] if (r["device"], r["mtp"], r["status"]) == ("dgpu-a", on, "ok")})
             for on in ("off", "on")}
     assert fits == {"off": [13, 14, 15, 16], "on": [15, 16]}
+    pair = {(p, on): only(ROWS[MTP], device="both-dgpu", prompt=p, mtp=on) for p in ("code", "prose") for on in ("on", "off")}
+    assert {(r["quant"], r["moe_layers_on_cpu"], r["status"]) for r in pair.values()} == {("UD-IQ4_XS", "0", "ok")}
+    both = {q: bench_row(q, "both-dgpu", "0") for q in ("UD-IQ4_XS", "UD-IQ2_XXS")}
+
+    def pair_gain(prompt):
+        return f"{float(pair[prompt, 'on']['tok_per_sec']) / float(pair[prompt, 'off']['tok_per_sec']):.2f}×"
+
+    def pair_kept(prompt):
+        return f"{100 * int(pair[prompt, 'on']['drafts_accepted']) / int(pair[prompt, 'on']['drafts_offered']):.0f}%"
     decode, request_speed = "single-pass tasks, decode", "single-pass tasks, whole request"
     assert "parallel tool calls off; experts of 12 layers on the CPU" in \
         only(ROWS[TIMINGS], measurement="tool-call chains, one pass over 7 tasks", quant="UD-IQ4_XS")["condition"]
@@ -834,7 +864,16 @@ def claims():
         f"{gains['prose'][0]:.2f}× to {gains['prose'][-1]:.2f}×; on the iGPU the factors are {gain('Q8_0', 'code'):.2f}× and "
         f"{gain('Q8_0', 'prose'):.2f}×",
         f"kept {kept('code')} of its drafts on code and {kept('prose')} on prose",
-        "MTP ran only with the experts of 15 or 16 layers on the CPU, and without it 13 were enough",
+        "On one card of Box A, MTP ran only with the experts of 15 or 16 layers on the CPU, and without it 13 were enough",
+        f"On both cards UD-IQ4_XS fits whole with MTP: {pair['code', 'on']['tok_per_sec']} tok/s against "
+        f"{pair['code', 'off']['tok_per_sec']} on code and {pair['prose', 'on']['tok_per_sec']} against "
+        f"{pair['prose', 'off']['tok_per_sec']} on prose, {pair_gain('code')} and {pair_gain('prose')}, with {pair_kept('code')} and "
+        f"{pair_kept('prose')} of the drafts kept",
+        f"Both cards of Box A together hold UD-IQ4_XS whole. It decodes at {both['UD-IQ4_XS']['decode_tok_per_sec']} tok/s and reads a "
+        f"prompt at {speed('UD-IQ4_XS', 'both-dgpu', 'prefill'):,.0f}, against {speed('UD-IQ4_XS', 'dgpu-a', layers='12')} and "
+        f"{speed('UD-IQ4_XS', 'dgpu-a', 'prefill', '12'):.0f} on one card with the experts of 12 layers on the CPU",
+        f"{both['UD-IQ2_XXS']['decode_tok_per_sec']} against {speed('UD-IQ2_XXS', 'dgpu-a')} tok/s decode, "
+        f"{speed('UD-IQ2_XXS', 'both-dgpu', 'prefill'):,.0f} against {speed('UD-IQ2_XXS', 'dgpu-a', 'prefill'):,.0f} prompt",
         "a desktop session held about 1.1 GB of it",
         f"the gain there is {100 * (best('code', 'on') / best('code', 'off') - 1):.0f}% on code and "
         f"{100 * (best('prose', 'on') / best('prose', 'off') - 1):.0f}% on prose",
@@ -888,6 +927,7 @@ def timing_n(measurement):
 OTHER = {
     "about 3B active parameters": "the model", "On one 16 GB card": "the card", "on one 16 GB card**": "the card",
     "Box A has two RTX 5060 Ti": "the cards", "from one card with 16 GB": "the card",
+    "63.64 and 393 for UD-IQ4_XS, 89.13 and 2,612 for UD-IQ2_XXS (from my run notes, not in these files)": "said to be from the notes",
     "at temperature 0 too": "a setting",
     "whose 23 items are one below the floor of 24": "the rules",
     "the experts of 14 layers on the CPU, because 12 leaves no room": "the setting of the server",
@@ -985,30 +1025,40 @@ def test_the_dates_of_the_text_are_those_of_the_rows():
         dates |= {r["condition"][:10] for r in ROWS[name]}
     dates |= {r["note"][:10] for r in ROWS[TASKS] if r["model"] == "Qwen4-35B-A3B"}
     text = " ".join((BENCH / "README.md").read_text(encoding="utf-8").split())
-    assert f"I ran `Qwen4-35B-A3B` between {min(dates)} and {max(dates)} on both boxes" in text
-    later = [r for r in ROWS[TASKS] if r["note"][:10] > max(dates)]
+    first = sorted(dates - {"2026-12-29"})
+    assert (f"I ran `Qwen4-35B-A3B` between {first[0]} and {first[-1]} on both boxes, and on {max(dates)} on both cards of Box A") in text
+    pairs = {(r["device"], r["condition"][:10]) for r in log + ROWS[MTP]}
+    assert {device for device, day in pairs if day == "2026-12-29"} == {"both-dgpu"} and {day for device, day in pairs if device == "both-dgpu"} == {"2026-12-29"}
+    later = [r for r in ROWS[TASKS] if r["note"][:10] > first[-1]]
     assert {(r["suite"], r["model"], r["note"][:10]) for r in later} == {("tool loop", "qwen3.6:35b-a3b", "2026-12-10")}
     assert "the tool loop of qwen3.6:35b-a3b that stands beside it is from 2026-12-10" in text
-    assert {r["condition"][:10] for r in log if r["box"] == "box-a"} == {"2026-12-06"}
-    assert ("The Qwen4 rows of that file on this box are dated 2026-12-06, the runs of chart 08 2026-12-09") in README
+    assert {r["condition"][:10] for r in log if r["box"] == "box-a"} == {"2026-12-06", "2026-12-29"}
+    assert ("The Qwen4 rows of that file on this box are dated 2026-12-06 (one card) and 2026-12-29 (both cards), "
+            "the runs of chart 08 2026-12-09 and 2026-12-29") in README
 
 
 def test_the_counts_of_the_bench_readme_are_those_of_the_log():
     log = rows_of(BENCH / LOG)
     ours = [r for r in log if r["model"] == "Qwen4-35B-A3B"]
-    trials = [r for r in log if r["model"] in ("Agent-Venus-35BA3B", "IteraCoder-27B-v3", "Muse-Glimmer-1.5-30B")
-              or r["model"] == "qwen3.8:27b" and r["condition"].startswith("2026-12")]
+    trials = [r for r in log if r not in ours and (r["condition"].startswith("2026-12") or r["source"].startswith("2026-12"))]
+    assert {"Agent-Venus-35BA3B", "IteraCoder-27B-v3", "Muse-Glimmer-1.5-30B"} < {r["model"] for r in trials}
     old = [r for r in log if r not in ours and r not in trials]
     stacks = [r["serving_stack"] for r in old]
     text = " ".join((BENCH / "README.md").read_text(encoding="utf-8").split())
     speeds = [float(r["prefill_tok_per_sec"]) / float(r["decode_tok_per_sec"]) for r in ROWS[VARIANTS] if r["prefill_tok_per_sec"]]
+    chart11 = {(r["model"], r["device"], r["metric"]): float(r["tok_per_sec"]) for r in log if r["source"] == "2026-12-29 two-card log"
+               and r["model"] != "Qwen4-35B-A3B"}
+    pairs = [speed / chart11[model, device, "decode"] for (model, device, metric), speed in chart11.items() if metric == "prefill"]
+    assert (len(pairs), len(chart11), len({model for model, _, _ in chart11})) == (18, 36, 9)
     assert {r["serving_stack"] for r in ours} == {"llama.cpp b12997", "llama-server b12997"}
-    assert {r["serving_stack"] for r in trials} == {"llama-server b12997", "llama-server b13696", "ollama 0.40.12"}
+    assert {r["serving_stack"] for r in trials} == {"llama-server b12997", "llama-server b13696", "llama.cpp f275595dd",
+                                                   "ollama 0.40.12"}
     for part in (f"The {len(ours)} rows of `Qwen4-35B-A3B` name", f"the {len(trials)} other rows of December name", f"The {len(old)} older rows of",
                  f"{sum(s.startswith('ollama') for s in stacks)} are ollama-family",
                  f"{sum(s.startswith('llama') for s in stacks)} are `llama.cpp` or `llama-server`, and {stacks.count('')} carry no stack",
                  f"contains {len(log)} data rows and {len({r['model'] for r in log})} distinct tags: "
                  f"{len({r['model'] for r in log if r['metric'] != 'prefill'})} have",
                  f"the record with {len(log)} data rows",
-                 f"For Qwen4 the ratio runs from {min(speeds):.0f} to {max(speeds):.0f}."):
+                 f"For Qwen4 the ratio runs from {min(speeds):.0f} to {max(speeds):.0f}, for the nine models of chart 11 "
+                 f"from {min(pairs):.0f} to {max(pairs):.0f}."):
         assert part in text, part

@@ -29,3 +29,9 @@ UD-Q6_K,50.95,27.18,20.27,box-b,dgpu-b,0,one request,131072,125756,ok,61.1,1965.
 Q8_0,59.99,35.61,20.27,box-b,igpu,0,one request,32768,30011,ok,42,1117.2,1,
 Q8_0,59.99,35.61,20.27,box-b,igpu,0,one request,65536,6,ok,46.2,,1,
 Q8_0,59.99,35.61,20.27,box-b,igpu,0,one request,65536,60011,ok,38.9,948.5,1,
+UD-IQ2_XXS,23.4,11.06,10.73,box-a,both-dgpu,0,llama-bench,,4096,ok,93.67,2804.89,2,
+UD-IQ4_XS,32.04,19.11,10.73,box-a,both-dgpu,0,llama-bench,,4096,ok,93.07,3026.18,2,
+UD-IQ4_XS,32.04,19.11,10.73,box-a,both-dgpu,0,one request,32768,14011,ok,86.14,3638.23,1,
+UD-IQ4_XS,32.04,19.11,10.73,box-a,both-dgpu,0,one request,32768,30011,ok,86.27,3641.55,1,20.79 GiB
+UD-IQ4_XS,32.04,19.11,10.73,box-a,both-dgpu,0,one request,65536,60011,ok,78.57,3580.09,1,21.86 GiB
+UD-IQ4_XS,32.04,19.11,10.73,box-a,both-dgpu,0,one request,131072,125011,ok,71.23,3332.38,1,24.01 GiB

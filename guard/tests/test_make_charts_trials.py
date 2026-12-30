@@ -779,11 +779,11 @@ PAGE = (BENCH / "README.md").read_text(encoding="utf-8")
 
 def test_the_pages_count_the_pictures_and_name_the_source():
     stems = sorted(path.name for path in BENCH.glob("*.png"))
-    assert len(stems) == 10 and stems[-1] == PICTURE
-    assert "regenerates all ten images" in README and "regenerates all ten images" in PAGE
+    assert len(stems) == 11 and stems[-2] == PICTURE
+    assert "regenerates all eleven images" in README and "regenerates all eleven images" in PAGE
     assert "comes from `bench/model_trials.csv` alone" in " ".join(README.split())
     assert "panel 10 from `model_trials.csv`" in PAGE and f"| `{PICTURE}` |" in PAGE
-    assert not re.search(r"\b(all nine|nine images)\b", README + PAGE)
+    assert not re.search(r"\b(all nine|nine images|all ten|ten images)\b", README + PAGE)
 
 
 def test_the_picture_stands_after_the_table_and_its_text_is_true_of_the_rows():
