@@ -328,13 +328,15 @@ def test_a_single_result_is_held_to_the_run_of_its_target():
 
 def test_a_run_name_cannot_write_a_command_for_a_ci_log():
     evil = {"runs": [dict(ONE["runs"][0], id="a\n::error::b ##[error]c")]}
-    rc, lines = together((SPEED, RESULT), (HEAT, HOT), run=evil)
-    assert rc == 0 and len(lines) == 3, lines
-    assert not any("##[error]" in line or line.startswith("::") for line in lines), lines
+    for heat, status in ((HOT, 0), (but(HOT, artifact="old.json"), 1)):
+        rc, lines = together((SPEED, RESULT), (HEAT, heat), run=evil, old=OTHER)
+        assert rc == status and len(lines) == 3, lines
+        assert not any("##[error]" in line or line.startswith("::") for line in lines), lines
 
 
 def test_a_wrong_number_of_files_is_an_error_and_no_verdict():
-    for args in (["--one-run", "a", "b"], ["--one-run", "a", "b", "c"], ["a", "b", "c", "d"], ["a", "b", "c"], ["a"], ["--one-run"]):
+    for args in (["--one-run", "a", "b"], ["--one-run", "a", "b", "c"], ["--one-run", "a", "b", "c", "d", "e"],
+                 ["a", "b", "c", "d"], ["a", "b", "c"], ["a"], ["--one-run"]):
         p = subprocess.run([sys.executable, SCRIPT, *args], capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL)
         assert p.returncode == 2 and not p.stdout and "usage" in p.stderr, (args, p.stdout, p.stderr)
 
