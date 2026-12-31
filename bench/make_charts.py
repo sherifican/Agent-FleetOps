@@ -624,10 +624,10 @@ _drafts = {(prompt, mtp): _qwen4_draft(prompt, mtp) for prompt in ("code", "pros
 
 
 def _logged(model, metric, box, device, *clauses):
-    """The speed of the one log row of this model and place with all these clauses in its condition. A clause starts after a
-    semicolon and holds whole words, so "5/50" is not "5/5", and a word somewhere in the text does not count. A result that a note gives is one of them."""
+    """The speed of the one log row of this model and place with all these clauses in its condition. A clause is
+    the whole text between two semicolons: a number or a word inside a longer one does not count."""
     found = [r for r in _inventory if (r["model"], r["metric"], r["box"], r["device"]) == (model, metric, box, device)
-             and all(any(re.match(re.escape(c) + r"(?!\w)", part) for part in r["condition"].split("; ")) for c in clauses)]
+             and set(clauses) <= set(r["condition"].split("; "))]
     if len(found) != 1:
         _invalid(LOG, f"chart 02 needs one {metric} row of {model} on {box}/{device or 'no device'} with {', '.join(map(repr, clauses))}, the log has {len(found)}")
     return float(found[0]["tok_per_sec"])
@@ -653,13 +653,13 @@ _LONG = "long-artifact bench: 9.3K-tok input", "num_ctx 16384"
 ab = [
     ("gemma4 31b→26b-a4b · 18-issue corroborate", *_gemma(("corroborate bench: 16/18",), ("corroborate bench: 18 seeded issues", "18/18 recall")), "swap", "same task · 18/18 vs 16/18"),
     ("gemma4 31b→26b-a4b · 9.3K-tok artifact", *_gemma(_LONG, (*_LONG, "quality parity with 31b")), "swap", "same task · quality parity"),
-    ("gemma4 31b→26b-a4b · 5-seeded-bug review", *_gemma(("auditor bench: same 5-seeded-bug review", "4/5"), ("auditor bench: 5-seeded-bug code review", "5/5")), "swap", "same task · 5/5 vs 4/5"),
+    ("gemma4 31b→26b-a4b · 5-seeded-bug review", *_gemma(("auditor bench: same 5-seeded-bug review", "4/5"), ("auditor bench: 5-seeded-bug code review", "5/5 + 4 bonus")), "swap", "same task · 5/5 vs 4/5"),
     ("qwen3-coder:30b · spec-decode ngram-mod",
      *(_logged("qwen3-coder:30b", "generation", "box-a", "both-dgpu", *clauses)
-       for clauses in (("llama.cpp --spec-type none",), ("llama.cpp --spec-type ngram-mod", "same model/prompt as baseline row"))),
+       for clauses in (("llama.cpp --spec-type none (baseline)",), ("llama.cpp --spec-type ngram-mod", "same model/prompt as baseline row"))),
      "tune", "same model + same prompt"),
-    ("Ornith-35B-A3B · MoE accel (-ngl 8) · PREFILL pp2048", *_ornith(8, "STOCK build", "ACCELERATOR build"), "tune", "claimed win did NOT reproduce"),
-    ("Ornith-35B-A3B · MoE accel (-ngl 24) · PREFILL", *_ornith(24, "STOCK build", "MoE-offload ACCELERATOR build"), "tune", "claimed win did NOT reproduce"),
+    ("Ornith-35B-A3B · MoE accel (-ngl 8) · PREFILL pp2048", *_ornith(8, "STOCK build", "ACCELERATOR build (tie with stock)"), "tune", "claimed win did NOT reproduce"),
+    ("Ornith-35B-A3B · MoE accel (-ngl 24) · PREFILL", *_ornith(24, "STOCK build", "MoE-offload ACCELERATOR build (~6% slower than stock)"), "tune", "claimed win did NOT reproduce"),
     ("qwen3.8:27b · 2×16GB over PCIe → one 32GB card",
      *(_logged("qwen3.8:27b", "generation", *place, "2026-08-21 same-prompt device matrix") for place in (("box-a", "both-dgpu"), ("box-b", "dgpu-b"))),
      "place", "same prompt + tag · other card, other file, likely drafting"),

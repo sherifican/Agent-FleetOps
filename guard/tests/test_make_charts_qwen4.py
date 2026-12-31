@@ -508,7 +508,7 @@ def test_chart_03_refuses_more_memory_than_both_cards_have(bench):
 
 
 def test_a_drafting_speed_vouches_for_its_own_bar_only(bench):
-    script_edit(bench, '*_gemma(("auditor bench: same 5-seeded-bug review", "4/5"), ("auditor bench: 5-seeded-bug code review", "5/5")),', "20.4, 120.9,")
+    script_edit(bench, '*_gemma(("auditor bench: same 5-seeded-bug review", "4/5"), ("auditor bench: 5-seeded-bug code review", "5/5 + 4 bonus")),', "20.4, 120.9,")
     result = run(bench)
     assert result.returncode == 1 and "120.9 is not in the CSV record" in result.stderr, result.stderr
     assert not list(bench.glob("*.png"))
@@ -620,13 +620,14 @@ def test_chart_02_follows_the_row_and_no_other_row_with_the_same_speed(bench, na
     script_edit(bench, "\n_verify_against_csv()\n", "\n")      # other charts have some of these speeds by hand, and say so there
     result = run(bench)
     assert result.returncode == 0, result.stderr
-    drawn = json.loads((bench / "spec2.json").read_text(encoding="utf-8"))["hconcat"][1]["data"]["values"]
-    assert [(name in r["change"], key) for r in drawn for key in ("before", "after") if r[key] == float(other)] == [(True, side)]
     want = {name: [before[2], after[2]] for name, before, after in OLD_PAIRS}
     want[name][side == "after"] = float(other)
-    for pair, speeds in want.items():
-        row, = [r for r in drawn if pair in r["change"]]
-        assert [row["before"], row["after"]] == speeds
+    for half in json.loads((bench / "spec2.json").read_text(encoding="utf-8"))["hconcat"]:
+        drawn = half["data"]["values"]
+        assert [(name in r["change"], key) for r in drawn for key in ("before", "after") if r[key] == float(other)] == [(True, side)]
+        for pair, speeds in want.items():
+            row, = [r for r in drawn if pair in r["change"]]
+            assert [row["before"], row["after"]] == speeds
 
 
 @pytest.mark.parametrize("change", [lambda rows, row: rows.remove(row), lambda rows, row: rows.append(dict(row)),
@@ -641,6 +642,7 @@ def test_chart_02_refuses_a_side_without_its_one_row(bench, model, words, speed,
 
 
 @pytest.mark.parametrize("old,new", [("18/18 recall", "earlier 18/18 recall, now 15/18"), ("; 4/5", "; not 4/5"), ("5/5 + 4 bonus", "5/50"), ("16/18", "16/180"),
+                                     ("; 4/5", "; 4/5 was the earlier result, final score 3/5"),
                                      ("quality parity with 31b", "no quality parity with 31b")])
 def test_chart_02_takes_a_result_only_as_a_clause_of_its_own(bench, old, new):
     def change(rows):
@@ -671,7 +673,7 @@ def test_chart_02_needs_the_same_prompt_on_both_sides_of_the_drafting_test(bench
     def change(rows):
         row = _log_row(rows, CODER, "--spec-type ngram-mod")
         assert "same model/prompt as baseline row" in row["condition"]
-        row["condition"] = row["condition"].replace("same model/prompt as baseline row", "another prompt")
+        row["condition"] = row["condition"].replace("same model/prompt as baseline row", "same model/prompt as baseline row, but the prompt differed")
     edit(bench, LOG, change)
     refused(bench, LOG, "chart 02 needs one generation row of qwen3-coder:30b on box-a/both-dgpu")
 
@@ -928,9 +930,9 @@ def test_chart_05_takes_its_qwen4_pairs_from_the_log(specs):
 
 
 @pytest.mark.parametrize("old,new", [
-    ('*_ornith(8, "STOCK build", "ACCELERATOR build"),', "115.7, 199.9,"),     # a prompt-processing row that improved, among the decode rows
-    ('for clauses in (("llama.cpp --spec-type none",), ("llama.cpp --spec-type ngram-mod", "same model/prompt as baseline row"))',
-     'for clauses in (("llama.cpp --spec-type ngram-mod",), ("llama.cpp --spec-type none",))'),       # a decode row that lost, among the prompt-processing rows
+    ('*_ornith(8, "STOCK build", "ACCELERATOR build (tie with stock)"),', "115.7, 199.9,"),     # a prompt-processing row that improved, among the decode rows
+    ('for clauses in (("llama.cpp --spec-type none (baseline)",), ("llama.cpp --spec-type ngram-mod", "same model/prompt as baseline row"))',
+     'for clauses in (("llama.cpp --spec-type ngram-mod",), ("llama.cpp --spec-type none (baseline)",))'),       # a decode row that lost, among the prompt-processing rows
 ])
 def test_a_mean_that_would_mix_the_two_kinds_is_refused(bench, old, new):
     script = bench / "make_charts.py"
