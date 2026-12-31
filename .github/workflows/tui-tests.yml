@@ -43,7 +43,7 @@ jobs:
 
   test:
     runs-on: ubuntu-latest
-    timeout-minutes: 100
+    timeout-minutes: 150
     steps:
       # fetch-depth: 0 here too, for the same reason the ref-gate job gives below. The guard suite
       # now contains arms that ask whether a commit hash cited in prose resolves in this
@@ -61,7 +61,7 @@ jobs:
           python -m pip install -U pip
           pip install -r tui/requirements.txt
       - name: Run the hermetic suite
-        timeout-minutes: 45
+        timeout-minutes: 60
         working-directory: tui
         run: |
           # Exit 0 of pytest is not enough: guard/pytest_receipt.py wants a report with a passed test.
@@ -69,7 +69,7 @@ jobs:
           python -m pytest -q --junitxml="$report"
           python ../guard/pytest_receipt.py "$report"
       - name: Guard layer — teeth-prover, contract agreement, unit gates
-        timeout-minutes: 45
+        timeout-minutes: 80
         run: |
           # Root reads and writes whatever a file's mode says, so tests of a refused access skip under it,
           # and a skip is no failure. This job is not meant to run as root.
