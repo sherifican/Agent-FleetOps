@@ -168,7 +168,7 @@ def test_big_whole_numbers_are_not_rounded():
 
 
 def test_a_number_that_cannot_be_held_matters_only_where_it_is_used():
-    huge = "1e999999999999999999999"
+    huge = "1e" + "9" * 21
     result = '{"name": "decode speed", "unit": "tok/s", "value": %s, "artifact": "run.json", "field": "/v", "extra": ' + huge + "}"
     assert check(result=result % "101.5", run='{"x": %s, "v": 101.5}' % huge)[0] == 0
     for value, held in ((huge, "101.5"), ("101.5", huge), (huge, huge)):

@@ -102,6 +102,7 @@ def test_stage_override_modes(monkeypatch,tmp_path,mode):
     def opening(*args): calls.append(args); return original(*args)
     monkeypatch.setattr(h.os,"open",opening)
     hook(monkeypatch,"{}")
+    monkeypatch.undo()                              # pytest may remove tmp_path before it takes the replacement back
     assert len(calls)==(1 if mode in ("unset","absolute") else 0)
     if calls: assert read_stage(path.read_text())["reason_code"]=="TP_UNSET"
 
@@ -246,3 +247,4 @@ def test_stage_optout_explicit_disable(monkeypatch):
     def forbidden(*args): raise AssertionError("disabled log opened")
     monkeypatch.setattr(h.os,"open",forbidden)
     assert hook(monkeypatch,"{}")[0]==0
+    monkeypatch.undo()
