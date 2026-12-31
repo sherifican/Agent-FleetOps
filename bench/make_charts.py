@@ -1300,17 +1300,17 @@ def _power_facet(box, metric):
 OWN_BAR_WIDTH = {'scale': {'xOffset': 'independent'}}
 
 panel6 = {
-    'title': {'text': 'Power study — stock baseline', 'subtitle': [sub6,
-              'Short-prompt decode and nonced prefill are separate measurements. Sustain and parity remain in the CSV.'],
+    'title': {'text': 'Speed at stock power settings — baseline of the power study', 'subtitle': [sub6,
+              'The bars are speeds; the measured watts and the long runs are in power_undervolt.csv. Decode and prefill are separate measurements.'],
               'anchor': 'start', 'fontSize': 19, 'color': FG, 'subtitleColor': MUTED, 'subtitleFontSize': 12},
     'vconcat': [
-        {'title': {'text': 'Box A · 2 × RTX 5060 Ti · both-dgpu',
+        {'title': {'text': 'Box A · 2 × RTX 5060 Ti',
                    'subtitle': ['stock only; no tuning planned · Qwen4 not measured in this study yet',
-                                '180 W cap per card; reported watts sum both cards'],
+                                '180 W cap per card'],
                    'anchor': 'start', 'fontSize': 16, 'color': FG, 'subtitleColor': MUTED},
          'hconcat': [_power_facet('box-a', 'decode'), _power_facet('box-a', 'prefill')], 'spacing': 35,
          'resolve': OWN_BAR_WIDTH},
-        {'title': {'text': 'Box B · Radeon AI PRO R9700 · dgpu-b',
+        {'title': {'text': 'Box B · Radeon AI PRO R9700',
                    'subtitle': [f'300 W board cap · {POWER_BACKEND["box-b"]}',
                                 f'Qwen4: {POWER_QWEN4_DAY}, {POWER_QWEN4_OLLAMA}, {POWER_QWEN4_DRAFT} · '
                                 f'other bars: {POWER_DAY}, {POWER_OLLAMA}',
