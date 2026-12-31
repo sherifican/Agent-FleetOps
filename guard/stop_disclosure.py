@@ -68,11 +68,10 @@ UNNAMED = {                                     # options that choose what is st
 TMUX_WORDS = {"kill-session", "kill-server", "kill-window", "kill-pane"}
 TOOLS = {"TaskStop": "task_id", "KillShell": "shell_id", "KillBash": "shell_id"}
 HANDBACK = "SubagentHandback"
-OUTPUT = "$_OUTPUT_"                             # stands for the output of a command inside a command
 MAX_DEPTH = 20
-# What makes the end of a word hard to tell: a command inside the command, a here-document, a backslash, a comment, a
-# case arm, and a redirection whose operator is not one of the everyday ones.
-INVOLVED = re.compile(r"""\$[({'"]|`|<<|[<>]\(|\\|\#|\bcase\b|[<>]&(?![\d-])|>\||<>""")
+# What makes the end of a word hard to tell: a command inside the command, a here-document, a backslash, a comment,
+# and a redirection whose operator is not one of the everyday ones.
+INVOLVED = re.compile(r"""\$[({'"]|`|<<|\\|\#|[<>]&(?![\d-])|>\||<>""")
 SHOWN = re.compile(r"[\w@%+=:,./ $-]+")
 
 
@@ -89,61 +88,12 @@ def stages(command, depth=0):
                 yield stage
 
 
-def masked(command):
-    """The command with every `$(...)` and `...` in it as one word. Its text can hold a credential, and quotes of its own."""
-    found, i, quoted = [], 0, False
-    while i < len(command):
-        char = command[i]
-        if char == "\\":
-            found.append(command[i:i + 2])
-            i += 2
-        elif char == "'" and not quoted:
-            end = command.find("'", i + 1)
-            end = len(command) if end < 0 else end + 1
-            found.append(command[i:end])
-            i = end
-        elif char == "`" or command.startswith("$(", i):
-            found.append(OUTPUT)
-            i = end_of_output(command, i)
-        else:
-            quoted ^= char == '"'
-            found.append(char)
-            i += 1
-    return "".join(found)
-
-
-def end_of_output(command, i):
-    """Where the substitution that begins at i is over; the end of the command when nothing closes it."""
-    if command[i] == "`":
-        end = re.compile(r"(?:[^`\\]|\\.)*`", re.S).match(command, i + 1)
-        return end.end() if end else len(command)
-    depth, quoted, i = 1, [False], i + 2
-    while i < len(command) and depth:
-        char = command[i]
-        if char == "\\":
-            i += 1
-        elif char == "'" and not quoted[-1]:
-            end = command.find("'", i + 1)
-            i = len(command) if end < 0 else end
-        elif char == '"':
-            quoted[-1] = not quoted[-1]
-        elif command.startswith("$(", i) or char == "(" and not quoted[-1]:
-            i += char == "$"
-            depth += 1
-            quoted.append(False)
-        elif char == ")" and not quoted[-1]:
-            depth -= 1
-            quoted.pop()
-        i += 1
-    return i
-
-
 def spaced(stage):
     """The stage with a blank before every redirection that is written against a word: `pkill cache>log`. A number
-    against it is no word but the file that is redirected, and what stands in quotes stays."""
+    against it is no word but the file that is redirected. A target with such a sign in it is not shown, so quotes need no care here."""
     def apart(match):
         return " " + match[1] if match[1] else match[0]
-    return re.sub(r"""'[^']*'|"(?:\\.|[^"\\])*"|\\.|(?<!\S)\d+[<>]|(?<=[^\s<>&|(])(&?[<>])""", apart, stage, flags=re.S)
+    return re.sub(r"(?<!\S)\d+[<>]|(?<=[^\s<>&|(])([<>])", apart, stage)
 
 
 def split_args(head, args):
@@ -176,7 +126,7 @@ def stops_nothing(head, options):
 def stops_in(command):
     """The (word, target) pairs of a shell command. The target is None when the command names none."""
     plain = not INVOLVED.search(command.replace("\\\n", " "))
-    for stage in stages(masked(gate.without_heredoc_bodies(command))):
+    for stage in stages(gate.without_heredoc_bodies(command)):
         head, args, _, _ = gate._stage_head(gate._blank_groups(spaced(stage)))
         if head in TAKES_VALUE:
             for word, target in stops_of(head, args):

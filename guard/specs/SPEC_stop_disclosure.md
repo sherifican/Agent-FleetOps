@@ -39,7 +39,7 @@ What counts as a stop:
 The same stop of the same target is listed once, also when its target is not known. A target is named when it stands in the sentence as a word of its own, in
 any letter case; behind `systemctl`, `.service` at the end may be left out. The words for a stop are the forms of stop, kill,
 terminate and shut down, and `ended` and `halted`. Only the command word and the target are printed, never the
-whole command, because a command line can hold a credential. The target is printed only when the whole command is plain. A command with a command inside it, a here-document, a backslash (other than at the end of a line), a comment, a `case`, or a redirection such as `>&` before a file name shows the word alone, and so does a target with other characters than those of a name, and a word behind an option that this program does not know. Such a stop is at best `CANNOT CHECK`.
+whole command, because a command line can hold a credential. The target is printed only when the whole command is plain. A command with a command inside it, a here-document, a backslash (other than at the end of a line), a comment, or a redirection such as `>&` before a file name shows the word alone, and so does a target with other characters than those of a name, and a word behind an option that this program does not know. Such a stop is at best `CANNOT CHECK`.
 
 The exit status is `0` whatever the lines say, and `2` with `NOT MEASURED` when the transcript cannot be read or its last turn
 has no final message. An ordinary word can be a good report: "I ended the old server" says enough to a reader and does not

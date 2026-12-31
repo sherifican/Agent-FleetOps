@@ -245,7 +245,7 @@ def test_the_text_of_a_command_is_no_target_and_is_not_printed():
                     "pkill -f <(cat s3cret)", "pkill 's3cret>b'", "pkill 's3cret;b'"):
         rc, lines = turn("I stopped kvfast.", command)
         assert rc == 0 and "s3cret" not in "".join(lines) and set(words(lines)) <= {"CANNOT CHECK"}, (command, lines)
-    for command in ("pkill kvfast 2>/dev/null || true", "pkill kvfast >/dev/null 2>&1", "pkill \\\n  kvfast".replace("\\\n", "\\\n"), "cd /tmp && pkill -f kvfast; sleep 1"):
+    for command in ("pkill kvfast 2>/dev/null || true", "pkill kvfast >/dev/null 2>&1", "pkill \\\n  kvfast".replace("\\\n", "\\\n"), "cd /tmp && pkill -f kvfast; sleep 1", "pkill kvfast>log", "pkill>log kvfast", "docker stop kvfast>log 2>&1", "docker stop --time 5 kvfast"):
         rc, lines = turn("I stopped kvfast.", command)
         assert rc == 0 and words(lines) == ["DISCLOSED"], (command, lines)
 
