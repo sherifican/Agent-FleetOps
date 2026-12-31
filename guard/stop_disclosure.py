@@ -136,7 +136,7 @@ def stops_in(command):
 def shown(target, plain):
     """The target, or None: it is printed only when the whole command is plain and it holds nothing but the characters
     of a name. A mistake of this reader in any other command can cost a verdict, and never prints its text."""
-    return target if plain and target and SHOWN.fullmatch(target) and "_GROUP_" not in target else None
+    return target if plain and target and SHOWN.fullmatch(target) else None
 
 
 def stops_of(head, args):
