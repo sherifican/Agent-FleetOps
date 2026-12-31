@@ -508,7 +508,7 @@ def test_chart_03_refuses_more_memory_than_both_cards_have(bench):
 
 
 def test_a_drafting_speed_vouches_for_its_own_bar_only(bench):
-    script_edit(bench, "95.6, 108.1,", "95.6, 120.9,")
+    script_edit(bench, '*_gemma("auditor bench: ", "4/5", "5/5"),', "20.4, 120.9,")
     result = run(bench)
     assert result.returncode == 1 and "120.9 is not in the CSV record" in result.stderr, result.stderr
     assert not list(bench.glob("*.png"))
@@ -577,6 +577,74 @@ def test_the_captions_say_the_day_and_the_repetitions_of_the_qwen4_runs(specs):
 def test_chart_02_needs_drafting_off_and_on_alike(bench, change, mtp):
     edit(bench, "qwen4_mtp.csv", lambda rows: change(rows, only(rows, quant="UD-Q6_K", device="dgpu-b", prompt="prose", mtp=mtp)))
     refused(bench, "qwen4_mtp.csv")
+
+
+# The older pairs of chart 02 and the words that single out the log row of each side. The speeds are the ones that stood in the
+# program by hand until 2026-12-31.
+GEMMA = "gemma4:31b-it-qat", "gemma4:26b-a4b-it-qat"
+ORNITH, CODER, QWEN38 = "Ornith-1.0-35B-A3B-MoE-Q4", "qwen3-coder:30b", "qwen3.8:27b"
+OLD_PAIRS = [
+    ("18-issue corroborate", (GEMMA[0], "corroborate bench: 16/18", 21.0), (GEMMA[1], "corroborate bench: 18 seeded issues; 18/18", 100.0)),
+    ("9.3K-tok artifact", (GEMMA[0], "long-artifact bench: ", 19.0), (GEMMA[1], "long-artifact bench: ", 90.0)),
+    ("5-seeded-bug review", (GEMMA[0], "auditor bench: ", 20.4), (GEMMA[1], "auditor bench: ", 80.6)),
+    ("spec-decode ngram-mod", (CODER, "--spec-type none", 95.6), (CODER, "--spec-type ngram-mod", 108.1)),
+    ("MoE accel (-ngl 8)", (ORNITH, "-ngl 8; STOCK", 115.7), (ORNITH, "-ngl 8; ACCELERATOR", 114.1)),
+    ("MoE accel (-ngl 24)", (ORNITH, "-ngl 24; -mmp 0; ", 199.9), (ORNITH, "-ngl 24; MoE-offload ", 188.7)),
+    ("one 32GB card", (QWEN38, "a dense 27B split across two 16 GB cards", 21.8), (QWEN38, "; the discrete card", 74.6)),
+]
+OLD_SIDES = [side for _, *pair in OLD_PAIRS for side in pair]
+
+
+def _log_row(rows, model, words):
+    found = [r for r in rows if r["model"] == model and words in r["condition"]]
+    assert len(found) == 1, (model, words, len(found))
+    return found[0]
+
+
+@pytest.mark.parametrize("name,before,after", OLD_PAIRS, ids=[p[0] for p in OLD_PAIRS])
+def test_chart_02_draws_each_old_pair_from_its_own_two_rows(specs, name, before, after):
+    log = rows_of(BENCH / LOG)
+    assert [float(_log_row(log, *side[:2])["tok_per_sec"]) for side in (before, after)] == [before[2], after[2]]
+    for half in specs[2]["hconcat"]:
+        row, = [r for r in half["data"]["values"] if name in r["change"]]
+        assert (row["before"], row["after"]) == (before[2], after[2])
+
+
+@pytest.mark.parametrize("model,words,speed", OLD_SIDES, ids=[f"{s[2]:g}" for s in OLD_SIDES])
+def test_chart_02_follows_the_row_and_no_other_row_with_the_same_speed(bench, model, words, speed):
+    """A new speed in the row reaches the picture. Before, the number stood in the program, and any row of the log vouched for it."""
+    other = f"{speed + 0.3:.1f}"        # near enough to leave a gain a gain
+    edit(bench, LOG, lambda rows: _log_row(rows, model, words).update(tok_per_sec=other))
+    result = run(bench)
+    if result.returncode:           # another chart shows this row too, and its own check speaks up
+        assert f"{speed:g}" in result.stderr or f"{speed}" in result.stderr, result.stderr
+        assert "before/after" not in result.stderr
+    else:
+        drawn = json.loads((bench / "spec2.json").read_text(encoding="utf-8"))["hconcat"][1]["data"]["values"]
+        assert [float(other) in (r["before"], r["after"]) for r in drawn].count(True) == 1
+
+
+@pytest.mark.parametrize("change", [lambda rows, row: rows.remove(row), lambda rows, row: rows.append(dict(row)),
+                                    lambda rows, row: row.update(box="box-b", device="igpu"),
+                                    lambda rows, row: row.update(metric="decode")],
+                         ids=["no row", "two rows", "other place", "other metric"])
+@pytest.mark.parametrize("model,words,speed", OLD_SIDES, ids=[f"{s[2]:g}" for s in OLD_SIDES])
+def test_chart_02_refuses_a_side_without_its_one_row(bench, model, words, speed, change):
+    edit(bench, LOG, lambda rows: change(rows, _log_row(rows, model, words)))
+    result = run(bench)
+    assert result.returncode == 1 and not list(bench.glob("*.png")), result.stderr
+    assert "chart 02 needs one" in result.stderr or "chart 02" not in result.stderr, result.stderr
+
+
+@pytest.mark.parametrize("old,new", [("16/18", "17/18"), ("18/18 recall", "17/18 recall"), ("; 4/5", "; 3/5"), ("5/5 + 4 bonus", "4/5"),
+                                     ("quality parity with 31b", "quality lower than 31b")])
+def test_chart_02_refuses_a_result_that_its_note_does_not_say(bench, old, new):
+    def change(rows):
+        found = [r for r in rows if r["model"] in GEMMA and old in r["condition"]]
+        assert len(found) == 1
+        found[0]["condition"] = found[0]["condition"].replace(old, new)
+    edit(bench, LOG, change)
+    refused(bench, LOG, "chart 02 needs one generation row of gemma4:")
 
 
 # ---------------------------------------------------------------- what the charts plot
@@ -829,8 +897,8 @@ def test_chart_05_takes_its_qwen4_pairs_from_the_log(specs):
 
 
 @pytest.mark.parametrize("old,new", [
-    ("115.7, 114.1,", "115.7, 199.9,"),     # a prompt-processing row that improved, among the decode rows
-    ("95.6, 108.1,", "108.1, 95.6,"),       # a decode row that lost, among the prompt-processing rows
+    ("*_ornith(8),", "115.7, 199.9,"),     # a prompt-processing row that improved, among the decode rows
+    ('for kind in ("none", "ngram-mod")', 'for kind in ("ngram-mod", "none")'),       # a decode row that lost, among the prompt-processing rows
 ])
 def test_a_mean_that_would_mix_the_two_kinds_is_refused(bench, old, new):
     script = bench / "make_charts.py"

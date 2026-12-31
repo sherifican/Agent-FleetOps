@@ -621,14 +621,40 @@ def _qwen4_draft(prompt, mtp):
 QWEN4_BUILD = "llama.cpp b12997"
 QWEN4_ONE_CARD_LAYERS = 12      # the fastest setting of UD-IQ4_XS on one card
 _drafts = {(prompt, mtp): _qwen4_draft(prompt, mtp) for prompt in ("code", "prose") for mtp in ("off", "on")}
+
+
+def _logged(model, metric, box, device, *words):
+    """The speed of the one log row of this model and place whose condition holds all these words; a claim beside a pair is one of them."""
+    found = [r for r in _inventory if (r["model"], r["metric"], r["box"], r["device"]) == (model, metric, box, device)
+             and all(w in r["condition"] for w in words)]
+    if len(found) != 1:
+        _invalid(LOG, f"chart 02 needs one {metric} row of {model} on {box}/{device or 'no device'} with {', '.join(map(repr, words))}, the log has {len(found)}")
+    return float(found[0]["tok_per_sec"])
+
+
+def _gemma(bench, large, small):
+    """31b against 26b-a4b in one bench, each with its result there. Where 31b ran was not recorded."""
+    return (_logged("gemma4:31b-it-qat", "generation", "box-a", "", bench, large),
+            _logged("gemma4:26b-a4b-it-qat", "generation", "box-a", "dgpu-a", bench, small))
+
+
+def _ornith(layers):
+    return tuple(_logged("Ornith-1.0-35B-A3B-MoE-Q4", "prefill", "box-a", "dgpu-a", f"llama.cpp pp2048; -ngl {layers}; ", build)
+                 for build in ("STOCK build", "ACCELERATOR build"))
+
+
 ab = [
-    ("gemma4 31b→26b-a4b · 18-issue corroborate",  21.0, 100.0, "swap", "same task · 18/18 vs 16/18"),
-    ("gemma4 31b→26b-a4b · 9.3K-tok artifact",     19.0,  90.0, "swap", "same task · quality parity"),
-    ("gemma4 31b→26b-a4b · 5-seeded-bug review",   20.4,  80.6, "swap", "same task · 5/5 vs 4/5"),
-    ("qwen3-coder:30b · spec-decode ngram-mod",    95.6, 108.1, "tune", "same model + same prompt"),
-    ("Ornith-35B-A3B · MoE accel (-ngl 8) · PREFILL pp2048",       115.7, 114.1, "tune", "claimed win did NOT reproduce"),
-    ("Ornith-35B-A3B · MoE accel (-ngl 24) · PREFILL",      199.9, 188.7, "tune", "claimed win did NOT reproduce"),
-    ("qwen3.8:27b · 2×16GB over PCIe → one 32GB card", 21.8, 74.6, "place", "same prompt + tag · other card, other file, drafting on"),
+    ("gemma4 31b→26b-a4b · 18-issue corroborate", *_gemma("corroborate bench: ", "16/18", "18/18"), "swap", "same task · 18/18 vs 16/18"),
+    ("gemma4 31b→26b-a4b · 9.3K-tok artifact", *_gemma("long-artifact bench: 9.3K-tok input", "num_ctx 16384", "quality parity with 31b"), "swap", "same task · quality parity"),
+    ("gemma4 31b→26b-a4b · 5-seeded-bug review", *_gemma("auditor bench: ", "4/5", "5/5"), "swap", "same task · 5/5 vs 4/5"),
+    ("qwen3-coder:30b · spec-decode ngram-mod",
+     *(_logged("qwen3-coder:30b", "generation", "box-a", "both-dgpu", f"llama.cpp --spec-type {kind}") for kind in ("none", "ngram-mod")),
+     "tune", "same model + same prompt"),
+    ("Ornith-35B-A3B · MoE accel (-ngl 8) · PREFILL pp2048", *_ornith(8), "tune", "claimed win did NOT reproduce"),
+    ("Ornith-35B-A3B · MoE accel (-ngl 24) · PREFILL", *_ornith(24), "tune", "claimed win did NOT reproduce"),
+    ("qwen3.8:27b · 2×16GB over PCIe → one 32GB card",
+     *(_logged("qwen3.8:27b", "generation", *place, "2026-08-21 same-prompt device matrix") for place in (("box-a", "both-dgpu"), ("box-b", "dgpu-b"))),
+     "place", "same prompt + tag · other card, other file, drafting on"),
     (f"{QWEN4} UD-IQ4_XS · one 16 GB card → both",
      float(_qwen4_bench("decode", "box-a", "dgpu-a", "UD-IQ4_XS", QWEN4_ONE_CARD_LAYERS)["tok_per_sec"]),
      float(_qwen4_bench("decode", "box-a", "both-dgpu", "UD-IQ4_XS")["tok_per_sec"]),
@@ -1086,9 +1112,9 @@ def _verify_against_csv():
             bad.append(f"{name}: not present in CSV"); continue
         if abs(best[key] - v) > 0.005:  # was 0.051 — wide enough to hide a rounded hand-pin
             bad.append(f"{name}: chart {v} vs CSV {best[key]}")
-    # The before/after list was previously verified by NOTHING. Its axis is a generic
-    # "tokens per second" that legitimately carries decode rows AND prefill A/B rows, so each
-    # value must exist in the CSV and a prefill-sourced bar must say so in its own label.
+    # Each side of a before/after pair is read from its own log row (`_logged`, `_qwen4_bench`, `_qwen4_draft`). Its axis is a
+    # generic "tokens per second" that legitimately carries decode rows AND prefill A/B rows, so a prefill-sourced bar must
+    # say so in its own label.
     allvals = {}
     for r in _inventory:
         allvals.setdefault(float(r["tok_per_sec"]), set()).add(r["metric"])
