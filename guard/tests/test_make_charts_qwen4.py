@@ -724,8 +724,10 @@ def test_chart_08_plots_every_setting_that_ran_and_names_what_did_not(specs):
 # more sentence over it, which its hash leaves out like all words there.
 # Chart 06 got new words that day: it shows speeds, and its title spoke of a power study and of watts. With the old words its
 # hash from before comes out again.
+# Chart 05 also says its title and its conditions in words that need no knowledge of this project; with the old three lines and
+# the old title its hash from before comes out again.
 UNCHANGED = {4: "2239dbd9699e9a173e627b809023f2ecd6c1207077d6af181ebaacfe00850524",
-             5: "1429f8fe9be864842bc2ec38676751eb08b70f6dd6905f1956fc993db983adb1",
+             5: "f253f0e86f3bebdc80fca4c91c1859066fedd66acb0762a594829f044202e52c",
              6: "f4dbb55120eb4773c6a8d80c0fee5403106553c0584a6803060813d42e25cc39"}
 
 

@@ -195,7 +195,7 @@ writing speeds of one card and of both, and chart 05 that of the R9700.
 
 ![Generation speed of four model tags on Box A and on Box B, with run counts: both cards of Box A lead on the two sparse models, 109.48 against 105.2 for gemma4 26b and 135.4 against 111.7 for qwen3-coder, and Box B leads on the two dense ones; one card of Box A with a part of the model on the CPU gives 76.09, 5.19, 66.92 and 9.88; of the August runs on Box A the log names a device for gemma4 26b only; the 46.0 against 21.2 of qwen3.8 27b is two different files, one of them set to draft. Below, the two LFM2.5 models, Box A on llama.cpp b10456 with CUDA, Box B on b10656 with Vulkan: the R9700 writes fastest, 307 and 208 tokens per second against 287 and 186 on both cards of Box A, and both cards read a prompt fastest, 13,654 and 6,038 against 8,895 and 4,534; Qwen4 UD-IQ4_XS writes 93 on both cards, 90 on the R9700 and 58 on one card with the experts of 12 layers on the CPU, and reads a prompt at 3,026, 3,690 and 382](../bench/04_cross_box.png)
 
-**Box-b device split.** Four models, each measured on both of Box B's GPUs in one sitting by the same harness — same
+**Box B, its card against its processor graphics.** Four models, each measured on both of Box B's GPUs in one sitting by the same harness — same
 prompt, context pinned on both devices, model unloaded in between so the second reading cannot silently reuse the first
 device. Each bar states its sample size. Both bars of `qwen3.8:27b` are the same file with the same settings.
 

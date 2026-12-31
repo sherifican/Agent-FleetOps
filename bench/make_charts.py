@@ -884,11 +884,11 @@ panel2 = {
 }
 
 panel3 = {
-    "title": {"text": "Weights on disk vs VRAM actually occupied (box-a, both RTX 5060 Ti added up)",
+    "title": {"text": "Weights on disk vs VRAM actually occupied (Box A, both RTX 5060 Ti added up)",
               "subtitle": ["Runtime overhead is KV cache + engine and does NOT scale with weight size:",
                            "deepseek-r1:14b takes about twice the size of its 9 GB file.",
                            "File sizes are decimal GB as ollama lists them (23 GB is cut, not rounded), memory is GiB; the bars are all in GiB.",
-                           "The first three are the models of one ollama bake-off. A model that is not here is not zero.",
+                           "The first three are the models of one ollama bake-off; other models were not part of it.",
                            f"Qwen4 ran on llama.cpp with a context of {QWEN4_VRAM_RUN['context']:,} tokens ({QWEN4_VRAM_RUN['day']}), with a desktop session on one of the cards.",
                            "Its n-gram table stays in host RAM on purpose, so its memory is smaller than its file and says nothing about the others."],
               "anchor": "start", "color": FG, "fontSize": 16, "subtitleColor": MUTED, "subtitleFontSize": 11},
@@ -1076,10 +1076,10 @@ def _split_bars(rows, order, width, height):
 
 
 panel5 = {
-    "title": {"text": "Box-b device split — dGPU vs iGPU",
-              "subtitle": ["Bold multiplier is dGPU / iGPU. Two reps per device, one harness, one sitting (2026-08-22):",
-                           "same prompt, num_ctx pinned on BOTH devices, model unloaded between them.",
-                           "Quality is a separate measurement: T1 8/8 except qwen3-coder:30b at 6/8."],
+    "title": {"text": "Box B: the R9700 card against the graphics in its processor",
+              "subtitle": ["The bold factor is the card over the processor graphics. Two reps per device, one harness, one sitting (2026-08-22):",
+                           "same prompt, the same context of 32,768 tokens on both, at most 200 tokens out, model unloaded between them.",
+                           "Quality is a separate measurement of 8 tasks: 8 of 8 for three models, 6 of 8 for qwen3-coder:30b."],
               "anchor": "start", "color": FG, "fontSize": 18, "subtitleColor": MUTED, "subtitleFontSize": 11.5},
     "vconcat": [_split_bars(p5, {"field": "tps", "op": "max", "order": "descending"}, 900, 290), {
         "title": {"text": "Qwen4-35B-A3B on the same two GPUs, by quant",
