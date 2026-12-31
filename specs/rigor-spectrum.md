@@ -134,6 +134,7 @@ A checker that measures a cheap proxy for an expensive fact will eventually cert
 | Delivery state `delivered` | The artifact was **read** (or acted on) | Delivered means left the sender. It does not mean a human or a consumer looked at it. |
 | The local checkout’s hashes all match | The **published** bytes match their pin | The worktree is not the mirror. A release check that reads your local tree cannot see an edit made directly on the hosting site — the case-study outage ran for a day with every local gate green for exactly this reason. |
 | A harness exited `0` | The harness **passed** | Judge a harness through a pipe and you read the pipe’s exit code, not the harness’s verdict — an `rc=2` that was the interpreter failing to find the file reads as a clean gate. |
+| A proof checker or a test suite accepted the work | The sentence in the announcement is true | What passed is the formal statement, or the cases in the suite. Whether they say what the sentence says is a separate read: put the sentence beside the statement, term by term. |
 
 A checker that cries wolf gets switched off, which is how a guard dies. Prefer a predicate that can go red on a known miss and stay quiet on a known handle — and when the proxy is all you can afford, name it as a proxy in the verdict, never as the property.
 
