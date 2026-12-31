@@ -623,38 +623,42 @@ QWEN4_ONE_CARD_LAYERS = 12      # the fastest setting of UD-IQ4_XS on one card
 _drafts = {(prompt, mtp): _qwen4_draft(prompt, mtp) for prompt in ("code", "prose") for mtp in ("off", "on")}
 
 
-def _logged(model, metric, box, device, *words):
-    """The speed of the one log row of this model and place whose condition holds all these words; a claim beside a pair is one of them."""
+def _logged(model, metric, box, device, *clauses):
+    """The speed of the one log row of this model and place with all these clauses in its condition. A clause starts after a
+    semicolon, so a word that only stands somewhere in the text does not count. A result that a note gives is one of them."""
     found = [r for r in _inventory if (r["model"], r["metric"], r["box"], r["device"]) == (model, metric, box, device)
-             and all(w in r["condition"] for w in words)]
+             and all(any(part.startswith(c) for part in r["condition"].split("; ")) for c in clauses)]
     if len(found) != 1:
-        _invalid(LOG, f"chart 02 needs one {metric} row of {model} on {box}/{device or 'no device'} with {', '.join(map(repr, words))}, the log has {len(found)}")
+        _invalid(LOG, f"chart 02 needs one {metric} row of {model} on {box}/{device or 'no device'} with {', '.join(map(repr, clauses))}, the log has {len(found)}")
     return float(found[0]["tok_per_sec"])
 
 
-def _gemma(bench, large, small):
+def _gemma(large, small):
     """31b against 26b-a4b in one bench, each with its result there. Where 31b ran was not recorded."""
-    return (_logged("gemma4:31b-it-qat", "generation", "box-a", "", bench, large),
-            _logged("gemma4:26b-a4b-it-qat", "generation", "box-a", "dgpu-a", bench, small))
+    return (_logged("gemma4:31b-it-qat", "generation", "box-a", "", *large),
+            _logged("gemma4:26b-a4b-it-qat", "generation", "box-a", "dgpu-a", *small))
 
 
-def _ornith(layers):
-    return tuple(_logged("Ornith-1.0-35B-A3B-MoE-Q4", "prefill", "box-a", "dgpu-a", f"llama.cpp pp2048; -ngl {layers}; ", build)
-                 for build in ("STOCK build", "ACCELERATOR build"))
+def _ornith(layers, *builds):
+    return tuple(_logged("Ornith-1.0-35B-A3B-MoE-Q4", "prefill", "box-a", "dgpu-a", "llama.cpp pp2048", f"-ngl {layers}", build)
+                 for build in builds)
+
+
+_LONG = "long-artifact bench: 9.3K-tok input", "num_ctx 16384"
 
 
 ab = [
-    ("gemma4 31b→26b-a4b · 18-issue corroborate", *_gemma("corroborate bench: ", "16/18", "18/18"), "swap", "same task · 18/18 vs 16/18"),
-    ("gemma4 31b→26b-a4b · 9.3K-tok artifact", *_gemma("long-artifact bench: 9.3K-tok input", "num_ctx 16384", "quality parity with 31b"), "swap", "same task · quality parity"),
-    ("gemma4 31b→26b-a4b · 5-seeded-bug review", *_gemma("auditor bench: ", "4/5", "5/5"), "swap", "same task · 5/5 vs 4/5"),
+    ("gemma4 31b→26b-a4b · 18-issue corroborate", *_gemma(("corroborate bench: 16/18",), ("corroborate bench: 18 seeded issues", "18/18 recall")), "swap", "same task · 18/18 vs 16/18"),
+    ("gemma4 31b→26b-a4b · 9.3K-tok artifact", *_gemma(_LONG, (*_LONG, "quality parity with 31b")), "swap", "same task · quality parity"),
+    ("gemma4 31b→26b-a4b · 5-seeded-bug review", *_gemma(("auditor bench: same 5-seeded-bug review", "4/5"), ("auditor bench: 5-seeded-bug code review", "5/5")), "swap", "same task · 5/5 vs 4/5"),
     ("qwen3-coder:30b · spec-decode ngram-mod",
      *(_logged("qwen3-coder:30b", "generation", "box-a", "both-dgpu", f"llama.cpp --spec-type {kind}") for kind in ("none", "ngram-mod")),
      "tune", "same model + same prompt"),
-    ("Ornith-35B-A3B · MoE accel (-ngl 8) · PREFILL pp2048", *_ornith(8), "tune", "claimed win did NOT reproduce"),
-    ("Ornith-35B-A3B · MoE accel (-ngl 24) · PREFILL", *_ornith(24), "tune", "claimed win did NOT reproduce"),
+    ("Ornith-35B-A3B · MoE accel (-ngl 8) · PREFILL pp2048", *_ornith(8, "STOCK build", "ACCELERATOR build"), "tune", "claimed win did NOT reproduce"),
+    ("Ornith-35B-A3B · MoE accel (-ngl 24) · PREFILL", *_ornith(24, "STOCK build", "MoE-offload ACCELERATOR build"), "tune", "claimed win did NOT reproduce"),
     ("qwen3.8:27b · 2×16GB over PCIe → one 32GB card",
      *(_logged("qwen3.8:27b", "generation", *place, "2026-08-21 same-prompt device matrix") for place in (("box-a", "both-dgpu"), ("box-b", "dgpu-b"))),
-     "place", "same prompt + tag · other card, other file, drafting on"),
+     "place", "same prompt + tag · other card, other file, likely drafting"),
     (f"{QWEN4} UD-IQ4_XS · one 16 GB card → both",
      float(_qwen4_bench("decode", "box-a", "dgpu-a", "UD-IQ4_XS", QWEN4_ONE_CARD_LAYERS)["tok_per_sec"]),
      float(_qwen4_bench("decode", "box-a", "both-dgpu", "UD-IQ4_XS")["tok_per_sec"]),
@@ -723,7 +727,7 @@ tune = {kind: ", ".join(r["dlabel"] for r in p2 if r["group"] == "tune" and _kin
 sub2 = (f"mean of the {len(pos)} that improved ({_pos_kind}): {_pos_mean}   ·   "
         f"mean of the {len(neg)} that did not ({_neg_kind}): {_neg_mean}\n"
         f"model swap, mean of {len(swap)}: {_mean(swap)[1]}   ·   "
-        f"other card (also another file, with drafting): {_mean(place)[1]}   ·   one card → both, same file, other day and placement: {_mean(cards)[1]}\n"
+        f"other card (also another file, likely with drafting): {_mean(place)[1]}   ·   one card → both, same file, other day and placement: {_mean(cards)[1]}\n"
         f"same-model tuning, row by row: decode {tune['decode']}   ·   prompt processing {tune['prompt processing']}")
 
 

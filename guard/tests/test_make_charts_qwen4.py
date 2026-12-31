@@ -508,7 +508,7 @@ def test_chart_03_refuses_more_memory_than_both_cards_have(bench):
 
 
 def test_a_drafting_speed_vouches_for_its_own_bar_only(bench):
-    script_edit(bench, '*_gemma("auditor bench: ", "4/5", "5/5"),', "20.4, 120.9,")
+    script_edit(bench, '*_gemma(("auditor bench: same 5-seeded-bug review", "4/5"), ("auditor bench: 5-seeded-bug code review", "5/5")),', "20.4, 120.9,")
     result = run(bench)
     assert result.returncode == 1 and "120.9 is not in the CSV record" in result.stderr, result.stderr
     assert not list(bench.glob("*.png"))
@@ -610,18 +610,23 @@ def test_chart_02_draws_each_old_pair_from_its_own_two_rows(specs, name, before,
         assert (row["before"], row["after"]) == (before[2], after[2])
 
 
-@pytest.mark.parametrize("model,words,speed", OLD_SIDES, ids=[f"{s[2]:g}" for s in OLD_SIDES])
-def test_chart_02_follows_the_row_and_no_other_row_with_the_same_speed(bench, model, words, speed):
-    """A new speed in the row reaches the picture. Before, the number stood in the program, and any row of the log vouched for it."""
+@pytest.mark.parametrize("name,side,model,words,speed",
+                         [(name, key, *side) for name, *pair in OLD_PAIRS for key, side in zip(("before", "after"), pair)],
+                         ids=[f"{s[2]:g}" for s in OLD_SIDES])
+def test_chart_02_follows_the_row_and_no_other_row_with_the_same_speed(bench, name, side, model, words, speed):
+    """A new speed in the row reaches its own side of its own pair, and nothing else. Before, the number stood in the program."""
     other = f"{speed + 0.3:.1f}"        # near enough to leave a gain a gain
     edit(bench, LOG, lambda rows: _log_row(rows, model, words).update(tok_per_sec=other))
+    script_edit(bench, "\n_verify_against_csv()\n", "\n")      # other charts have some of these speeds by hand, and say so there
     result = run(bench)
-    if result.returncode:           # another chart shows this row too, and its own check speaks up
-        assert f"{speed:g}" in result.stderr or f"{speed}" in result.stderr, result.stderr
-        assert "before/after" not in result.stderr
-    else:
-        drawn = json.loads((bench / "spec2.json").read_text(encoding="utf-8"))["hconcat"][1]["data"]["values"]
-        assert [float(other) in (r["before"], r["after"]) for r in drawn].count(True) == 1
+    assert result.returncode == 0, result.stderr
+    drawn = json.loads((bench / "spec2.json").read_text(encoding="utf-8"))["hconcat"][1]["data"]["values"]
+    assert [(name in r["change"], key) for r in drawn for key in ("before", "after") if r[key] == float(other)] == [(True, side)]
+    want = {name: [before[2], after[2]] for name, before, after in OLD_PAIRS}
+    want[name][side == "after"] = float(other)
+    for pair, speeds in want.items():
+        row, = [r for r in drawn if pair in r["change"]]
+        assert [row["before"], row["after"]] == speeds
 
 
 @pytest.mark.parametrize("change", [lambda rows, row: rows.remove(row), lambda rows, row: rows.append(dict(row)),
@@ -630,10 +635,19 @@ def test_chart_02_follows_the_row_and_no_other_row_with_the_same_speed(bench, mo
                          ids=["no row", "two rows", "other place", "other metric"])
 @pytest.mark.parametrize("model,words,speed", OLD_SIDES, ids=[f"{s[2]:g}" for s in OLD_SIDES])
 def test_chart_02_refuses_a_side_without_its_one_row(bench, model, words, speed, change):
+    metric = _log_row(rows_of(bench / LOG), model, words)["metric"]
     edit(bench, LOG, lambda rows: change(rows, _log_row(rows, model, words)))
-    result = run(bench)
-    assert result.returncode == 1 and not list(bench.glob("*.png")), result.stderr
-    assert "chart 02 needs one" in result.stderr or "chart 02" not in result.stderr, result.stderr
+    refused(bench, LOG, f"chart 02 needs one {metric} row of {model} on ")
+
+
+@pytest.mark.parametrize("old,new", [("18/18 recall", "earlier 18/18 recall, now 15/18"), ("; 4/5", "; not 4/5"),
+                                     ("quality parity with 31b", "no quality parity with 31b")])
+def test_chart_02_takes_a_result_only_as_a_clause_of_its_own(bench, old, new):
+    def change(rows):
+        row, = [r for r in rows if r["model"] in GEMMA and old in r["condition"]]
+        row["condition"] = row["condition"].replace(old, new)
+    edit(bench, LOG, change)
+    refused(bench, LOG, "chart 02 needs one generation row of gemma4:")
 
 
 @pytest.mark.parametrize("old,new", [("16/18", "17/18"), ("18/18 recall", "17/18 recall"), ("; 4/5", "; 3/5"), ("5/5 + 4 bonus", "4/5"),
@@ -899,7 +913,7 @@ def test_chart_05_takes_its_qwen4_pairs_from_the_log(specs):
 
 
 @pytest.mark.parametrize("old,new", [
-    ("*_ornith(8),", "115.7, 199.9,"),     # a prompt-processing row that improved, among the decode rows
+    ('*_ornith(8, "STOCK build", "ACCELERATOR build"),', "115.7, 199.9,"),     # a prompt-processing row that improved, among the decode rows
     ('for kind in ("none", "ngram-mod")', 'for kind in ("ngram-mod", "none")'),       # a decode row that lost, among the prompt-processing rows
 ])
 def test_a_mean_that_would_mix_the_two_kinds_is_refused(bench, old, new):

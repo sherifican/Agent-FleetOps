@@ -211,7 +211,7 @@ def test_the_old_claim_about_one_file_does_not_come_back():
     assert "is not the card" not in text
     charts = (REPO / "bench" / "make_charts.py").read_text(encoding="utf-8")
     assert "The two boxes hold two different files as qwen3.8:27b, and only the one on Box B is set to draft tokens" in charts
-    assert "other card, other file, drafting on" in charts
+    assert "other card, other file, likely drafting" in charts
     old = [line for line in README.splitlines() if "nothing about the model or its flags" in line]
     assert len(old) == 1 and "Correction, 2026-12-29" in old[0]
 
@@ -265,5 +265,5 @@ def test_the_pair_that_the_cross_box_chart_leaves_out_is_named():
 
 def test_the_words_over_the_cross_box_charts_name_the_two_files():
     charts = (REPO / "bench" / "make_charts.py").read_text(encoding="utf-8")
-    assert "other card (also another file, with drafting)" in charts
+    assert "other card (also another file, likely with drafting)" in charts
     assert "same model tag, two machines" in charts and "different silicon" not in charts.split("p4 = [")[1].split("p5 = [")[0]
