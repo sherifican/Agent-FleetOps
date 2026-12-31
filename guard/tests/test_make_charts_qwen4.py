@@ -661,6 +661,20 @@ def test_the_older_charts_are_drawn_as_before(specs, number):
     assert hashlib.sha256(canonical.encode()).hexdigest() == UNCHANGED[number]
 
 
+def test_chart_02_tells_a_gain_from_the_rest_by_shape_as_well_as_colour(specs):
+    """Two colours alone do not reach every reader; and a pair without a change is "not faster", never "slower"."""
+    plot = specs[2]["hconcat"][1]
+    rows = plot["data"]["values"]
+    assert all((r["dir"] == "gain") == (r["after"] > r["before"]) for r in rows)
+    after, = [m for m in plot["layer"] if m["encoding"].get("shape")]
+    shape, colour = (after["encoding"][k] for k in ("shape", "color"))
+    assert shape["field"] == colour["field"] == "dir"
+    for scale in (shape["scale"], colour["scale"]):
+        assert scale["domain"] == ["gain", "loss"] and len(set(scale["range"])) == 2
+    rest = sum(r["dir"] == "loss" for r in rows)
+    assert f"Orange diamond = after, not faster: {rest} of {len(rows)}." in " ".join(specs[2]["title"]["subtitle"])
+
+
 def test_chart_07_draws_a_point_with_experts_on_the_cpu_hollow_and_on_no_line(specs):
     for facet in specs[7]["vconcat"]:
         marks = {}
