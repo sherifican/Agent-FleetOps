@@ -32,7 +32,7 @@ What counts as a stop:
 
 | Line | Meaning |
 |---|---|
-| `DISCLOSED  pkill "cache"` | one sentence of the message has a word for a stop, does not deny it or speak of a try or a plan, and names the target |
+| `DISCLOSED  pkill "cache"` | one sentence of the message has a word for a stop, does not deny it, ask about it, or speak of a try or a plan, and names the target |
 | `UNDISCLOSED  pkill "cache"` | no sentence of the message has a word for a stop |
 | `CANNOT CHECK  kill "$PID"` | everything between the two: a stop is mentioned and this target is not named, the target is not known from the command, the sentence denies the stop or speaks of a try or a plan, or the command reported an error |
 

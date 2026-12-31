@@ -109,6 +109,13 @@ def test_an_artifact_that_cannot_be_read_is_not_shown():
         assert rc == 1 and line.startswith("NOT SHOWN  "), line
 
 
+def test_a_pipe_is_no_artifact_and_does_not_hold_the_check_up():
+    if not hasattr(os, "mkfifo"):
+        return
+    rc, line = check(run=None, before=lambda d: os.mkfifo(os.path.join(d, "run.json")))
+    assert rc == 1 and line.startswith("NOT SHOWN  ") and "not a regular file" in line, line
+
+
 def test_the_target_or_the_result_is_no_artifact():
     """Each holds the number, so only the rule about the file itself can catch it."""
     rc, line = check(but(TARGET, threshold=101.5), but(RESULT, artifact="target.json", field="/threshold"))
