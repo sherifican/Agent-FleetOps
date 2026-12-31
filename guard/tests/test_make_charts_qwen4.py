@@ -640,7 +640,7 @@ def test_chart_02_refuses_a_side_without_its_one_row(bench, model, words, speed,
     refused(bench, LOG, f"chart 02 needs one {metric} row of {model} on ")
 
 
-@pytest.mark.parametrize("old,new", [("18/18 recall", "earlier 18/18 recall, now 15/18"), ("; 4/5", "; not 4/5"),
+@pytest.mark.parametrize("old,new", [("18/18 recall", "earlier 18/18 recall, now 15/18"), ("; 4/5", "; not 4/5"), ("5/5 + 4 bonus", "5/50"), ("16/18", "16/180"),
                                      ("quality parity with 31b", "no quality parity with 31b")])
 def test_chart_02_takes_a_result_only_as_a_clause_of_its_own(bench, old, new):
     def change(rows):
@@ -659,6 +659,21 @@ def test_chart_02_refuses_a_result_that_its_note_does_not_say(bench, old, new):
         found[0]["condition"] = found[0]["condition"].replace(old, new)
     edit(bench, LOG, change)
     refused(bench, LOG, "chart 02 needs one generation row of gemma4:")
+
+
+@pytest.mark.parametrize("words,faster,said", [("-ngl 8; ACCELERATOR", "115.8", "115.8 after 115.7"), ("-ngl 24; MoE-offload ", "200", "200 after 199.9")])
+def test_chart_02_does_not_say_nothing_won_beside_a_faster_build(bench, words, faster, said):
+    edit(bench, LOG, lambda rows: _log_row(rows, ORNITH, words).update(tok_per_sec=faster))
+    refused(bench, LOG, f"chart 02 says that the accelerator build won nothing at {words.split(';')[0]}, the log has {said}")
+
+
+def test_chart_02_needs_the_same_prompt_on_both_sides_of_the_drafting_test(bench):
+    def change(rows):
+        row = _log_row(rows, CODER, "--spec-type ngram-mod")
+        assert "same model/prompt as baseline row" in row["condition"]
+        row["condition"] = row["condition"].replace("same model/prompt as baseline row", "another prompt")
+    edit(bench, LOG, change)
+    refused(bench, LOG, "chart 02 needs one generation row of qwen3-coder:30b on box-a/both-dgpu")
 
 
 # ---------------------------------------------------------------- what the charts plot
@@ -914,7 +929,8 @@ def test_chart_05_takes_its_qwen4_pairs_from_the_log(specs):
 
 @pytest.mark.parametrize("old,new", [
     ('*_ornith(8, "STOCK build", "ACCELERATOR build"),', "115.7, 199.9,"),     # a prompt-processing row that improved, among the decode rows
-    ('for kind in ("none", "ngram-mod")', 'for kind in ("ngram-mod", "none")'),       # a decode row that lost, among the prompt-processing rows
+    ('for clauses in (("llama.cpp --spec-type none",), ("llama.cpp --spec-type ngram-mod", "same model/prompt as baseline row"))',
+     'for clauses in (("llama.cpp --spec-type ngram-mod",), ("llama.cpp --spec-type none",))'),       # a decode row that lost, among the prompt-processing rows
 ])
 def test_a_mean_that_would_mix_the_two_kinds_is_refused(bench, old, new):
     script = bench / "make_charts.py"
