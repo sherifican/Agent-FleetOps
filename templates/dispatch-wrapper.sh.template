@@ -4,11 +4,14 @@
 # exit with an artifact produces <output>.PARTIAL and is never treated as success.
 set -eu
 
-# THE RECEIPT. Every exit path writes <output>.receipt.json — seven fields, one of which is an
+# THE RECEIPT. Every exit path writes <output>.receipt.json — eight fields (seven if it ended before it had an `attempt`), one of which is an
 # `outcome` a reader can act on without re-running the dispatch. Two limits, stated here because a
 # reader will otherwise assume them away:
-#   * SIGKILL IS UNCOVERED BY CONSTRUCTION. An untrappable signal leaves no receipt, so the ABSENCE
-#     of one is not evidence of anything.
+#   * SIGKILL IS UNCOVERED BY CONSTRUCTION. An untrappable signal leaves no receipt. What shows such a
+#     run is <output>.started.json, written before the worker starts, with the same `attempt` as the
+#     receipt. A start without a receipt of the same attempt is an UNKNOWN outcome, not a failure: the
+#     worker may still be running, or may have done part of its work. Ask guard/dispatch_outcome.py,
+#     and check what the worker changed before you start it again.
 #   * A usage failure that happens before an output path is known (no arguments at all) cannot write
 #     a receipt: there is nothing to derive its path from. Every other usage failure can, and does.
 
@@ -25,7 +28,9 @@ if [ -z "$BRIEF_FILE" ] || [ -z "$OUTPUT_FILE" ]; then
 fi
 
 RECEIPT_FILE="${OUTPUT_FILE}.receipt.json"
+STARTED_FILE="${OUTPUT_FILE}.started.json"
 RECEIPT_WRITTEN=0
+ATTEMPT=''
 OUTCOME=usage
 WORKER_RC=2
 
@@ -36,7 +41,7 @@ write_receipt() {
   RECEIPT_WRITTEN=1
   # A JSON ENCODER, never printf interpolation: a path or a model name carrying a quote or a
   # backslash must still produce valid JSON.
-  ARTIFACT_PATH="$OUTPUT_FILE" OUTCOME="$OUTCOME" EXIT_STATUS="$WORKER_RC" \
+  ARTIFACT_PATH="$OUTPUT_FILE" OUTCOME="$OUTCOME" EXIT_STATUS="$WORKER_RC" ATTEMPT="$ATTEMPT" \
   LANE="$MODEL $MODEL_CLI $EFFORT" python3 -c '
 import hashlib, json, os, sys
 path = os.environ["ARTIFACT_PATH"]
@@ -55,6 +60,8 @@ json.dump({
     "timestamp": __import__("datetime").datetime.now(__import__("datetime").timezone.utc)
                  .strftime("%Y-%m-%dT%H:%M:%SZ"),
     "outcome": os.environ["OUTCOME"],
+    # No attempt yet: a run that ended before it had one. An empty ID would look like one.
+    **({"attempt": os.environ["ATTEMPT"]} if os.environ["ATTEMPT"] else {}),
 }, sys.stdout, indent=2)
 sys.stdout.write("\n")
 ' > "${RECEIPT_FILE}.tmp" 2>/dev/null && mv "${RECEIPT_FILE}.tmp" "$RECEIPT_FILE"
@@ -75,6 +82,34 @@ trap 'on_signal TERM' TERM
 trap 'on_signal INT' INT
 
 mkdir -p "$(dirname "$OUTPUT_FILE")"
+
+# THE START RECORD, before anything can start. The receipt of an earlier run at the same path goes
+# away with it: it would stand there as the end of this run if this one is killed. The record is on the
+# disk before the worker starts, so a power cut cannot bring back only the records of the earlier run.
+ATTEMPT=$(python3 -c 'import uuid; print(uuid.uuid4())') || ATTEMPT=''
+if [ -z "$ATTEMPT" ] || ! STARTED_FILE="$STARTED_FILE" ARTIFACT_PATH="$OUTPUT_FILE" ATTEMPT="$ATTEMPT" \
+  LANE="$MODEL $MODEL_CLI $EFFORT" python3 -c '
+import datetime, json, os
+target = os.environ["STARTED_FILE"]
+part = os.path.join(os.path.dirname(target), ".%s.tmp" % os.environ["ATTEMPT"])
+with open(part, "x", encoding="utf-8") as fh:
+    json.dump({
+        "attempt": os.environ["ATTEMPT"],
+        "artifact_path": os.path.abspath(os.environ["ARTIFACT_PATH"]),
+        "lane": os.environ["LANE"],
+        "timestamp": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+    }, fh, indent=2)
+    fh.write("\n")
+    fh.flush()
+    os.fsync(fh.fileno())
+os.replace(part, target)
+folder = os.open(os.path.dirname(target) or ".", os.O_RDONLY)
+os.fsync(folder)
+os.close(folder)
+' || ! rm -f "$RECEIPT_FILE"; then
+  printf 'FAILED — the start record could not be written, or the earlier receipt not removed, so no worker was started: %s\n' "$STARTED_FILE" >&2
+  exit 2
+fi
 
 if [ "$MODEL" = '<MODEL_ID>' ] || [ "$EFFORT" = '<EFFORT_TIER>' ] || [ "$MODEL_CLI" = '<MODEL_CLI>' ]; then
   printf '%s\n' 'Replace <MODEL_ID>, <EFFORT_TIER>, and <MODEL_CLI>; this template is not runnable.' >&2

@@ -5,11 +5,11 @@ ended had to re-run it or read a log by eye. The receipt states the outcome once
 in a shape a machine can check — and a receipt is only worth that if it is written on EVERY exit
 path, so the arms below drive one path each.
 
-SEVEN FIELDS, asserted by name on every arm, because a receipt missing a field reads as a receipt:
-artifact_path · bytes · sha256 · exit_status · lane · timestamp · outcome.
+EIGHT FIELDS, asserted by name on every arm, because a receipt missing a field reads as a receipt:
+artifact_path · bytes · sha256 · exit_status · lane · timestamp · outcome · attempt.
 
-SIGKILL is uncovered by construction and is not tested here: an untrappable signal leaves no
-receipt at all, which the template says out loud rather than leaving a reader to infer.
+SIGKILL is uncovered by construction: an untrappable signal leaves no receipt at all. What shows such
+a run is the start record; guard/tests/test_dispatch_outcome_reader.py covers it.
 """
 import hashlib
 import json
@@ -21,7 +21,7 @@ import time
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 TEMPLATE = os.path.join(REPO, "templates", "dispatch-wrapper.sh.template")
-FIELDS = {"artifact_path", "bytes", "sha256", "exit_status", "lane", "timestamp", "outcome"}
+FIELDS = {"artifact_path", "bytes", "sha256", "exit_status", "lane", "timestamp", "outcome", "attempt"}
 
 
 def _wrapper(tmp_path, worker_body, replace_placeholders=True):

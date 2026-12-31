@@ -364,6 +364,16 @@ def target(kind, box, trees):
     return Run(*{"clean": (0, "MET  "), "violation": (1, "NOT SHOWN  "), "bytes": (2, "NOT EVALUATED  ")}[kind], (aim, result))
 
 
+@row("guard/dispatch_outcome.py")
+def outcome(kind, box, trees):
+    name = odd("a%") if kind == "bytes" else "é日"
+    out = put(box / name, "x")
+    if kind != "bytes":
+        put(box / (name + ".receipt.json"), json.dumps({"outcome": "ok" if kind == "clean" else "partial", "exit_status": 0 if kind == "clean" else 3,
+                                                        "sha256": hashlib.sha256(b"x").hexdigest()}))
+    return Run(*{"clean": (0, "OK: "), "violation": (1, "ENDED partial (exit 3): "), "bytes": (2, "CANNOT CHECK: ")}[kind], (out,))
+
+
 @row("guard/stop_disclosure.py")
 def disclosure(kind, box, trees):
     said = [{"type": "user", "message": {"content": "go"}},

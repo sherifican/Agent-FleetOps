@@ -111,6 +111,7 @@ GUARDS = {
     "hook_allow": ("guard/tests/test_hook_allow_audit.py", "HOOK ALLOW AUDIT HAS TEETH - ALL CHECKS PASSED"),
     "omission": ("guard/tests/test_omission_check.py", "OMISSION CHECK HAS TEETH - ALL CHECKS PASSED"),
     "target": ("guard/tests/test_target_check.py", "TARGET CHECK HAS TEETH - ALL CHECKS PASSED"),
+    "outcome": ("guard/tests/test_dispatch_outcome_reader.py", "DISPATCH OUTCOME HAS TEETH - ALL CHECKS PASSED"),
     "disclosure": ("guard/tests/test_stop_disclosure.py", "STOP DISCLOSURE HAS TEETH - ALL CHECKS PASSED"),
     # Two guards whose red/green case lives HERE rather than in a pytest module of their own. The
     # harness runs a guard as `python3 <path>` with no arguments, so each is reached through a thin
@@ -142,6 +143,7 @@ FILES = [
     "guard/hook_allow_audit.py",
     "guard/omission_check.py",
     "guard/target_check.py",
+    "guard/dispatch_outcome.py",
     "guard/stop_disclosure.py",
     "guard/fetch_gate.py",
     "guard/honesty_stop_gate.py",
@@ -183,7 +185,7 @@ FAILED_CHECK = {
                          r"(?:predicate false|expected BLOCK, got PASS|expected PASS, got BLOCK)$",
     **dict.fromkeys(("txn_mode", "scrub", "pid_bind", "population", "one_writer", "reader", "reconcile",
                      "brief", "curation", "org_lint", "roster", "leg_failure", "leg_refusal", "pseudo", "hook_allow",
-                     "omission", "target", "disclosure"),
+                     "omission", "target", "outcome", "disclosure"),
                     _TEST),
 }
 # Where a guard's check names are written, when that is not its own script.
@@ -1130,6 +1132,18 @@ MUTATIONS = [
       '    if len(set(runs)) > 1:\n',
       '    if False:\n',
       expect="test_two_true_values_from_different_runs_are_a_finding"),
+    M("DO1", "outcome", "guard/dispatch_outcome.py",
+      'the receipt of an earlier attempt counts for this one',
+      'a receipt has to be of the attempt that was started',
+      'if receipt is None or receipt.get("attempt") != attempt:',
+      'if receipt is None:',
+      expect="test_a_receipt_of_another_attempt_says_nothing_about_this_one"),
+    M("DO2", "outcome", "guard/dispatch_outcome.py",
+      'a receipt counts for an output that has changed since',
+      'the output has to be the one that the receipt describes',
+      'if digest_of(path) != digest:',
+      'if False:',
+      expect="test_an_artifact_that_is_not_the_one_of_the_receipt"),
     M("SD1", "disclosure", "guard/stop_disclosure.py",
       'a sentence that denies the stop counts as a disclosure',
       'a denied stop is not disclosed',
