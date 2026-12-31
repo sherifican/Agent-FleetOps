@@ -850,7 +850,7 @@ p2_plot = {
 panel2 = {
     "title": {"text": f"Speed before and after — {len(p2)} A/B pairs, same task on both sides",
               "subtitle": [*sub2.split("\n"),
-                           f"Grey dot = before. Blue dot = after, faster. Orange diamond = after, slower: {len(neg)} of {len(p2)}.",
+                           f"Grey dot = before. Blue dot = after, faster. Orange diamond = after, not faster: {len(neg)} of {len(p2)}.",
                            "Rows marked PREFILL are prompt processing, not decode: they share the axis, but the two kinds of speed are not comparable."],
               "anchor": "start", "color": FG, "fontSize": 17, "subtitleColor": MUTED,
               "subtitleFontSize": 11.5},
