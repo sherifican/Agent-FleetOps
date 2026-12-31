@@ -673,7 +673,9 @@ def test_chart_02_tells_a_gain_from_the_rest_by_shape_as_well_as_colour(specs):
     plot = specs[2]["hconcat"][1]
     rows = plot["data"]["values"]
     assert all((r["dir"] == "gain") == (r["after"] > r["before"]) for r in rows)
-    after, = [m for m in plot["layer"] if m["encoding"].get("shape")]
+    before, after = [m for m in plot["layer"] if m["mark"]["type"] == "point"]
+    assert [m["encoding"]["x"]["field"] for m in (before, after)] == ["before", "after"]
+    assert "color" not in before["encoding"]
     shape, colour = (after["encoding"][k] for k in ("shape", "color"))
     assert shape["field"] == colour["field"] == "dir"
     # the key names a blue dot for a gain and an orange diamond for the rest, in this order
@@ -1473,9 +1475,10 @@ def _closest_pair(colours, sight):
 def _ranges(spec):
     """Every list of colours that a colour scale of the picture draws with."""
     if isinstance(spec, dict):
-        colour = spec.get("color")
-        if isinstance(colour, dict) and "range" in colour.get("scale", {}):
-            yield tuple(colour["scale"]["range"])
+        for channel in ("color", "fill", "stroke"):
+            colour = spec.get(channel)
+            if isinstance(colour, dict) and "range" in (colour.get("scale") or {}):
+                yield tuple(colour["scale"]["range"])
     for part in spec.values() if isinstance(spec, dict) else spec if isinstance(spec, list) else ():
         yield from _ranges(part)
 
@@ -1492,3 +1495,9 @@ def test_side_by_side_colours_stay_apart_for_every_reader(specs, number, sight):
 def test_the_colour_measure_finds_the_pair_that_was_too_close():
     assert _closest_pair(["#7f8794", "#199e70"], "green-blind") < 6 < 13 < _closest_pair(["#7f8794", "#199e70"], "full")
     assert _closest_pair(["#000000", "#ffffff"], "full") == pytest.approx(100, abs=0.1)
+
+
+@pytest.mark.parametrize("channel", ["color", "fill", "stroke"])
+def test_the_walk_finds_a_colour_scale_in_every_channel(channel):
+    scale = {"encoding": {channel: {"field": "side", "scale": {"range": ["#000000", "#ffffff"]}}}}
+    assert list(_ranges({"vconcat": [{"layer": [scale]}]})) == [("#000000", "#ffffff")]
