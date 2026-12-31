@@ -889,7 +889,7 @@ panel3 = {
 # ★ Every pair here must compare the SAME metric. It did not: the box-a cells are
 # metric=generation while the box-b cells were metric=decode, so a "different silicon"
 # picture was really generation-vs-decode. Box-b now uses its generation rows.
-COLOURS4 = ["#7f8794", "#199e70", "#e6c229", "#b5179e"]
+COLOURS4 = ["#c2c8d6", "#199e70", "#e6c229", "#e05cc8"]     # far enough apart for a green-blind reader too
 SIDES4 = ["Box A · August 2026", "Box A · one RTX 5060 Ti", "Box A · both RTX 5060 Ti", "Box B · R9700"]
 p4 = [
     {"model": "gemma4:26b-a4b-it-qat", "side": "Box A · August 2026", "tps": 83.3, "label": ["83.3", "n=1"]},
@@ -989,7 +989,7 @@ panel4 = {
     "title": {"text": "Generation speed by box — same model tag, two machines",
               "subtitle": ["Each bar is one row of the published CSV with its n. The two machines differ in cards and in serving stacks: no controlled benchmark.",
                            "Green and yellow: Box A on 2026-12-29, ollama 0.40.12, the same requests on one card and on both. On both cards all layers were on the GPUs.",
-                           "On one card a part of each of the four models was on the CPU.",
+                           "On one card a part of each of the four models was on the CPU. gemma4:26b too: ollama put it there, llama-bench did not (chart 11).",
                            "Grey: runs of August 2026. gemma4:26b is labelled as on one card. The files of the other three do not fit one card,",
                            "and where these runs were placed was not recorded. qwen3-coder:30b reached 128.1 one day before its grey bar, on both cards:",
                            "do not read its August pair as Box B being faster. Magenta: also August 2026.",
@@ -1039,7 +1039,9 @@ def _split_bars(rows, order, width, height):
         "layer": [
             {"mark": {"type": "bar", "cornerRadiusEnd": 3},
              "encoding": {"y": {**speed, "title": "tokens per second", "scale": {"domain": [0, max(r["tps"] for r in rows) * 1.16]}},
-                          "color": {"field": "device", "type": "nominal", "scale": {"domain": ["dgpu-b", "igpu"], "range": ["#f7b801", "#43e97b"]}, "legend": {"title": None, "orient": "bottom"}}}},
+                          "color": {"field": "device", "type": "nominal", "scale": {"domain": ["dgpu-b", "igpu"], "range": ["#f7b801", "#4cc9f0"]},
+                                    "legend": {"title": None, "orient": "bottom", "labelLimit": 400,
+                                               "labelExpr": "datum.value === 'dgpu-b' ? 'Radeon R9700, a card of its own' : 'Radeon 8060S, built into the processor'"}}}},
             {"mark": {"type": "text", "dy": -7, "fontSize": 10.5, "color": FG}, "encoding": {"y": speed, "text": {"field": "label"}}},
             {"transform": [{"filter": "datum.device === 'dgpu-b'"}], "mark": {"type": "text", "dy": -29, "fontSize": 11.5, "fontWeight": "bold", "color": MUTED},
              "encoding": {"y": speed, "text": {"field": "ratio"}}},
