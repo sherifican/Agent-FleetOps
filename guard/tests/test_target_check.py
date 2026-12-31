@@ -212,6 +212,133 @@ def test_a_name_cannot_write_a_line_or_a_command_for_a_ci_log():
         assert rc == 1 and "##[" not in line and "##vso[" not in line, line
 
 
+SPEED = dict(TARGET, field="/runs/0/decode", run="/runs/0/id")
+HEAT = {"name": "peak heat", "unit": "C", "compare": "<=", "threshold": 80, "field": "/runs/0/heat", "run": "/runs/0/id"}
+HOT = {"name": "peak heat", "unit": "C", "value": 71, "artifact": "run.json", "field": "/runs/0/heat"}
+ONE = {"runs": [{"id": "2026-12-30T18:00:01Z", "decode": 101.5, "heat": 71}]}
+OTHER = {"runs": [{"id": "2026-12-29T09:00:00Z", "decode": 88, "heat": 71}]}
+
+
+def together(*pairs, options=("--one-run",), **files):
+    """Write each (target, result) pair and the artifacts, run the command on all pairs; (status, its lines)."""
+    with tempfile.TemporaryDirectory() as d:
+        names = []
+        for i, pair in enumerate(pairs):
+            for kind, value in zip(("target", "result"), pair):
+                names.append(os.path.join(d, "%s%d.json" % (kind, i)))
+                with open(names[-1], "w", encoding="utf-8") as fh:
+                    fh.write(text(value))
+        for name, value in files.items():
+            with open(os.path.join(d, name + ".json"), "w", encoding="utf-8") as fh:
+                fh.write(text(value))
+        p = subprocess.run([sys.executable, SCRIPT, *options, *names], capture_output=True, text=True, timeout=60,
+                           stdin=subprocess.DEVNULL)
+        assert not p.stderr, p.stderr[-600:]
+        return p.returncode, p.stdout.splitlines()
+
+
+def test_two_values_of_one_run_pass():
+    rc, lines = together((SPEED, RESULT), (HEAT, HOT), run=ONE)
+    assert rc == 0 and [line.split("  ")[0] for line in lines] == ["MET", "MET", "ONE RUN"], lines
+    assert "2026-12-30T18:00:01Z" in lines[2], lines
+
+
+def test_two_files_that_name_the_same_run_pass():
+    rc, lines = together((SPEED, RESULT), (HEAT, but(HOT, artifact="power.json")), run=ONE, power=ONE)
+    assert rc == 0 and lines[2].startswith("ONE RUN  "), lines
+
+
+def test_two_true_values_from_different_runs_are_a_finding():
+    """Each value stands in its file and meets its target. The event that they are told as never happened."""
+    rc, lines = together((SPEED, RESULT), (HEAT, but(HOT, artifact="old.json")), run=ONE, old=OTHER)
+    assert rc == 1 and [line.split("  ")[0] for line in lines] == ["MET", "MET", "NOT ONE RUN"], lines
+    assert "2026-12-30T18:00:01Z" in lines[2] and "2026-12-29T09:00:00Z" in lines[2], lines
+
+
+def test_the_last_of_three_values_counts_too():
+    third = (dict(HEAT, name="last heat"), but(HOT, name="last heat", artifact="old.json"))
+    rc, lines = together((SPEED, RESULT), (HEAT, HOT), third, run=ONE, old=OTHER)
+    assert rc == 1 and lines[3].startswith("NOT ONE RUN  "), lines
+
+
+def test_two_runs_in_one_file_are_two_runs():
+    both = {"runs": ONE["runs"] + OTHER["runs"]}
+    second = (dict(HEAT, field="/runs/1/heat", run="/runs/1/id"), but(HOT, field="/runs/1/heat"))
+    rc, lines = together((SPEED, RESULT), second, run=both)
+    assert rc == 1 and lines[2].startswith("NOT ONE RUN  "), lines
+
+
+def test_a_run_name_that_stands_beside_another_number_does_not_cover_this_one():
+    """The number is read from the second run, the name from the first."""
+    both = {"runs": OTHER["runs"] + ONE["runs"]}
+    target = but(SPEED, field=...)
+    rc, lines = together((target, but(RESULT, field="/runs/1/decode")), (HEAT, HOT), run=both)
+    assert rc == 1 and lines[0].startswith("NOT SHOWN  "), lines
+    twelve = {"runs": [dict(OTHER["runs"][0], id="x%d" % i, decode=101.5) for i in range(12)]}
+    rc, lines = together((dict(target, run="/runs/1/id"), but(RESULT, field="/runs/10/decode")), (HEAT, HOT), run=twelve)
+    assert rc == 1 and lines[0].startswith("NOT SHOWN  "), lines            # /runs/1 is no part of /runs/10
+
+
+def test_a_name_at_the_top_covers_the_whole_file():
+    whole = {"id": "a", "runs": [{"decode": 101.5, "heat": 71}]}
+    rc, lines = together((dict(SPEED, run="/id"), RESULT), (dict(HEAT, run="/id"), HOT), run=whole)
+    assert rc == 0 and lines[2].startswith("ONE RUN  "), lines
+
+
+def test_a_run_without_a_usable_name_is_not_shown():
+    for name in (..., "", "  ", None, 7, True, ["a"], {"a": 1}):
+        run = {"runs": [but(ONE["runs"][0], id=name)]}
+        rc, lines = together((SPEED, RESULT), (HEAT, HOT), run=run)
+        assert rc == 1 and lines[0].startswith("NOT SHOWN  ") and not any(x.startswith("ONE RUN") for x in lines), (name, lines)
+
+
+def test_no_word_about_the_run_when_a_value_is_not_shown():
+    rc, lines = together((SPEED, but(RESULT, value=102)), (HEAT, HOT), run=ONE)
+    assert rc == 1 and [line.split("  ")[0] for line in lines] == ["NOT SHOWN", "MET", "RUNS NOT COMPARED"], lines
+
+
+def test_a_missed_target_stays_a_finding_in_one_run():
+    rc, lines = together((SPEED, RESULT), (dict(HEAT, threshold=70), HOT), run=ONE)
+    assert rc == 1 and [line.split("  ")[0] for line in lines] == ["MET", "NOT MET", "ONE RUN"], lines
+
+
+def test_every_target_has_to_say_where_the_run_is_named():
+    """If the one who did the work could choose the place, the name of the box or of the model would do."""
+    for order in ((0, 1), (1, 0)):
+        pairs = [(SPEED, RESULT), (but(HEAT, run=...), dict(HOT, run="/runs/0/id"))]
+        rc, lines = together(*[pairs[i] for i in order], run=ONE)
+        assert rc == 2 and any(x.startswith("NOT EVALUATED  ") for x in lines), lines
+        assert lines[-1].startswith("RUNS NOT COMPARED  "), lines
+    for bad in ("runs/0/id", 3, None, "/runs/0/~2", ""):
+        rc, lines = together((dict(SPEED, run=bad), RESULT), (HEAT, HOT), run=ONE)
+        assert rc == 2 and lines[0].startswith("NOT EVALUATED  "), (bad, lines)
+
+
+def test_nothing_evaluated_wins_over_a_finding():
+    rc, lines = together((SPEED, but(RESULT, value=102)), ("{", HOT), run=ONE)
+    assert rc == 2 and len(lines) == 3, lines
+
+
+def test_a_single_result_is_held_to_the_run_of_its_target():
+    rc, line = check(target=SPEED, run=ONE)
+    assert rc == 0 and line.startswith("MET  ") and "2026-12-30T18:00:01Z" in line, line
+    rc, line = check(target=SPEED, run=RUN)
+    assert rc == 1 and line.startswith("NOT SHOWN  "), line
+
+
+def test_a_run_name_cannot_write_a_command_for_a_ci_log():
+    evil = {"runs": [dict(ONE["runs"][0], id="a\n::error::b ##[error]c")]}
+    rc, lines = together((SPEED, RESULT), (HEAT, HOT), run=evil)
+    assert rc == 0 and len(lines) == 3, lines
+    assert not any("##[error]" in line or line.startswith("::") for line in lines), lines
+
+
+def test_a_wrong_number_of_files_is_an_error_and_no_verdict():
+    for args in (["--one-run", "a", "b"], ["--one-run", "a", "b", "c"], ["a", "b", "c", "d"], ["a", "b", "c"], ["a"], ["--one-run"]):
+        p = subprocess.run([sys.executable, SCRIPT, *args], capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL)
+        assert p.returncode == 2 and not p.stdout and "usage" in p.stderr, (args, p.stdout, p.stderr)
+
+
 def test_a_wrong_call_is_an_error_and_no_verdict():
     for args in ((), ("one",), ("one", "two", "three")):
         p = subprocess.run([sys.executable, SCRIPT, *args], capture_output=True, text=True, timeout=60)
