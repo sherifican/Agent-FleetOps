@@ -836,7 +836,7 @@ p2_plot = {
          "encoding": {"x": {"field": "lo", "type": "quantitative", "title": "tokens per second",
                             "scale": AB_SCALE, "axis": AB_TICKS},
                       "x2": {"field": "hi"}}},
-        {"mark": {"type": "point", "filled": True, "opacity": 1, "size": 140, "color": "#8b93a5"},
+        {"mark": {"type": "point", "filled": True, "opacity": 1, "size": 140, "color": "#6b7280"},
          "encoding": {"x": {"field": "before", "type": "quantitative"}}},
         {"mark": {"type": "point", "filled": True, "opacity": 1, "size": 200},
          "encoding": {"x": {"field": "after", "type": "quantitative"},
