@@ -267,6 +267,8 @@ def judge(target_path, result_path, need_run=False, others=()):
             if not r_field.startswith(part):
                 raise NotShown("the number at %r is not in the part of the artifact that %r names" % (r_field, run))
             try:
+                if not isinstance(pointer(artifact, part[:-1]), dict):
+                    raise ValueError("%r is a place in a list and no name" % run)
                 run_name = pointer(artifact, run)
             except ValueError as exc:
                 raise NotShown("the run: %s" % exc) from None

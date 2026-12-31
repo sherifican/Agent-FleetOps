@@ -54,7 +54,7 @@ Each target then has to say where the artifact names its run, again as a JSON Po
 
     {"name": "peak heat", "unit": "C", "compare": "<=", "threshold": 80, "field": "/runs/0/heat", "run": "/runs/0/id"}
 
-- The name is read from the artifact. It has to be a string with more than spaces in it, and it must be the same for all pairs, letter for letter.
+- The name is read from the artifact. It has to be a field of an object, not a place in a list, and a string with more than spaces in it, and it must be the same for all pairs, letter for letter.
 - The number has to stand in the part of the artifact that the name belongs to: `/runs/0/id` covers `/runs/0/heat` and not
   `/runs/1/heat`. A name at the top, such as `/id`, covers the whole file, except for a part that has an `id` of its own: a number in
   there is `NOT SHOWN`, because the nearer name is the one of its run.
@@ -67,8 +67,9 @@ Each target then has to say where the artifact names its run, again as a JSON Po
 
 - Several runs under one name look like one run, if the parts of the file have no names of their own or call them something else than
   the target does (`id` at the top, `run_id` below). Point to the name that is nearest to the number.
-- Whether a run name is unique is up to the program that measures. A name such as `test` is the same in every run. A start time
-  with seconds or a random id is not.
+- Whether a run name is unique is up to the program that measures. A name such as `test` is the same in every run. A random id is
+  not. A start time with seconds is enough only where two runs cannot start in the same second.
+- It does not know whether the run is new. Two numbers of one old run pass. If it has to be a new one, look at the name.
 
 - It does not know how the artifact came to be. A result and an artifact that were both made up agree with each other. Let the
   program that measures write the artifact, and keep it out of the reach of the one who writes the result.

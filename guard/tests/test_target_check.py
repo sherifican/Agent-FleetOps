@@ -294,6 +294,9 @@ def test_a_run_inside_the_named_part_keeps_its_own_name():
     deep = (dict(SPEED, field="/more/x/decode", run="/id"), but(RESULT, field="/more/x/decode"))
     rc, lines = together(deep, deep, run=session)
     assert rc == 0, lines                                   # nothing on the way to it has an id
+    pair = (dict(SPEED, field="/runs/0/decode", run="/runs/0/a~1b"), RESULT)
+    rc, lines = together(pair, pair, run={"runs": [{"a/b": "a", "decode": 101.5}]})
+    assert rc == 0 and lines[2].startswith("ONE RUN  a:"), lines
     escaped = {"a/b": "session", "runs": [{"a/b": "a", "decode": 101.5}]}
     pair = (dict(SPEED, run="/a~1b"), RESULT)
     rc, lines = together(pair, pair, run=escaped)
@@ -302,6 +305,22 @@ def test_a_run_inside_the_named_part_keeps_its_own_name():
     pair = (dict(SPEED, field="/values/1", run="/id"), but(RESULT, field="/values/1"))
     rc, lines = together(pair, pair, run=plain)
     assert rc == 0, lines
+
+
+def test_a_place_in_a_list_is_no_run_name():
+    """Otherwise the first word of the outer list would cover the two runs in it, each with a name in the same place."""
+    session = ["session", ["a", 101.5], ["b", 71]]
+    first = (dict(SPEED, field="/1/1", run="/0"), but(RESULT, field="/1/1"))
+    second = (dict(HEAT, field="/2/1", run="/0"), but(HOT, field="/2/1"))
+    rc, lines = together(first, second, run=session)
+    assert rc == 1 and [line.split("  ")[0] for line in lines] == ["NOT SHOWN", "NOT SHOWN", "RUNS NOT COMPARED"], lines
+
+
+def test_run_names_are_compared_letter_for_letter():
+    second = (HEAT, but(HOT, artifact="power.json"))
+    for name, status in (("Run 7", 0), ("run 7", 1), ("Run 7 ", 1), (" Run 7", 1), ("Run  7", 1), ("R\u0443n 7", 1), ("Run 07", 1)):
+        rc, lines = together((SPEED, RESULT), second, run={"runs": [{"id": "Run 7", "decode": 101.5}]}, power={"runs": [{"id": name, "heat": 71}]})
+        assert rc == status, (name, lines)
 
 
 def test_the_results_are_no_evidence_for_each_other():
