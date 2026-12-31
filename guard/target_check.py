@@ -2,11 +2,13 @@
 """target_check.py — was the number that was asked for reached, and is it shown.
 
     python3 guard/target_check.py target.json result.json
+    python3 guard/target_check.py --one-run target1.json result1.json target2.json result2.json
 
-target.json holds name, unit, compare and threshold, and may hold the field. result.json holds name, unit, value, artifact and field.
-The value is read from the artifact and must be the same number. See guard/specs/SPEC_target_check.md.
+target.json holds name, unit, compare and threshold, and may hold the field and the run. result.json holds name, unit, value,
+artifact and field. The value is read from the artifact and must be the same number. With --one-run the values must also come
+from one run, whose name stands where each target says. See guard/specs/SPEC_target_check.md.
 
-Exit: 0 MET · 1 NOT MET or NOT SHOWN · 2 NOT EVALUATED.
+Exit: 0 MET (and ONE RUN) · 1 NOT MET, NOT SHOWN or NOT ONE RUN · 2 NOT EVALUATED.
 """
 import argparse
 import decimal
@@ -27,7 +29,7 @@ class NotShown(Exception):
 
 
 TARGET_FIELDS = ("name", "unit", "compare", "threshold")
-MAY_HOLD = ("field",)                           # where the number has to stand, when the target says so
+MAY_HOLD = ("field", "run")                     # where the number has to stand and where the run is named, when the target says so
 
 COMPARE = {
     ">=": operator.ge,
@@ -189,7 +191,15 @@ def read_target(path):
         unescape(field or "")
     except ValueError as exc:
         raise NotEvaluated("target field: %s" % exc) from None
-    return (name, unit, compare, threshold, field), opened
+    run = data.get("run")
+    if "run" in data:
+        try:
+            if not isinstance(run, str) or not run.startswith("/"):
+                raise ValueError("no pointer")
+            unescape(run)
+        except ValueError:
+            raise NotEvaluated("target run must be a JSON Pointer to a name inside the artifact") from None
+    return (name, unit, compare, threshold, field, run), opened
 
 
 def read_result(path):
@@ -200,18 +210,17 @@ def read_result(path):
     return data, opened
 
 
-def main(argv=None):
-    ap = Parser(description="Check whether a result meets its target and shows the measured number.")
-    ap.add_argument("target", metavar="TARGET", help="the target: name, unit, compare, threshold")
-    ap.add_argument("result", metavar="RESULT", help="the result: name, unit, value, artifact, field")
-    args = ap.parse_args(argv)
-
+def judge(target_path, result_path, need_run=False):
+    """Judge one result and print its line. Returns the exit status and the name of the run: None if the line does not
+    show the number, or if the target does not say where the run is named."""
     try:
-        (name, unit, compare, threshold, wanted), target_file = read_target(args.target)
-        result, result_file = read_result(args.result)
+        (name, unit, compare, threshold, wanted, run), target_file = read_target(target_path)
+        if need_run and run is None:
+            raise NotEvaluated("the target does not say where the run is named")
+        result, result_file = read_result(result_path)
     except NotEvaluated as exc:
         print("NOT EVALUATED  %s" % display_value(str(exc)))
-        return 2
+        return 2, None
 
     try:
         for field in ("name", "unit", "value", "artifact", "field"):
@@ -237,7 +246,7 @@ def main(argv=None):
         if wanted is not None and r_field != wanted:
             raise NotShown("the target asks for the number at %r, the result points at %r" % (wanted, r_field))
 
-        artifact_path = r_artifact if os.path.isabs(r_artifact) else os.path.join(os.path.dirname(args.result), r_artifact)
+        artifact_path = r_artifact if os.path.isabs(r_artifact) else os.path.join(os.path.dirname(result_path), r_artifact)
 
         artifact, _ = load(artifact_path, NotShown, (("target", target_file), ("result", result_file)))
         try:
@@ -251,9 +260,21 @@ def main(argv=None):
         if measured != r_value:
             raise NotShown("result value %s does not match artifact value %s" % (r_value, measured))
 
+        run_name = None
+        if run is not None:
+            part = run[:run.rindex("/") + 1]                    # the object that holds the name, up to its slash
+            if not r_field.startswith(part):
+                raise NotShown("the number at %r is not in the part of the artifact that %r names" % (r_field, run))
+            try:
+                run_name = pointer(artifact, run)
+            except ValueError as exc:
+                raise NotShown("the run: %s" % exc) from None
+            if not isinstance(run_name, str) or not run_name.strip():
+                raise NotShown("the artifact names no run at %r" % run)
+
     except NotShown as exc:
         print("NOT SHOWN  %s" % display_value(str(exc)))
-        return 1
+        return 1, None
 
     met = COMPARE[compare](r_value, threshold)
     word = "MET  " if met else "NOT MET  "
@@ -267,8 +288,35 @@ def main(argv=None):
         display_value(r_artifact),
         display_value(r_field),
     )
-    print(line)
-    return 0 if met else 1
+    print(line if run_name is None else "%s, run %s" % (line, display_value(run_name)))
+    return (0 if met else 1), run_name
+
+
+def main(argv=None):
+    ap = Parser(description="Check whether a result meets its target and shows the measured number.")
+    ap.add_argument("--one-run", action="store_true",
+                    help="the results are told as one event: every target says where its run is named, and it must be one run")
+    ap.add_argument("files", nargs="+", metavar="TARGET RESULT",
+                    help="a target (name, unit, compare, threshold) and its result (name, unit, value, artifact, field); "
+                         "with --one-run two or more such pairs")
+    args = ap.parse_args(argv)
+    files = args.files
+    if len(files) % 2 or (len(files) < 4 if args.one_run else len(files) != 2):
+        ap.error("give one target and one result, or two or more such pairs with --one-run")
+    if not args.one_run:
+        return judge(*files)[0]
+
+    verdicts = [judge(target, result, need_run=True) for target, result in zip(files[::2], files[1::2])]
+    runs = [run for _, run in verdicts]
+    status = max(status for status, _ in verdicts)
+    if None in runs:
+        print("RUNS NOT COMPARED  not every result shows its number and its run")
+        return status
+    if len(set(runs)) > 1:
+        print("NOT ONE RUN  %s" % ", ".join(display_value(run) for run in runs))
+        return 1
+    print("ONE RUN  %s: %d results" % (display_value(runs[0]), len(runs)))
+    return status
 
 
 if __name__ == "__main__":
