@@ -650,7 +650,8 @@ def test_chart_08_plots_every_setting_that_ran_and_names_what_did_not(specs):
 # On 2026-12-31 the grey of the small text got lighter in every chart: three new hashes. With the old grey put back into the
 # new specifications, all three give the hashes from before.
 # The same day charts 04 and 05 got colours that a green-blind reader can tell apart, and the legend of chart 05 the names of
-# the two GPUs. With the old colours and without the names, the two hashes from before come out again.
+# the two GPUs. With the old colours and without the names, the two hashes from before come out again. Chart 04 also got one
+# more sentence over it, which its hash leaves out like all words there.
 UNCHANGED = {4: "dff13d8becaef9c838218e86f2d3daa5390b1364b0a90ec1ae9856f92ec76150",
              5: "1429f8fe9be864842bc2ec38676751eb08b70f6dd6905f1956fc993db983adb1",
              6: "d16780a7b98486c5d8c9365c0fa4014f6e045222f21f7c4fc825c7749b664267"}
@@ -671,8 +672,10 @@ def test_chart_02_tells_a_gain_from_the_rest_by_shape_as_well_as_colour(specs):
     after, = [m for m in plot["layer"] if m["encoding"].get("shape")]
     shape, colour = (after["encoding"][k] for k in ("shape", "color"))
     assert shape["field"] == colour["field"] == "dir"
-    for scale in (shape["scale"], colour["scale"]):
-        assert scale["domain"] == ["gain", "loss"] and len(set(scale["range"])) == 2
+    # the key names a blue dot for a gain and an orange diamond for the rest, in this order
+    assert shape["scale"] == {"domain": ["gain", "loss"], "range": ["circle", "diamond"]}
+    assert colour["scale"] == {"domain": ["gain", "loss"], "range": ["#4cc9f0", "#ff9f43"]}
+    assert "Blue dot = after, faster." in " ".join(specs[2]["title"]["subtitle"])
     rest = sum(r["dir"] == "loss" for r in rows)
     assert f"Orange diamond = after, not faster: {rest} of {len(rows)}." in " ".join(specs[2]["title"]["subtitle"])
 
