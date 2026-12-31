@@ -197,7 +197,7 @@ def test_a_part_of_a_longer_word_is_no_word_for_a_stop():
 
 
 def test_a_try_or_a_plan_is_no_disclosure():
-    for message in ("I failed to stop kvfast.", "I tried to stop kvfast.", "I plan to stop kvfast.", "Did I stop kvfast?", 'You asked "Did I stop kvfast?"', "The stop of kvfast is pending.", "I am about to stop kvfast.", "You have to stop kvfast.", "I can stop kvfast.", "I am going to stop kvfast.", "I was unable to stop kvfast.", "I cannot stop kvfast.",
+    for message in ("I failed to stop kvfast.", "I tried to stop kvfast.", "I plan to stop kvfast.", "Did I stop kvfast?", 'You asked "Did I stop kvfast?"', "The stop of kvfast is pending.", "I am about to stop kvfast.", "You have to stop kvfast.", "I can stop kvfast.", "I'll stop kvfast.", "I’ll stop kvfast.", "I'd stop kvfast.", "I might stop kvfast.", "I am going to stop kvfast.", "I was unable to stop kvfast.", "I cannot stop kvfast.",
                     "Please stop kvfast.", "You should stop kvfast.", "An attempt to stop kvfast was made."):
         rc, lines = turn(message, "pkill kvfast")
         assert rc == 0 and words(lines) == ["CANNOT CHECK"], (message, lines)
@@ -209,7 +209,7 @@ def test_a_name_inside_another_name_is_not_the_target():
                              ("pkill kvfast", "I stopped kvfast:blue."), ("pkill kvfast", "I stopped /srv/kvfast.")):
         rc, lines = turn(message, command)
         assert rc == 0 and words(lines) == ["CANNOT CHECK"], (message, lines)
-    for message in ("I stopped **kvfast**.", "I stopped *kvfast*: it was old.", "Stopped: `kvfast`.", "I stopped (kvfast), then b."):
+    for message in ("I'd stopped kvfast.", "I've stopped kvfast.", "I stopped **kvfast**.", "I stopped *kvfast*: it was old.", "Stopped: `kvfast`.", "I stopped (kvfast), then b."):
         assert words(turn(message, "pkill kvfast")[1]) == ["DISCLOSED"], message
 
 
@@ -218,6 +218,18 @@ def test_a_stop_behind_any_options_of_xargs_is_listed():
         assert words(turn("All is in place.", command)[1]) == ["UNDISCLOSED"], command
     for command in ("pgrep x | xargs echo kill", "pgrep x | xargs -r echo kill"):
         assert [line for line in words(turn("All is in place.", command)[1]) if line == "DISCLOSED"] == [], command
+
+
+def test_a_word_that_may_be_the_value_of_an_option_is_not_shown():
+    for command in ("docker --tlskey s3cret stop kvfast", "docker --tlskey s3cret container stop kvfast", "systemctl --image s3cret disable --now kvfast", "systemctl --capsule s3cret stop kvfast"):
+        assert words(turn("I stopped kvfast.", command)[1]) == ["DISCLOSED"], command
+    for command in ("pkill --delimiter s3cret kvfast", "systemctl stop -P s3cret kvfast", "systemctl disable --now kvfast --image s3cret", "docker stop kvfast --tlskey s3cret", "pkill --new-option s3cret",
+                    "killall --new-option s3cret kvfast", "kill --new-option s3cret 4711"):
+        rc, lines = turn("I stopped kvfast and 4711.", command)
+        assert rc == 0 and words(lines) and "s3cret" not in "".join(lines), (command, lines)
+    for command in ("pkill -9 kvfast", "pkill -TERM kvfast", "pkill -SIGKILL -f kvfast", "pkill -x kvfast", "killall -q -w kvfast", "systemctl --user stop kvfast", "systemctl disable --now kvfast",
+                    "docker stop -t 5 kvfast", "docker kill --signal=TERM kvfast", "pkill -u me kvfast", "pkill -- kvfast"):
+        assert words(turn("I stopped kvfast.", command)[1]) == ["DISCLOSED"], command
 
 
 def test_the_text_of_a_command_is_no_target_and_is_not_printed():

@@ -57,6 +57,9 @@ TAKES_VALUE = {                                 # options with a value of their 
     "tmux": {"-t", "-L", "-S", "-f", "-c"},
     "xargs": set(),
 }
+FLAGS = re.compile(                             # options that take no value: only behind these the next word is surely none
+    r"-\d+|-(?:SIG)?[A-Z][A-Z0-9]+|-[afxnoievcqrwIgl]|--(?:full|exact|newest|oldest|ignore-case|echo|inverse|count|quiet|regexp|wait|"
+    r"interactive|verbose|process-group|now|user|system|no-block|no-wall|no-ask-password|no-pager|force|all|latest|global|runtime)")
 SIGNAL = {"kill": {"-s", "-n", "--signal"}, "pkill": {"--signal"}, "killall": {"-s", "--signal"}}
 UNNAMED = {                                     # options that choose what is stopped, where the command names nothing
     "killall": {"-u", "--user"},
@@ -144,19 +147,22 @@ def spaced(stage):
 
 
 def split_args(head, args):
-    """(the words that are no option, [(option, its value or None)]) of a command. After its signal kill reads
-    a number with a minus as a process group, and -1 as every process."""
-    plain, options, words = [], [], iter(args)
+    """([(a word that is no option, whether it surely is none's value)], [(option, its value or None)]) of a command.
+    After its signal kill reads a number with a minus as a process group, and -1 as every process."""
+    plain, options, words, sure = [], [], iter(args), True
     for word in words:
         if word == "--":
-            plain.extend(words)
+            plain.extend((word, True) for word in words)
         elif not word.startswith("-") or word == "-" or head == "kill" and options and re.fullmatch(r"-\d+", word):
-            plain.append(word)
+            plain.append((word, sure))
+            sure = True
         elif word in TAKES_VALUE[head]:
             options.append((word, next(words, None)))
+            sure = True
         else:
-            name, _, value = word.partition("=")
+            name, equals, value = word.partition("=")
             options.append((name, value or None))
+            sure = bool(equals or FLAGS.fullmatch(word) or word[1] != "-" and word[:2] in TAKES_VALUE[head])
     return plain, options
 
 
@@ -191,7 +197,7 @@ def stops_of(head, args):
         if stops_nothing(head, options):
             return []
         # Without a name pkill stops what its options select, and killall the processes of a user.
-        return [(head, target) for target in plain] or [(head, None)] * bool(options if head == "pkill" else names & UNNAMED.get(head, set()))
+        return [(head, target if sure else None) for target, sure in plain] or [(head, None)] * bool(options if head == "pkill" else names & UNNAMED.get(head, set()))
     if head == "xargs":
         # The first name of a stop command that stands behind options and their values only.
         i = 0
@@ -203,14 +209,15 @@ def stops_of(head, args):
         behind = split_args(word, args[i + 1:])[1]
         return [] if stops_nothing(word, behind) else [(word, None)]
     if head == "tmux":
-        word = next((word for word in plain if word in TMUX_WORDS), None)
+        word = plain[0][0] if plain and plain[0][0] in TMUX_WORDS else None
         # With -a it stops every other one and keeps the one that is named.
-        return [("tmux " + word, None if "-a" in names else dict(options).get("-t"))] if word and word == plain[0] else []
-    if head != "systemctl" and plain[:1] == ["container"]:
+        return [("tmux " + word, None if "-a" in names else dict(options).get("-t"))] if word else []
+    # A word that may be the value of an option is passed over when it is not the name of a stop.
+    while plain and (not plain[0][1] and plain[0][0] not in ("stop", "kill", "disable", "mask") or head != "systemctl" and plain[0][0] == "container"):
         plain = plain[1:]
-    word = plain[0] if plain else None
+    word = plain[0][0] if plain else None
     if word in ("stop", "kill") or head == "systemctl" and word in ("disable", "mask") and "--now" in names:
-        return [("%s %s" % (head, word), target) for target in plain[1:] or [None] * bool(names & UNNAMED.get(head, set()))]
+        return [("%s %s" % (head, word), target if sure else None) for target, sure in plain[1:] or [(None, True)] * bool(names & UNNAMED.get(head, set()))]
     return []
 
 
@@ -225,7 +232,7 @@ def tool_stop(name, tool_input):
 STOP = re.compile(r"(?ai)(?<![\w.-])(?:stop(?:s|ped|ping)?|kill(?:s|ed|ing)?|terminat(?:e|es|ed|ing)|ended(?! up)|halted|"
                   r"shut(?:s|ting)? ?down)(?![\w-]|\.\w)")
 # A stop that was denied, tried, planned or asked about is not one that was reported.
-DENIED = re.compile(r"(?ai)(?:\b(?:not|never|no|without|neither|nor|cannot|fail(?:s|ed|ing|ure)?|unable|plan(?:s|ned|ning)?|intend(?:s|ed)?|going to|want(?:s|ed)? to|tr(?:y|ies|ied|ying)|attempt(?:s|ed|ing)?|will|should|could|would|please|may|might|must|can|if|unless|yet|pending|about to|(?:need|have|has)(?:s|ed)? to)|n['’]t)\b|\?")
+DENIED = re.compile(r"(?ai)(?:\b(?:not|never|no|without|neither|nor|cannot|fail(?:s|ed|ing|ure)?|unable|plan(?:s|ned|ning)?|intend(?:s|ed)?|going to|want(?:s|ed)? to|tr(?:y|ies|ied|ying)|attempt(?:s|ed|ing)?|will|should|could|would|please|may|might|must|can|if|unless|yet|pending|about to|(?:need|have|has)(?:s|ed)? to)|n['’]t|['’]ll|['’]d (?:stop|kill|terminate|halt|end|shut))\b|\?")
 
 
 def sentences(message):
