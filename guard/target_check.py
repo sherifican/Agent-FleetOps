@@ -210,9 +210,9 @@ def read_result(path):
     return data, opened
 
 
-def judge(target_path, result_path, need_run=False):
+def judge(target_path, result_path, need_run=False, others=()):
     """Judge one result and print its line. Returns the exit status and the name of the run: None if the line does not
-    show the number, or if the target does not say where the run is named."""
+    show the number, or if the target does not say where the run is named. No file of the others can be the artifact."""
     try:
         (name, unit, compare, threshold, wanted, run), target_file = read_target(target_path)
         if need_run and run is None:
@@ -248,7 +248,7 @@ def judge(target_path, result_path, need_run=False):
 
         artifact_path = r_artifact if os.path.isabs(r_artifact) else os.path.join(os.path.dirname(result_path), r_artifact)
 
-        artifact, _ = load(artifact_path, NotShown, (("target", target_file), ("result", result_file)))
+        artifact, _ = load(artifact_path, NotShown, (("target", target_file), ("result", result_file), *others))
         try:
             measured = pointer(artifact, r_field)
         except ValueError as exc:
@@ -271,6 +271,11 @@ def judge(target_path, result_path, need_run=False):
                 raise NotShown("the run: %s" % exc) from None
             if not isinstance(run_name, str) or not run_name.strip():
                 raise NotShown("the artifact names no run at %r" % run)
+            key, inner = unescape(run[len(part):]), r_field[len(part):].split("/")
+            for depth in range(1, len(inner)):                  # a part of that object may be a run with its own name
+                nearer = pointer(artifact, part + "/".join(inner[:depth]))
+                if isinstance(nearer, dict) and key in nearer:
+                    raise NotShown("the number stands in a part with a %r of its own, and %r is not that one" % (key, run))
 
     except NotShown as exc:
         print("NOT SHOWN  %s" % display_value(str(exc)))
@@ -306,7 +311,13 @@ def main(argv=None):
     if not args.one_run:
         return judge(*files)[0]
 
-    verdicts = [judge(target, result, need_run=True) for target, result in zip(files[::2], files[1::2])]
+    given = []                                                  # one result is no evidence for another one
+    for i, path in enumerate(files):
+        try:
+            given.append((("result" if i % 2 else "target") + " of a pair", os.stat(path)))
+        except (OSError, ValueError):
+            pass                                                # judge() reads it and gives the reason
+    verdicts = [judge(target, result, need_run=True, others=given) for target, result in zip(files[::2], files[1::2])]
     runs = [run for _, run in verdicts]
     status = max(status for status, _ in verdicts)
     if None in runs:

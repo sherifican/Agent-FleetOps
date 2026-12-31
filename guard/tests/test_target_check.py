@@ -285,6 +285,31 @@ def test_a_name_at_the_top_covers_the_whole_file():
     assert rc == 0 and lines[2].startswith("ONE RUN  "), lines
 
 
+def test_a_run_inside_the_named_part_keeps_its_own_name():
+    """One id for the session at the top, and two runs in it with ids of their own."""
+    session = {"id": "session", "runs": [{"id": "a", "decode": 101.5}, {"id": "b", "heat": 71}], "more": {"x": {"decode": 101.5}}}
+    second = (dict(HEAT, field="/runs/1/heat", run="/id"), but(HOT, field="/runs/1/heat"))
+    rc, lines = together((dict(SPEED, run="/id"), RESULT), second, run=session)
+    assert rc == 1 and [line.split("  ")[0] for line in lines] == ["NOT SHOWN", "NOT SHOWN", "RUNS NOT COMPARED"], lines
+    deep = (dict(SPEED, field="/more/x/decode", run="/id"), but(RESULT, field="/more/x/decode"))
+    rc, lines = together(deep, deep, run=session)
+    assert rc == 0, lines                                   # nothing on the way to it has an id
+
+
+def test_the_results_are_no_evidence_for_each_other():
+    speed = dict(RESULT, artifact="result1.json", field="/copy/decode", copy={"id": "x", "heat": 71})
+    heat = dict(HOT, artifact="result0.json", field="/copy/heat", copy={"id": "x", "decode": 101.5})
+    rc, lines = together((dict(SPEED, field="/copy/decode", run="/copy/id"), speed), (dict(HEAT, field="/copy/heat", run="/copy/id"), heat))
+    assert rc == 1 and [line.split("  ")[0] for line in lines] == ["NOT SHOWN", "NOT SHOWN", "RUNS NOT COMPARED"], lines
+
+
+def test_the_result_has_no_say_in_where_the_run_is_named():
+    both = {"box": "same", "runs": ONE["runs"] + OTHER["runs"]}
+    second = (dict(HEAT, field="/runs/1/heat", run="/runs/1/id"), dict(HOT, field="/runs/1/heat", run="/box"))
+    rc, lines = together((SPEED, dict(RESULT, run="/box")), second, run=both)
+    assert rc == 1 and lines[2].startswith("NOT ONE RUN  "), lines
+
+
 def test_a_run_without_a_usable_name_is_not_shown():
     for name in (..., "", "  ", None, 7, True, ["a"], {"a": 1}):
         run = {"runs": [but(ONE["runs"][0], id=name)]}

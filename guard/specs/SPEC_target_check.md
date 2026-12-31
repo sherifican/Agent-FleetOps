@@ -54,15 +54,19 @@ Each target then has to say where the artifact names its run, again as a JSON Po
 
     {"name": "peak heat", "unit": "C", "compare": "<=", "threshold": 80, "field": "/runs/0/heat", "run": "/runs/0/id"}
 
-- The name is read from the artifact. It has to be a string that is not empty, and it must be the same for all pairs.
+- The name is read from the artifact. It has to be a string with more than spaces in it, and it must be the same for all pairs, letter for letter.
 - The number has to stand in the part of the artifact that the name belongs to: `/runs/0/id` covers `/runs/0/heat` and not
-  `/runs/1/heat`. A name at the top, such as `/id`, covers the whole file.
+  `/runs/1/heat`. A name at the top, such as `/id`, covers the whole file, except for a part that has an `id` of its own: a number in
+  there is `NOT SHOWN`, because the nearer name is the one of its run.
 - `run` stands in the target and not in the result. If the one who did the work could choose the place, the name of the
   machine or of the model would do, and that is the same in every run.
+- No target and no result of the call can be the artifact of another pair.
 - A target with a `run` is held to it in a call with one pair too: without a name there, the result is `NOT SHOWN`.
 
 ## What it does not see
 
+- Several runs under one name look like one run, if the parts of the file have no names of their own or call them something else than
+  the target does (`id` at the top, `run_id` below). Point to the name that is nearest to the number.
 - Whether a run name is unique is up to the program that measures. A name such as `test` is the same in every run. A start time
   with seconds or a random id is not.
 
