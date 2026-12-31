@@ -294,6 +294,14 @@ def test_a_run_inside_the_named_part_keeps_its_own_name():
     deep = (dict(SPEED, field="/more/x/decode", run="/id"), but(RESULT, field="/more/x/decode"))
     rc, lines = together(deep, deep, run=session)
     assert rc == 0, lines                                   # nothing on the way to it has an id
+    escaped = {"a/b": "session", "runs": [{"a/b": "a", "decode": 101.5}]}
+    pair = (dict(SPEED, run="/a~1b"), RESULT)
+    rc, lines = together(pair, pair, run=escaped)
+    assert rc == 1 and lines[0].startswith("NOT SHOWN  "), lines
+    plain = {"id": "session", "values": ["id", 101.5]}      # a word in a list is no name
+    pair = (dict(SPEED, field="/values/1", run="/id"), but(RESULT, field="/values/1"))
+    rc, lines = together(pair, pair, run=plain)
+    assert rc == 0, lines
 
 
 def test_the_results_are_no_evidence_for_each_other():
@@ -301,6 +309,13 @@ def test_the_results_are_no_evidence_for_each_other():
     heat = dict(HOT, artifact="result0.json", field="/copy/heat", copy={"id": "x", "decode": 101.5})
     rc, lines = together((dict(SPEED, field="/copy/decode", run="/copy/id"), speed), (dict(HEAT, field="/copy/heat", run="/copy/id"), heat))
     assert rc == 1 and [line.split("  ")[0] for line in lines] == ["NOT SHOWN", "NOT SHOWN", "RUNS NOT COMPARED"], lines
+
+
+def test_a_file_that_is_not_there_is_a_verdict_among_several_pairs():
+    p = subprocess.run([sys.executable, SCRIPT, "--one-run", "no1", "no2", "no3", "no4"], capture_output=True, text=True,
+                       timeout=60, stdin=subprocess.DEVNULL)
+    assert p.returncode == 2 and not p.stderr, p
+    assert [line.split("  ")[0] for line in p.stdout.splitlines()] == ["NOT EVALUATED", "NOT EVALUATED", "RUNS NOT COMPARED"], p
 
 
 def test_the_result_has_no_say_in_where_the_run_is_named():
