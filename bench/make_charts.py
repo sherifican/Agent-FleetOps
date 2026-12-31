@@ -889,7 +889,7 @@ panel3 = {
 # ★ Every pair here must compare the SAME metric. It did not: the box-a cells are
 # metric=generation while the box-b cells were metric=decode, so a "different silicon"
 # picture was really generation-vs-decode. Box-b now uses its generation rows.
-COLOURS4 = ["#c2c8d6", "#199e70", "#e6c229", "#e05cc8"]     # far enough apart for a green-blind reader too
+COLOURS4 = ["#abb0ba", "#08914d", "#f2e35f", "#d025c2"]     # far enough apart for colour-blind readers too; a test measures it
 SIDES4 = ["Box A · August 2026", "Box A · one RTX 5060 Ti", "Box A · both RTX 5060 Ti", "Box B · R9700"]
 p4 = [
     {"model": "gemma4:26b-a4b-it-qat", "side": "Box A · August 2026", "tps": 83.3, "label": ["83.3", "n=1"]},

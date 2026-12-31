@@ -7,7 +7,9 @@ import ast
 import csv
 from decimal import Decimal, ROUND_HALF_UP
 import hashlib
+import itertools
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -654,7 +656,7 @@ def test_chart_08_plots_every_setting_that_ran_and_names_what_did_not(specs):
 # more sentence over it, which its hash leaves out like all words there.
 # Chart 06 got new words that day: it shows speeds, and its title spoke of a power study and of watts. With the old words its
 # hash from before comes out again.
-UNCHANGED = {4: "dff13d8becaef9c838218e86f2d3daa5390b1364b0a90ec1ae9856f92ec76150",
+UNCHANGED = {4: "2239dbd9699e9a173e627b809023f2ecd6c1207077d6af181ebaacfe00850524",
              5: "1429f8fe9be864842bc2ec38676751eb08b70f6dd6905f1956fc993db983adb1",
              6: "f4dbb55120eb4773c6a8d80c0fee5403106553c0584a6803060813d42e25cc39"}
 
@@ -1439,3 +1441,54 @@ def test_the_measurements_page_gives_the_qwen4_power_rows_as_published():
         assert f"ten bars with n=5 each. The two Qwen4 bars are from {day}, on {server} with MTP drafting on." in README
         assert (f"ten stock bars, two of them Qwen4 on Box B from {day}, on {server} and with drafting from the MTP head of its file "
                 "on,") in README
+
+
+# ---------------------------------------------------------------- colours that every reader can tell apart
+# Machado, Oliveira and Fernandes (2009), full strength, on linear RGB.
+SIGHT = {
+    "full": ((1, 0, 0), (0, 1, 0), (0, 0, 1)),
+    "red-blind": ((0.152286, 1.052583, -0.204868), (0.114503, 0.786281, 0.099216), (-0.003882, -0.048116, 1.051998)),
+    "green-blind": ((0.367322, 0.860646, -0.227968), (0.280085, 0.672501, 0.047413), (-0.011820, 0.042940, 0.968881)),
+    "blue-blind": ((1.255528, -0.076749, -0.178779), (-0.078411, 0.930809, 0.147602), (0.004733, 0.691367, 0.303900)),
+}
+
+
+def _seen(colour, sight):
+    """The colour in OKLab, as a reader with this sight gets it."""
+    linear = [c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
+              for c in (int(colour[i:i + 2], 16) / 255 for i in (1, 3, 5))]
+    r, g, b = (min(1, max(0, sum(m * c for m, c in zip(row, linear)))) for row in SIGHT[sight])
+    l, m, s = (x ** (1 / 3) for x in (0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b,
+                                      0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b,
+                                      0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b))
+    return (0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s,
+            1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s,
+            0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s)
+
+
+def _closest_pair(colours, sight):
+    return min(100 * math.dist(_seen(a, sight), _seen(b, sight)) for a, b in itertools.combinations(colours, 2))
+
+
+def _ranges(spec):
+    """Every list of colours that a colour scale of the picture draws with."""
+    if isinstance(spec, dict):
+        colour = spec.get("color")
+        if isinstance(colour, dict) and "range" in colour.get("scale", {}):
+            yield tuple(colour["scale"]["range"])
+    for part in spec.values() if isinstance(spec, dict) else spec if isinstance(spec, list) else ():
+        yield from _ranges(part)
+
+
+@pytest.mark.parametrize("sight", SIGHT)
+@pytest.mark.parametrize("number", [2, 4, 5])
+def test_side_by_side_colours_stay_apart_for_every_reader(specs, number, sight):
+    ranges = set(_ranges(specs[number]))
+    assert ranges
+    for colours in ranges:
+        assert _closest_pair(colours, sight) >= 16, colours
+
+
+def test_the_colour_measure_finds_the_pair_that_was_too_close():
+    assert _closest_pair(["#7f8794", "#199e70"], "green-blind") < 6 < 13 < _closest_pair(["#7f8794", "#199e70"], "full")
+    assert _closest_pair(["#000000", "#ffffff"], "full") == pytest.approx(100, abs=0.1)
