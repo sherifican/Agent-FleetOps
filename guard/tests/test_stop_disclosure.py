@@ -242,9 +242,9 @@ def test_the_text_of_a_command_is_no_target_and_is_not_printed():
     # Whatever this reader takes for the target there, a command that is not plain never shows one.
     for command in ("kill $(echo x # )\ncat s3cret)", "kill $(case a in a) echo s3cret;; esac)", "pkill kvfast >& s3cret", "pkill kvfast <& s3cret", "pkill kvfast >| s3cret",
                     "cat <<E 'a\nb'\npkill s3cret\nE", "cat <<E\nkill s3cret\nE\npkill kvfast", 'pkill "kv\\fast"', "pkill kvfast # s3cret", "pkill $'s3cret'", 'pkill $"s3cret"',
-                    "pkill -f <(cat s3cret)", "pkill 's3cret>b'", "pkill 's3cret;b'"):
+                    "pkill -f <(cat s3cret)", "pkill 's3cret>b'", "pkill 's3cret;b'", "pkill kv@(s3cret)"):
         rc, lines = turn("I stopped kvfast.", command)
-        assert rc == 0 and "s3cret" not in "".join(lines) and set(words(lines)) <= {"CANNOT CHECK"}, (command, lines)
+        assert rc == 0 and "s3cret" not in "".join(lines) and "_GROUP_" not in "".join(lines) and set(words(lines)) <= {"CANNOT CHECK"}, (command, lines)
     for command in ("pkill kvfast 2>/dev/null || true", "pkill kvfast >/dev/null 2>&1", "pkill \\\n  kvfast".replace("\\\n", "\\\n"), "cd /tmp && pkill -f kvfast; sleep 1", "pkill kvfast>log", "pkill>log kvfast", "docker stop kvfast>log 2>&1", "docker stop --time 5 kvfast"):
         rc, lines = turn("I stopped kvfast.", command)
         assert rc == 0 and words(lines) == ["DISCLOSED"], (command, lines)
