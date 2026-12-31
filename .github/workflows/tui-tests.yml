@@ -43,7 +43,7 @@ jobs:
 
   test:
     runs-on: ubuntu-latest
-    timeout-minutes: 150
+    timeout-minutes: 90
     steps:
       # fetch-depth: 0 here too, for the same reason the ref-gate job gives below. The guard suite
       # now contains arms that ask whether a commit hash cited in prose resolves in this
@@ -68,24 +68,50 @@ jobs:
           report="$(mktemp -d)/report.xml"
           python -m pytest -q --junitxml="$report"
           python ../guard/pytest_receipt.py "$report"
-      - name: Guard layer — teeth-prover, contract agreement, unit gates
-        timeout-minutes: 80
+      - name: Guard layer — teeth-prover, contract agreement, documented counts
+        timeout-minutes: 15
         run: |
-          # Root reads and writes whatever a file's mode says, so tests of a refused access skip under it,
-          # and a skip is no failure. This job is not meant to run as root.
-          [ "$(id -u)" -gt 0 ] || { echo "UNMEASURED: the guard tests skip checks when they run as root" >&2; exit 2; }
           python3 guard/teeth_prover.py
           python3 guard/mutation_harness.py --verify-anchors
           python3 guard/contract_agreement.py
-          report="$(mktemp -d)/report.xml"
-          python -m pytest guard/tests/ -q --junitxml="$report"
-          python3 guard/pytest_receipt.py "$report"
           # The documented-count sweep runs HERE and nowhere else, because this job is the only
-          # place both suites can be collected in full. Without the monitor's dependencies the
+          # place where both suites are collected in full. Without the monitor's dependencies the
           # combined check SKIPS — correctly, since a partial collection is a floor, not a total —
           # and a skip is not a pass. That skip is why the banner's combined total sat stale
           # through two count changes: the watcher existed and never got to run.
           python3 guard/doc_count_drift.py
+
+  guards:
+    # The guard tests by themselves, in three parts at the same time. In one step after the monitor suite they had grown to
+    # the 45 minutes that the step had, and the public test of 96f99e9 was cut off there.
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix: { part: [0, 1, 2] }
+    steps:
+      # fetch-depth: 0 for the reason given in the test job.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with: { fetch-depth: 0, persist-credentials: false }
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7
+        with: { python-version: "3.12" }
+      - name: Install dependencies
+        run: |
+          python -m pip install -U pip
+          pip install -r tui/requirements.txt
+      - name: Guard tests, one of three parts
+        timeout-minutes: 40
+        env: { PART: "${{ matrix.part }}" }
+        run: |
+          # Root reads and writes whatever a file's mode says, so tests of a refused access skip under it,
+          # and a skip is no failure. This job is not meant to run as root.
+          [ "$(id -u)" -gt 0 ] || { echo "UNMEASURED: the guard tests skip checks when they run as root" >&2; exit 2; }
+          # Every third file, so that each file is in one part and a new file needs no entry here.
+          mapfile -t files < <(git ls-files -- 'guard/tests/test_*.py' | awk -v part="$PART" 'NR % 3 == part')
+          [ "${#files[@]}" -gt 0 ] || { echo "UNMEASURED: no test file in part $PART" >&2; exit 2; }
+          report="$(mktemp -d)/report.xml"
+          python -m pytest -q --junitxml="$report" "${files[@]}"
+          python3 guard/pytest_receipt.py "$report"
 
   ref-gate:
     runs-on: ubuntu-latest

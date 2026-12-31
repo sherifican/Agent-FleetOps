@@ -300,6 +300,7 @@ STAND_IN = """#!/usr/bin/env bash
 # script is the real one, and every other command succeeds.
 case "$*" in
   "-m pytest "*)
+    printf '%s\n' "$@" > "$ASKED"
     for arg in "$@"; do
       case "$arg" in --junitxml=*) [ -z "$REPORT" ] || printf '%s' "$REPORT" > "${arg#--junitxml=}" ;; esac
     done
@@ -307,6 +308,9 @@ case "$*" in
   *pytest_receipt.py*) exec "$REAL_PY" "$@" ;;
 esac
 """
+
+
+GUARD_STEP = "Guard tests, one of three parts"
 
 
 def _pytest_steps(text=None):
@@ -317,7 +321,7 @@ def _pytest_steps(text=None):
                    for line in step.get("run", "").splitlines())]
 
 
-def _run_step(tmp_path, step, report, pytest_rc=0, uid=1001):
+def _run_step(tmp_path, step, report, pytest_rc=0, uid=1001, part="0", cwd=None):
     for name in ("python", "python3"):
         fake = tmp_path / "bin" / name
         fake.parent.mkdir(exist_ok=True)
@@ -329,17 +333,17 @@ def _run_step(tmp_path, step, report, pytest_rc=0, uid=1001):
     scratch = tmp_path / "scratch"
     scratch.mkdir(exist_ok=True)
     env = dict(os.environ, PATH=str(tmp_path / "bin") + os.pathsep + os.environ["PATH"], REAL_PY=sys.executable,
-               REPORT=report, PYTEST_RC=str(pytest_rc), TMPDIR=str(scratch), RUNNER_TEMP=str(scratch))
+               REPORT=report, PYTEST_RC=str(pytest_rc), TMPDIR=str(scratch), RUNNER_TEMP=str(scratch), PART=part,
+               ASKED=str(tmp_path / "asked"))
     # GitHub runs a step without a `shell:` key as `bash -e <file>`.
     assert "shell" not in step
-    return subprocess.run(["bash", "-e", "-c", step["run"]], cwd=REPO / step.get("working-directory", "."),
+    return subprocess.run(["bash", "-e", "-c", step["run"]], cwd=cwd or REPO / step.get("working-directory", "."),
                           env=env, capture_output=True, text=True, timeout=60)
 
 
 def test_the_workflow_runs_pytest_in_three_steps_so_none_escapes_the_arms_below():
     assert sorted(name for name, _ in _pytest_steps()) == [
-        "Guard layer — teeth-prover, contract agreement, unit gates", "Run the TUI suite at the declared Python floor, "
-        "except the home isolation file", "Run the hermetic suite"]
+        GUARD_STEP, "Run the TUI suite at the declared Python floor, except the home isolation file", "Run the hermetic suite"]
 
 
 def test_the_floor_job_runs_the_monitor_suite_on_the_lowest_supported_python():
@@ -379,7 +383,7 @@ def test_a_workflow_step_fails_when_pytest_exits_0_and_no_test_passed(tmp_path, 
 
 @pytest.mark.parametrize("uid", [0, ""], ids=["root", "unknown"])
 def test_the_guard_step_fails_as_root_because_checks_would_be_skipped(tmp_path, uid):
-    step = dict(_pytest_steps())["Guard layer — teeth-prover, contract agreement, unit gates"]
+    step = dict(_pytest_steps())[GUARD_STEP]
     p = _run_step(tmp_path, step, _suite("3", skipped="1"), uid=uid)
     assert p.returncode == 2 and "root" in p.stderr, p.stdout + p.stderr
     assert "pytest receipt" not in p.stdout
@@ -391,3 +395,60 @@ def test_control_a_workflow_step_passes_with_a_passed_test_and_keeps_a_pytest_fa
         p = _run_step(tmp_path, step, _suite("3"))
         assert p.returncode == 0, name + ":\n" + p.stdout + p.stderr
         assert _run_step(tmp_path, step, _suite("3", "1"), pytest_rc=1).returncode == 1, name
+
+
+# --- the guard tests in parts --------------------------------------------------------------------
+
+def _guards_job():
+    return _require_yaml().safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]["guards"]
+
+
+def _asked(tmp_path, part, cwd=None):
+    """The test files that the guard step hands to pytest in this part."""
+    p = _run_step(tmp_path, dict(_pytest_steps())[GUARD_STEP], _suite("3"), part=str(part), cwd=cwd)
+    assert p.returncode == 0, p.stdout + p.stderr
+    asked = (tmp_path / "asked").read_text().splitlines()
+    return [a for a in asked if not a.startswith("-") and a not in ("pytest",)]
+
+
+def test_the_parts_of_the_guard_job_run_every_test_file_once(tmp_path):
+    job = _guards_job()
+    parts = job["strategy"]["matrix"]["part"]
+    step, = [s for s in job["steps"] if s.get("name") == GUARD_STEP]
+    assert step["env"] == {"PART": "${{ matrix.part }}"} and "if" not in step and "if" not in job
+    assert job["strategy"]["fail-fast"] is False and not any("continue-on-error" in s for s in (job, *job["steps"]))
+    asked = [_asked(tmp_path, part) for part in parts]
+    tracked = subprocess.run(["git", "ls-files", "-z", "--", "guard/tests"], cwd=REPO, capture_output=True, text=True, check=True).stdout.split("\0")
+    # What pytest takes from a folder by itself: both name patterns, at every depth.
+    wanted = [p for p in tracked if re.search(r"/(test_[^/]*|[^/]*_test)\.py$", p)]
+    assert sorted(f for files in asked for f in files) == sorted(wanted) and len(wanted) > 100
+    assert max(map(len, asked)) - min(map(len, asked)) <= 1
+
+
+def test_a_guard_part_without_files_or_outside_a_repository_is_unmeasured(tmp_path):
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    subprocess.run(["git", "init", "-q", str(empty)], check=True)
+    step = dict(_pytest_steps())[GUARD_STEP]
+    for part, cwd in (("0", empty), ("0", tmp_path / "bin"), ("3", None), ("", None)):
+        (tmp_path / "bin").mkdir(exist_ok=True)
+        p = _run_step(tmp_path, step, _suite("3"), part=part, cwd=cwd)
+        assert p.returncode == 2 and "UNMEASURED: no test file in part" in p.stderr, (part, p.stdout + p.stderr)
+        assert not (tmp_path / "asked").exists()
+
+
+def test_the_other_guard_programs_and_the_count_check_still_run_in_the_test_job():
+    jobs = _require_yaml().safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]
+    lines = [line.strip() for step in jobs["test"]["steps"] for line in step.get("run", "").splitlines()]
+    for command in ("python3 guard/teeth_prover.py", "python3 guard/mutation_harness.py --verify-anchors",
+                    "python3 guard/contract_agreement.py", "python3 guard/doc_count_drift.py"):
+        assert lines.count(command) == 1, command
+
+
+def test_the_jobs_with_guard_work_have_the_whole_history_and_python_3_12():
+    jobs = _require_yaml().safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]
+    for name in ("test", "guards"):
+        given = {step["uses"].split("@")[0]: step["with"] for step in jobs[name]["steps"] if "uses" in step}
+        assert given == {"actions/checkout": {"fetch-depth": 0, "persist-credentials": False},
+                         "actions/setup-python": {"python-version": "3.12"}}, name
+        assert any("pip install -r tui/requirements.txt" in step.get("run", "") for step in jobs[name]["steps"]), name
