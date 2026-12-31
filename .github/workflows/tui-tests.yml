@@ -106,11 +106,11 @@ jobs:
           # Root reads and writes whatever a file's mode says, so tests of a refused access skip under it,
           # and a skip is no failure. This job is not meant to run as root.
           [ "$(id -u)" -gt 0 ] || { echo "UNMEASURED: the guard tests skip checks when they run as root" >&2; exit 2; }
-          # Every third file, so that each file is in one part and a new file needs no entry here.
+          # Every third file that pytest would take from the folder, so that each is in one part and a new one needs no entry here.
           # Each command writes a file and ends the step if it fails: a list that breaks off halfway must not pass as a part.
           lists="$(mktemp -d)"
-          git ls-files -- 'guard/tests/test_*.py' > "$lists/all"
-          awk -v part="$PART" 'NR % 3 == part' "$lists/all" > "$lists/part"
+          git ls-files -- guard/tests > "$lists/all"
+          awk -v part="$PART" '/\/(test_[^\/]*|[^\/]*_test)\.py$/ && n++ % 3 == part' "$lists/all" > "$lists/part"
           mapfile -t files < "$lists/part"
           [ "${#files[@]}" -gt 0 ] || { echo "UNMEASURED: no test file in part $PART" >&2; exit 2; }
           report="$(mktemp -d)/report.xml"

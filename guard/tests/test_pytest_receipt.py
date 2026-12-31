@@ -408,7 +408,9 @@ def _asked(tmp_path, part, cwd=None):
     p = _run_step(tmp_path, dict(_pytest_steps())[GUARD_STEP], _suite("3"), part=str(part), cwd=cwd)
     assert p.returncode == 0, p.stdout + p.stderr
     asked = (tmp_path / "asked").read_text().splitlines()
-    return [a for a in asked if not a.startswith("-") and a not in ("pytest",)]
+    options, files = asked[:4], asked[4:]
+    assert options[:3] == ["-m", "pytest", "-q"] and options[3].startswith("--junitxml=") and not any(f.startswith("-") for f in files)
+    return files
 
 
 def test_the_parts_of_the_guard_job_run_every_test_file_once(tmp_path):
@@ -425,6 +427,19 @@ def test_the_parts_of_the_guard_job_run_every_test_file_once(tmp_path):
     wanted = [p for p in tracked if re.search(r"/(test_[^/]*|[^/]*_test)\.py$", p)]
     assert sorted(f for files in asked for f in files) == sorted(wanted) and len(wanted) > 100
     assert max(map(len, asked)) - min(map(len, asked)) <= 1
+
+
+def test_a_guard_part_takes_the_names_that_pytest_takes(tmp_path):
+    repo = tmp_path / "repo"
+    names = ["guard/tests/test_a.py", "guard/tests/b_test.py", "guard/tests/deep/er/test_c.py", "guard/tests/test_d/e_test.py"]
+    others = ["guard/tests/conftest.py", "guard/tests/testing.py", "guard/tests/test_f.txt", "guard/tests/test_d/helper.py", "tui/tests/test_g.py"]
+    for name in names + others:
+        (repo / name).parent.mkdir(parents=True, exist_ok=True)
+        (repo / name).write_text("")
+    (repo / "guard/pytest_receipt.py").write_text((REPO / "guard/pytest_receipt.py").read_text(encoding="utf-8"), encoding="utf-8")
+    subprocess.run("git init -q . && git add .", shell=True, cwd=repo, check=True)
+    asked = [_asked(tmp_path, part, cwd=repo) for part in (0, 1, 2)]
+    assert sorted(f for files in asked for f in files) == sorted(names) and [len(files) for files in asked] == [2, 1, 1]
 
 
 def test_a_guard_part_without_files_or_outside_a_repository_is_unmeasured(tmp_path):
