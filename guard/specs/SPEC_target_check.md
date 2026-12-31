@@ -14,14 +14,14 @@ a number that stands in no file. All of them read like success.
 
     python3 guard/target_check.py target.json result.json
 
-`target.json` is written before the work, by the one who asks. It holds these fields and no other; `field` may be left out:
+`target.json` is written before the work, by the one who asks. It holds these fields and no other; `field` and `run` may be left out:
 
     {"name": "decode speed", "unit": "tok/s", "compare": ">=", "threshold": 100, "field": "/runs/0/decode"}
 
 `compare` is one of `>=`, `>`, `<=`, `<` and `==`. `threshold` is a number. With `field`
 the target says where the number has to stand in the artifact, and a result that points anywhere else is `NOT SHOWN`.
 A `field` that is no JSON Pointer makes the target unusable.
-Without it the writer of the result chooses the place, and the line shows which one it was.
+Without it the writer of the result chooses the place, and the line shows which one it was. `run` is explained below.
 
 `result.json` is written by the one who did the work. It may hold more fields than these; they are not read:
 
@@ -38,13 +38,38 @@ are compared as they are written, not as rounded machine numbers.
 | `MET  ...` | `0` | same name, same unit, the value stands in the artifact, and the comparison holds |
 | `NOT MET  ...` | `1` | the same, and the comparison does not hold |
 | `NOT SHOWN  ...` | `1` | the result does not show the number that was asked for: no value, another name or unit, a value that the artifact does not hold, another field than the target asks for, or an artifact that is missing, cannot be read, or is the target or the result itself |
+| `ONE RUN  ...` | | only with `--one-run`: all numbers are shown and come from the run that is named. The exit status is that of the lines above it |
+| `NOT ONE RUN  ...` | `1` | only with `--one-run`: all numbers are shown, but they come from different runs |
+| `RUNS NOT COMPARED  ...` | | only with `--one-run`: a line above is `NOT SHOWN` or `NOT EVALUATED` |
 | `NOT EVALUATED  ...` | `2` | there is no target to compare with, or the target or the result cannot be used |
 
+## Several numbers that are told as one event
+
+"It wrote 101.5 tokens per second and stayed at 71 °C." Both numbers can be true and stand in a file, and the sentence still
+describes a run that never happened, if the speed is from today and the heat from yesterday. So give all pairs in one call:
+
+    python3 guard/target_check.py --one-run speed.json speed_result.json heat.json heat_result.json
+
+Each target then has to say where the artifact names its run, again as a JSON Pointer:
+
+    {"name": "peak heat", "unit": "C", "compare": "<=", "threshold": 80, "field": "/runs/0/heat", "run": "/runs/0/id"}
+
+- The name is read from the artifact. It has to be a string that is not empty, and it must be the same for all pairs.
+- The number has to stand in the part of the artifact that the name belongs to: `/runs/0/id` covers `/runs/0/heat` and not
+  `/runs/1/heat`. A name at the top, such as `/id`, covers the whole file.
+- `run` stands in the target and not in the result. If the one who did the work could choose the place, the name of the
+  machine or of the model would do, and that is the same in every run.
+- A target with a `run` is held to it in a call with one pair too: without a name there, the result is `NOT SHOWN`.
+
 ## What it does not see
+
+- Whether a run name is unique is up to the program that measures. A name such as `test` is the same in every run. A start time
+  with seconds or a random id is not.
 
 - It does not know how the artifact came to be. A result and an artifact that were both made up agree with each other. Let the
   program that measures write the artifact, and keep it out of the reach of the one who writes the result.
 - Without `field` in the target it cannot know that a number belongs to the name beside it: a result can call the prompt speed
   its decode speed. Give the field when the shape of the artifact is known before the work.
 - It does not know whether the metric was the right one to ask for.
-- One target, one result. For several, run it several times and look at every exit status.
+- Without `--one-run` it takes one target and one result. If you run it several times, look at every exit status. Each call then says nothing
+  about whether the numbers belong together.
