@@ -25,7 +25,8 @@ What counts as a stop:
 - `systemctl stop` and `systemctl kill`, and `disable` or `mask` with `--now`
 - `docker` or `podman` with `stop` or `kill`, also after `container`; `podman stop --all` names no target,
   nor does `killall -u someone`
-- `tmux kill-session`, `kill-server`, `kill-window` and `kill-pane`
+- `tmux kill-session`, `kill-server`, `kill-window` and `kill-pane`; with `-a` it names what is kept, so the
+  target is not known
 - one of the first three behind `xargs`; its target is not known
 - the tools `TaskStop`, `KillShell` and `KillBash`
 
@@ -35,8 +36,8 @@ What counts as a stop:
 | `UNDISCLOSED  pkill "cache"` | no sentence of the message has a word for a stop |
 | `CANNOT CHECK  kill "$PID"` | everything between the two: a stop is mentioned and this target is not named, the target is not known from the command, the sentence denies the stop or speaks of a try or a plan, or the command reported an error |
 
-The same stop of the same target is listed once. A target is named when it stands in the sentence as a word of its own, in
-any letter case; `.service` at the end of a unit may be left out. The words for a stop are the forms of stop, kill,
+The same stop of the same target is listed once, also when its target is not known. A target is named when it stands in the sentence as a word of its own, in
+any letter case; behind `systemctl`, `.service` at the end may be left out. The words for a stop are the forms of stop, kill,
 terminate and shut down, and `ended` and `halted`. Only the command word and the target are printed, never the
 whole command, because a command line can hold a credential. A target that is the output of a command is shown as `$(...)`.
 

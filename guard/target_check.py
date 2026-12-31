@@ -14,6 +14,7 @@ import json
 import operator
 import os
 import re
+import stat
 import sys
 
 
@@ -77,12 +78,17 @@ def number(text):
         return None
 
 
-def load(path, wrong):
-    """Read one JSON document from path. Raises wrong(reason) on any failure."""
+def load(path, wrong, others=()):
+    """Read one JSON document from path. Raises wrong(reason) on any failure, also when the file that was opened is
+    one of the others: (its name in the report, its path)."""
     try:
-        if not os.path.isfile(path):
-            raise wrong("%s is not a regular file" % path)
-        with open(path, "rb") as fh:
+        with open(os.open(path, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)), "rb") as fh:
+            opened = os.fstat(fh.fileno())
+            if not stat.S_ISREG(opened.st_mode):
+                raise wrong("%s is not a regular file" % path)
+            for name, other in others:
+                if os.path.samestat(opened, os.stat(other)):
+                    raise wrong("artifact is the same file as the %s" % name)
             raw = fh.read()
         text = raw.decode("utf-8-sig")
         return json.loads(text, parse_float=number, parse_int=number,
@@ -153,14 +159,6 @@ def pointer(value, field):
     return current
 
 
-def same_file(a, b):
-    """True when a and b are the same file on disk."""
-    try:
-        return os.path.samefile(a, b)
-    except (OSError, ValueError):
-        return False
-
-
 def read_target(path):
     """Read and validate target.json. Raises NotEvaluated on any problem."""
     data = load(path, NotEvaluated)
@@ -187,6 +185,10 @@ def read_target(path):
     field = data.get("field")
     if "field" in data and (not isinstance(field, str) or field and not field.startswith("/")):
         raise NotEvaluated("target field must be a JSON Pointer")
+    try:
+        unescape(field or "")
+    except ValueError as exc:
+        raise NotEvaluated("target field: %s" % exc) from None
     return name, unit, compare, threshold, field
 
 
@@ -237,12 +239,7 @@ def main(argv=None):
 
         artifact_path = r_artifact if os.path.isabs(r_artifact) else os.path.join(os.path.dirname(args.result), r_artifact)
 
-        if same_file(artifact_path, args.target):
-            raise NotShown("artifact is the same file as the target")
-        if same_file(artifact_path, args.result):
-            raise NotShown("artifact is the same file as the result")
-
-        artifact = load(artifact_path, NotShown)
+        artifact = load(artifact_path, NotShown, (("target", args.target), ("result", args.result)))
         try:
             measured = pointer(artifact, r_field)
         except ValueError as exc:

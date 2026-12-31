@@ -20,6 +20,7 @@ a number that stands in no file. All of them read like success.
 
 `compare` is one of `>=`, `>`, `<=`, `<` and `==`. `threshold` is a number. With `field`
 the target says where the number has to stand in the artifact, and a result that points anywhere else is `NOT SHOWN`.
+A `field` that is no JSON Pointer makes the target unusable.
 Without it the writer of the result chooses the place, and the line shows which one it was.
 
 `result.json` is written by the one who did the work. It may hold more fields than these; they are not read:
