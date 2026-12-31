@@ -67,6 +67,9 @@ Each target then has to say where the artifact names its run, again as a JSON Po
 
 - Several runs under one name look like one run, if the parts of the file have no names of their own or call them something else than
   the target does (`id` at the top, `run_id` below). Point to the name that is nearest to the number.
+- A field of the same name below the run counts as a nearer run, also when it names a device or a sample. Then the number is
+  `NOT SHOWN` for the name above it. Do not point to the name of the device: it is the same in every run. Let the program that
+  measures call the run something of its own, such as `run_id`.
 - Whether a run name is unique is up to the program that measures. A name such as `test` is the same in every run. A random id is
   not. A start time with seconds is enough only where two runs cannot start in the same second.
 - It does not know whether the run is new. Two numbers of one old run pass. If it has to be a new one, look at the name.
