@@ -84,7 +84,7 @@ for _number, _r in enumerate(_inventory, 1):
         _invalid(LOG, f"row {_number}: tok_per_sec={_r['tok_per_sec'][:40]!r} is no usable number")
 
 
-BG, FG, MUTED, GRID = "#12141a", "#e8eaf0", "#98a0b3", "#2a2f3a"
+BG, FG, MUTED, GRID = "#12141a", "#e8eaf0", "#b4bbcb", "#2a2f3a"
 FAM = {"qwen": "#4cc9f0", "gemma": "#b5179e", "ornith": "#f7b801", "lfm": "#43e97b",
        "deepseek": "#f56565", "glm": "#9d8df1", "other": "#7f8794"}
 
@@ -823,21 +823,24 @@ p2_text = {
          "encoding": {"text": {"field": "note"}}},
     ],
 }
-DIRSCALE = {"domain": ["gain", "loss"], "range": ["#43e97b", "#f56565"]}
+# Blue and orange, with a shape of their own: green and red are hard to tell apart for a colour-blind reader.
+DIRSCALE = {"domain": ["gain", "loss"], "range": ["#4cc9f0", "#ff9f43"]}
+DIRSHAPE = {"domain": ["gain", "loss"], "range": ["circle", "diamond"]}
 p2_plot = {
     "width": 440, "height": len(p2) * ROWH2,
     "data": {"values": p2},
     "encoding": {"y": {"field": "change", "type": "nominal", "sort": [r["change"] for r in p2],
                        "title": None, "axis": None, "scale": {"paddingInner": 0.25}}},
     "layer": [
-        {"mark": {"type": "rule", "size": 3, "color": "#3a4152"},
+        {"mark": {"type": "rule", "size": 3, "color": "#4a5266"},
          "encoding": {"x": {"field": "lo", "type": "quantitative", "title": "tokens per second",
                             "scale": AB_SCALE, "axis": AB_TICKS},
                       "x2": {"field": "hi"}}},
-        {"mark": {"type": "point", "filled": True, "size": 140, "color": "#6b7280"},
+        {"mark": {"type": "point", "filled": True, "opacity": 1, "size": 140, "color": "#8b93a5"},
          "encoding": {"x": {"field": "before", "type": "quantitative"}}},
-        {"mark": {"type": "point", "filled": True, "size": 200},
+        {"mark": {"type": "point", "filled": True, "opacity": 1, "size": 200},
          "encoding": {"x": {"field": "after", "type": "quantitative"},
+                      "shape": {"field": "dir", "type": "nominal", "scale": DIRSHAPE, "legend": None},
                       "color": {"field": "dir", "type": "nominal", "scale": DIRSCALE, "legend": None}}},
         {"mark": {"type": "text", "align": "left", "dx": 14, "fontSize": 13.5, "fontWeight": "bold"},
          "encoding": {"x": {"field": "hi", "type": "quantitative"}, "text": {"field": "dlabel"},
@@ -847,7 +850,7 @@ p2_plot = {
 panel2 = {
     "title": {"text": f"Speed before and after — {len(p2)} A/B pairs, same task on both sides",
               "subtitle": [*sub2.split("\n"),
-                           f"Grey dot = before. Coloured dot = after. {len(neg)} of {len(p2)} are negatives.",
+                           f"Grey dot = before. Blue dot = after, faster. Orange diamond = after, slower: {len(neg)} of {len(p2)}.",
                            "Rows marked PREFILL are prompt processing, not decode: they share the axis, but the two kinds of speed are not comparable."],
               "anchor": "start", "color": FG, "fontSize": 17, "subtitleColor": MUTED,
               "subtitleFontSize": 11.5},
@@ -855,7 +858,7 @@ panel2 = {
 }
 
 panel3 = {
-    "title": {"text": "Weights on disk vs VRAM actually occupied (box-a, both dGPUs summed)",
+    "title": {"text": "Weights on disk vs VRAM actually occupied (box-a, both RTX 5060 Ti added up)",
               "subtitle": ["Runtime overhead is KV cache + engine and does NOT scale with weight size:",
                            "deepseek-r1:14b takes about twice the size of its 9 GB file.",
                            "File sizes are decimal GB as ollama lists them (23 GB is cut, not rounded), memory is GiB; the bars are all in GiB.",

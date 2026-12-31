@@ -87,7 +87,7 @@ it.
   slower, the prompt far more than the decode (chart 07). This is one sparse model.
 - **A published negative.** The MoE-offload accelerator build was **slower** than stock at both
   offload levels tested (−5.6% at `-ngl 24`, −1.4% at `-ngl 8`). A claimed 64% speed-up did not
-  reproduce. It is on the chart in red because a result that only records wins is not a record.
+  reproduce. It is on the chart in orange because a result that only records wins is not a record.
 
 ## Power and undervolt
 

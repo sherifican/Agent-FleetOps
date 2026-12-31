@@ -647,9 +647,11 @@ def test_chart_08_plots_every_setting_that_ran_and_names_what_did_not(specs):
 # The hash of chart 05 changed once more when a field that nothing drew, the repetitions, left its Qwen4 rows. With that field
 # taken out of the old specification as well, the two are equal.
 # The hash of chart 04 changed with one sentence under its lower half, about which builds differ.
-UNCHANGED = {4: "0fb0baea8f3f463a7295ccc2f4a796fc6994170212864c9c419eb18017e3ea30",
-             5: "1f3b930ddbedf790fd9a299c266f0f12839db42346383dbb45e3fb85c336b821",
-             6: "b3249de780eaf1298af506e97db3ab4c7a5f7f54280c13afb832457b999bac68"}
+# On 2026-12-31 the grey of the small text got lighter in every chart: three new hashes. With the old grey put back into the
+# new specifications, all three give the hashes from before.
+UNCHANGED = {4: "2cbfc9c0840fee8cbc62aec19cf417588a9f9d109b7220616fe5327d3fa43d81",
+             5: "104997aa7ff255723b0e9683ba6ae9131a1eda1efb752a0e20d30898db8fcca4",
+             6: "d16780a7b98486c5d8c9365c0fa4014f6e045222f21f7c4fc825c7749b664267"}
 
 
 @pytest.mark.parametrize("number", UNCHANGED)
