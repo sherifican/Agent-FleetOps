@@ -186,6 +186,8 @@ def test_a_target_can_say_where_the_number_has_to_stand():
     assert rc == 1 and line.startswith("NOT SHOWN  ") and "/runs/0/prompt" in line, line
     assert check(but(TARGET, field="/runs/0/decode"))[0] == 0
     assert check(but(TARGET, field=""), but(RESULT, field=""), "101.5")[0] == 0
+    rc, line = check(but(TARGET, field=""))
+    assert rc == 1 and line.startswith("NOT SHOWN  "), line
     for field in (None, 3, "runs/0/decode", "/runs/0~", "/a~2b"):
         rc, line = check(but(TARGET, field=field))
         assert rc == 2 and line.startswith("NOT EVALUATED  "), (field, line)

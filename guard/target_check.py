@@ -80,19 +80,19 @@ def number(text):
 
 def load(path, wrong, others=()):
     """Read one JSON document from path. Raises wrong(reason) on any failure, also when the file that was opened is
-    one of the others: (its name in the report, its path)."""
+    one of the others: (its name in the report, what os.fstat said when it was opened)."""
     try:
         with open(os.open(path, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)), "rb") as fh:
             opened = os.fstat(fh.fileno())
             if not stat.S_ISREG(opened.st_mode):
                 raise wrong("%s is not a regular file" % path)
             for name, other in others:
-                if os.path.samestat(opened, os.stat(other)):
+                if os.path.samestat(opened, other):
                     raise wrong("artifact is the same file as the %s" % name)
             raw = fh.read()
         text = raw.decode("utf-8-sig")
         return json.loads(text, parse_float=number, parse_int=number,
-                          parse_constant=no_constant, object_pairs_hook=unique)
+                          parse_constant=no_constant, object_pairs_hook=unique), opened
     except UnicodeDecodeError as exc:
         raise wrong("%s: not UTF-8 at byte %d" % (path, exc.start)) from None
     except (OSError, ValueError, ArithmeticError, RecursionError, MemoryError) as exc:
@@ -161,7 +161,7 @@ def pointer(value, field):
 
 def read_target(path):
     """Read and validate target.json. Raises NotEvaluated on any problem."""
-    data = load(path, NotEvaluated)
+    data, opened = load(path, NotEvaluated)
     if not isinstance(data, dict):
         raise NotEvaluated("target is not a JSON object")
     for key in TARGET_FIELDS:
@@ -189,15 +189,15 @@ def read_target(path):
         unescape(field or "")
     except ValueError as exc:
         raise NotEvaluated("target field: %s" % exc) from None
-    return name, unit, compare, threshold, field
+    return (name, unit, compare, threshold, field), opened
 
 
 def read_result(path):
     """Read result.json. Raises NotEvaluated only when the document is not a JSON object."""
-    data = load(path, NotEvaluated)
+    data, opened = load(path, NotEvaluated)
     if not isinstance(data, dict):
         raise NotEvaluated("result is not a JSON object")
-    return data
+    return data, opened
 
 
 def main(argv=None):
@@ -207,8 +207,8 @@ def main(argv=None):
     args = ap.parse_args(argv)
 
     try:
-        name, unit, compare, threshold, wanted = read_target(args.target)
-        result = read_result(args.result)
+        (name, unit, compare, threshold, wanted), target_file = read_target(args.target)
+        result, result_file = read_result(args.result)
     except NotEvaluated as exc:
         print("NOT EVALUATED  %s" % display_value(str(exc)))
         return 2
@@ -239,7 +239,7 @@ def main(argv=None):
 
         artifact_path = r_artifact if os.path.isabs(r_artifact) else os.path.join(os.path.dirname(args.result), r_artifact)
 
-        artifact = load(artifact_path, NotShown, (("target", args.target), ("result", args.result)))
+        artifact, _ = load(artifact_path, NotShown, (("target", target_file), ("result", result_file)))
         try:
             measured = pointer(artifact, r_field)
         except ValueError as exc:

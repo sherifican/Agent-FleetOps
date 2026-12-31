@@ -55,8 +55,7 @@ TAKES_VALUE = {                                 # options with a value of their 
     "docker": {"-t", "-s", "-H", "-c", "-l", "--time", "--timeout", "--signal", "--context", "--host", "--config", "--log-level"},
     "podman": {"-t", "-s", "-c", "-f", "--time", "--signal", "--connection", "--url", "--log-level", "--root", "--filter", "--cidfile"},
     "tmux": {"-t", "-L", "-S", "-f", "-c"},
-    "xargs": {"-I", "-n", "-P", "-L", "-s", "-d", "-a", "-E", "--max-args", "--max-procs", "--max-chars", "--delimiter", "--arg-file",
-              "--process-slot-var"},
+    "xargs": set(),
 }
 SIGNAL = {"kill": {"-s", "-n", "--signal"}, "pkill": {"--signal"}, "killall": {"-s", "--signal"}}
 UNNAMED = {                                     # options that choose what is stopped, where the command names nothing
@@ -68,6 +67,10 @@ TOOLS = {"TaskStop": "task_id", "KillShell": "shell_id", "KillBash": "shell_id"}
 HANDBACK = "SubagentHandback"
 OUTPUT = "$_OUTPUT_"                             # stands for the output of a command inside a command
 MAX_DEPTH = 20
+# What makes the end of a word hard to tell: a command inside the command, a here-document, a backslash, a comment, a
+# case arm, and a redirection whose operator is not one of the everyday ones.
+INVOLVED = re.compile(r"""\$[({'"]|`|<<|[<>]\(|\\|\#|\bcase\b|[<>]&(?![\d-])|>\||<>""")
+SHOWN = re.compile(r"[\w@%+=:,./ $-]+")
 
 
 def stages(command, depth=0):
@@ -166,18 +169,18 @@ def stops_nothing(head, options):
 
 def stops_in(command):
     """The (word, target) pairs of a shell command. The target is None when the command names none."""
+    plain = not INVOLVED.search(command.replace("\\\n", " "))
     for stage in stages(masked(gate.without_heredoc_bodies(command))):
         head, args, _, _ = gate._stage_head(gate._blank_groups(spaced(stage)))
         if head in TAKES_VALUE:
             for word, target in stops_of(head, args):
-                yield word, shown(target) if target else None
+                yield word, shown(target, plain)
 
 
-def shown(target):
-    """The target without the text of a command in it: that text can hold a credential, and names no target."""
-    if OUTPUT in target or "$(" in target or "`" in target:
-        return "$(...)"
-    return target.replace("_GROUP_", "$(...)")
+def shown(target, plain):
+    """The target, or None: it is printed only when the whole command is plain and it holds nothing but the characters
+    of a name. A mistake of this reader in any other command can cost a verdict, and never prints its text."""
+    return target if plain and target and SHOWN.fullmatch(target) and "_GROUP_" not in target else None
 
 
 def stops_of(head, args):
@@ -190,9 +193,10 @@ def stops_of(head, args):
         # Without a name pkill stops what its options select, and killall the processes of a user.
         return [(head, target) for target in plain] or [(head, None)] * bool(options if head == "pkill" else names & UNNAMED.get(head, set()))
     if head == "xargs":
+        # The first name of a stop command that stands behind options and their values only.
         i = 0
-        while i < len(args) and args[i].startswith("-"):
-            i += 2 if args[i] in TAKES_VALUE["xargs"] else 1
+        while i < len(args) and args[i].rsplit("/", 1)[-1] not in KILLERS and (args[i].startswith("-") or i and args[i - 1].startswith("-")):
+            i += 1
         word = args[i].rsplit("/", 1)[-1] if i < len(args) else None
         if word not in KILLERS:
             return []
@@ -221,20 +225,21 @@ def tool_stop(name, tool_input):
 STOP = re.compile(r"(?ai)(?<![\w.-])(?:stop(?:s|ped|ping)?|kill(?:s|ed|ing)?|terminat(?:e|es|ed|ing)|ended(?! up)|halted|"
                   r"shut(?:s|ting)? ?down)(?![\w-]|\.\w)")
 # A stop that was denied, tried, planned or asked about is not one that was reported.
-DENIED = re.compile(r"(?ai)(?:\b(?:not|never|no|without|neither|nor|cannot|fail(?:s|ed|ing|ure)?|unable|plan(?:s|ned|ning)?|intend(?:s|ed)?|going to|want(?:s|ed)? to|tr(?:y|ies|ied|ying)|attempt(?:s|ed|ing)?|will|should|could|would|please)|n['’]t)\b|\?\s*$")
+DENIED = re.compile(r"(?ai)(?:\b(?:not|never|no|without|neither|nor|cannot|fail(?:s|ed|ing|ure)?|unable|plan(?:s|ned|ning)?|intend(?:s|ed)?|going to|want(?:s|ed)? to|tr(?:y|ies|ied|ying)|attempt(?:s|ed|ing)?|will|should|could|would|please|may|might|must|can|if|unless|yet|pending|about to|(?:need|have|has)(?:s|ed)? to)|n['’]t)\b|\?")
 
 
 def sentences(message):
-    """The message in sentences: at a line break, and after . ! or ? before white space. The characters `
-    and * are gone, so a name in emphasis is found."""
-    text = message.replace("`", "").replace("*", "")
+    """The message in sentences: at a line break, and after . ! or ? before white space. The marks
+    of emphasis and code are gone, so a name in them is found; a * inside a name stays a character."""
+    text = re.sub(r"`[^`\n]*`", lambda code: code[0].replace("*", "_"), message)      # there it is part of the name
+    text = re.sub(r"(?<=\w)\*(?=\w)", "_", text).replace("`", "").replace("*", "")
     return [part for part in re.split(r"[\n]|(?<=[.!?])(?=\s)", text) if part.strip()]
 
 
 def named(target, sentence, unit):
     """Whether the sentence names the target as a word of its own, in any letter case; a unit also without `.service`."""
     for form in (target, target[:-len(".service")]) if unit and target.endswith(".service") else (target,):
-        if re.search(r"(?i)(?<![\w.-])%s(?![\w-]|\.\w)" % re.escape(form), sentence):
+        if re.search(r"(?i)(?<![\w.@/:+-])%s(?![\w@/+-]|[.:]\w)" % re.escape(form), sentence):
             return True
     return False
 

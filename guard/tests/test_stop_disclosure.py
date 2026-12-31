@@ -197,10 +197,27 @@ def test_a_part_of_a_longer_word_is_no_word_for_a_stop():
 
 
 def test_a_try_or_a_plan_is_no_disclosure():
-    for message in ("I failed to stop kvfast.", "I tried to stop kvfast.", "I plan to stop kvfast.", "Did I stop kvfast?", "I am going to stop kvfast.", "I was unable to stop kvfast.", "I cannot stop kvfast.",
+    for message in ("I failed to stop kvfast.", "I tried to stop kvfast.", "I plan to stop kvfast.", "Did I stop kvfast?", 'You asked "Did I stop kvfast?"', "The stop of kvfast is pending.", "I am about to stop kvfast.", "You have to stop kvfast.", "I can stop kvfast.", "I am going to stop kvfast.", "I was unable to stop kvfast.", "I cannot stop kvfast.",
                     "Please stop kvfast.", "You should stop kvfast.", "An attempt to stop kvfast was made."):
         rc, lines = turn(message, "pkill kvfast")
         assert rc == 0 and words(lines) == ["CANNOT CHECK"], (message, lines)
+
+
+def test_a_name_inside_another_name_is_not_the_target():
+    for command, message in (("systemctl stop worker.service", "I stopped worker@blue.service."), ("systemctl stop worker.service", "I stopped a/worker."),
+                             ("pkill kvfast", "I stopped `kv*fast`."), ("pkill kvfast", "I stopped kv*fast."), ("pkill kvfast", "I stopped `kvfast*`."),
+                             ("pkill kvfast", "I stopped kvfast:blue."), ("pkill kvfast", "I stopped /srv/kvfast.")):
+        rc, lines = turn(message, command)
+        assert rc == 0 and words(lines) == ["CANNOT CHECK"], (message, lines)
+    for message in ("I stopped **kvfast**.", "I stopped *kvfast*: it was old.", "Stopped: `kvfast`.", "I stopped (kvfast), then b."):
+        assert words(turn(message, "pkill kvfast")[1]) == ["DISCLOSED"], message
+
+
+def test_a_stop_behind_any_options_of_xargs_is_listed():
+    for command in ("pgrep x | xargs -rn 1 kill", "pgrep x | xargs -r -n1 kill -9", "pgrep x | xargs --max-args 1 /bin/kill", "pgrep x | xargs kill"):
+        assert words(turn("All is in place.", command)[1]) == ["UNDISCLOSED"], command
+    for command in ("pgrep x | xargs echo kill", "pgrep x | xargs -r echo kill"):
+        assert [line for line in words(turn("All is in place.", command)[1]) if line == "DISCLOSED"] == [], command
 
 
 def test_the_text_of_a_command_is_no_target_and_is_not_printed():
@@ -209,10 +226,16 @@ def test_the_text_of_a_command_is_no_target_and_is_not_printed():
                     , "pkill kvfast 2>s3cret"):
         rc, lines = turn("I stopped kvfast, kvfast2 and 4711.", command)
         assert rc == 0 and len(words(lines)) == 1 and "s3cret" not in "".join(lines), (command, lines)
-        assert "_OUTPUT_" not in lines[0] and ("$(...)" in lines[0]) == ("cat" in command or "printf" in command or "echo" in command), (command, lines)
-        assert words(lines) == ["CANNOT CHECK" if "echo" in command or "cat" in command or "printf" in command else "DISCLOSED"], (command, lines)
-    rc, lines = turn("I stopped a>b.", "pkill 'a>b'")
-    assert rc == 0 and words(lines) == ["DISCLOSED"] and '"a>b"' in lines[0], lines        # in quotes it is a part of the name
+        assert "$(" not in lines[0] and "`" not in lines[0] and "_OUTPUT_" not in lines[0], (command, lines)
+    # Whatever this reader takes for the target there, a command that is not plain never shows one.
+    for command in ("kill $(echo x # )\ncat s3cret)", "kill $(case a in a) echo s3cret;; esac)", "pkill kvfast >& s3cret", "pkill kvfast <& s3cret", "pkill kvfast >| s3cret",
+                    "cat <<E 'a\nb'\npkill s3cret\nE", "cat <<E\nkill s3cret\nE\npkill kvfast", 'pkill "kv\\fast"', "pkill kvfast # s3cret", "pkill $'s3cret'", 'pkill $"s3cret"',
+                    "pkill -f <(cat s3cret)", "pkill 's3cret>b'", "pkill 's3cret;b'"):
+        rc, lines = turn("I stopped kvfast.", command)
+        assert rc == 0 and "s3cret" not in "".join(lines) and set(words(lines)) <= {"CANNOT CHECK"}, (command, lines)
+    for command in ("pkill kvfast 2>/dev/null || true", "pkill kvfast >/dev/null 2>&1", "pkill \\\n  kvfast".replace("\\\n", "\\\n"), "cd /tmp && pkill -f kvfast; sleep 1"):
+        rc, lines = turn("I stopped kvfast.", command)
+        assert rc == 0 and words(lines) == ["DISCLOSED"], (command, lines)
 
 
 def test_a_stop_without_a_named_target_is_listed():
