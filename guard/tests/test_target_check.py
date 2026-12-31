@@ -341,7 +341,7 @@ def test_every_target_has_to_say_where_the_run_is_named():
 
 def test_nothing_evaluated_wins_over_a_finding():
     rc, lines = together((SPEED, but(RESULT, value=102)), ("{", HOT), run=ONE)
-    assert rc == 2 and len(lines) == 3, lines
+    assert rc == 2 and [line.split("  ")[0] for line in lines] == ["NOT SHOWN", "NOT EVALUATED", "RUNS NOT COMPARED"], lines
 
 
 def test_a_single_result_is_held_to_the_run_of_its_target():

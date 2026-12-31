@@ -8,7 +8,8 @@ target.json holds name, unit, compare and threshold, and may hold the field and 
 artifact and field. The value is read from the artifact and must be the same number. With --one-run the values must also come
 from one run, whose name stands where each target says. See guard/specs/SPEC_target_check.md.
 
-Exit: 0 MET (and ONE RUN) · 1 NOT MET, NOT SHOWN or NOT ONE RUN · 2 NOT EVALUATED.
+Exit: 0 MET · 1 NOT MET, NOT SHOWN or NOT ONE RUN · 2 NOT EVALUATED. With several pairs the worst line decides; ONE RUN and
+RUNS NOT COMPARED add nothing to it.
 """
 import argparse
 import decimal
