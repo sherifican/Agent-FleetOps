@@ -413,10 +413,12 @@ def _asked(tmp_path, part, cwd=None):
 
 def test_the_parts_of_the_guard_job_run_every_test_file_once(tmp_path):
     job = _guards_job()
+    # The whole strategy, so that no part can be left out or made optional beside the list of parts.
+    assert job["strategy"] == {"fail-fast": False, "matrix": {"part": [0, 1, 2]}}
     parts = job["strategy"]["matrix"]["part"]
     step, = [s for s in job["steps"] if s.get("name") == GUARD_STEP]
     assert step["env"] == {"PART": "${{ matrix.part }}"} and "if" not in step and "if" not in job
-    assert job["strategy"]["fail-fast"] is False and not any("continue-on-error" in s for s in (job, *job["steps"]))
+    assert not any("continue-on-error" in s for s in (job, *job["steps"]))
     asked = [_asked(tmp_path, part) for part in parts]
     tracked = subprocess.run(["git", "ls-files", "-z", "--", "guard/tests"], cwd=REPO, capture_output=True, text=True, check=True).stdout.split("\0")
     # What pytest takes from a folder by itself: both name patterns, at every depth.
@@ -430,11 +432,22 @@ def test_a_guard_part_without_files_or_outside_a_repository_is_unmeasured(tmp_pa
     empty.mkdir()
     subprocess.run(["git", "init", "-q", str(empty)], check=True)
     step = dict(_pytest_steps())[GUARD_STEP]
-    for part, cwd in (("0", empty), ("0", tmp_path / "bin"), ("3", None), ("", None)):
-        (tmp_path / "bin").mkdir(exist_ok=True)
+    for part, cwd in (("0", empty), ("3", None), ("", None)):
         p = _run_step(tmp_path, step, _suite("3"), part=part, cwd=cwd)
         assert p.returncode == 2 and "UNMEASURED: no test file in part" in p.stderr, (part, p.stdout + p.stderr)
-        assert not (tmp_path / "asked").exists()
+    assert _run_step(tmp_path, step, _suite("3"), cwd=tmp_path / "bin").returncode == 128       # git: not a repository
+    assert not (tmp_path / "asked").exists()
+
+
+@pytest.mark.parametrize("program,body", [("git", "echo guard/tests/test_pytest_receipt.py; exit 128"),
+                                          ("awk", "echo guard/tests/test_pytest_receipt.py; exit 42")])
+def test_a_list_of_files_that_breaks_off_ends_the_guard_part(tmp_path, program, body):
+    fake = tmp_path / "bin" / program
+    fake.parent.mkdir()
+    fake.write_text("#!/bin/sh\n%s\n" % body)
+    fake.chmod(0o755)
+    p = _run_step(tmp_path, dict(_pytest_steps())[GUARD_STEP], _suite("3"))
+    assert p.returncode == int(body.split()[-1]) and not (tmp_path / "asked").exists(), p.stdout + p.stderr
 
 
 def test_the_other_guard_programs_and_the_count_check_still_run_in_the_test_job():
