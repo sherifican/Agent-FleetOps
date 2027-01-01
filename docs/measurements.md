@@ -106,8 +106,8 @@ chart 08 to themselves.
 
 Model-swap (30.7B dense → 25.2B MoE): **+376.2%** / **+373.7%** / **+295.1%** tok/s on 18-issue
 corroborate (21 → 100), the 9.3K-tok artifact (19 → 90), and the 5-seeded-bug review (20.4 → 80.6).
-Group mean **+348.3%**. Seeded-bug recall on the two sets the chart labels: 18/18 vs 16/18 and 5/5 vs
-4/5; the long-artifact row is quality parity. Auditor wall-clock on the 5-bug set: 41.2s → 20.5s.
+Group mean **+348.3%**. Seeded-bug recall on the two sets the chart labels: 16/18 → 18/18 and 4/5 →
+5/5; the long-artifact row is quality parity. Auditor wall-clock on the 5-bug set: 41.2s → 20.5s.
 
 Same-model tuning, three rows: **+13.1%** speculative decoding on qwen3-coder:30b (95.6 → 108.1
 tok/s, n=2, same prompt), and **−1.4%** and **−5.6%** on llama.cpp `pp2048` prefill (stock vs

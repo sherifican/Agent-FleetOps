@@ -211,7 +211,7 @@ def test_the_old_claim_about_one_file_does_not_come_back():
     assert "is not the card" not in text
     charts = (REPO / "bench" / "make_charts.py").read_text(encoding="utf-8")
     assert "The two boxes hold two different files as qwen3.8:27b, and only the one on Box B is set to draft tokens" in charts
-    assert "other card, other file, likely drafting" in charts
+    assert "two RTX 5060 Ti → R9700 · other file, likely drafting" in charts
     old = [line for line in README.splitlines() if "nothing about the model or its flags" in line]
     assert len(old) == 1 and "Correction, 2026-12-29" in old[0]
 

@@ -647,23 +647,25 @@ def _ornith(layers, *builds):
     return stock, accelerated
 
 
+# The log gives no card for 31b: its weights do not fit one of them, and where the rest was is not recorded.
+_GEMMA_PLACES = "card not recorded → one RTX 5060 Ti"
 _LONG = "long-artifact bench: 9.3K-tok input", "num_ctx 16384"
 
 
 ab = [
-    ("gemma4 31b→26b-a4b · 18-issue corroborate", *_gemma(("corroborate bench: 16/18",), ("corroborate bench: 18 seeded issues", "18/18 recall")), "swap", "same task · 18/18 vs 16/18"),
-    ("gemma4 31b→26b-a4b · 9.3K-tok artifact", *_gemma(_LONG, (*_LONG, "quality parity with 31b")), "swap", "same task · quality parity"),
-    ("gemma4 31b→26b-a4b · 5-seeded-bug review", *_gemma(("auditor bench: same 5-seeded-bug review", "4/5"), ("auditor bench: 5-seeded-bug code review", "5/5 + 4 bonus")), "swap", "same task · 5/5 vs 4/5"),
+    ("gemma4 31b→26b-a4b · 18-issue corroborate", *_gemma(("corroborate bench: 16/18",), ("corroborate bench: 18 seeded issues", "18/18 recall")), "swap", f"{_GEMMA_PLACES} · found 16/18 → 18/18"),
+    ("gemma4 31b→26b-a4b · 9.3K-tok artifact", *_gemma(_LONG, (*_LONG, "quality parity with 31b")), "swap", f"{_GEMMA_PLACES} · quality parity"),
+    ("gemma4 31b→26b-a4b · 5-seeded-bug review", *_gemma(("auditor bench: same 5-seeded-bug review", "4/5"), ("auditor bench: 5-seeded-bug code review", "5/5 + 4 bonus")), "swap", f"{_GEMMA_PLACES} · found 4/5 → 5/5"),
     ("qwen3-coder:30b · spec-decode ngram-mod",
      *(_logged("qwen3-coder:30b", "generation", "box-a", "both-dgpu", *clauses)
        for clauses in (("llama.cpp --spec-type none (baseline)",), ("llama.cpp --spec-type ngram-mod", "same model/prompt as baseline row"))),
-     "tune", "same model + same prompt"),
-    ("Ornith-35B-A3B · MoE accel (-ngl 8) · PREFILL pp2048", *_ornith(8, "STOCK build", "ACCELERATOR build (tie with stock)"), "tune", "claimed win did NOT reproduce"),
-    ("Ornith-35B-A3B · MoE accel (-ngl 24) · PREFILL", *_ornith(24, "STOCK build", "MoE-offload ACCELERATOR build (~6% slower than stock)"), "tune", "claimed win did NOT reproduce"),
+     "tune", "both RTX 5060 Ti · same model + same prompt"),
+    ("Ornith-35B-A3B · MoE accel (-ngl 8) · PREFILL pp2048", *_ornith(8, "STOCK build", "ACCELERATOR build (tie with stock)"), "tune", "one RTX 5060 Ti · claimed win did NOT reproduce"),
+    ("Ornith-35B-A3B · MoE accel (-ngl 24) · PREFILL", *_ornith(24, "STOCK build", "MoE-offload ACCELERATOR build (~6% slower than stock)"), "tune", "one RTX 5060 Ti · claimed win did NOT reproduce"),
     ("qwen3.8:27b · 2×16GB over PCIe → one 32GB card",
      *(_logged("qwen3.8:27b", "generation", *place, "2026-08-21 same-prompt device matrix") for place in (("box-a", "both-dgpu"), ("box-b", "dgpu-b"))),
-     "place", "same prompt + tag · other card, other file, likely drafting"),
-    (f"{QWEN4} UD-IQ4_XS · one 16 GB card → both",
+     "place", "two RTX 5060 Ti → R9700 · other file, likely drafting"),
+    (f"{QWEN4} UD-IQ4_XS · one RTX 5060 Ti → both",
      float(_qwen4_bench("decode", "box-a", "dgpu-a", "UD-IQ4_XS", QWEN4_ONE_CARD_LAYERS)["tok_per_sec"]),
      float(_qwen4_bench("decode", "box-a", "both-dgpu", "UD-IQ4_XS")["tok_per_sec"]),
      "cards", f"same file, other day · one card: {QWEN4_ONE_CARD_LAYERS} layers' experts on the CPU"),

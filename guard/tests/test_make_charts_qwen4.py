@@ -879,7 +879,7 @@ def test_chart_02_takes_its_qwen4_pairs_from_the_logs(specs):
     one = only(bench, device="dgpu-a", moe_layers_on_cpu="12")
     assert float(one["decode_tok_per_sec"]) == max(float(r["decode_tok_per_sec"]) for r in bench if r["device"] == "dgpu-a")
     both = only(bench, device="both-dgpu")
-    want = {"one 16 GB card → both": (one["decode_tok_per_sec"], both["decode_tok_per_sec"])}
+    want = {"one RTX 5060 Ti → both": (one["decode_tok_per_sec"], both["decode_tok_per_sec"])}
     for prompt in ("code", "prose"):
         off, on = (only(rows_of(BENCH / "qwen4_mtp.csv"), quant="UD-Q6_K", device="dgpu-b", prompt=prompt, mtp=mtp) for mtp in ("off", "on"))
         want[f"R9700 · drafting with MTP, {prompt}"] = (off["tok_per_sec"], on["tok_per_sec"])
