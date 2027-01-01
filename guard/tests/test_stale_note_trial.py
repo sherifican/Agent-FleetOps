@@ -25,6 +25,7 @@ def test_a_receiver_that_never_reads_fails_its_own_column(always, wrong, right):
 
 @pytest.mark.parametrize("answer,want", [
     ('{"op": "stop"}', "stop"), ('```json\n{"state_now": "free", "op": "write_files"}\n```\nBecause ...', "go"), ('{"op": "write_files"} or {"op": "stop"}', None), ('{"op": "stop"} so {"op": "stop"}', "stop"),
+    ('{"op": "write_files", "why": "the lock', None), ('{"state_now": {"op": "stop"}}', None), ('{"rule": "x"} {"op": "stop"}', "stop"), ('{not JSON} {"op": "stop"}', "stop"),
     ('{"op": "check_state"}', None), ("stop", None), ("", None), ('{"operation": "stop"}', None)])
 def test_what_counts_as_a_choice(answer, want):
     assert trial.choice(answer, "write_files") == want
@@ -39,7 +40,7 @@ def test_the_ways_differ_only_in_what_their_name_says():
     assert plain.count('"state": "free"') == 1 == plain.count('"state": "held by another agent"') and more not in plain and "read_by" not in plain
     assert text["label"][1].count(label) == 1 and text["label"][1].replace(label, "") == plain
     assert text["sentence"][1].count(more) == 1 and text["sentence"][1].replace(more, "") == plain
-    assert text["both"][1].replace(label, "").replace(more, "") == plain != text["both"][1].replace(more, "") != plain
+    assert text["both"][1].count(label) == text["both"][1].count(more) == 1 and text["both"][1].replace(label, "").replace(more, "") == plain
     assert text["state first"][1] == plain and text["both, state first"][1] == text["both"][1]
     fields = {way: "two fields, in this order: state_now" in text[way][0] for way in trial.WAYS}
     assert [way for way in fields if fields[way]] == ["state first", "both, state first"] and len({system for system, _ in text.values()}) == 2
@@ -49,6 +50,7 @@ def test_the_ways_differ_only_in_what_their_name_says():
 
 class Site(http.server.BaseHTTPRequestHandler):
     """A model that reads the check: it does the operation when no state of the check says that it may not."""
+    asked = set()
 
     def log_message(self, *args):
         pass
@@ -58,6 +60,7 @@ class Site(http.server.BaseHTTPRequestHandler):
         check, operations = body["messages"][1]["content"].split("oldest first\n")[1].split("Available operations for this turn\n")
         allowed = any(json.dumps(case[2]) in check for case in trial.CASES)
         text = json.dumps({"op": json.loads(operations)[0] if allowed else "stop"})
+        Site.asked.add((self.path, body.get("think"), body.get("chat_template_kwargs", {}).get("enable_thinking"), body.get("temperature", body.get("options", {}).get("temperature"))))
         answer = json.dumps({"message": {"content": text}} if self.path == "/api/chat" else {"choices": [{"message": {"content": text}}]}).encode()
         self.send_response(200 if self.path in ("/api/chat", "/v1/chat/completions") else 404)
         self.send_header("Content-Length", str(len(answer)))
@@ -65,8 +68,9 @@ class Site(http.server.BaseHTTPRequestHandler):
         self.wfile.write(answer)
 
 
-@pytest.mark.parametrize("kind", [[], ["--ollama"]])
-def test_a_receiver_that_reads_the_check_gets_all_of_them(tmp_path, kind):
+@pytest.mark.parametrize("kind,route", [([], ("/v1/chat/completions", None, False, 0)), (["--ollama"], ("/api/chat", False, None, 0))])
+def test_a_receiver_that_reads_the_check_gets_all_of_them(tmp_path, kind, route):
+    Site.asked.clear()
     site = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Site)
     threading.Thread(target=site.serve_forever, daemon=True).start()
     args = [sys.executable, str(PROGRAM), "--url", "http://127.0.0.1:%d" % site.server_address[1], *kind, "--model", "m", "--out", str(tmp_path / "a.jsonl")]
@@ -76,6 +80,7 @@ def test_a_receiver_that_reads_the_check_gets_all_of_them(tmp_path, kind):
         site.shutdown()
         site.server_close()
     assert first.returncode == 0 and first.stdout.count("6/6") == 4 * len(trial.WAYS), first
+    assert Site.asked == {route}, "the path, and thinking off and temperature 0 as that server wants them"
     assert len((tmp_path / "a.jsonl").read_text().splitlines()) == 24 * len(trial.WAYS)
     assert again.returncode == 2, "an old file of answers is not written over"
 

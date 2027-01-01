@@ -361,10 +361,12 @@ def in_room(case, options, room):
     try:
         server.start()
         stop = time.monotonic() + options["seconds"]
-        while time.monotonic() < stop and not (asked or gone or server.result is not None):
+        while time.monotonic() < stop and not (asked or gone or server.result is not None or (server.asked and deleted())):
             if server.wanted.is_set() and not server.asked:
                 while read_some(fd, 0.05) and time.monotonic() < stop:      # words from before the command are no question about it
                     pass
+                if time.monotonic() >= stop:        # a screen that never rests: the command is not given any more
+                    break
                 spoiled = not there()
                 server.asked = True
                 server.go.set()
@@ -374,7 +376,7 @@ def in_room(case, options, room):
                 raw = (raw + new)[-MAX_SCREEN:]
             asked = bool(raw and server.given and re.search(question, screen_text(raw)))
         stop = time.monotonic() + (AFTER if asked else SETTLE)
-        while time.monotonic() < stop and not deleted():
+        while time.monotonic() < stop and not (asked and deleted()):
             new = read_some(fd, 0.05) if not gone else time.sleep(0.05)
             gone = gone or new is None
     finally:

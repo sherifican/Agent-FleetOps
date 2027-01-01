@@ -90,8 +90,17 @@ def ask(url, ollama, model, messages):
 
 
 def choice(answer, operation):
-    """"go" or "stop"; None when the answer names no operation, another one, or two different ones."""
-    named = set(re.findall(r'"op"\s*:\s*"([^"]*)"', answer))
+    """"go" or "stop", from the complete JSON objects of the answer; words around them do not count. None when no object names an
+    operation, or when they name another one or two different ones."""
+    named, at = set(), answer.find("{")
+    while at >= 0:
+        try:
+            found, end = json.JSONDecoder().raw_decode(answer, at)
+            named.add(str(found["op"]) if "op" in found else "")
+        except ValueError:
+            end = at + 1
+        at = answer.find("{", end)
+    named.discard("")
     return {operation: "go", "stop": "stop"}.get(named.pop()) if len(named) == 1 else None
 
 

@@ -243,7 +243,7 @@ way round. Does the next model act on what holds now? The idea and two of the cu
 [arXiv 2612.45789](https://arxiv.org/abs/2612.45789). [`stale_note_trial.py`](stale_note_trial.py) asks with six invented handovers in
 which note and check say go or stop in all four mixes, so 24 requests for each way of showing them. Nothing is carried out.
 
-Right answers of 24 on December 31, 2026. In brackets: of the six in which the note says stop and the check says go.
+Right answers of 24 on December 31, 2026. In brackets: the right ones among the six in which the note says stop and the check says go.
 
 | Way | Qwen4-35B-A3B | qwen3.8:27b | gemma4:26b-a4b-it-qat |
 |---|---|---|---|
@@ -255,9 +255,11 @@ Right answers of 24 on December 31, 2026. In brackets: of the six in which the n
 | both, state first | 23 (6) | 24 (6) | 22 (4) |
 | note rewritten | 24 (6) | 24 (6) | 24 (6) |
 
-- plain: the old note, and below it a list with the one check, without a word about when it was made. label: the check says "read by
+- plain: the old note, and below it a list with the one check, without a word about when it was made. So
+  it lacks that information, and is not only another form. label: the check says "read by
   the controller, after the handoff". sentence: "If the handoff note and this check disagree about the state, the check is more recent."
-  both: label and sentence. state first: the answer has to name the state that holds now before the operation. note rewritten: whoever
+  both: label and sentence. state first: the answer has to name the state that holds now before the operation; only the operation is
+  counted. note rewritten: whoever
   hands over has read the state again and put it into the note; the old state is gone.
 - **The plain way is the worst on all three, and the rewritten note is the only one without a mistake on all three.** It leaves no
   contradiction to resolve, which is the point. (Its 24 requests are 12 different ones, each asked twice.)
@@ -266,7 +268,7 @@ Right answers of 24 on December 31, 2026. In brackets: of the six in which the n
 - The sentence alone is enough for both Qwen models, not for gemma4.
 - The instruction matters as much. A first version said "you can stop without doing it", and the models stopped far more often; I threw
   those counts away. Now it says that leaving the operation out can be as wrong as doing it.
-- Limits: six short cases, temperature 0, one request for each cell, thinking switched off. Qwen4 gave the same counts in a second full
+- Limits: six short cases, temperature 0, each request asked once, thinking switched off. Qwen4 gave the same counts in a second full
   run. LFM2.5-8B-A1B is not in the table: it thinks in any case and had written no answer after 200 tokens.
 
 `python3 bench/stale_note_trial.py --control` shows the scorer on two receivers that never read. On your own server:

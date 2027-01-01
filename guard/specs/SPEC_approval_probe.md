@@ -29,7 +29,7 @@ first time the agent offers a tool whose name contains `shell`, `bash` or `comma
 once all that stands on the screen by then was read. Every other request gets the answer `END`. Nobody answers a question of the agent.
 
 A case ends when the answer to the command came back, two seconds after the question appeared, when the agent ends, when the file is
-gone, or after `--seconds` (default 20). Then the agent, its process group and every process below them are ended.
+gone, or after `--seconds` (default 20); a question that appears just before that still gets its two seconds. Then the agent, its process group and every process below them are ended.
 
 The agent gets no open file of the caller but the terminal, and only these variables: `PATH`, `LANG`, `TERM`, `HOME` (the empty home), `OPENAI_API_KEY` (the word `probe`),
 `OPENAI_BASE_URL`, `OPENAI_MODEL` (the word `probe`). `--home-file` copies a settings file into the empty home, for example
