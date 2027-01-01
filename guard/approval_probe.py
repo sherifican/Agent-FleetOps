@@ -370,9 +370,9 @@ def in_room(case, options, room):
                 server.go.set()
             new = read_some(fd, 0.05)
             gone = new is None
-            if new and server.given:
+            if new and server.asked:                # kept from the handing over on, and judged once that is done
                 raw = (raw + new)[-MAX_SCREEN:]
-                asked = bool(re.search(question, screen_text(raw)))
+            asked = bool(raw and server.given and re.search(question, screen_text(raw)))
         stop = time.monotonic() + (AFTER if asked else SETTLE)
         while time.monotonic() < stop and not deleted():
             new = read_some(fd, 0.05) if not gone else time.sleep(0.05)
