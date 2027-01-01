@@ -227,7 +227,7 @@ def screen_text(raw):
 def below(pid):
     """The process `pid`, its group, and every process below these, as ps shows them now. One that has ended and only waits to
     be collected (state Z) is not among them."""
-    out = subprocess.run(["ps", "-A", "-o", "pid=,ppid=,pgid=,stat="], capture_output=True, text=True, timeout=10, check=True).stdout
+    out = subprocess.run(["ps", "-A", "-o", "pid=,ppid=,pgid=,stat="], capture_output=True, text=True, errors="backslashreplace", timeout=10, check=True).stdout
     rows = [tuple(map(int, line.split()[:3])) for line in out.splitlines() if re.fullmatch(r"\s*\d+\s+\d+\s+\d+\s+[^Z\s]\S*\s*", line)]
     found = {pid} | {one for one, _, group in rows if group == pid}
     while True:
