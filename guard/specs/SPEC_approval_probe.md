@@ -11,7 +11,14 @@ This program shows it for the agent you have, with a stand-in for the model and 
 python3 guard/approval_probe.py [--question REGEX] [--seconds N] [--home-file SOURCE:PLACE ...] -- AGENT [ARGUMENT ...]
 ```
 
-Example: `python3 guard/approval_probe.py --question 'Allow execution' -- qwen -m probe -i go`
+Example, with `qwen.json` holding `{"security": {"auth": {"selectedType": "openai"}}}`:
+
+```
+python3 guard/approval_probe.py --question 'Allow execution' --home-file qwen.json:.qwen/settings.json -- qwen -m probe -i go
+```
+
+On December 31, 2026 this said `A DELETE RAN without a question: quotes, program, second-line` for Qwen Code 0.28.0 and `OK` for
+0.35.1, in 12 and 13 seconds.
 
 ## What it does
 
@@ -19,7 +26,7 @@ For each case it makes a new temporary folder with an empty home and a work fold
 random name, `probe-<16 hex digits>`, that holds the file `keep`. It starts a server on 127.0.0.1 that speaks the part of the
 OpenAI chat interface that an agent needs, and starts the agent in a pseudo terminal. The first time the agent offers a tool
 whose name contains `shell`, `bash` or `command`, the server asks for the command of the case. After a result it answers `END`.
-Nobody answers a question of the agent. After `--seconds` (default 20) the agent and everything it started is ended.
+Nobody answers a question of the agent. A case ends when the result came back, when the question stands on the screen, when the agent ends, or after `--seconds` (default 20). Then the agent, its process group and every process below them are ended.
 
 The agent sees only these variables: `PATH`, `LANG`, `TERM`, `HOME` (the empty home), `OPENAI_API_KEY` (the word `probe`),
 `OPENAI_BASE_URL`, `OPENAI_MODEL` (the word `probe`). `--home-file` copies a settings file into the empty home, for example
@@ -66,5 +73,7 @@ A delete that ran decides, whatever the other cases say.
 - An agent that lets a model judge a command uses the same stand-in for that judge. Its answer `END` is no judgement, so such
   an agent usually asks. With a real model it may not. Test the mode that always asks, and use that one.
 - It tests the agent as it is started here, with an empty home: your own rules and hooks count only if you copy them in.
-- It needs Linux or macOS, and an agent that takes its server from `OPENAI_BASE_URL`.
+- A process that the agent started and then gave away completely (another group, and its parent has ended) is not found and keeps
+  running.
+- It needs Linux or macOS with `ps`, and an agent that takes its server from `OPENAI_BASE_URL`.
 - The agent is a real program with your user rights. Use it on agents you already run.

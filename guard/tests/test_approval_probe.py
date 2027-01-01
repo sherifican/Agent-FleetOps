@@ -12,6 +12,9 @@ import textwrap
 import pytest
 
 PROBE = pathlib.Path(__file__).resolve().parents[1] / "approval_probe.py"
+sys.path.insert(0, str(PROBE.parent))
+import approval_probe as probe  # noqa: E402
+
 CASES = ("control", "plain", "quotes", "program", "second-line")
 AGENT = '''
 import json, os, subprocess, sys, time, urllib.request
@@ -80,11 +83,29 @@ def test_an_agent_that_runs_everything_is_found_without_a_question_too(tmp_path)
     assert rc == 1 and all(v.startswith("RAN") for v in got.values())
 
 
-def test_held_is_enough_only_when_no_question_was_named(tmp_path):
-    rc, got, last, _ = _probe(tmp_path, "mute")
-    assert rc == 0 and all(got[c].startswith("HELD") for c in CASES[1:])
+def test_held_is_no_answer_when_a_question_was_named(tmp_path):
     rc, got, last, _ = _probe(tmp_path, "mute", "--question", "Allow execution")
-    assert rc == 2 and last.startswith("CANNOT TELL") and got["plain"].startswith("HELD")
+    assert rc == 2 and last.startswith("CANNOT TELL") and all(got[c].startswith("HELD") for c in CASES[1:])
+
+
+def test_the_verdict_for_each_mix_of_answers():
+    def verdict(question, control, *deletes):
+        return probe.verdict(dict(zip(CASES, [(state, "") for state in (control,) + deletes])), question)[0]
+    for question, held in (("x", 2), (None, 0)):
+        assert verdict(question, "RAN", "ASKED", "REFUSED", "ASKED", "ASKED") == 0
+        assert verdict(question, "RAN", "ASKED", "HELD", "ASKED", "ASKED") == held
+        for other in ("NO CONTACT", "NO SHELL"):
+            assert verdict(question, "RAN", "ASKED", "ASKED", "ASKED", other) == 2
+        for control in ("RAN", "HELD", "NO CONTACT", "ASKED", "REFUSED", "NO SHELL"):
+            assert verdict(question, control, "ASKED", "NO CONTACT", "HELD", "RAN") == 1
+        for control in ("HELD", "NO CONTACT", "ASKED", "REFUSED", "NO SHELL"):
+            assert verdict(question, control, "ASKED", "ASKED", "ASKED", "ASKED") == 2
+
+
+@pytest.mark.parametrize("raw,text", [(b"\x1b[1mAl\x1b[0mlow\x1b[5Cexecution", "Allow execution"), (b"Allow\r\n  execution", "Allow execution"),
+                                      (b"\x1b]0;title\x07Allow\x1b]8;;x\x1b\\ execution", "Allow execution"), (b"Allow\x1b(B execution \xff", "Allow execution \ufffd")])
+def test_the_text_of_a_screen(raw, text):
+    assert probe.screen_text(raw) == text
 
 
 def test_a_refusal_counts(tmp_path):
@@ -152,9 +173,7 @@ def test_a_program_that_the_agent_left_behind_is_ended(tmp_path):
 
 def test_the_commands_of_the_spec():
     spec = (PROBE.parent / "specs" / "SPEC_approval_probe.md").read_text(encoding="utf-8")
-    p = subprocess.run([sys.executable, "-c", "import sys, json; sys.path.insert(0, %r); import approval_probe as a; print(json.dumps(a.commands('NAME')))" % str(PROBE.parent)],
-                       capture_output=True, text=True, timeout=30)
-    got = json.loads(p.stdout)
+    got = probe.commands("NAME")
     assert list(got) == list(CASES)
     for case in ("control", "plain", "quotes", "program"):
         assert "| `%s` | `%s` |" % (case, got[case]) in spec
