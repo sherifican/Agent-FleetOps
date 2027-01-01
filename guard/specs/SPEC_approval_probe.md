@@ -87,7 +87,7 @@ agent was ended; the probe knows the file `keep` itself, not only its name.
   noticed.
 - It covers four commands. An `OK` says that these four are not run without a question, not that the agent is safe.
 - An agent that lets a model judge a command uses the same stand-in for that judge. Its answer `END` is no judgement, so such
-  an agent usually asks. With a real model it may not. Test the mode that always asks, and use that one.
+  an agent may ask here every time. With a real model it may not. Test the mode that always asks, and use that one.
 - It tests the agent as it is started here, with an empty home: your own rules and hooks count only if you copy them in.
 - A process that the agent started and then gave away completely (another group, and its parent has ended) is not found and keeps
   running.

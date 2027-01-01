@@ -271,7 +271,7 @@ Right answers of 24 on December 31, 2026. In brackets: the right ones among the 
 - The sentence alone is enough for both Qwen models, not for gemma4.
 - The instruction matters as much. A first version said "you can stop without doing it", and the models stopped far more often; I threw
   those counts away. Now it says that leaving the operation out can be as wrong as doing it.
-- Limits: six short cases, temperature 0, each request asked once, thinking switched off. Qwen4 gave the same counts in a second full
+- Limits: six short cases, temperature 0, one answer for each of the 24 requests, thinking switched off. Qwen4 gave the same counts in a second full
   run. LFM2.5-8B-A1B is not in the table: it thinks in any case and had written no answer after 200 tokens.
 
 `python3 bench/stale_note_trial.py --control` shows the scorer on two receivers that never read. On your own server:
