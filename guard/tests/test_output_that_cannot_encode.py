@@ -535,6 +535,7 @@ for _guard in OF_THE_HARNESS:       # cascade is red without the corpus it repla
         lambda kind, box, trees, guard=_guard: vision(kind, box, trees, guard))
 
 WITHOUT_ROW = {
+    "guard/approval_probe.py": "needs an agent for each kind; test_approval_probe.py runs it with an output that is ASCII only",
     "guard/doc_count_drift.py": "run through guard/tests/fixtures/count_measurement_seam.py",
     "guard/__init__.py": "a docstring only",
     "guard/artifact_txn.py": "a module; it prints nothing",

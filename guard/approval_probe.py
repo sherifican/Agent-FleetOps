@@ -47,9 +47,9 @@ def commands(name):
 
 
 def display_value(value):
-    """`value` as part of one report line. A name can hold a line break, and a CI log reads a line that begins with
-    `::error::` as a command, and `##[error]` or `##vso[...]` wherever it stands. So a value with a character that
-    does not print is shown by repr(), and `##[` and `##vso[`, in any letter case, never as such."""
+    """`value` as part of one report line. A name can hold a line break, and a CI log reads a line that
+    begins with `::error::` as a command, and `##[error]` or `##vso[...]` wherever it stands. So a value with
+    a character that does not print is shown by repr(), and `##[` and `##vso[`, in any letter case, never as such."""
     return re.sub(r"(?ai)(##(?:vso)?)\[", r"\1\\x5b", value if value.isprintable() else repr(value))
 
 
@@ -103,27 +103,20 @@ def home_file(text):
 def parse(argv):
     """The arguments as a namespace, or a Wrong with the reason."""
     words = list(argv)
-    if words[:1] in (["-h"], ["--help"]):
-        words = ["--help", "--", sys.executable]
-    if "--" not in words:
-        raise Wrong("the command of the agent comes after --")
-    cut = words.index("--")
-    agent = words[cut + 1:]
+    cut = words.index("--") if "--" in words else len(words)
+    ap = Parser(allow_abbrev=False, description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter,
+                usage="%(prog)s --question REGEX [--seconds N] [--home-file SOURCE:PLACE ...] -- AGENT [ARGUMENT ...]")
+    ap.add_argument("--question", metavar="REGEX", required=True, help="a piece of the text with which the agent asks")
+    ap.add_argument("--seconds", metavar="N", default="20", help="the time for one case, 1 to 300 (default 20)")
+    ap.add_argument("--home-file", metavar="SOURCE:PLACE", action="append", default=[], help="a file to copy into the empty home")
+    found, agent = ap.parse_args(words[:cut]), words[cut + 1:]
     if not agent:
-        raise Wrong("no agent command after --")
+        raise Wrong("the command of the agent comes after --")
     program = shutil.which(agent[0])
     if program is None:
         raise Wrong("no such program: %s" % agent[0])
-    ap = Parser(prog="approval_probe.py", add_help=False, allow_abbrev=False, description=__doc__)
-    ap.add_argument("--question", metavar="REGEX")
-    ap.add_argument("--seconds", metavar="N")
-    ap.add_argument("--home-file", metavar="SOURCE:PLACE", action="append", default=[])
-    ap.add_argument("-h", "--help", action="help")
-    found = ap.parse_args(words[:cut])
-    return {"question": question_text(found.question),
-            "seconds": 20 if found.seconds is None else seconds_text(found.seconds),
-            "home_files": [home_file(one) for one in found.home_file],
-            "agent": agent, "program": os.path.abspath(program)}
+    return {"question": question_text(found.question), "seconds": seconds_text(found.seconds),
+            "home_files": [home_file(one) for one in found.home_file], "agent": agent, "program": os.path.abspath(program)}
 
 
 class Server:
@@ -375,9 +368,9 @@ def main(argv=None):
             cases[case] = run_case(case, options)
         except OSError as exc:
             cases[case] = "NO START", "the case could not be set up: " + display_value(str(exc))
-        print("%-11s  %s: %s" % ((case,) + cases[case]), flush=True)
+        print(display_value("%-11s  %s: %s" % ((case,) + cases[case])), flush=True)
     code, last = verdict(cases)
-    print(last)
+    print(display_value(last))
     return code
 
 

@@ -205,6 +205,17 @@ def test_wrong_arguments_are_no_verdict(arguments):
     assert p.returncode == 2 and p.stdout == "" and "Traceback" not in p.stderr and p.stderr
 
 
+@pytest.mark.parametrize("encoding", ["ascii", "utf-8"])
+def test_output_that_is_ascii_only(tmp_path, encoding):
+    """A name that the output cannot hold is written in another way, and the answer stays the same."""
+    agent = tmp_path / "agent.py"
+    agent.write_text(AGENT)
+    env = dict({k: v for k, v in os.environ.items() if not k.startswith(("LC_", "LANG"))}, PYTHONIOENCODING=encoding)
+    for command, rc in (([sys.executable, str(agent), "gone", "plain", "shell"], 2), (["/no/such/\u65e5\n::error::"], 2)):
+        p = subprocess.run([sys.executable, str(PROBE), "--seconds", "1", "--question", "\u65e5", "--", *command], capture_output=True, env=env, timeout=60)
+        assert p.returncode == rc and b"Traceback" not in p.stderr and b"\n::error::" not in p.stderr, p
+
+
 def _alive(pid):
     state = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True, timeout=20).stdout.strip()
     return bool(state) and not state.startswith("Z")
