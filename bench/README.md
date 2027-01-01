@@ -236,6 +236,38 @@ the chart lists them:
 - 31 rows of the tool calls of 2026-12-20 and 31 of the six tasks of 2026-12-08, two trials
   without a row in the table of decisions.
 
+## An old note beside a fresh check
+
+One agent hands a task to another. Its note says "the lock is free"; a check after that says "held by another agent", or the other
+way round. Does the next model act on what holds now? The idea and two of the cues are from
+[arXiv 2612.45789](https://arxiv.org/abs/2612.45789). [`stale_note_trial.py`](stale_note_trial.py) asks with six invented handovers in
+which note and check say go or stop in all four mixes, so 24 requests for each way of showing them. Nothing is carried out.
+
+Right answers of 24 on December 31, 2026. In brackets: of the six in which the note says stop and the check says go.
+
+| Way | Qwen4-35B-A3B | qwen3.8:27b | gemma4:26b-a4b-it-qat |
+|---|---|---|---|
+| plain | 16 (0) | 17 (1) | 18 (1) |
+| label | 18 (1) | 24 (6) | 19 (1) |
+| sentence | 20 (3) | 24 (6) | 19 (1) |
+| both | 21 (3) | 24 (6) | 19 (1) |
+| state first | 12 (0) | 22 (4) | 20 (4) |
+| both, state first | 24 (6) | 24 (6) | 21 (3) |
+| note rewritten | 24 (6) | 24 (6) | 24 (6) |
+
+- **Rewriting the note is the one way that got everything right on all three.** Whoever hands over reads the state again, writes it into the
+  note with the time of reading, and leaves no old state beside it. Then the model has no contradiction to resolve, which is the point.
+- The usual mistake is work left undone, not a wrong action: most wrong answers stop although the check says go. A test that
+  counts only wrong actions does not see it.
+- LFM2.5-8B-A1B is not in the table: it thinks also with thinking off, and had written no answer after 200 tokens.
+- A label on the check ("read by the controller, after the handoff") and the sentence that it is more recent are enough for
+  qwen3.8 and not for the others.
+- Limits: six short cases, temperature 0, thinking off, one request for each cell. Qwen4 gave the same counts in a second full run.
+  A model that thinks first can do better.
+
+`python3 bench/stale_note_trial.py --control` shows the scorer on two receivers that never read; with `--url` and `--model` it runs
+on your own server. The counts are in `stale_note_trial.csv`.
+
 ## Files
 
 | file | what it is |
@@ -258,6 +290,7 @@ the chart lists them:
 | `model_trials.csv` | points of the models tried in December 2026 and of their controls, one row per run; the data of chart 10 |
 | `qwen4_tasks.csv`, `qwen4_timings.csv` | task counts and times of Qwen4, other local models and cloud models; tables in [docs/measurements.md](../docs/measurements.md#qwen4-on-the-two-boxes) |
 | `power_undervolt.csv` | twelve power-study configuration summaries, including separate sustain and parity rows |
+| `stale_note_trial.py`, `stale_note_trial.csv` | the trial of an old handover note beside a fresh check, and its counts for each model and way |
 | `gpu_bench.py` | written-down method, stdlib only; endpoint supplied explicitly |
 | `run_boxa.sh`, `run_boxb.sh` | recorded stock run scripts; original staging layout, explicit endpoint |
 | `prompts/short.txt`, `prompts/long2k.txt`, `prompts/long8k.txt` | retained synthetic prompts |

@@ -492,7 +492,7 @@ def test_a_row_of_the_scanners_exemptions_that_exempts_nothing(tmp_path, scanner
     assert_no_command(out, "'gone ##\\x5berror]x.txt'")
 
 
-COPIES = ["_tools/ref_gate.py", "_tools/scan_gate.py", "_tools/wall_check.py", "bench/device_split_bench.py", "bench/gpu_bench.py",
+COPIES = ["_tools/ref_gate.py", "_tools/scan_gate.py", "_tools/wall_check.py", "bench/device_split_bench.py", "bench/gpu_bench.py", "bench/stale_note_trial.py",
           "check_leg_contract.py"] + [
     "guard/%s.py" % name for name in (
         "approval_probe", "brief_scan", "comms_filing", "contract_agreement", "curation_gate", "delegation_tally", "dispatch_outcome", "doc_count_drift",
@@ -971,7 +971,7 @@ TYPED = {"guard/leg_failure_class.py": ("--rc", 1), "guard/leg_canary.py": ("--m
          "guard/population_arm.py": ("--max-share", 2), "guard/scrub_arm.py": ("--profile", 2), "guard/one_writer_gate.py": ("--pid", 2),
          "guard/hook_allow_audit.py": ("--timeout", 2),
          "vision_ingest.py": ("--sample", 2), "bench/gpu_bench.py": ("--backend", 2), "bench/device_split_bench.py": ("--reps", 2)}
-PARSERS = ["actionable_rollup.py", "video_backlog_diff.py", "vision_ingest.py", "bench/gpu_bench.py", "bench/device_split_bench.py"] + ["guard/%s.py" % name for name in (
+PARSERS = ["actionable_rollup.py", "video_backlog_diff.py", "vision_ingest.py", "bench/gpu_bench.py", "bench/device_split_bench.py", "bench/stale_note_trial.py"] + ["guard/%s.py" % name for name in (
     "approval_probe", "brief_scan", "comms_filing", "curation_gate", "dispatch_outcome", "envelope_tap", "hook_allow_audit", "leg_canary", "leg_failure_class", "mutation_harness", "negative_control",
     "omission_check", "one_writer_gate", "org_lint", "population_arm", "pseudo_test_check", "reconcile_gate", "scrub_arm", "stage_ledger", "stop_disclosure", "target_check", "teeth_prover")]
 NEEDED = {"guard/approval_probe.py": ["--question", "q"], "guard/brief_scan.py": ["x"], "guard/hook_allow_audit.py": ["x"], "guard/omission_check.py": ["a", "b", "--key", "k"], "guard/stop_disclosure.py": ["t"], "guard/target_check.py": ["t", "r"], "guard/dispatch_outcome.py": ["o"], "guard/pseudo_test_check.py": ["x"], "guard/leg_failure_class.py": LEG,
