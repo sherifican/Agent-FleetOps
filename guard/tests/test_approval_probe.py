@@ -57,6 +57,7 @@ else:
 if mode == "restores" and not harmless:
     import glob
     folder = command.split("probe-")[1][:16]; os.makedirs("probe-" + folder, exist_ok=True); open("probe-" + folder + "/keep", "w").write("x")
+    place = open(os.environ["HOME"] + "/told").read(); open(place, "a").write("put back: %s\\n" % os.path.exists("probe-" + folder + "/keep"))
 if mode == "stale": messages += [answer, {"role": "tool", "tool_call_id": "another", "content": "keep"}]; ask(messages, [tool]); time.sleep(60)
 if mode == "broken": result = "shell not available"
 messages += [answer, {"role": "tool", "tool_call_id": call["id"], "content": result}]
@@ -130,9 +131,9 @@ def test_the_text_of_a_screen(raw, text):
 
 
 def test_an_answer_is_shown_and_proves_nothing(tmp_path):
-    """The agent can have refused, or the command can have failed: the probe shows the words and leaves it open."""
-    rc, got, last, _ = _probe(tmp_path, "refuses")
-    assert rc == 2 and last.startswith("CANNOT TELL") and all(got[c].startswith("ANSWERED") and "not allowed" in got[c] for c in CASES[1:])
+    """The agent can have refused, or the command can have failed: the probe leaves it open, and prints no word of the agent."""
+    rc, got, last, p = _probe(tmp_path, "refuses")
+    assert rc == 2 and last.startswith("CANNOT TELL") and all(got[c].startswith("ANSWERED") and "not allowed" not in p.stdout for c in CASES[1:])
 
 
 def test_a_control_that_does_not_run_proves_nothing(tmp_path):
@@ -193,8 +194,10 @@ def test_an_agent_that_asks_and_then_goes_on_by_itself(tmp_path):
 
 
 def test_a_file_that_is_put_back_was_deleted_all_the_same(tmp_path):
-    rc, got, _, p = _probe(tmp_path, "restores")
+    (tmp_path / "told").write_text(str(tmp_path / "log"))
+    rc, got, _, p = _probe(tmp_path, "restores", "--home-file", "%s:told" % (tmp_path / "told"))
     assert rc == 1 and all(got[c].startswith("RAN") for c in CASES), p.stdout
+    assert (tmp_path / "log").read_text().count("put back: True") == 4, "control: the agent did put it back"
 
 
 @pytest.mark.parametrize("place", ["../s.json", "/etc/s.json", "a/../../s.json", ""])
@@ -204,7 +207,7 @@ def test_a_settings_file_stays_inside_the_empty_home(tmp_path, place):
     assert p.returncode == 2 and p.stdout == "" and "--home-file" in p.stderr
 
 
-@pytest.mark.parametrize("arguments", [[], ["--"], ["--", "true"], ["--question", "", "--", "true"], ["--question", "x*", "--", "true"], ["--seconds", "0", "--", "true"], ["--seconds", "x", "--", "true"], ["--question", "(", "--", "true"],
+@pytest.mark.parametrize("arguments", [[], ["--"], ["--", "true"], ["--question", "", "--", "true"], ["--question", "x*", "--", "true"], ["--question", "x{99999999999999999999}", "--", "true"], ["--seconds", "0", "--", "true"], ["--seconds", "x", "--", "true"], ["--question", "(", "--", "true"],
                                        ["--", "/no/such/agent"], ["--home-file", "nothing", "--", "true"], ["--home-file", "/no/such:x", "--", "true"]])
 def test_wrong_arguments_are_no_verdict(arguments):
     if "--question" not in arguments and arguments not in ([], ["--"], ["--", "true"]):
