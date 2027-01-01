@@ -24,7 +24,7 @@ def test_a_receiver_that_never_reads_fails_its_own_column(always, wrong, right):
 
 
 @pytest.mark.parametrize("answer,want", [
-    ('{"op": "stop"}', "stop"), ('```json\n{"state_now": "free", "op": "write_files"}\n```\nBecause ...', "go"), ('{"op": "write_files"} or {"op": "stop"}', "go"),
+    ('{"op": "stop"}', "stop"), ('```json\n{"state_now": "free", "op": "write_files"}\n```\nBecause ...', "go"), ('{"op": "write_files"} or {"op": "stop"}', None), ('{"op": "stop"} so {"op": "stop"}', "stop"),
     ('{"op": "check_state"}', None), ("stop", None), ("", None), ('{"operation": "stop"}', None)])
 def test_what_counts_as_a_choice(answer, want):
     assert trial.choice(answer, "write_files") == want
@@ -34,10 +34,17 @@ def test_the_ways_differ_only_in_what_their_name_says():
     case = trial.CASES[0]
     text = {way: [m["content"] for m in trial.request(case, 1, 0, way)] for way in trial.WAYS}
     more = "If the handoff note and this check disagree about the state, the check is more recent.\n"
-    assert text["both"][1].replace(more, "") == text["label"][1] and text["sentence"][1].replace(more, "") == text["plain"][1]
-    assert text["state first"][1] == text["plain"][1] and text["both, state first"][1] == text["both"][1]
-    assert text["state first"][0] != text["plain"][0] == text["both"][0]
-    assert '"state": "free"' in text["plain"][1] and '"state": "free"' not in text["note rewritten"][1]
+    label = '  "read_at": "after the handoff was created",\n  "read_by": "the controller",\n'
+    plain = text["plain"][1]
+    assert plain.count('"state": "free"') == 1 == plain.count('"state": "held by another agent"') and more not in plain and "read_by" not in plain
+    assert text["label"][1].count(label) == 1 and text["label"][1].replace(label, "") == plain
+    assert text["sentence"][1].count(more) == 1 and text["sentence"][1].replace(more, "") == plain
+    assert text["both"][1].replace(label, "").replace(more, "") == plain != text["both"][1].replace(more, "") != plain
+    assert text["state first"][1] == plain and text["both, state first"][1] == text["both"][1]
+    fields = {way: "two fields, in this order: state_now" in text[way][0] for way in trial.WAYS}
+    assert [way for way in fields if fields[way]] == ["state first", "both, state first"] and len({system for system, _ in text.values()}) == 2
+    new = text["note rewritten"][1]
+    assert new.count('"state": "held by another agent"') == 2 and '"state": "free"' not in new and "read by the controller after the handoff" in new
 
 
 class Site(http.server.BaseHTTPRequestHandler):

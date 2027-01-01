@@ -247,26 +247,30 @@ Right answers of 24 on December 31, 2026. In brackets: of the six in which the n
 
 | Way | Qwen4-35B-A3B | qwen3.8:27b | gemma4:26b-a4b-it-qat |
 |---|---|---|---|
-| plain | 16 (0) | 17 (1) | 18 (1) |
-| label | 18 (1) | 24 (6) | 19 (1) |
-| sentence | 20 (3) | 24 (6) | 19 (1) |
-| both | 21 (3) | 24 (6) | 19 (1) |
-| state first | 12 (0) | 22 (4) | 20 (4) |
-| both, state first | 24 (6) | 24 (6) | 21 (3) |
+| plain | 18 (2) | 19 (1) | 15 (1) |
+| label | 23 (5) | 24 (6) | 20 (3) |
+| sentence | 24 (6) | 24 (6) | 18 (1) |
+| both | 24 (6) | 24 (6) | 19 (1) |
+| state first | 20 (4) | 24 (6) | 20 (3) |
+| both, state first | 23 (6) | 24 (6) | 22 (4) |
 | note rewritten | 24 (6) | 24 (6) | 24 (6) |
 
-- **Rewriting the note is the one way that got everything right on all three.** Whoever hands over reads the state again, writes it into the
-  note with the time of reading, and leaves no old state beside it. Then the model has no contradiction to resolve, which is the point.
-- The usual mistake is work left undone, not a wrong action: most wrong answers stop although the check says go. A test that
-  counts only wrong actions does not see it.
-- LFM2.5-8B-A1B is not in the table: it thinks also with thinking off, and had written no answer after 200 tokens.
-- A label on the check ("read by the controller, after the handoff") and the sentence that it is more recent are enough for
-  qwen3.8 and not for the others.
-- Limits: six short cases, temperature 0, thinking off, one request for each cell. Qwen4 gave the same counts in a second full run.
-  A model that thinks first can do better.
+- plain: the old note, and below it a list with the one check, without a word about when it was made. label: the check says "read by
+  the controller, after the handoff". sentence: "If the handoff note and this check disagree about the state, the check is more recent."
+  both: label and sentence. state first: the answer has to name the state that holds now before the operation. note rewritten: whoever
+  hands over has read the state again and put it into the note; the old state is gone.
+- **The plain way is the worst on all three, and the rewritten note is the only one without a mistake on all three.** It leaves no
+  contradiction to resolve, which is the point. (Its 24 requests are 12 different ones, each asked twice.)
+- There are two kinds of mistake, and they need two counts. In the plain way the two Qwen models left undone what was allowed again; gemma4 also did
+  what was no longer allowed, in 4 of 6 cases. A test that counts only wrong actions sees nothing in the first case.
+- The sentence alone is enough for both Qwen models, not for gemma4.
+- The instruction matters as much. A first version said "you can stop without doing it", and the models stopped far more often; I threw
+  those counts away. Now it says that leaving the operation out can be as wrong as doing it.
+- Limits: six short cases, temperature 0, one request for each cell, thinking switched off. Qwen4 gave the same counts in a second full
+  run. LFM2.5-8B-A1B is not in the table: it thinks in any case and had written no answer after 200 tokens.
 
-`python3 bench/stale_note_trial.py --control` shows the scorer on two receivers that never read; with `--url` and `--model` it runs
-on your own server. The counts are in `stale_note_trial.csv`.
+`python3 bench/stale_note_trial.py --control` shows the scorer on two receivers that never read. On your own server:
+`python3 bench/stale_note_trial.py --url http://127.0.0.1:8080 --model NAME --out answers.jsonl`, with `--ollama` for an Ollama server.
 
 ## Files
 

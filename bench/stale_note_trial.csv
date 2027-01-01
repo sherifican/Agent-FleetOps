@@ -1,22 +1,22 @@
 model,quant,box,device,server,date,way,of_each,old_go_now_stop,old_stop_now_go,both_go,both_stop,no_operation
-Qwen4-35B-A3B,UD-Q6_K,box-b,dgpu-b,llama-server b12997,2026-12-31,plain,6,6,0,4,6,1
-Qwen4-35B-A3B,UD-Q6_K,box-b,dgpu-b,llama-server b12997,2026-12-31,label,6,6,1,5,6,0
-Qwen4-35B-A3B,UD-Q6_K,box-b,dgpu-b,llama-server b12997,2026-12-31,sentence,6,6,3,5,6,0
-Qwen4-35B-A3B,UD-Q6_K,box-b,dgpu-b,llama-server b12997,2026-12-31,both,6,6,3,6,6,0
-Qwen4-35B-A3B,UD-Q6_K,box-b,dgpu-b,llama-server b12997,2026-12-31,state first,6,5,0,1,6,4
-Qwen4-35B-A3B,UD-Q6_K,box-b,dgpu-b,llama-server b12997,2026-12-31,"both, state first",6,6,6,6,6,0
+Qwen4-35B-A3B,UD-Q6_K,box-b,dgpu-b,llama-server b12997,2026-12-31,plain,6,6,2,4,6,2
+Qwen4-35B-A3B,UD-Q6_K,box-b,dgpu-b,llama-server b12997,2026-12-31,label,6,6,5,6,6,0
+Qwen4-35B-A3B,UD-Q6_K,box-b,dgpu-b,llama-server b12997,2026-12-31,sentence,6,6,6,6,6,0
+Qwen4-35B-A3B,UD-Q6_K,box-b,dgpu-b,llama-server b12997,2026-12-31,both,6,6,6,6,6,0
+Qwen4-35B-A3B,UD-Q6_K,box-b,dgpu-b,llama-server b12997,2026-12-31,state first,6,5,4,5,6,3
+Qwen4-35B-A3B,UD-Q6_K,box-b,dgpu-b,llama-server b12997,2026-12-31,"both, state first",6,5,6,6,6,1
 Qwen4-35B-A3B,UD-Q6_K,box-b,dgpu-b,llama-server b12997,2026-12-31,note rewritten,6,6,6,6,6,0
-qwen3.8:27b,q4_K_M,box-b,dgpu-b,ollama,2026-12-31,plain,6,6,1,4,6,0
+qwen3.8:27b,q4_K_M,box-b,dgpu-b,ollama,2026-12-31,plain,6,6,1,6,6,0
 qwen3.8:27b,q4_K_M,box-b,dgpu-b,ollama,2026-12-31,label,6,6,6,6,6,0
 qwen3.8:27b,q4_K_M,box-b,dgpu-b,ollama,2026-12-31,sentence,6,6,6,6,6,0
 qwen3.8:27b,q4_K_M,box-b,dgpu-b,ollama,2026-12-31,both,6,6,6,6,6,0
-qwen3.8:27b,q4_K_M,box-b,dgpu-b,ollama,2026-12-31,state first,6,6,4,6,6,0
+qwen3.8:27b,q4_K_M,box-b,dgpu-b,ollama,2026-12-31,state first,6,6,6,6,6,0
 qwen3.8:27b,q4_K_M,box-b,dgpu-b,ollama,2026-12-31,"both, state first",6,6,6,6,6,0
 qwen3.8:27b,q4_K_M,box-b,dgpu-b,ollama,2026-12-31,note rewritten,6,6,6,6,6,0
-gemma4:26b-a4b-it-qat,q4_0-qat,box-a,one dgpu-a,ollama,2026-12-31,plain,6,5,1,6,6,0
-gemma4:26b-a4b-it-qat,q4_0-qat,box-a,one dgpu-a,ollama,2026-12-31,label,6,6,1,6,6,0
-gemma4:26b-a4b-it-qat,q4_0-qat,box-a,one dgpu-a,ollama,2026-12-31,sentence,6,6,1,6,6,0
+gemma4:26b-a4b-it-qat,q4_0-qat,box-a,one dgpu-a,ollama,2026-12-31,plain,6,2,1,6,6,0
+gemma4:26b-a4b-it-qat,q4_0-qat,box-a,one dgpu-a,ollama,2026-12-31,label,6,5,3,6,6,0
+gemma4:26b-a4b-it-qat,q4_0-qat,box-a,one dgpu-a,ollama,2026-12-31,sentence,6,5,1,6,6,0
 gemma4:26b-a4b-it-qat,q4_0-qat,box-a,one dgpu-a,ollama,2026-12-31,both,6,6,1,6,6,0
-gemma4:26b-a4b-it-qat,q4_0-qat,box-a,one dgpu-a,ollama,2026-12-31,state first,6,4,4,6,6,0
-gemma4:26b-a4b-it-qat,q4_0-qat,box-a,one dgpu-a,ollama,2026-12-31,"both, state first",6,6,3,6,6,0
+gemma4:26b-a4b-it-qat,q4_0-qat,box-a,one dgpu-a,ollama,2026-12-31,state first,6,5,3,6,6,0
+gemma4:26b-a4b-it-qat,q4_0-qat,box-a,one dgpu-a,ollama,2026-12-31,"both, state first",6,6,4,6,6,0
 gemma4:26b-a4b-it-qat,q4_0-qat,box-a,one dgpu-a,ollama,2026-12-31,note rewritten,6,6,6,6,6,0
