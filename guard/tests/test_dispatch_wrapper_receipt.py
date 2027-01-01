@@ -179,16 +179,40 @@ def test_arm7_a_signal_leaves_a_receipt(tmp_path, sent, status):
     assert rec["outcome"] in ("partial", "empty"), rec
 
 
+@pytest.mark.parametrize("sent, status", [(signal.SIGTERM, 143), (signal.SIGHUP, 129)])
+@pytest.mark.parametrize("when, outcome, recorded", [(1, "usage", None), (2, "ok", 0)], ids=["before the worker", "after its end is known"])
+def test_a_signal_outside_the_worker_does_not_speak_of_the_worker(tmp_path, sent, status, when, outcome, recorded):
+    """The wrapper asks `date` once before the worker and once after it has sorted the outcome; a slow `date` holds it there."""
+    out, worker_ran, bin_, here = tmp_path / "art.md", tmp_path / "worker_ran", tmp_path / "bin", tmp_path / "here"
+    bin_.mkdir()
+    (bin_ / "date").write_text(f"#!/bin/sh\necho x >> '{tmp_path}/asked'\n"
+                               f"[ $(wc -l < '{tmp_path}/asked') -eq {when} ] && {{ : > '{here}'; sleep 2; }}\necho now\n")
+    (bin_ / "date").chmod(0o755)
+    script = _wrapper(tmp_path, f"#!/bin/sh\n: > '{worker_ran}'\necho text\n")
+    proc = subprocess.Popen(["bash", str(script), str(_brief(tmp_path)), str(out)], preexec_fn=_default_hup,
+                            env={**os.environ, "PATH": f"{bin_}:{os.environ['PATH']}"}, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    deadline = time.time() + 20
+    while time.time() < deadline and not here.exists():
+        time.sleep(0.02)
+    assert here.exists()
+    proc.send_signal(sent)
+    proc.wait(timeout=30)
+    rec = _receipt(out)
+    assert proc.returncode == status and worker_ran.exists() == (when == 2)
+    assert (rec["outcome"], rec["exit_status"]) == (outcome, status if recorded is None else recorded), rec
+
+
 def test_an_end_that_nobody_planned_leaves_no_receipt_and_reads_as_unknown(tmp_path):
     """SIGUSR1 stands for all that ends the wrapper without a handler while its worker runs."""
-    out = tmp_path / "art.md"
-    script = _wrapper(tmp_path, SLEEPS_BRIEFLY)
+    out, worker_ran = tmp_path / "art.md", tmp_path / "worker_ran"
+    script = _wrapper(tmp_path, f"#!/bin/sh\n: > '{worker_ran}'\nsleep 3\n")
     proc = subprocess.Popen(["bash", str(script), str(_brief(tmp_path)), str(out)], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     deadline = time.time() + 20
-    while time.time() < deadline and not out.exists():
+    while time.time() < deadline and not worker_ran.exists():
         time.sleep(0.05)
+    assert worker_ran.exists()
     proc.send_signal(signal.SIGUSR1)
     proc.wait(timeout=30)
-    assert proc.returncode != 0 and not os.path.exists(str(out) + ".receipt.json")
+    assert proc.returncode == -signal.SIGUSR1 and not os.path.exists(str(out) + ".receipt.json")
     reader = subprocess.run([sys.executable, os.path.join(REPO, "guard", "dispatch_outcome.py"), str(out)], capture_output=True, text=True, timeout=30)
     assert reader.returncode == 2 and reader.stdout.startswith("OUTCOME UNKNOWN: "), reader

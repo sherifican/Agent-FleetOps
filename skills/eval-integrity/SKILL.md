@@ -253,9 +253,11 @@ A case that looks repaired is not yet a gain. When an edit seems to have fixed s
 edit and the version after it again on exactly these cases, equally often, and count only the new trials. If the version
 before passes as often, the edit gets no credit for them; if it was not run again, the gain is **“not measured”**. In one
 study the version before passed 31.9% of the new trials on 23 cases that it had failed every time until then
-(arXiv 2612.48915). A gain needs its size, too: telling two versions apart by 3 points on about 100 tasks took 12 to 15
-runs of each (arXiv 2612.47484). A smaller set needs more runs for the same difference, not as many. So name the smallest
-gain that your number of cases and runs could show.
+(arXiv 2612.48915). A gain needs its size, too. For its
+coding benchmarks one study calculates 12 to 15 runs of each version to tell two apart by 3 points on about 100 tasks, with
+80% power, and fewer runs on a larger set of tasks (arXiv 2612.47484). By the same reasoning a smaller set needs more. That
+number is not yours: it depends on how much your own results vary. So measure that with repeated runs of one version, and name
+the smallest gain that your cases and runs could show.
 
 Before the comparison, set the largest loss you would accept. Report passes and trials for both versions, the
 observed change and the smallest drop the comparison could detect. If the data rule out a loss larger than the

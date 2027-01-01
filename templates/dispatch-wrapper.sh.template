@@ -71,12 +71,18 @@ sys.stdout.write("\n")
 
 on_signal() {
   sig=$1
-  # An artifact that exists is PARTIAL work, not an empty run; the status is the conventional
-  # 128 + signal number, so a reader sees which signal ended it.
-  if [ -s "$OUTPUT_FILE" ]; then OUTCOME=partial; else OUTCOME=empty; fi
-  case "$sig" in TERM) WORKER_RC=143 ;; INT) WORKER_RC=130 ;; HUP) WORKER_RC=129 ;; esac
+  # The status is the conventional 128 + signal number, so a reader sees which signal ended it.
+  case "$sig" in TERM) ended=143 ;; INT) ended=130 ;; HUP) ended=129 ;; esac
+  # What is true depends on how far the run was:
+  #   usage      no worker was started, and that stays so
+  #   running    an artifact that exists is PARTIAL work, not an empty run
+  #   the rest   the worker's own end is known already, and its outcome and status stay
+  case "$OUTCOME" in
+    usage) WORKER_RC=$ended ;;
+    running) WORKER_RC=$ended; if [ -s "$OUTPUT_FILE" ]; then OUTCOME=partial; else OUTCOME=empty; fi ;;
+  esac
   write_receipt
-  exit "$WORKER_RC"
+  exit "$ended"
 }
 
 trap 'write_receipt' EXIT

@@ -36,9 +36,10 @@ One line for each output:
 | `CANNOT CHECK` | no record at all, a record that cannot be used, or an output that is not the one in the receipt | 2 |
 
 After `ENDED partial`, `empty` and `timeout` the line adds that the job may have changed something before it ended, and that you
-look at that before you start it again. After `usage` it does not: there the wrapper refused the call, and no worker ran. Once the worker has
-been started, the wrapper never writes `usage`: SIGTERM, SIGINT and SIGHUP leave `partial` or `empty`, and an end without a handler
-leaves no receipt, which reads as `OUTCOME UNKNOWN`. Templates up to v0.1.29 wrote `usage` after a SIGHUP, for example a closed
+look at that before you start it again. After `usage` it does not: there the wrapper ended before it started a
+worker. What a signal leaves depends on how far the run was. Before the worker, SIGTERM, SIGINT and SIGHUP leave `usage`. From its
+start until the wrapper has sorted its end, they leave `partial` or `empty`, and an end without a handler leaves no receipt, which
+reads as `OUTCOME UNKNOWN`. After that the outcome of the worker stays. Templates up to v0.1.29 wrote `usage` after a SIGHUP, for example a closed
 terminal.
 
 The highest code decides for the whole call. An unknown outcome is not a failure. Look at what the job was meant to change,
