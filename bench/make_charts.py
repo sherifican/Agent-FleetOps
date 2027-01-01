@@ -986,8 +986,9 @@ def _lfm_cells():
         _invalid(LOG, "chart 04 needs decode and prefill of both LFM models in three places, with one quant and one n")
     # Two boxes with one build each, and not the same one: the text under the picture says that the builds differ.
     # A build is its number: the same one with other words behind it is no second build.
-    builds = {(r["box"], *re.findall(r"\bb\d+\b", r["serving_stack"])) for r in cells.values()}
-    if len(builds) != 2 or any(len(b) != 2 for b in builds) or len({b[1] for b in builds}) != 2:
+    named = [(r["box"], re.match(r"llama\.cpp b(\d+)(?!\S)", r["serving_stack"], re.ASCII)) for r in cells.values()]
+    builds = {(box, int(build[1])) for box, build in named if build}
+    if not all(build for _, build in named) or len(builds) != 2 or len({number for _, number in builds}) != 2:
         _invalid(LOG, "chart 04 names one llama.cpp build for each box, the LFM rows have others")
     return cells
 
@@ -2132,11 +2133,13 @@ def _qwen4_timings():
             _invalid(name, f'row {number} repeats {place}: a run on one card of box-a has one row, with or without a device')
         stacks[place] = r['serving_stack']
     # A table and a chart set the two speeds of a task run side by side, so one of them alone is a lost row.
-    # Both come from one run, so they name the same program, too.
-    speeds = [{(*p[1:], stack) for p, stack in stacks.items() if p[0] == f'single-pass tasks, {kind}'} for kind in ('decode', 'whole request')]
-    if speeds[0] != speeds[1]:
-        lost = ', '.join(' '.join(p) for p in sorted(speeds[0] ^ speeds[1]))
+    speeds = [{p[1:]: stack for p, stack in stacks.items() if p[0] == f'single-pass tasks, {kind}'} for kind in ('decode', 'whole request')]
+    if speeds[0].keys() != speeds[1].keys():
+        lost = ', '.join(' '.join(p) for p in sorted(speeds[0].keys() ^ speeds[1].keys()))
         _invalid(name, f'the task runs need a decode and a whole-request speed each; only one is there for {lost}')
+    for p, stack in speeds[0].items():
+        if stack != speeds[1][p]:
+            _invalid(name, f"the two speeds of one task run come from one program, {' '.join(p)} names {stack} and {speeds[1][p]}")
     return rows
 
 

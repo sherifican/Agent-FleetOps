@@ -223,6 +223,7 @@ def reword(rows, metric, old, new):
     (lambda rows: lfm(rows).update(serving_stack="llama.cpp b1"), "chart 04 names one llama.cpp build for each box"),
     (lambda rows: [r.update(serving_stack="llama.cpp b10456") for r in rows if r["source"] == RUNS[2]], "chart 04 names one llama.cpp build for each box"),
     (lambda rows: [r.update(serving_stack="llama.cpp b10456 vulkan") for r in rows if r["source"] == RUNS[2]], "chart 04 names one llama.cpp build for each box"),
+    (lambda rows: [r.update(serving_stack="llama.cpp b010456") for r in rows if r["source"] == RUNS[2]], "chart 04 names one llama.cpp build for each box"),
     (lambda rows: [r.update(serving_stack="llama.cpp") for r in rows if r["source"] == RUNS[2]], "chart 04 names one llama.cpp build for each box"),
     (lambda rows: reword(rows, "decode", "no other model on the card", "another model on the card"), WORDS),
     (lambda rows: reword(rows, "decode", "no other model on the card; ", ""), WORDS),
@@ -230,10 +231,16 @@ def reword(rows, metric, old, new):
     (lambda rows: reword(rows, "decode", "128 tokens out", "128 tokens out; one card, 64 GB of host RAM"), WORDS),
 ], ids=["one row lost", "other number of runs", "another device", "twice", "not all layers", "other prompt", "prompt under decode", "other backend",
         "other runs in words", "other day",
-        "log of the other box", "other build", "one build for both boxes", "one build in two spellings", "no build number", "card not free", "free card not stated", "power limit", "words of the other box"])
+        "log of the other box", "other build", "one build for both boxes", "one build in two spellings", "one build with a zero in front", "no build number", "card not free", "free card not stated", "power limit", "words of the other box"])
 def test_an_lfm_picture_with_a_hole_is_refused(bench, change, text):
     edit(bench, LOG, change)
     refused(bench, text)
+
+
+def test_a_word_about_another_build_behind_the_number_is_no_second_build(bench):
+    edit(bench, LOG, lambda rows: [r.update(serving_stack=r["serving_stack"] + " (after b10001)") for r in rows if r["source"] == RUNS[2]])
+    result = run(bench)
+    assert result.returncode == 0, result.stderr
 
 
 def test_the_readme_gives_the_lfm_speeds_of_the_log():
@@ -338,7 +345,7 @@ def test_one_card_of_box_a_has_one_task_speed(bench, change, text):
     (lambda rows: rows.remove(speed(rows, "decode")), "need a decode and a whole-request speed each; only one is there for Qwen4-35B-A3B UD-Q6_K box-b dgpu-b"),
     (lambda rows: rows.remove(speed(rows, "whole request")), "need a decode and a whole-request speed each; only one is there for Qwen4-35B-A3B UD-Q6_K box-b dgpu-b"),
     (lambda rows: speed(rows, "decode").update(device="igpu"), "need a decode and a whole-request speed each; only one is there for"),
-    (lambda rows: speed(rows, "decode").update(serving_stack="llama.cpp b1"), "need a decode and a whole-request speed each; only one is there for"),
+    (lambda rows: speed(rows, "decode").update(serving_stack="llama.cpp b1"), "the two speeds of one task run come from one program, Qwen4-35B-A3B UD-Q6_K box-b dgpu-b"),
     (lambda rows: speed(rows, "decode").update(device=""), "box-b has two devices, and the row does not say which one ran"),
     (lambda rows: rows.append({**speed(rows, "decode"), "device": ""}), "box-b has two devices, and the row does not say which one ran"),
     (lambda rows: speed(rows, "decode").update(box="box-a"), "box-a/dgpu-b is no published device"),
