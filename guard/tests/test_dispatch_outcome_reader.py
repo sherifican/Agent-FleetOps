@@ -65,7 +65,8 @@ def test_a_job_that_ended_otherwise(out, outcome, status):
         out.write_text("")
     start(out), receipt(out, outcome=outcome, status=status)
     r = read(out)
-    assert (r.returncode, r.stdout) == (1, f"ENDED {outcome} (exit {status}): {out}\n")
+    hint = "" if outcome == "usage" else ". It may have changed something before it ended: look at that before you start it again."
+    assert (r.returncode, r.stdout) == (1, f"ENDED {outcome} (exit {status}): {out}{hint}\n")
 
 
 def test_a_start_without_a_receipt_is_unknown(out):

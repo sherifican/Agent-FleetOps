@@ -17,7 +17,10 @@ import os
 import signal
 import stat
 import subprocess
+import sys
 import time
+
+import pytest
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 TEMPLATE = os.path.join(REPO, "templates", "dispatch-wrapper.sh.template")
@@ -146,24 +149,46 @@ def test_arm6_hostile_path_is_still_valid_json(tmp_path):
     assert 'quote' in rec["artifact_path"]
 
 
-def test_arm7_sigterm_leaves_a_receipt(tmp_path):
+def _default_hup():
+    """A test run started with nohup ignores SIGHUP, and its children would, too."""
+    signal.signal(signal.SIGHUP, signal.SIG_DFL)
+
+
+@pytest.mark.parametrize("sent, status", [(signal.SIGTERM, 143), (signal.SIGHUP, 129)])
+def test_arm7_a_signal_leaves_a_receipt(tmp_path, sent, status):
+    """SIGHUP is a closed terminal. Untrapped, it left the receipt of a refused call ("usage") although the worker had run."""
     out = tmp_path / "art.md"
     script = _wrapper(tmp_path, SLEEPS_BRIEFLY)
     # The signal goes to the WRAPPER. Sending it to the process group does not reach the worker —
     # measured: the timeout tool makes its own group — and bash defers a pending trap until the
     # foreground child returns, which is why the fake worker here is a short one.
-    proc = subprocess.Popen(["bash", str(script), str(_brief(tmp_path)), str(out)],
+    proc = subprocess.Popen(["bash", str(script), str(_brief(tmp_path)), str(out)], preexec_fn=_default_hup,
                             stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     receipt_path = str(out) + ".receipt.json"
     deadline = time.time() + 20
     # Wait for the wrapper to be far enough in to have installed its traps.
     while time.time() < deadline and not os.path.exists(str(out)):
         time.sleep(0.05)
-    proc.send_signal(signal.SIGTERM)
+    proc.send_signal(sent)
     proc.wait(timeout=30)
-    assert proc.returncode == 143, "the TERM handler must preserve the status as 128 + signal"
-    assert os.path.exists(receipt_path), "SIGTERM must still leave a receipt"
+    assert proc.returncode == status, "the handler must preserve the status as 128 + signal"
+    assert os.path.exists(receipt_path), "the signal must still leave a receipt"
     rec = _receipt(out)
     _assert_shape(rec)
-    assert rec["exit_status"] == 143, rec
+    assert rec["exit_status"] == status, rec
     assert rec["outcome"] in ("partial", "empty"), rec
+
+
+def test_an_end_that_nobody_planned_leaves_no_receipt_and_reads_as_unknown(tmp_path):
+    """SIGUSR1 stands for all that ends the wrapper without a handler while its worker runs."""
+    out = tmp_path / "art.md"
+    script = _wrapper(tmp_path, SLEEPS_BRIEFLY)
+    proc = subprocess.Popen(["bash", str(script), str(_brief(tmp_path)), str(out)], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    deadline = time.time() + 20
+    while time.time() < deadline and not out.exists():
+        time.sleep(0.05)
+    proc.send_signal(signal.SIGUSR1)
+    proc.wait(timeout=30)
+    assert proc.returncode != 0 and not os.path.exists(str(out) + ".receipt.json")
+    reader = subprocess.run([sys.executable, os.path.join(REPO, "guard", "dispatch_outcome.py"), str(out)], capture_output=True, text=True, timeout=30)
+    assert reader.returncode == 2 and reader.stdout.startswith("OUTCOME UNKNOWN: "), reader

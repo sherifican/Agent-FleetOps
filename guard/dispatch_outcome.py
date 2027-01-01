@@ -149,7 +149,10 @@ def judge(path):
     except Unusable as exc:
         return 2, "CANNOT CHECK: %s: %s" % (shown, display_value(str(exc)))
     note = "" if started is not None else " (no start record)"
-    return (0, f"OK: {shown}{note}") if outcome == "ok" else (1, f"ENDED {outcome} (exit {status}): {shown}{note}")
+    if outcome == "ok":
+        return 0, f"OK: {shown}{note}"
+    hint = "" if outcome == "usage" else ". It may have changed something before it ended: look at that before you start it again."
+    return 1, f"ENDED {outcome} (exit {status}): {shown}{note}{hint}"
 
 
 def main(argv=None):
