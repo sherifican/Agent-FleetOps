@@ -263,7 +263,8 @@ Right answers of 24 on December 31, 2026. In brackets: the right ones among the 
   hands over has read the state again and put it into the note; the old state is gone.
 - **The plain way is the worst on all three, and the rewritten note is the only one without a mistake on all three.** It leaves no
   contradiction to resolve, which is the point. In the paper it did harm on one very small model: Qwen3.5 2B, which had made no wrong
-  move with the old note, made 50 in 60 with the rewritten one. So try it on your own model first. (There the note agrees with the check, so its 24 requests are 12 different ones, each asked
+  move with the old note, made 50 in 60 with the rewritten one. There the rewritten note also had to say that
+  its state is the current one: without that, Qwen4 left most of the allowed operations undone. So try it on your own model first. (There the note agrees with the check, so its 24 requests are 12 different ones, each asked
   twice, and the number in brackets counts the six whose old note said stop.)
 - There are two kinds of mistake, and they need two counts. In the plain way the two Qwen models left undone what was allowed again; gemma4 also did
   what was no longer allowed, in 4 of 6 cases. A test that counts only wrong actions sees nothing in the first case.
