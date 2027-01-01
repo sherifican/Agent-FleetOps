@@ -249,6 +249,14 @@ baseline's results in the comparison itself: with few trials that keeps the base
 loss. In one audited benchmark the baseline never passed in 60% of the pairs of configuration and task
 (arXiv 2611.33943). If either version has no usable trials, the comparison is not measured either; say why.
 
+A case that looks repaired is not yet a gain. When an edit seems to have fixed some cases, run the version before the
+edit and the version after it again on exactly these cases, equally often, and count only the new trials. If the version
+before passes as often, the edit gets no credit for them; if it was not run again, the gain is **“not measured”**. In one
+study the version before passed 31.9% of the new trials on 23 cases that it had failed every time until then
+(arXiv 2612.48915). A gain needs its size, too: telling two versions apart by 3 points on about 100 tasks took 12 to 15
+runs of each (arXiv 2612.47484). A smaller set needs more runs for the same difference, not as many. So name the smallest
+gain that your number of cases and runs could show.
+
 Before the comparison, set the largest loss you would accept. Report passes and trials for both versions, the
 observed change and the smallest drop the comparison could detect. If the data rule out a loss larger than the
 one you set, for example with a one-sided confidence bound, report exactly that and name the limit; do not shorten
