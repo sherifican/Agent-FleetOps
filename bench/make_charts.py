@@ -181,6 +181,8 @@ def _size_line(model, detail):
     if quant.lower() not in ({r['quant'].lower()} if r['quant'] else {n.lower() for n in named} or {'not recorded'}):
         _invalid(SIZES, f"{model}: the size is that of {quant}, the bar was measured with "
                         f"{r['quant'] or ' and '.join(named) or 'a quant that nobody recorded'}")
+    if r['quant'] and any(n.lower() != r['quant'].lower() for n in named):
+        _invalid(LOG, f"{model}: its bar in chart 01 names {' and '.join(named)}, the log has {r['quant']}")
     if box not in ('both', r['box']):
         _invalid(SIZES, f"{model}: the size is that of the file of {box}, the bar was measured on {r['box']}")
     pool, said = POOL.get((r['box'], r['device']), (None, 'card not recorded'))
@@ -983,7 +985,9 @@ def _lfm_cells():
     if len(cells) != len(LFM4) * 2 * len(LFM_SIDES) or len({(r["quant"], r["n_runs_for_model"]) for r in cells.values()}) != 1:
         _invalid(LOG, "chart 04 needs decode and prefill of both LFM models in three places, with one quant and one n")
     # Two boxes with one build each, and not the same one: the text under the picture says that the builds differ.
-    if len({(r["box"], r["serving_stack"]) for r in cells.values()}) != 2 or len({r["serving_stack"] for r in cells.values()}) != 2:
+    # A build is its number: the same one with other words behind it is no second build.
+    builds = {(r["box"], *re.findall(r"\bb\d+\b", r["serving_stack"])) for r in cells.values()}
+    if len(builds) != 2 or any(len(b) != 2 for b in builds) or len({b[1] for b in builds}) != 2:
         _invalid(LOG, "chart 04 names one llama.cpp build for each box, the LFM rows have others")
     return cells
 
@@ -2105,7 +2109,7 @@ def _chain_day(row):
 
 def _qwen4_timings():
     name = 'qwen4_timings.csv'
-    rows, places = _qwen4_rows(name, ('measurement', 'model', 'quant', 'box', 'device'), _chain_day), set()
+    rows, stacks = _qwen4_rows(name, ('measurement', 'model', 'quant', 'box', 'device'), _chain_day), {}
     for number, r in enumerate(rows, 1):
         _qwen4_need(name, number, r, 'value')
         if r['measurement'] not in QWEN4_UNITS:
@@ -2124,11 +2128,12 @@ def _qwen4_timings():
         # A row of box-a that names no device is a run on one card: its table label is that of a dgpu-a row.
         place = (r['measurement'], r['model'], r['quant'], r['box'], r['device'] or ('dgpu-a' if r['box'] == 'box-a' else ''),
                  *_chain_day(r))
-        if place in places:
+        if place in stacks:
             _invalid(name, f'row {number} repeats {place}: a run on one card of box-a has one row, with or without a device')
-        places.add(place)
+        stacks[place] = r['serving_stack']
     # A table and a chart set the two speeds of a task run side by side, so one of them alone is a lost row.
-    speeds = [{p[1:] for p in places if p[0] == f'single-pass tasks, {kind}'} for kind in ('decode', 'whole request')]
+    # Both come from one run, so they name the same program, too.
+    speeds = [{(*p[1:], stack) for p, stack in stacks.items() if p[0] == f'single-pass tasks, {kind}'} for kind in ('decode', 'whole request')]
     if speeds[0] != speeds[1]:
         lost = ', '.join(' '.join(p) for p in sorted(speeds[0] ^ speeds[1]))
         _invalid(name, f'the task runs need a decode and a whole-request speed each; only one is there for {lost}')

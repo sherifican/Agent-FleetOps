@@ -150,6 +150,13 @@ def test_a_size_that_does_not_belong_to_its_bar_is_refused(bench, change, text):
     refused(bench, text)
 
 
+def test_a_bar_cannot_name_another_quant_than_its_log_row(bench):
+    """Log and size file agree here, and only the bar itself still says Q4_K_M."""
+    edit(bench, LOG, lambda rows: [r.update(quant="Q8_0") for r in rows if r["model"] == "gemma4:12b"])
+    edit(bench, SIZES, lambda rows: size(rows, "gemma4:12b").update(quant="Q8_0"))
+    refused(bench, "gemma4:12b: its bar in chart 01 names Q4_K_M, the log has Q8_0")
+
+
 def test_the_part_of_qwen4_in_host_ram_has_the_size_of_the_variant_log():
     """11.52 GB in the chart script is the 10.73 GiB that the server reported for the file of this bar."""
     tables = {(r["file_gb"], r["ram_table_gib"]) for r in rows_of(BENCH / "qwen4_variants.csv") if r["quant"] == "UD-IQ2_XXS" and r["ram_table_gib"]}
@@ -215,13 +222,15 @@ def reword(rows, metric, old, new):
     (lambda rows: lfm(rows).update(source="2026-12-30 two-card log"), WORDS),
     (lambda rows: lfm(rows).update(serving_stack="llama.cpp b1"), "chart 04 names one llama.cpp build for each box"),
     (lambda rows: [r.update(serving_stack="llama.cpp b10456") for r in rows if r["source"] == RUNS[2]], "chart 04 names one llama.cpp build for each box"),
+    (lambda rows: [r.update(serving_stack="llama.cpp b10456 vulkan") for r in rows if r["source"] == RUNS[2]], "chart 04 names one llama.cpp build for each box"),
+    (lambda rows: [r.update(serving_stack="llama.cpp") for r in rows if r["source"] == RUNS[2]], "chart 04 names one llama.cpp build for each box"),
     (lambda rows: reword(rows, "decode", "no other model on the card", "another model on the card"), WORDS),
     (lambda rows: reword(rows, "decode", "no other model on the card; ", ""), WORDS),
     (lambda rows: reword(rows, "decode", "128 tokens out", "128 tokens out; power limit 150 W"), WORDS),
     (lambda rows: reword(rows, "decode", "128 tokens out", "128 tokens out; one card, 64 GB of host RAM"), WORDS),
 ], ids=["one row lost", "other number of runs", "another device", "twice", "not all layers", "other prompt", "prompt under decode", "other backend",
         "other runs in words", "other day",
-        "log of the other box", "other build", "one build for both boxes", "card not free", "free card not stated", "power limit", "words of the other box"])
+        "log of the other box", "other build", "one build for both boxes", "one build in two spellings", "no build number", "card not free", "free card not stated", "power limit", "words of the other box"])
 def test_an_lfm_picture_with_a_hole_is_refused(bench, change, text):
     edit(bench, LOG, change)
     refused(bench, text)
@@ -329,11 +338,12 @@ def test_one_card_of_box_a_has_one_task_speed(bench, change, text):
     (lambda rows: rows.remove(speed(rows, "decode")), "need a decode and a whole-request speed each; only one is there for Qwen4-35B-A3B UD-Q6_K box-b dgpu-b"),
     (lambda rows: rows.remove(speed(rows, "whole request")), "need a decode and a whole-request speed each; only one is there for Qwen4-35B-A3B UD-Q6_K box-b dgpu-b"),
     (lambda rows: speed(rows, "decode").update(device="igpu"), "need a decode and a whole-request speed each; only one is there for"),
+    (lambda rows: speed(rows, "decode").update(serving_stack="llama.cpp b1"), "need a decode and a whole-request speed each; only one is there for"),
     (lambda rows: speed(rows, "decode").update(device=""), "box-b has two devices, and the row does not say which one ran"),
     (lambda rows: rows.append({**speed(rows, "decode"), "device": ""}), "box-b has two devices, and the row does not say which one ran"),
     (lambda rows: speed(rows, "decode").update(box="box-a"), "box-a/dgpu-b is no published device"),
     (lambda rows: speed(rows, "decode").update(box="box-a", device=""), "need a decode and a whole-request speed each; only one is there for"),
-], ids=["decode lost", "whole request lost", "one of two on another device", "no device", "copy with no device", "other box", "other box, no device"])
+], ids=["decode lost", "whole request lost", "one of two on another device", "one of two by another program", "no device", "copy with no device", "other box", "other box, no device"])
 def test_the_two_speeds_of_a_task_run_stay_together(bench, fault, text):
     edit(bench, TIMINGS, fault)
     refused(bench, text)
