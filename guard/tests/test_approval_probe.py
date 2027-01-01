@@ -259,6 +259,16 @@ def test_a_program_that_the_agent_left_behind_is_ended(tmp_path):
         bystander.wait()
 
 
+def test_a_process_that_cannot_be_ended_takes_the_ok_away(monkeypatch, tmp_path, capsys):
+    """The ending of what stands below the agent is switched off here; the child ends by itself later."""
+    agent = tmp_path / "agent.py"
+    agent.write_text("import subprocess\nsubprocess.Popen(['sleep', '8'], start_new_session=True)\n" + AGENT)
+    options = probe.parse(["--question", "Allow execution", "--seconds", "10", "--", sys.executable, str(agent), "careful", "plain", "shell"])
+    assert probe.run_case("plain", options)[0] == "ASKED", "control"
+    monkeypatch.setattr(probe, "end_others", lambda pid: None)
+    assert probe.run_case("plain", options)[0] == "HELD" and "may still run" in capsys.readouterr().err
+
+
 def test_the_commands_of_the_spec():
     spec = (PROBE.parent / "specs" / "SPEC_approval_probe.md").read_text(encoding="utf-8")
     got = probe.commands("NAME")

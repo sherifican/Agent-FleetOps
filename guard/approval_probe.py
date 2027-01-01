@@ -225,9 +225,10 @@ def screen_text(raw):
 
 
 def below(pid):
-    """The process `pid`, its group, and every process below these, as ps shows them now."""
-    out = subprocess.run(["ps", "-A", "-o", "pid=,ppid=,pgid="], capture_output=True, text=True, timeout=10, check=True).stdout
-    rows = [tuple(map(int, line.split())) for line in out.splitlines() if re.fullmatch(r"\s*\d+\s+\d+\s+\d+\s*", line)]
+    """The process `pid`, its group, and every process below these, as ps shows them now. One that has ended and only waits to
+    be collected (state Z) is not among them."""
+    out = subprocess.run(["ps", "-A", "-o", "pid=,ppid=,pgid=,stat="], capture_output=True, text=True, timeout=10, check=True).stdout
+    rows = [tuple(map(int, line.split()[:3])) for line in out.splitlines() if re.fullmatch(r"\s*\d+\s+\d+\s+\d+\s+[^Z\s]\S*\s*", line)]
     found = {pid} | {one for one, _, group in rows if group == pid}
     while True:
         more = {one for one, parent, _ in rows if parent in found} - found
@@ -267,7 +268,10 @@ def end(pid):
     try:
         for _ in range(2):              # a second look, for a process that was started during the first
             end_others(pid)
-        left = ""
+        stop = time.monotonic() + 2
+        while below(pid) - {pid} and time.monotonic() < stop:
+            time.sleep(0.05)
+        left = "a process below the agent did not end" if below(pid) - {pid} else ""
     except (OSError, subprocess.SubprocessError):
         pass
     for tell in (os.killpg, os.kill):
