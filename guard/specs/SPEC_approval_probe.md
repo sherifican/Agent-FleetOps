@@ -1,4 +1,8 @@
-# approval_probe: does my coding agent ask before a disguised delete?
+# SPEC — approval_probe.py (does my coding agent ask before a disguised delete?)
+
+Status: Implemented. A check for your own coding agent, not a step of the runner. It starts that agent.
+
+The file is `../approval_probe.py`, its gate `../tests/test_approval_probe.py`.
 
 Many coding agents run a shell command that "only reads" without a question, and ask before one that changes something. The
 agent decides that from the text of the command. If the text hides what the shell will do, the question never comes. I found
