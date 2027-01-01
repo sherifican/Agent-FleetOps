@@ -180,7 +180,7 @@ def test_arm7_a_signal_leaves_a_receipt(tmp_path, sent, status):
 
 
 @pytest.mark.parametrize("sent, status", [(signal.SIGTERM, 143), (signal.SIGHUP, 129)])
-@pytest.mark.parametrize("when, outcome, recorded", [(1, "usage", None), (2, "ok", 0)], ids=["before the worker", "after its end is known"])
+@pytest.mark.parametrize("when, outcome, recorded", [(1, "usage", None), (2, "partial", 3)], ids=["before the worker", "after its end is known"])
 def test_a_signal_outside_the_worker_does_not_speak_of_the_worker(tmp_path, sent, status, when, outcome, recorded):
     """The wrapper asks `date` once before the worker and once after it has sorted the outcome; a slow `date` holds it there."""
     out, worker_ran, bin_, here = tmp_path / "art.md", tmp_path / "worker_ran", tmp_path / "bin", tmp_path / "here"
@@ -188,7 +188,7 @@ def test_a_signal_outside_the_worker_does_not_speak_of_the_worker(tmp_path, sent
     (bin_ / "date").write_text(f"#!/bin/sh\necho x >> '{tmp_path}/asked'\n"
                                f"[ $(wc -l < '{tmp_path}/asked') -eq {when} ] && {{ : > '{here}'; sleep 2; }}\necho now\n")
     (bin_ / "date").chmod(0o755)
-    script = _wrapper(tmp_path, f"#!/bin/sh\n: > '{worker_ran}'\necho text\n")
+    script = _wrapper(tmp_path, f"#!/bin/sh\n: > '{worker_ran}'\necho text; exit 3\n")
     proc = subprocess.Popen(["bash", str(script), str(_brief(tmp_path)), str(out)], preexec_fn=_default_hup,
                             env={**os.environ, "PATH": f"{bin_}:{os.environ['PATH']}"}, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     deadline = time.time() + 20

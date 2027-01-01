@@ -151,7 +151,9 @@ def judge(path):
     note = "" if started is not None else " (no start record)"
     if outcome == "ok":
         return 0, f"OK: {shown}{note}"
-    hint = "" if outcome == "usage" else ". It may have changed something before it ended: look at that before you start it again."
+    # "usage" says that no worker was started. An older wrapper wrote it after a closed terminal, too, and then the output
+    # exists, if only as an empty file.
+    hint = "" if outcome == "usage" and not os.path.lexists(path) else ". It may have changed something before it ended: look at that before you start it again."
     return 1, f"ENDED {outcome} (exit {status}): {shown}{note}{hint}"
 
 
