@@ -151,7 +151,7 @@ day, the placement and the state of the box differ as well as the number of card
 second card alone. Drafting with MTP on the R9700 takes UD-Q6_K from 85.1 to
 120.9 tok/s on the code prompt (+42.1%) and from 84.9 to 104.4 on the prose prompt (+23.0%).
 
-![Ten before and after pairs in tokens per second: three model swaps gained 295 to 376 percent, a move to one 32 GB card, with another file and drafting switched on, 242 percent, Qwen4 on both 16 GB cards instead of one, on another day and with another placement, 61 percent, speculative decoding 13 percent for qwen3-coder and 42 and 23 percent for Qwen4 on code and on prose, and two offload builds lost 1.4 and 5.6 percent](../bench/02_before_after.png)
+![Ten before and after pairs in tokens per second: three model swaps gained 295 to 376 percent, a move to one 32 GB card, with another file and very probably drafting, 242 percent, Qwen4 on both 16 GB cards instead of one, on another day and with another placement, 61 percent, speculative decoding 13 percent for qwen3-coder and 42 and 23 percent for Qwen4 on code and on prose, and two offload builds lost 1.4 and 5.6 percent](../bench/02_before_after.png)
 
 **Weights vs VRAM actually occupied.** Runtime footprint does not scale with weight size —
 `deepseek-r1:14b` occupies **2.0×** its 9 GB of weights once loaded, while `qwen3.6:35b-a3b`
