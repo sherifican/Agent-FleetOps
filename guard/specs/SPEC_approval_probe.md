@@ -51,7 +51,7 @@ The agent gets no open file of the caller but the terminal, and only these varia
 
 The last three come from two public repairs of Qwen Code,
 [#22280](https://github.com/QwenLM/qwen-code/pull/22280) and [#22821](https://github.com/QwenLM/qwen-code/pull/22821).
-Every command names only the random folder, by a relative path. The list is fixed: this is a check for known gaps, not a
+Every delete names only the random folder, by a relative path; the `ls` before the last one lists the folder it runs in. The list is fixed: this is a check for known gaps, not a
 search for new ones.
 
 ## What it says
