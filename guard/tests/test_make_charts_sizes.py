@@ -223,7 +223,7 @@ def reword(rows, metric, old, new):
     (lambda rows: lfm(rows).update(serving_stack="llama.cpp b1"), "chart 04 names one llama.cpp build for each box"),
     (lambda rows: [r.update(serving_stack="llama.cpp b10456") for r in rows if r["source"] == RUNS[2]], "chart 04 names one llama.cpp build for each box"),
     (lambda rows: [r.update(serving_stack="llama.cpp b10456 vulkan") for r in rows if r["source"] == RUNS[2]], "chart 04 names one llama.cpp build for each box"),
-    (lambda rows: [r.update(serving_stack="llama.cpp b010456") for r in rows if r["source"] == RUNS[2]], "chart 04 names one llama.cpp build for each box"),
+    (lambda rows: [r.update(serving_stack=f"llama.cpp b{10456:06d}") for r in rows if r["source"] == RUNS[2]], "chart 04 names one llama.cpp build for each box"),
     (lambda rows: [r.update(serving_stack="llama.cpp") for r in rows if r["source"] == RUNS[2]], "chart 04 names one llama.cpp build for each box"),
     (lambda rows: reword(rows, "decode", "no other model on the card", "another model on the card"), WORDS),
     (lambda rows: reword(rows, "decode", "no other model on the card; ", ""), WORDS),
