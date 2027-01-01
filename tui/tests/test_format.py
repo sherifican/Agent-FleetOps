@@ -504,6 +504,7 @@ async def test_every_panel_stays_with_one_odd_text(monkeypatch, value, line, blo
               "posture": {"backup": {"last": {"ts": value, "ok": True}}}, "alerts": ["one", value]}
     monkeypatch.setattr(app_module, "gather_data", lambda: snapshot)
     app = app_module.FleetTUI()
+    app.refresh_panels = lambda: None   # the timer would put the empty snapshot back before the panels are read
     async with app.run_test() as pilot:
         await pilot.pause()
         app._apply({**snapshot, "alerts": []})
